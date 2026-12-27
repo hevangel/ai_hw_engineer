@@ -58,6 +58,36 @@
           </form>
         </aside>
       </div>
+      <section id="z3" hidden>
+        <form id="keyboard" hidden>
+          <label
+            >Decimal input<input
+              id="keyValue"
+              type="number"
+              step="any"
+              required
+          /></label>
+          <button>Enter number</button>
+        </form>
+        <button id="advance" hidden>Release display</button>
+        <details id="film">
+          <summary>Film editor · 8 channels</summary>
+          <p>
+            Mount rewinds the reader and restores the sample data. Use one
+            hexadecimal byte per row. Try 70 58 78 for a keyboard square root.
+          </p>
+          <form id="strip">
+            <label>Film bytes<input id="rows" required /></label>
+            <button>Mount</button>
+          </form>
+          <p>
+            C0–FF load a word and 80–BF store one. The low six bits select the
+            location. Arithmetic codes are 48 multiply, 50 divide, 58 square
+            root, 60 add and 68 subtract. Use 70 to wait for a number and 78 to
+            show a result.
+          </p>
+        </details>
+      </section>
       <details id="hopper" hidden>
         <summary>1402 card reader · three input records</summary>
         <p>
@@ -182,6 +212,30 @@
         for 10 through 15. Press Deposit to replace the word, then run again.
       </p>
       <p id="experiment"></p>
+      <section id="filmLesson" hidden>
+        <h2>Why two loads do different things</h2>
+        <p>
+          The film advances in one direction. There is no jump order. Zuse saved
+          holes by letting the relays choose the register. The first load fills
+          R1, the next fills R2. Arithmetic leaves its answer in R1 and frees
+          R2. A store or display frees R1 again.
+        </p>
+        <p>
+          Locations 1–4 contain the coefficients. Location 5 holds x. Watch R1
+          reach 8, 11, 22, 24, 48 and finally 49. Reusing the previous answer
+          saves memory and avoids computing separate powers of x.
+        </p>
+        <p>
+          In the inspector, 0–63 are data and 64–125 are film. A data word has
+          one sign bit, seven exponent bits and fourteen fraction bits. Hex 0 is
+          one because the leading digit is implicit. Hex 100000 means zero.
+        </p>
+        <p>
+          The film follows Raúl Rojas’s 1997 example on page 8. We chose the
+          coefficient values. Use Release display if another row follows an
+          output.
+        </p>
+      </section>
       <section id="cardLesson" hidden>
         <h2>Build a table on cards</h2>
         <p>

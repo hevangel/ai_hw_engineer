@@ -112,7 +112,7 @@ These standalone RTL studies use no processor chips. Each folder includes an ope
 
 | System | Target year | Current demonstration | Folder |
 |---|---|---|---|
-| [Zuse Z3](zuse_z3/) | 1941 | Teaching example | [zuse_z3/](zuse_z3/) |
+| [Zuse Z3](zuse_z3/) | 1941 | Rojas polynomial film | [zuse_z3/](zuse_z3/) |
 | [Colossus](colossus/) | 1944 | Tape transport only | [colossus/](colossus/) |
 | [Harvard Mark I / IBM ASCC](harvard_mark_i/) | 1944 | Teaching example | [harvard_mark_i/](harvard_mark_i/) |
 | [ENIAC](eniac/) | 1945 | Teaching example | [eniac/](eniac/) |

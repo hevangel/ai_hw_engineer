@@ -136,6 +136,21 @@ class Panel:
                     commands.append(f"PUT {1024+i} {code:x}")
                 commands.append(f"PUT {1024+len(symbols)} 20")
             return commands
+        if action == "FILM" and c["fmt"] == "film":
+            source = body.get("source")
+            if not isinstance(source, str) or not 1 <= len(source.split()) <= 62:
+                raise ValueError("Enter 1 to 62 film bytes")
+            rows = source.split()
+            if any(
+                len(v) != 2 or any(ch not in "0123456789abcdefABCDEF" for ch in v)
+                for v in rows
+            ):
+                raise ValueError("Use two hex digits per row")
+            return (
+                ["RESET"]
+                + [f"PUT {a} {v}" for a, v in c["image"].items() if int(a) < 64]
+                + [f"PUT {i} {v}" for i, v in enumerate(rows, 64)]
+            )
         if action == "DECK" and "deck" in c:
             return ["RESET"] + [f"PUT {a} {v}" for a, v in c["deck"].items()]
         if action == "PEN" and c["fmt"] == "vector":
@@ -162,6 +177,8 @@ class Panel:
             if not isinstance(body.get("word"), str):
                 raise ValueError("Expected hexadecimal digits")
             word = int(body["word"], 16)
+            if c["fmt"] == "film" and 64 <= addr < 126 and word > 255:
+                raise ValueError("Each film row holds eight bits")
             if not 0 <= word < 1 << c["width"]:
                 raise ValueError("Word exceeds register width")
             return f"PUT {addr} {word:x}"

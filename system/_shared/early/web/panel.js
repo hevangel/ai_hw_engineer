@@ -126,6 +126,46 @@ if (c.fmt === "vector") {
     request("PEN", { x: encode(x), y: encode(y) });
   };
 }
+function zNumber(raw) {
+  const e = (raw >> 14) & 127;
+  if (e === 64) return "0";
+  const sign = raw & 0x200000 ? -1 : 1;
+  if (e === 63) return sign < 0 ? "−∞" : "∞";
+  return String(
+    Number(
+      (
+        sign *
+        (1 + (raw & 16383) / 16384) *
+        2 ** (e >= 64 ? e - 128 : e)
+      ).toPrecision(6),
+    ),
+  );
+}
+if (c.fmt === "film") {
+  $("z3").hidden = $("filmLesson").hidden = false;
+  put("kind", "Rojas · 1997 reconstruction");
+  $("watch").firstChild.data = "Display";
+  $("address").value = 5;
+  $("strip").onsubmit = (event) => {
+    event.preventDefault();
+    request("FILM", { source: $("rows").value });
+  };
+  $("advance").onclick = () => request("PUT", { address: 127, word: "0" });
+  $("keyboard").onsubmit = (event) => {
+    event.preventDefault();
+    const v = $("keyValue").valueAsNumber;
+    const e = Math.floor(Math.log2(Math.abs(v)));
+    if (v && (e < -63 || e > 62))
+      return put("error", "Outside the Z3 exponent range");
+    const raw =
+      v === 0
+        ? 0x100000
+        : (v < 0 ? 0x200000 : 0) |
+          ((e & 127) << 14) |
+          Math.floor((Math.abs(v) / 2 ** e - 1) * 16384);
+    request("PUT", { address: 126, word: raw.toString(16) });
+  };
+}
 function render(s) {
   if (c.tape) {
     put("frames", s.frames + " / " + s.length);
@@ -177,18 +217,32 @@ function render(s) {
           : c.lesson,
       );
     }
-    if (c.id === "zuse_z3") {
-      const raw = Number(number(memory[c.watch]));
-      const exponent = (raw >> 14) & 127;
-      answer =
-        raw === 0 && s.cycles < 3
-          ? "—"
-          : Number(
-              (
-                (1 + (raw & 16383) / 16384) *
-                2 ** (exponent >= 64 ? exponent - 128 : exponent)
-              ).toPrecision(5),
-            );
+    if (c.fmt === "film") {
+      const sample = memory
+        .slice(64, 78)
+        .every((v, i) => v === c.image[64 + i]);
+      put("kind", sample ? "Rojas · 1997 reconstruction" : "Operator film");
+      put("task", sample ? c.task : "Read your strip");
+      put(
+        "lesson",
+        sample
+          ? c.lesson
+          : "Step through each punched row. At KEY enter a decimal number, then press Run. OUT displays R1 and stops the reader. Reset restores the polynomial.",
+      );
+      const input = !!(number(s.acc) & (1n << 45n));
+      $("keyboard").hidden = !input;
+      $("advance").hidden =
+        !s.halted || input || s.pc >= 61 || memory[65 + s.pc] === "0";
+      if (input) put("status", "Awaiting input");
+      if (s.fault)
+        put("error", "Invalid film row or undefined arithmetic at row " + s.pc);
+      answer = zNumber(Number(number(memory[127])));
+      $("rows").value = memory
+        .slice(64, 126)
+        .map((v) => v.padStart(2, "0"))
+        .join(" ")
+        .replace(/( 00)+$/, "")
+        .toUpperCase();
     }
     if (["listing", "writer"].includes(c.fmt)) {
       put("roll", s.paper || "Awaiting output");
@@ -523,25 +577,44 @@ function draw(s) {
     case "scope":
       tube(s);
       break;
-    case "film":
-      box(32, 25, 576, 89, "#463828");
-      for (let j = 0; j < 24; j++)
-        for (const y of [32, 99]) box(40 + j * 24, y, 9, 8, "#c4b593");
-      for (let j = 0; j < 4; j++) {
-        box(36 + j * 144, 45, 136, 49, j === s.pc ? "#b79b63" : "#8a764f");
-        [...bits(memory[j], 16)].forEach((bit, k) => {
-          if (bit === "1")
-            dot(
-              52 + j * 144 + (k % 8) * 15,
-              59 + 20 * Math.floor(k / 8),
-              5,
-              "#1b211b",
-            );
-        });
+    case "film": {
+      const start = Math.max(0, Math.min(48, s.pc - 13));
+      box(26, 20, 588, 162, "#463828");
+      for (let j = 0; j < 14; j++) {
+        const i = start + j,
+          x = 47 + j * 42;
+        const code = Number(number(memory[64 + i]));
+        box(x - 17, 27, 34, 9, "#c4b593");
+        box(x - 17, 166, 34, 9, "#c4b593");
+        box(x - 20, 42, 40, 118, i === s.pc ? "#f5cb79" : "#b2915b");
+        for (let k = 0; k < 8; k++)
+          if (code & (128 >> k)) dot(x, 50 + k * 12, 4.4, "#211f19");
+        const name =
+          code >= 128
+            ? (code >= 192 ? "R" : "S") + (code & 63)
+            : {
+                72: "×",
+                80: "÷",
+                88: "√",
+                96: "+",
+                104: "−",
+                112: "KEY",
+                120: "OUT",
+              }[code];
+        label(name || "·", x, 154, 14, "#211f19");
       }
-      bank("SIGN    /    EXPONENT    /    FRACTION", s.acc, 148, 22);
-      label("RESULT     " + $("answer").textContent, 320, 258, 25);
+      const state = number(s.acc);
+      for (const [x, name, v] of [
+        [116, "R1", zNumber(Number(state & 0x3fffffn))],
+        [320, "R2", zNumber(Number((state >> 22n) & 0x3fffffn))],
+        [524, "DISPLAY", $("answer").textContent],
+      ]) {
+        box(x - 92, 197, 184, 77, "#19201c");
+        label(name, x, 218, 14, "#c7ba99");
+        label(v, x, 256, v.length > 9 ? 18 : 28, "#ffca7a");
+      }
       break;
+    }
     case "ledger":
       box(65, 0, 510, 295, "#e9dfc1");
       label("S H O P   O R D E R S", 320, 44, 19, "#753d2d");
@@ -736,7 +809,11 @@ function trace(rows) {
   ctx.clearRect(0, 0, w, h);
   put("length", rows.length + " steps captured");
   const dx = (w - 100) / Math.max(1, rows.length);
-  ["Order 0", "Display 0", "Display 1", "Stop"].forEach((name, j) => {
+  const film = c.fmt === "film";
+  const labels = film
+    ? ["Row bit 0", "R1 held", "R2 ≠ 0", "Stop"]
+    : ["Order 0", "Display 0", "Display 1", "Stop"];
+  labels.forEach((name, j) => {
     const y = ((j + 1) * h) / 4 - 5;
     ctx.font = "12px monospace";
     ctx.fillStyle = "#eedfc3";
@@ -745,8 +822,10 @@ function trace(rows) {
     rows.forEach(([pc, word, stop], i) => {
       const bit = [
         pc % 2,
-        Number(number(word) & 1n),
-        Number((number(word) >> 1n) & 1n),
+        Number((number(word) >> (film ? 44n : 0n)) & 1n),
+        film
+          ? Number(((number(word) >> 36n) & 127n) !== 64n)
+          : Number((number(word) >> 1n) & 1n),
         stop,
       ][j];
       const x = 90 + i * dx;

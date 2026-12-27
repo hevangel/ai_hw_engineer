@@ -20,7 +20,7 @@ EXPERIMENTS = {
     "ibm_7090": ({100: 0x1FC008003}, 897),
     "cdc_1604": ({10: 32}, 47),
     "ferranti_atlas": ({0: 0x144180000006}, 21),
-    "zuse_z3": ({9: 0}, 0x5000),
+    "zuse_z3": ({5: 0x200000}, 0x204000),
     "colossus": ({6: 32}, 6),
     "harvard_mark_i": ({65: 0x200}, 0x575),
     "eniac": ({1: 3}, 0x25),
@@ -141,6 +141,10 @@ def verify(root, long_test):
     try:
         execute(p, {}, int(p.config["expected"], 16))
         execute(p, *EXPERIMENTS[root.name])
+        if root.name == "zuse_z3":
+            import runpy
+
+            runpy.run_path(str(root / "tb/film.py"))["check"](p)
         if root.name == "ferranti_atlas":
             # Chilton, Index Instructions, including the original stop at 5.
             p.runner.act(p.control({"action": "RESET"}))
@@ -261,7 +265,7 @@ def capture(root, browser):
                 "16"
                 if c["id"] == "tx_2"
                 else (
-                    "3"
+                    ("49" if c["id"] == "zuse_z3" else "3")
                     if c["id"] in ("zuse_z3", "ibm_1401")
                     else (
                         c["expected"]
@@ -305,6 +309,23 @@ def capture(root, browser):
             wait("#frames", "347 / 347")
             page.click("#reset")
             wait("#frames", "0 / 348")
+        if c["id"] == "zuse_z3":
+            page.click("#film summary")
+            page.fill("#rows", "70 58 78")
+            page.click("#strip button")
+            page.wait_for_function(
+                "document.querySelectorAll('#memory button')[64].textContent==='64 · 70'"
+            )
+            page.click("#run")
+            wait("#status", "Awaiting input")
+            page.fill("#keyValue", "9")
+            page.click("#keyboard button")
+            wait("#pc", "1")
+            page.click("#run")
+            wait("#status", "Stopped")
+            wait("#answer", "3")
+            page.click("#reset")
+            wait("#count", "0")
         if c["id"] == "ias_machine":
             page.click("#pairs summary")
             page.select_option("#right", "12")

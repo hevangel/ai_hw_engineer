@@ -363,3 +363,11 @@ footer {
 #cardCode {
   overflow-wrap: anywhere;
 }
+
+#z3 form label {
+  max-width: none;
+  min-width: 0;
+}
+#z3 form[hidden] {
+  display: none;
+}

@@ -1,18 +1,12 @@
-# Zuse Z3 first functional run
+# Z3 film regression
 
-[Historical starting point](https://zuse.zib.de/z3)
+[The reset strip](../host/panel.json) transcribes the Horner orders in [Rojas (1997), page 8](https://ed-thelen.org/comp-hist/Zuse_Z1_and_Z3.pdf). The test uses coefficients 1, 2, 3 and 4. At x = 2, Icarus stopped on row 13 after 14 steps with display word `16200` (49). At x = −1 it displayed `204000` (−2).
+
+[The regression](../tb/film.py) compares 17 integer inputs with direct polynomial evaluation, 256 signed binary operations with exact fractions and 32 roots with integer square roots. It also checks store and reload, keyboard and display release, cancellation, overflow, invalid orders and undefined arithmetic.
 
 ```sh
 system/zuse_z3/scripts/run_all.sh --capture
 system/_shared/early/check_rtl.sh zuse_z3
 ```
 
-The [initial image](../host/panel.json) reached stop at order 3 after 4 logical steps. The raw word at 10 was `0x6000`. The test also reset the store and ran the tutorial variation.
-
-Put 0 at location 9 to supply 1.0 instead of 1.5. The result 2.5 is 5000 in hex.
-
-This is an original teaching input. No period software or manual example has been validated.
-
-Icarus 12 executed the program. Verilator lint and Yosys coarse synthesis with structural checks cover the top module. Chromium exercised step, reset, run and deposit at 1280 and 390 pixel viewport widths across the browser test. The [capture](../assets/web-interface-waveform.jpg) shows the desktop run.
-
-Positive normal addition only. Separate teaching film orders 01 load, 02 add, FF end. Truncation, no exceptional values or relay timing. No formal proof, gate mapping, hardware timing or complete system qualification is claimed.
+Chromium exercised the default program and mounted a keyboard square-root strip at phone width. The [desktop capture](../assets/web-interface-waveform.jpg) shows the row counter’s low bit, first register occupancy, nonzero second register and stop state. Verilator lint and Yosys coarse synthesis cover the standalone top. No mapped timing or relay-level equivalence is claimed.

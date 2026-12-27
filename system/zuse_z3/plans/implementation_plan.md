@@ -1,7 +1,3 @@
-# Zuse Z3
+# Z3 film execution
 
-https://github.com/hevangel/ai_engineer/issues/500
-
-Integrate storage and sequencing directly in RTL. Connect the film reader view through the shared simulator. Scope for this iteration follows.
-
-Positive normal addition only. Separate teaching film orders 01 load, 02 add, FF end. Truncation, no exceptional values or relay timing.
+Separate byte film from the relay store. Decode all nine orders in synchronous SystemVerilog. Implement signed binary arithmetic with integer significands and an explicit first-load latch. Expose both registers and the operator stops to the shared host. Display punched rows and register values. Allow decimal keyboard entry and editing of the strip. Use the Rojas polynomial as the reset image.
