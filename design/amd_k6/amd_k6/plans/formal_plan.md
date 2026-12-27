@@ -51,4 +51,5 @@ deadlocks, see the report), and the units' results, which are compared in simula
 | `k6_storeq` | A drop leaves exactly the older complete stores, and no part of one if that is asked for |
 | `k6_sched` | A wrong branch in any row takes what is younger with it. New invariants: one branch in a row; a flag reader is of unit X and in no stage of unit Y; row 3 is held only for a reader that waits in row 4 or 5 |
 
-Planned: test port (step 9).
+Step 9 has no proofs. The boundary scan, the self-test and the clock control are checked in simulation only. The proofs of the caches and TLBs
+assume that the test port is idle.

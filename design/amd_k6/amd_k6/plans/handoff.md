@@ -1,6 +1,6 @@
-# Handoff after step 8
+# Handoff after step 9
 
-For whoever continues the K6, written on 27 December 2026. The branch is `claude/amd-k6`, the issue [#426](https://github.com/hevangel/ai_hw_engineer/issues/426)
+For whoever continues the K6, written on 27 December 2026, updated after step 9. The branch is `claude/amd-k6`, the issue [#426](https://github.com/hevangel/ai_hw_engineer/issues/426)
 of family [#394](https://github.com/hevangel/ai_hw_engineer/issues/394). Everything is committed; no work is half done.
 
 ## Done
@@ -15,14 +15,14 @@ of family [#394](https://github.com/hevangel/ai_hw_engineer/issues/394). Everyth
 | 6 | x87 unit with exceptions 7 and 16, FERR# and IGNNE# |
 | 7 | MMX: the multimedia unit `k6_mmx.sv` beside unit X, EMMS, registers shared with the x87 |
 | 8 | Branch prediction: `k6_bpred.sv`, `k6_btc.sv`; branches resolve in any row and discard what is younger at once |
+| 9 | Model 7 (`k6 #(.MODEL(7))`), self-test `k6_bist.sv`, boundary scan `k6_tap.sv` and `k6_bsr.sv`, clock gate `k6_clkgate.sv` |
 
-State of the last RTL: `run_sim.sh`, lint, 17 proofs and covers, and 21 synthesis runs pass. The [report](../report/final_report.md) has numbers, errors found, planted faults and limits.
+State of the last RTL: `run_sim.sh`, lint, 17 proofs and covers and synthesis pass. The [report](../report/final_report.md) has numbers, errors found, planted faults and limits.
 
 ## Remaining
 
 | Step | Content | What is known already |
 | --- | --- | --- |
-| 9 | Model 7, self-test at the end of RESET, boundary scan, clock control | Spec table of Models 6 and 7, C1. TCK, TMS, TDI and TRST# do nothing and TDO floats |
 | 10 | Doom and Quake on the RTL, synthesis | `design/amd_k5/amd_k5/scripts/run_games.sh` and its board are the pattern. The games and firmware are not in the repository |
 
 Also open: the acceptance boxes and project fields of issue #426 (Status, Agent, Path) were not changed, because the session could only use GitHub's REST interface.
@@ -53,7 +53,7 @@ JOBS=2 scripts/run_synth.sh
 tb/debug/seeds.sh 301 303 100  # new seeds
 ```
 
-`src/k6_urom.sv` and `src/k6_uent.sv` are generated: `python3 ucode/k6.py src/k6_urom.sv src/k6_uent.sv`. Lint fails if they are old.
+`src/k6_bsr.sv` is generated from `spec/bsr.txt`: `python3 ucode/bsr.py src/k6_bsr.sv`. `src/k6_urom.sv` and `src/k6_uent.sv` are generated: `python3 ucode/k6.py src/k6_urom.sv src/k6_uent.sv`. Lint fails if they are old.
 Helpers, with the lists of planted faults, are in [`tb/debug`](../tb/debug/README.md).
 
 ## Lessons

@@ -2,6 +2,8 @@
 // caches and the TLBs, one array after the other, twice: with all zeros and with a checkerboard
 // as background. The core is held in reset meanwhile, so that no array says it holds anything.
 // Then it waits until the time that AMD gives has passed.
+// ASSUMPTION A111: the valid, state and replacement bits are not tested
+// ASSUMPTION A115: meanwhile the pins behave as in Halt, and requests are taken afterwards
 module k6_bist
     import k6_pkg::*;
 #(

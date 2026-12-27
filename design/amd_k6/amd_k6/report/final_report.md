@@ -1,11 +1,11 @@
 # Verification report: AMD-K6
 
-Interim report of 27 December 2026, for steps 1 to 8 of the
+Interim report of 27 December 2026, for steps 1 to 9 of the
 [plan](../plans/implementation_plan.md): the instruction decoder; the integer core of
 scheduler, units X and Y, branch unit and registers; the caches, TLBs, load and
 store units, store queue and memory control; the bus unit with its pins; and the microcode
 sequencer with its ROM, the special registers, segment limits, real mode, protected mode, tasks and V86 mode;
-events, debugging, system management mode, CPUID and the model-specific registers; the floating-point unit; the multimedia unit; branch prediction; and the top module with its pads.
+events, debugging, system management mode, CPUID and the model-specific registers; the floating-point unit; the multimedia unit; branch prediction; Model 7, the self-test, boundary scan and clock control; and the top module with its pads.
 Command: `scripts/run_all.sh`.
 
 ## Decoder
@@ -293,6 +293,19 @@ In step 8:
 - New seeds of the older tests gave one difference, a limit of the test: Unicorn does not finish a store into its own instruction, and the test did
   not see that when the store crossed two pages. The version of step 7 fails on the same program.
 
+## Model 7, self-test, boundary scan and clock control
+
+| Check | Result |
+| --- | --- |
+| Self-test with stuck bits in each of its seven arrays | PASS, 141 runs |
+| Top module as Model 6 and Model 7: the self-test takes 295,000 clocks, a stuck bit reaches EAX, INIT gives 0; the test port and all 281 bits of the boundary-scan register | PASS, 12 starts each |
+| Rules for Model 7 and clock control, among them inquiries for a modified line while the clock stands | PASS, in `tb/test_pins.py` (1,046 rules in all) |
+
+The self-test runs March C- with two backgrounds over the data and tag arrays of the caches and the TLBs. AMD describes neither its algorithm nor
+the meaning of a result other than 0 (A111 to A113). The core is tested with the self-test switched off (`bist_off`). The clock of the core is gated
+while its microcode only polls in Halt or stop grant; the time stamp counter and the bus unit keep their clock. Synthesis checks the gate, but no
+timing analysis was run on it.
+
 ## Planted faults
 
 Decoder: 12, all found after tests were added for four. Integer core: 16. One
@@ -363,13 +376,18 @@ One is **not found**: the store queue keeping the first half of a discarded stor
 moment of the abort, which no test reached; the proof of the queue assumes the right request. Conditions that were not needed were removed. Faults
 that were found early were not run again after the last changes.
 
+Model 7, self-test, boundary scan and clock control: 34 faults. 33 are found, 8 of them only after tests were added: EAX after INIT when the self-test
+failed; TRST# outside of RESET; when the pins and TDO change in the scan; SAMPLE/PRELOAD leaving the pins alone; SYSCALL from V86 mode; SYSRET with a
+selector of level 0; and the line state after an inquiry into a stopped core. One is **not found**: stopping the clock although something is still under
+way. In the clock rules the busy part was then mostly the bus unit, which is not gated, so the condition may be a safeguard only.
+
 ## Limits
 
 - A branch with x87 operations on its wrong way waits for row 4 and for its group to retire, so a wrong prediction costs more there.
 - The targets of indirect jumps and calls, far transfers and the branches of the microcode are not predicted beyond what the ROM holds (A108).
 - The programs of `tb/test_branch.py` raise no exceptions; faults on wrong ways are in rules and in the tests of the integer core.
 - NMI and INIT come in rules only, not in random programs, because their references cannot follow them; INTR also in the x87 programs.
-- The test port does nothing yet.
+- Self-test, boundary scan and clock control have no proofs. The analog parts that the data sheet lists for them, the PLL above all, are outside of the design.
 - The proof does not cover parity. The monitor does not check BREQ while a cycle waits.
 - In random programs other masters do not write to memory. Inquiries that take a line away, followed by a
   change of memory, are tested by rules only.

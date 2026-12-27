@@ -2,8 +2,8 @@
 
 **State: the instruction decoder, the integer core (scheduler, both integer units,
 branch unit), the caches with TLBs, load and store path, the bus unit, and the microcode of all
-integer and x87 instructions with real mode, protected mode, tasks and V86 mode, interrupts, debugging, system management mode, CPUID, the floating-point unit, MMX, branch prediction and the top module with all
-pins exist and are tested. The test port and Model 7 are specified and planned.**
+integer and x87 instructions with real mode, protected mode, tasks and V86 mode, interrupts, debugging, system management mode, CPUID, the floating-point unit, MMX, branch prediction, Model 7, the self-test,
+boundary scan, clock control and the top module with all pins exist and are tested. No real software has run on it yet.**
 
 The K6 came out in 1997. *Microprocessor Report* of
 [28 October 1996](https://www.cecs.uci.edu/~papers/mpr/MPR/ARTICLES/101406.PDF)
