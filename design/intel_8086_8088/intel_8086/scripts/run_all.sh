@@ -16,5 +16,6 @@ sh "$SCRIPT_DIR/run_vectors.sh"
 "$DESIGN_DIR/work/verilator/Vintel_8086" --control unused
 sh "$SCRIPT_DIR/run_software.sh"
 sh "$SCRIPT_DIR/run_native.sh"
+bash "$SCRIPT_DIR/../../../i486_reference/scripts/run_arbitration.sh" 8086
 sh "$SCRIPT_DIR/run_synth.sh"
 echo '=== Intel 8086 documented-architecture and native digital-interface verification PASSED ==='

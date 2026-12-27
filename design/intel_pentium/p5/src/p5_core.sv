@@ -76,7 +76,7 @@ module p5_core import p5_pkg::*; #(
     output logic [2:0] io_size,
     input logic io_ready,
     input logic [31:0] io_in,
-    output logic mem_lock, mem_valid, mem_write, mem_word, mem_dword, mem_qword,
+    output logic mem_clean, mem_lock, mem_valid, mem_write, mem_word, mem_dword, mem_qword,
     // mem_walk marks page-table cycles; mem_split marks the byte cycles of
     // a paged access that crosses a page (index and total size alongside).
     output logic mem_walk, mem_split, mem_pcd, mem_pwt,
@@ -108,7 +108,7 @@ module p5_core import p5_pkg::*; #(
     typedef enum logic [3:0] {IDLE, EXEC, DESC, DIVIDE, FIN, HALT, STOP, IOCHK, TASK, INTA,
                               EVT, SHUT, SMMIN, SMMOUT} state_t;
     state_t state;
-    logic m_valid, m_write, m_lock, m_sup, m_probe;
+    logic m_valid, m_write, m_lock, m_sup, m_probe, m_desc, mmu_lock, lock_exec;
     logic [1:0] m_size;
     logic [31:0] m_addr, m_rd, m_rd_hi, m_last;
     logic [63:0] m_data;
@@ -418,7 +418,7 @@ module p5_core import p5_pkg::*; #(
         .clk, .rst_n, .pg(mmu_pg), .wp(cr0[16]), .pse(cr4[4]), .cr3,
         .flush_all(tlb_flush), .flush_page(tlb_flush_page), .flush_addr(tlb_flush_addr),
         .req(m_valid && !ac_bad), .req_write(m_write), .req_user(cpl == 3 && !m_sup), .req_probe(m_probe),
-        .req_lock(m_lock || lock_hold), .req_size(m_size), .req_lin(m_addr), .req_data(m_data), .req_last(m_last),
+        .req_lock(m_lock || lock_exec), .req_desc(m_desc), .lock_open(mmu_lock), .req_size(m_size), .req_lin(m_addr), .req_data(m_data), .req_last(m_last),
         .done(mm_done), .fault(mm_fault), .rdata(mm_rdata), .fault_lin(mm_fault_lin),
         .fault_code(mm_fault_code),
         .code_req(code_xreq), .code_user(cpl == 3), .code_allow(state == IDLE && !redirect && !d_valid && !u2.valid && d1_stuck && !intr_ack && !event_now),
@@ -426,7 +426,7 @@ module p5_core import p5_pkg::*; #(
         .code_fault_code(code_xfault_code), .code_pcd(code_xpcd), .code_pwt(code_xpwt),
         .pipe_lin({vq.lin, uq.lin}), .pipe_user(cpl == 3), .pipe_write({uvx.mwr, uux.mwr}),
         .pipe_use(p_use & {2{mmu_pg}}), .pipe_ok, .pipe_pcd, .pipe_pwt, .pipe_phys(pipe_pa), .mem_pcd, .mem_pwt,
-        .mem_valid, .mem_write, .mem_word, .mem_dword, .mem_qword, .mem_lock, .mem_walk, .mem_split,
+        .mem_valid, .mem_write, .mem_word, .mem_dword, .mem_qword, .mem_clean, .mem_lock, .mem_walk, .mem_split,
         .mem_split_index, .mem_split_bytes, .mem_addr(mmu_addr), .mem_out, .mem_ready, .mem_in,
         .miss_data(perf_tlb_d), .miss_code(perf_tlb_c)
     );
@@ -982,6 +982,13 @@ module p5_core import p5_pkg::*; #(
         m_data <= v & szmask(s);
         m_sup <= 0;
         m_probe <= 0;
+        m_desc <= 0;
+    endtask
+    // Access byte of the descriptor at a: set A or change B in a locked read-modify-write.
+    task automatic mreq_d(input logic [31:0] a, input logic [7:0] v);
+        mreq(1, 0, a + 32'd5, {24'b0, v});
+        m_sup <= 1;
+        m_desc <= 1;
     endtask
     // Far-transfer stack access without a stack switch: at the current privilege level (241430-004 sec. 12.8.3).
     task automatic mreq_f(input logic w, input logic [1:0] s, input logic [31:0] a, input logic [31:0] v);
@@ -1003,6 +1010,7 @@ module p5_core import p5_pkg::*; #(
         m_data <= 0;
         m_sup <= sup;
         m_probe <= 1;
+        m_desc <= 0;
     endtask
     task automatic mreq8(input logic w, input logic [31:0] a, input logic [63:0] v);
         mreq(w, 2'd3, a, v[31:0]);
@@ -1343,7 +1351,9 @@ module p5_core import p5_pkg::*; #(
                  state == FIN && (in_int || ex_flag || next_pc != ux.pc + {28'b0, ux.len});
 
     // LOCK# spans the read and write of a locked instruction.
-    assign lock_hold = state == EXEC && !in_int && (d_lock || (cls == C_RM && rk == R_XCHG && memop));
+    // mmu_lock spans that of an A, D or B update.
+    assign lock_hold = lock_exec || mmu_lock;
+    assign lock_exec = state == EXEC && !in_int && (d_lock || (cls == C_RM && rk == R_XCHG && memop));
 
     // ------------------------------------------------------------------
     // Exceptions. Intel 241430-004 ch. 14: a fault restores the state at
@@ -1629,7 +1639,7 @@ module p5_core import p5_pkg::*; #(
         inhibit <= 0;
         state <= IDLE;
         k <= 0;
-        m_valid <= 0; m_lock <= 0; m_write <= 0; m_size <= 0; m_addr <= 0; m_data <= 0;
+        m_valid <= 0; m_lock <= 0; m_desc <= 0; m_write <= 0; m_size <= 0; m_addr <= 0; m_data <= 0;
         io_req <= 0; io_wr <= 0; io_last <= 0; io_sz <= 1; io_port <= 0; io_data <= 0;
         halted <= 0;
         in_int <= 0;
@@ -2090,7 +2100,7 @@ module p5_core import p5_pkg::*; #(
                             if (ts_src != 1) tread(2, gdtr_base + {16'b0, tr_sel[15:3], 3'b100}, 9);
                             else tk <= 10;
                         end
-                        9: twrite(2, gdtr_base + {16'b0, tr_sel[15:3], 3'b100}, ts_rd & ~32'h200, 10);
+                        9: begin mreq_d(gdtr_base + {16'b0, tr_sel[15:3], 3'b0}, ts_rd[15:8] & ~8'h02); tk_next <= 10; end
                         10: begin
                             // Save the outgoing state in the outgoing TSS's own format. (QEMU 5.0 uses
                             // the new type, and 4-byte steps for 16-bit selectors; both are its bugs.)
@@ -2128,7 +2138,7 @@ module p5_core import p5_pkg::*; #(
                             if (ts_src != 2) tread(2, gdtr_base + {16'b0, ts_sel[15:3], 3'b100}, 14);
                             else tk <= 15;
                         end
-                        14: twrite(2, gdtr_base + {16'b0, ts_sel[15:3], 3'b100}, ts_rd | 32'h200, 15);
+                        14: begin mreq_d(gdtr_base + {16'b0, ts_sel[15:3], 3'b0}, ts_rd[15:8] | 8'h02); tk_next <= 15; end
                         15: begin
                             // Commit the new task; later faults are in its context.
                             logic [31:0] upd;
@@ -2459,7 +2469,7 @@ module p5_core import p5_pkg::*; #(
                                     else if (!a[7]) raise(8'd11, {16'b0, err});
                                     else if (!a[0]) begin
                                         dhi <= dhi | 32'h100;
-                                        mreq_k(1, 2, daddr + 32'd4, dhi | 32'h100);
+                                        mreq_d(daddr, dhi[15:8] | 8'h01);
                                     end else dk <= 3;
                                 end
                                 K_STACK, K_RSTACK: begin
@@ -2469,7 +2479,7 @@ module p5_core import p5_pkg::*; #(
                                     else if (!a[7]) raise(8'd12, {16'b0, err});
                                     else if (!a[0] && dkind == K_STACK) begin
                                         dhi <= dhi | 32'h100;
-                                        mreq_k(1, 2, daddr + 32'd4, dhi | 32'h100);
+                                        mreq_d(daddr, dhi[15:8] | 8'h01);
                                     end else dk <= 3;
                                 end
                                 K_CODE: begin
@@ -2526,7 +2536,7 @@ module p5_core import p5_pkg::*; #(
                                         tr_base <= desc_base;
                                         tr_limit <= desc_limit;
                                         tr_type <= a[3:0];
-                                        mreq_k(1, 2, daddr + 32'd4, dhi | 32'h200);
+                                        mreq_d(daddr, dhi[15:8] | 8'h02);
                                         dk <= 4;
                                     end
                                 end
@@ -2782,13 +2792,13 @@ module p5_core import p5_pkg::*; #(
                             11: begin
                                 if (i_outer && !i_shi[8]) begin
                                     i_shi <= i_shi | 32'h100;
-                                    mreq_k(1, 0, i_saddr + 32'd5, {24'b0, i_shi[15:8] | 8'h01});
+                                    mreq_d(i_saddr, i_shi[15:8] | 8'h01);
                                 end else k <= 12;
                             end
                             12: begin
                                 if (!dhi[8]) begin
                                     dhi <= dhi | 32'h100;
-                                    mreq_k(1, 0, daddr + 32'd5, {24'b0, dhi[15:8] | 8'h01});
+                                    mreq_d(daddr, dhi[15:8] | 8'h01);
                                 end else k <= 13;
                             end
                             default: begin

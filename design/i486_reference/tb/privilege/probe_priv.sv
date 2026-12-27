@@ -21,7 +21,7 @@ module probe_priv;
 `elsif PIPE
     logic mem_valid, mem_write, io_valid; logic [31:2] mem_addr; logic [3:0] mem_be; logic [31:0] mem_wdata;
     intel_80486dx_cached dut (.clk, .rst_n, .flush_l1(1'b0), .snoop_valid(1'b0), .snoop_addr('0), .mem_valid, .mem_addr, .mem_be, .mem_write,
-        .mem_wdata, .mem_rdata(rd({mem_addr, 2'b0})), .mem_ready(mem_valid), .mem_cacheable(1'b0), .mem_fill_first(), .mem_fill_follow(),
+        .mem_wdata, .mem_rdata(rd({mem_addr, 2'b0})), .mem_ready(mem_valid), .mem_cacheable(1'b0), .mem_lock(), .mem_fill_first(), .mem_fill_follow(),
         .mem_fill_last(), .io_valid, .io_port(), .io_size(), .io_write(), .io_wdata(), .io_ready(io_valid), .io_rdata(32'h5a5a5a5a), .retire(),
         .retire_ip(), .halted, .unsupported(stopped), .eip(), .eflags(), .cr0(), .cs(), .registers(), .agi_stall(), .ferr_n(), .ignne_n(1'b1), .intr(1'b0), .irq_request(),
         .irq_ready(1'b0), .irq_vector('0));

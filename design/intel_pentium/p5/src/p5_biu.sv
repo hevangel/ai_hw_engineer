@@ -9,7 +9,7 @@
 //    run from quadword 0 to 3. WB/WT# is sampled with the first transfer.
 //  * BOFF# aborts the cycle, which restarts from its first transfer.
 //  * HOLD is granted (HLDA) between cycles, before a waiting request, except
-//    inside a locked sequence.
+//    inside a locked sequence. BOFF# does not affect HLDA (ch. 5, HLDA).
 //  * The write-back of a snooped line goes before everything else, also with
 //    AHOLD high, inside a locked sequence (with LOCK# low) and before a cycle
 //    that BOFF# aborted (sec. 6.3.3.4 and 6.4).
@@ -27,6 +27,7 @@ module p5_biu (
     input  logic [63:0] d_wdata,
     input  logic [255:0] d_wline,
     output logic d_done, d_filled, d_wb,
+    output logic d_active,               // its cycle is on the bus and is not aborted
     input  logic lock_hold,              // the locked sequence is still open
     // code cache client
     input  logic c_req, c_cacheable, c_pcd, c_pwt, c_wait,
@@ -106,7 +107,8 @@ module p5_biu (
 
     logic go_s, go_d, go_c, go_io, go_inta, go_sp, grant, own;
     assign go_s = !hlda && boff_n && state == IDLE && s_req;
-    assign grant = hold && !locked && !lock_hold;
+    // Before the first locked cycle HOLD can still be granted (sec. 6.3.3.3).
+    assign grant = hold && !locked;
     assign own = !hlda && boff_n && state == IDLE && !grant && !ahold && !snp_pending && !snp_valid;
     assign go_d = own && d_req;
     assign go_inta = own && !go_d && inta_req;
@@ -126,6 +128,7 @@ module p5_biu (
     assign fin = xfer && (is_line ? beat == 3 : 1'b1);
     assign slot = w_r_n ? beat : a[4:3] ^ beat;
 
+    assign d_active = (state == T1 || state == T2) && who == N_D && boff_n;
     assign d_done = fin && who == N_D;
     assign s_done = fin && who == N_S;
     assign c_done = fin && who == N_C;
@@ -174,7 +177,7 @@ module p5_biu (
                         a <= {s_addr, 2'b00}; be_n <= 8'h00;
                         m_io_n <= 1; d_c_n <= 1; w_r_n <= 1; cache_n <= 0; pcd <= 0; pwt <= 0;
                         burst <= 1;
-                    end else if (grant && boff_n) begin
+                    end else if (grant) begin
                         hlda <= 1;
                         state <= HELD;
                     end else if (go_d) begin
@@ -183,8 +186,8 @@ module p5_biu (
                         m_io_n <= 1; d_c_n <= 1; w_r_n <= d_write; cache_n <= !d_cacheable;
                         burst <= d_line && d_write;
                         pcd <= d_pcd; pwt <= d_pwt;
-                        // Only a locked operand that crosses a page can need a
-                        // write-back inside its sequence; LOCK# is high for it.
+                        // Write-backs come before the first locked cycle (p5_mmu.sv CLEAN0,
+                        // p5_dcache.sv lock_hold); only a snoop can add one (go_s).
                         locked <= d_lock;
                     end else if (go_inta) begin
                         // First cycle A31-A3 = 0 and BE4# low, second BE0# low.

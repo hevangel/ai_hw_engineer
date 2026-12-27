@@ -23,6 +23,7 @@ module intel_80286_native_bus #(
     input  logic        ready_n_i,      // active low terminates Tc
     input  logic        hold_i,
     input  logic        lock_i,
+    input  logic        mid_word_i,   // the second byte of an odd word is still to come
     input  logic        inta_req_i,
     output logic        inta_ready_o,
     output logic [7:0]  inta_vector_o,
@@ -60,6 +61,7 @@ module intel_80286_native_bus #(
     logic held_special;
     logic acknowledge_active;
     logic acknowledge_phase;
+    logic [1:0] acknowledge_idle;
     logic acknowledge_wait_drop;
     logic special_reported;
 
@@ -112,6 +114,7 @@ module intel_80286_native_bus #(
             held_special <= 1'b0;
             acknowledge_active <= 1'b0;
             acknowledge_phase <= 1'b0;
+            acknowledge_idle <= 2'd0;
             acknowledge_wait_drop <= 1'b0;
             special_reported <= 1'b0;
             inta_ready_o <= 1'b0;
@@ -129,7 +132,10 @@ module intel_80286_native_bus #(
             case (state)
                 TI: begin
                     held_special <= 1'b0;
-                    if (hold_i && !lock_i) begin
+                    if (acknowledge_active) begin
+                        acknowledge_idle <= acknowledge_idle - 2'd1;
+                        if (acknowledge_idle == 2'd1) state <= TS;
+                    end else if (hold_i && !lock_i && !mid_word_i) begin
                         state <= TH;
                     end else if (acknowledge_wait_drop) begin
                         state <= TI;
@@ -183,8 +189,10 @@ module intel_80286_native_bus #(
                     if (!ready_n_i) begin
                         if (acknowledge_active && !acknowledge_phase) begin
                             // Keep LOCK# asserted across the two INTA cycles.
+                            // Three Ti for the 8259A (Intel 210760-002, Fig. 3-22 note H).
                             acknowledge_phase <= 1'b1;
-                            state <= TS;
+                            acknowledge_idle <= 2'd3;
+                            state <= TI;
                         end else if (acknowledge_active) begin
                             acknowledge_active <= 1'b0;
                             acknowledge_wait_drop <= 1'b1;

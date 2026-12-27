@@ -220,9 +220,17 @@ module tb_replay;
             $fatal(1, "step %0d: transfer past the reference log, PC %h", n, pc);
         peeked = 1;
     endtask
-    task automatic transfer(input integer n, input logic wr, input logic [31:0] at, input logic [3:0] bytes,
-                            input logic [63:0] v);
+    task automatic transfer(input integer n, input logic wr, input logic [31:0] at_i, input logic [3:0] bytes_i,
+                            input logic [63:0] v_i);
+        logic [31:0] at; logic [3:0] bytes; logic [63:0] v;
         logic [63:0] m;
+        at = at_i; bytes = bytes_i; v = v_i;
+        // Locked access-byte update: the re-read is not in the log; the log may hold a 4-byte write.
+        if (dut.core.m_desc && !wr) return;
+        if (dut.core.m_desc) begin
+            next_transfer(n);
+            if (m_size == 4 && m_at + 1 == at) begin v = {32'b0, ram[at[23:0]+2], ram[at[23:0]+1], v_i[7:0], ram[at[23:0]-1]}; at = m_at; bytes = 4; end
+        end
         m = bytes == 8 ? '1 : (64'd1 << {bytes, 3'b000}) - 64'd1;
         next_transfer(n);
         peeked = 0;
@@ -334,7 +342,8 @@ module tb_replay;
                 if (dut.mem_valid && dut.mem_ready) begin
                     logic [3:0] bytes;
                     bytes = dut.mem_split ? dut.mem_split_bytes : dut.mem_qword ? 4'd8 : dut.mem_dword ? 4'd4 : dut.mem_word ? 4'd2 : 4'd1;
-                    if (dut.mem_walk) begin
+                    if (dut.mem_clean) ;                      // cache clean before a page-crossing locked read: no transfer
+                    else if (dut.mem_walk) begin
                         // Page-walk cycles update the image and are not compared
                         // (tb/README_paging_reference.md).
                         if (dut.mem_write)
