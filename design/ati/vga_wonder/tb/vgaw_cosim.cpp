@@ -17,11 +17,18 @@ struct Card {
     std::vector<std::vector<uint32_t>> frame, last, fields[2];
     long long frames_done = 0;
 
-    explicit Card(int mem512) : m(new Vati_vga_wonder(&ctx)) {
-        m->mem_512k_i = mem512 ? 1 : 0;
+    explicit Card(int mem) : m(new Vati_vga_wonder(&ctx)) {
+#ifdef ATI_PLUS                              // design/ati/vga_wonder_plus
+        m->mem_size_i = mem & 3;
+#else
+        m->mem_512k_i = mem ? 1 : 0;
+#endif
         m->load_i = 7;                       // colour monitor
         m->reset_drv_i = 0; m->a_i = 0; m->d_i = 0; m->ee_do_i = 1;
-        m->mouse_en_i = 1; m->mouse_sec_i = 0; m->mouse_irq_sel_i = 8;
+        m->mouse_en_i = 1; m->mouse_sec_i = 0;
+#ifndef ATI_PLUS
+        m->mouse_irq_sel_i = 8;
+#endif
         m->mouse_xq_i = 0; m->mouse_yq_i = 0; m->mouse_button_n_i = 7;
         idle();
         m->rst_n = 0;

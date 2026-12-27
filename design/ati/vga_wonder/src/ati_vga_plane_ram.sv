@@ -1,15 +1,17 @@
-// One 128 KB map of the VGA Wonder's 512 KB (four maps). Same ports as
-// design/ibm_vga/src/vga_plane_ram.sv with one more address bit. Plain
+// One map of the ATI cards' display memory (four maps). Same ports as
+// design/ibm_vga/src/vga_plane_ram.sv with a wider address. Plain
 // dual-port RAM for block-RAM mapping.
-module ati_vga_plane_ram (
+module ati_vga_plane_ram #(
+    parameter int AW = 17             // 17: 128 KB, 18: 256 KB (1 MB card)
+) (
     input  logic        clk,
-    input  logic [16:0] a_addr,
+    input  logic [AW-1:0] a_addr,
     input  logic        a_we,
     input  logic [7:0]  a_wdata,
     output logic [7:0]  a_rdata,
-    input  logic [16:0] b_addr,
+    input  logic [AW-1:0] b_addr,
     output logic [7:0]  b_rdata,
-    input  logic [16:0] dbg_addr,
+    input  logic [AW-1:0] dbg_addr,
     output logic [7:0]  dbg_rdata
 );
 `ifdef FORMAL
@@ -22,10 +24,10 @@ module ati_vga_plane_ram (
     logic f_unused;
     assign f_unused = ^{a_addr, a_we, a_wdata, b_addr, dbg_addr};
 `else
-    logic [7:0] mem [0:131071];
+    logic [7:0] mem [0:(1<<AW)-1];
 
     initial begin
-        for (int i = 0; i < 131072; i++) mem[i] = 8'h00;
+        for (int i = 0; i < (1<<AW); i++) mem[i] = 8'h00;
     end
 
     always_ff @(posedge clk) begin

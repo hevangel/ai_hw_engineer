@@ -2,7 +2,7 @@
 
 Member issue: [#758](https://github.com/hevangel/ai_hw_engineer/issues/758), under the [ATI family](../README.md).
 
-**Status: research only. There is no RTL, and the target board is not yet chosen ([spec section 2](spec/spec.md#2-target-revision)).**
+**Status: RTL for a 28800-5 card with 1 MB and the VGA Charger BIOS, checked in simulation with [stated gaps](spec/spec.md#5-gaps).** The 1990 product's own firmware was not found.
 
 ## What it is
 
@@ -26,10 +26,14 @@ An ISA Super VGA card built on the ATI 28800, ATI's second-generation VGA chip. 
 
 - [Specification](spec/spec.md)
 - [Plan](plans/implementation_plan.md)
+- [Status report](report/final_report.md)
 
 ## Reproduce
 
+`sh scripts/run_all.sh` (Verilator, Yosys, SymbiYosys, Python with `unicorn==2.1.4`). The surveys are separate:
+
 ```sh
 python3 scripts/get_inputs.py work
-python3 scripts/sweep_modes.py work     # needs unicorn==2.1.4
+python3 scripts/query_modes.py work
+python3 scripts/sweep_modes.py work
 ```

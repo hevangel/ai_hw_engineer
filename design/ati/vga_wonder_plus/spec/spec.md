@@ -1,6 +1,6 @@
 # Specification: ATI VGA Wonder+ (28800)
 
-Status: **research draft.** Nothing here is verified against hardware.
+Status: **implemented in RTL for a 28800-5 card with 1 MB.** Register meanings come from the BIOS and secondary sources; nothing is compared with hardware (sections 5 and 6).
 
 ## 1. Identification
 
@@ -23,44 +23,69 @@ The 1990 Wonder+ BIOS (v1.03 per DOS Days) and its manual are listed as missing.
 | `ATI_VGAWonder_XL.bin` | VGAWonder XL, P/N 11201122030, 1988-91 | 5 | `6ab50497` |
 | `VGAWonder1024D_XL_Plus_VGABIOS_U19.BIN` | VGA1024DXL, P/N 113-14405-002, 1988-92 | 5 | `576236f6` |
 
-**Proposed target:** a 28800-5 VGA Wonder+ class card with 1 MB, a plain VGA DAC and the VGA Charger BIOS. DOS Days says the Wonder+ shared BIOS code with other 28800 cards, and this avoids the XL's hi-colour DAC and ROM paging. It is a stand-in, not the 1990 product's firmware.
+**Target:** a 28800-5 VGA Wonder+ class card with 1 MB, a plain VGA DAC and the VGA Charger BIOS (first 32 KB). DOS Days says the Wonder+ shared BIOS code with other 28800 cards, and this avoids the XL's hi-colour DAC and ROM paging. It is a stand-in, not the 1990 product's firmware. The XL Plus BIOS is used only to check mode 64h, which the Charger BIOS does not list.
 
-The alternative is the XL Plus image. It sets mode 64h in the survey below, but belongs to a later board with a different DAC.
+## 3. Modes the BIOSes list
 
-## 3. Mode survey
+`scripts/query_modes.py` asks each BIOS as ATI's VVESA.COM does (INT 10h AX=12mm BX=5506h).
 
-`scripts/sweep_modes.py` with EEPROM word 04h = 1600h and 08h = 5000h. Sizes are CRTC values; 17h bit 2 doubles the 300-line figures, and B6h bit 3 or 4 doubles the 512-dot ones (as on the 18800).
+| Card memory | Charger | XL (first 32 KB) | XL Plus |
+| --- | --- | --- | --- |
+| 256 KB | 53 54 55 5B 61 62 63 65 67 6A | 21 22 5B 61 62 72 | 53 54 55 5B 61 62 63 65 67 6A 72 73 |
+| 512 KB | adds 23 27 33 37 | adds 23 27 33 37 | adds 23 27 33 37 |
+| 1 MB | as 512 KB | as 512 KB | adds 64 |
 
-| Mode | CRTC size | Charger | XL | XL Plus |
-| --- | --- | --- | --- | --- |
-| 53h, 54h, 6Ah | 800x300 | set | not set | set |
-| 55h | 512x768 | set | not set | set |
-| 61h, 62h | 640x400, 640x480 | set | set | set |
-| 63h | 800x300 | set | not set | set |
-| 64h | 1024x768 | not set | not set | set |
-| 65h, 67h | 512x768 | set | not set | set |
+The BIOS records the 132-column modes as mode 3 with 132 columns. `scripts/sweep_modes.py` gives the CRTC values per mode.
 
-Limits of the survey:
+## 4. RTL
 
-- The stub is the 18800's. It does not model 28800 memory sizing, so "not set" may mean the BIOS saw too little memory. This is the open question for 64h on the Charger.
-- The XL image is 64 KB and paged. The stub runs its first 32 KB only, so its column is unreliable.
-- 23h, 27h, 33h and 37h were not recorded by any image with these EEPROM words. The 18800 BIOS sets them.
+### 4.1 Structure
 
-## 4. Differences from the 18800 to design
+| File | Content |
+| --- | --- |
+| `src/ati_vga_wonder_plus.sv` | card top |
+| `src/ati28800_regs.sv` | 1CEh/1CFh, A0h-BFh, revision, memory size, 93C46 pins |
+| `src/ati_inport_mouse.sv` | InPort bus mouse |
+| shared with the [18800](../../vga_wonder/README.md) | scan unit, plane RAM (here 256 KB per map), BIOS ROM |
+| [design/ibm_vga](../../../ibm_vga/README.md) with `ATI_VGA_EXT` | VGA function |
 
-| Area | 28800 | Source |
+### 4.2 Memory and banking
+
+The 64 KB window is banked by B2h. Bits 4-1 are the bank. With BEh bit 3, bits 4-1 are the write bank and bits 0 and 7-5 the read bank. In packed modes a bank is 64 KB of pixels; in planar modes it is 64 KB of each map. B0h bits 4-3 read 01b for 1 MB, 10b for 512 KB and 00b for 256 KB, and smaller cards wrap.
+
+| Mode | Selected by | Format |
 | --- | --- | --- |
-| Memory | 1 MB; size in B0h bits 3-4 (28800-4 and later) | vgadoc |
-| Banking | separate read and write banks in B2h | vgadoc |
-| Registers | A0h-AFh added | vgadoc; BIOS writes |
-| Modes | 55h planar 1024x768x16, 64h 1024x768x256 | ATI tech note 079; vgadoc |
-| Mouse | InPort | vgadoc |
+| 61h-64h | B0h bit 5 | packed 8 bpp |
+| 65h | B0h bit 5 and B6h bit 4 | packed 4 bpp |
+| 67h | B6h bits 4-3 = 01b | 2 bpp |
+| 55h | B3h bit 6 | planar 4 bpp, 16 dots per character clock |
+| 54h, 6Ah | VGA registers | planar 4 bpp |
 
-The reusable base is the [18800 card](../../vga_wonder/README.md): its ATI register block, scan unit and the IBM VGA core extension.
+### 4.3 Clock selection
 
-## 5. Assumption ledger
+The clock generator (ATI 18811-0) is outside the card. `clk_sel_o` = {B9h bit 1, BEh bit 4, Misc Output bits 3-2} and `clk_div_o` = B8h bits 7-6. With the frequency table in 86Box the BIOS's CRTC values give the VGA, VESA 800x600 56 Hz and 8514 interlaced rates that `check_card.py` tests.
+
+## 5. Gaps
+
+1. No 28800 datasheet, and no 1990 Wonder+ BIOS or manual.
+2. No ATI DOS or Windows software has been run.
+3. No independent full-card model or real card. Expected images are built from the CPU writes under the assumptions below.
+4. Not modelled: 16-bit bus and zero wait states, ROM paging, hi-colour DACs, linear addressing, the A8h/A9h line counter, 3-of-4 scanning, the TTL connector.
+5. Modes 53h and 5Bh are listed by the BIOS and not checked.
+6. No value of EEPROM word 04h's high byte made the Charger BIOS set the B4h emulation bits, so the CGA and Hercules checks write B4h themselves. The CGA check also selects 8-dot characters itself.
+7. Formal proofs cover the register block only.
+
+## 6. Assumption ledger
 
 | # | Assumption | Basis |
 | --- | --- | --- |
-| P1 | EEPROM words 04h and 08h mean what they do on the 18800 | same BIOS family; not tested |
+| P1 | EEPROM words 04h and 08h mean what they do on the 18800 | same BIOS family |
 | P2 | ROM byte 43h is the chip revision the image was built for | vgadoc |
+| P3 | 256-colour start addresses count in units of 2, offsets in 8 bytes per map (also 55h offsets) | vgadoc B3h bit 6; 86Box |
+| P4 | B2h bank layout; a planar bank is 64 KB per map | vgadoc; 86Box |
+| P5 | Clock select bit order and frequencies | 86Box |
+| P6 | InPort register behaviour and rates | vgadoc; 86Box `mouse_bus.c` |
+| P7 | B5h bits 1-0 = 11b let the monitor comparator see palette entry 0 with the screen off | vgadoc names the bits as blanking select and invert; the BIOS rejects modes without this |
+| P8 | B0h bits 4-3 memory-size encoding | 86Box |
+| P9 | Interlace is BEh bit 1; a field shows (VDE+1)/2 lines | 86Box; mode 65h CRTC values |
+| P10 | CGA and Hercules behaviour as on the 18800 (its A12, A13) | [18800 spec](../../vga_wonder/spec/spec.md) |

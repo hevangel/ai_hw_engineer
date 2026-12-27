@@ -102,22 +102,32 @@ module ati_vga_wonder #(
     end
 
     // ------------------------------------------------------ scan unit
-    logic        take, planar_hi, x_dot_ce, x_de, x_vs, x_text, x_field, x_misc_page;
+    logic        packed_md;
+    logic        take, x_dot_ce, x_de, x_vs, x_text, x_field, x_misc_page;
     logic [16:0] scan_addr;
     logic [1:0]  scan_sel;
     logic [7:0]  scan_pix;
     logic [31:0] x_rdata;
-    ati_vga_scan u_scan (
+    logic        m_packed8, m_packed4, m_four, planar_hi;
+    logic [16:0] start, stride;
+    assign packed_md = |(r_b0 & 8'h26);
+    assign m_packed8 = packed_md && !r_b6[4];
+    assign m_packed4 = packed_md && r_b6[4];
+    assign m_four    = !packed_md && r_b6[3] && !r_b6[4];
+    assign planar_hi = r_b0[6] && !packed_md;
+    // ASSUMPTION A7: B0h bit 4 doubles start and offset (512 KB layout)
+    assign start  = r_b0[4] ? {r_b0[6], crtc0c, crtc0d} << 1 : {r_b0[7], r_b0[6], crtc0c[6:0], crtc0d};
+    assign stride = r_b0[4] ? {7'd0, crtc13, 2'b00} : {8'd0, crtc13, 1'b0};
+
+    ati_vga_scan #(.AW(17)) u_scan (
         .clk, .rst_n, .dot_ce(x_dot_ce), .de(x_de), .vs(x_vs), .field(x_field),
-        .misc_page(x_misc_page), .rdata(x_rdata), .r_b0, .r_b2, .r_b4, .r_b6,
-        .crtc09, .crtc_start({crtc0c, crtc0d}), .crtc_offset(crtc13),
-        .cga_mode, .cga_color, .herc_mode, .herc_cfg,
-        .take, .addr(scan_addr), .sel(scan_sel), .pix(scan_pix), .planar_hi);
+        .misc_page(x_misc_page), .rdata(x_rdata), .m_packed8, .m_packed4, .m_four,
+        .m_planar16(1'b0), .interlace(r_b2[0]), .cga_en(r_b4[0]), .herc_en(r_b4[1]),
+        .start, .stride, .crtc09, .cga_mode, .cga_color, .herc_mode, .herc_cfg,
+        .take, .addr(scan_addr), .sel(scan_sel), .pix(scan_pix));
 
     // ------------------------------------------------------ VGA core
-    logic       packed_md;
     logic [7:0] protect;
-    assign packed_md = |(r_b0 & 8'h26);
     // ASSUMPTION A13: with CGA or Hercules emulation on, software written for
     // those cards must not reprogram the VGA timing registers
     assign protect = r_b4 | (emu ? 8'h4C : 8'h00);
@@ -134,8 +144,9 @@ module ati_vga_wonder #(
         .pix_en_o, .r_o, .g_o, .b_o, .hsync_o, .vsync_o, .blank_o, .de_o,
         .dbg_reg_addr_i(8'h00), .dbg_reg_data_o(), .dbg_plane_i(2'd0),
         .dbg_mem_addr_i(16'h0000), .dbg_mem_data_o(), .dbg_dac_i(8'h00), .dbg_dac_o(),
-        .x_mem512(mem_512k_i), .x_packed(packed_md), .x_wide16(|r_b6[4:3]),
-        .x_interlace(r_b2[0]), .x_page(r_b2[3:1]), .x_start_hi(planar_hi),
+        .x_dac0(1'b0), .x_mem_hi(mem_512k_i), .x_packed(packed_md), .x_wide16(|r_b6[4:3]),
+        .x_interlace(r_b2[0]), .x_page_rd({1'b0, r_b2[3:1]}), .x_page_wr({1'b0, r_b2[3:1]}),
+        .x_planar_bank(1'b0), .x_start_hi({1'b0, planar_hi}),
         .x_protect(protect), .x_win64(r_b4[1] && herc_cfg[1]), .x_take(take),
         .x_addr(scan_addr), .x_sel(scan_sel), .x_pix(scan_pix),
         .x_dot_ce, .x_de, .x_vs, .x_text, .x_field, .x_rdata, .x_misc_page);
