@@ -105,3 +105,8 @@ porch. The refresh interval, untiled row layout, clock enables and strobe
 schedule are model assumptions. The real DRAM counter, 33 MHz PCI to
 50 MHz clock crossings, PCB trace wiring and device setup/hold margins
 are unverified. This model is for digital protocol validation.
+
+Use the [DOSBox Pure reset words](https://github.com/libretro/dosbox-pure/blob/e39497e7c2a32c67c26e6598dd14f6d58c384bfd/src/hardware/voodoo.cpp#L8440-L8470)
+for fbiInit0 through fbiInit4. Video remains blank and in reset until
+the driver selects geometry, buffer pages and routing. These are
+emulator reset assumptions pending measurements on Rev A.

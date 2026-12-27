@@ -17,3 +17,6 @@
   LOD fraction factors and additive blending at four fractional phases.
 * Check EDO row and column sequencing, refresh order and lane data from
   outside the wrapper. Compare two full VGA scans with rendering active.
+* Run the DOS demo with MMIO reads served by the RTL. Mirror writes to the
+  software rasterizer and compare its back buffer at swaps. Check that
+  register reads, LFB reads and textured draws occur before claiming a pass.

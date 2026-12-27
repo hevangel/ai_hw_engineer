@@ -17,3 +17,4 @@ c++ -std=c++17 -Icore/libretro-common/include "$root/tb/dosbox_host.cpp" \
 cd game
 ../host "$PWD/tomb3dem/TOMB.EXE"
 printf 'Replay with TOMB_TRACE=%s ./scripts/run_sim.sh\n' "$PWD"
+printf 'Live test with ./scripts/run_live.sh %s\n' "$capture"

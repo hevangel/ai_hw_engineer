@@ -56,7 +56,7 @@ The [formal plan](../plans/formal_plan.md) describes the safety properties.
 
 * Verify configuration, strap settings, reset values,
   aliases, unsupported modes, quantization and counters against hardware.
-* Validate live software initialization and gameplay with RTL readback.
+* Extend live initialization checks into gameplay with RTL readback.
   Direct3D and full MiniGL drivers remain untested.
 * PCI currently supports single data phases, retry and disconnect. Input
   parity handling, electrical compliance and full bus timing need verification.
@@ -65,3 +65,12 @@ The [formal plan](../plans/formal_plan.md) describes the safety properties.
   The display uses an external pixel enable. DAC voltage, PLL behavior,
   analog switching, VGA loading and signal integrity are outside RTL.
 * No placement, timing closure, fabricated chip or physical card test.
+
+## Live demo initialization
+
+The [live PCI adapter](../tb/live.cpp) ran the original DOS demo with
+RTL register and LFB reads. At swap 68 it had handled 534,920 writes
+and 1,635,474 reads including 2,061 LFB reads. All nine startup frames
+matched the software renderer. The emulator still handles CPU timing,
+PCI enumeration and the rest of the PC. The adapters initialize the BAR,
+forward device-specific PCI controls and use behavioral RAM.

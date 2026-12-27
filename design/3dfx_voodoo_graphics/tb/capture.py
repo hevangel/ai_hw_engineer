@@ -44,4 +44,30 @@ for marker, observer in writers.items():
     if code.count(marker) != 1:
         raise SystemExit("Unknown capture location")
     code = code.replace(marker, marker + observer)
-source.write_bytes(code)
+
+# Optional Linux co-simulation. Without the RTL executable all weak imports
+# are null and the emulator retains its ordinary read and write behavior.
+hooks = {
+    b"static void voodoo_w(UINT32 offset, UINT32 data, UINT32 mask) {":
+        b"\n    if (sst_mmio_write) sst_mmio_write(offset*4,data,mask);",
+    b"static UINT32 voodoo_r(UINT32 offset) {":
+        b"\n    if (sst_mmio_read) return sst_mmio_read(offset*4);",
+    b"v->pci.init_enable = (UINT32)(value&7);":
+        b"\n                if (sst_cfg_write) sst_cfg_write(0x40,value&7);",
+    b"v->clock_enabled = true;":
+        b"\n                if (sst_cfg_write) sst_cfg_write(0xc0,0);",
+    b"\t\t\t\tv->clock_enabled = false;":
+        b"\n                if (sst_cfg_write) sst_cfg_write(0xe0,0);",
+    b"fclose(dump);":
+        b"\n            if (sst_compare) sst_compare(number,path);",
+}
+for marker, hook in hooks.items():
+    if code.count(marker) != 1:
+        raise SystemExit(f"Unexpected observer location {marker!r}")
+    code = code.replace(marker, marker + hook)
+source.write_bytes(b"""
+extern "C" void sst_mmio_write(unsigned,unsigned,unsigned) __attribute__((weak));
+extern "C" unsigned sst_mmio_read(unsigned) __attribute__((weak));
+extern "C" void sst_cfg_write(unsigned,unsigned) __attribute__((weak));
+extern "C" void sst_compare(unsigned,const char *) __attribute__((weak));
+""" + code)

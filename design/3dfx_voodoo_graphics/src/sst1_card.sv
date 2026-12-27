@@ -171,10 +171,10 @@ module sst1_card (
     assign clear_engine = init_load && reg_addr == 'h210 && data[1];
     always_ff @(posedge clk) begin
         if (!rst_n) begin
-            // ASSUMPTION: idle, video held in reset, VGA selected, 640x480
-            // double buffer and depth surface until firmware programs timing.
-            init0 <= 0; init1 <= 'h1a8; init2 <= 150<<11; init3 <= 479<<22;
-            init4 <= 0; porch <= (33<<16)|46; dimensions <= (480<<16)|639;
+            // DOSBox Pure power-on register values. Firmware programs the
+            // memory stride and surface offsets before drawing.
+            init0 <= 'h410; init1 <= 'h201102; init2 <= 'h80000040; init3 <= 'h1e4000;
+            init4 <= 1; porch <= (33<<16)|46; dimensions <= (480<<16)|639;
             hs <= (703<<16)|95; vs <= (523<<16)|2;
             lfb <= 0; trex0 <= 0; trex1 <= 0; filter <= 0;
         end else begin

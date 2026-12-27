@@ -71,3 +71,14 @@ It has two 64-bit EDO interfaces and fetches display data from the same
 bank used by the FBI. Run `./scripts/run_board.sh` for the pin simulation.
 Use the [board reference and assumptions](spec/spec.md) before wiring
 a physical implementation. The software tests use the faster PCI top.
+
+### Live PCI test
+
+After capture, run the printed `./scripts/run_live.sh /absolute/path/to/work/capture.XXXXXX`
+command with the capture directory that contains `core/` and `game/`.
+The Linux harness links Verilator with that DOSBox Pure build. Weak hooks
+stay inactive during ordinary capture. During the live test they redirect
+guest MMIO reads to the PCI target and mirror writes to both renderers.
+Each comparison checks the newly displayed RTL surface against the
+software renderer's buffer at the same swap. The host supplies the BAR
+and memory enable. The guest controls the SST-1 init and clock registers.

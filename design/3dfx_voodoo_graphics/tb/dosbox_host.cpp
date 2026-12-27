@@ -35,6 +35,9 @@ static bool environment(unsigned code, void *data) {
     default: return false;
     }
 }
+#ifdef LIVE
+extern "C" bool live_ok();
+#endif
 int main(int argc, char **argv) {
     if (argc!=2 || !getcwd(cwd,sizeof(cwd))) return 2;
     retro_set_environment(environment);
@@ -52,5 +55,8 @@ int main(int argc, char **argv) {
     }
     retro_unload_game();
     retro_deinit();
+#ifdef LIVE
+    if (!live_ok()) return 1;
+#endif
     return access("reference_68.rgb565",F_OK) ? 1 : 0;
 }
