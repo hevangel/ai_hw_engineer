@@ -952,12 +952,12 @@ syscall("syscall-level0", "SYS: no checks of CPL", "syscall\n back: say $1\n", N
 pmx("model7.sysret-rpl", "DS table 63: RPL of the selectors is 3 (A114)", "syscall\n back: movl %cs, %eax\n outl %eax, $0x80\n movl %ss, %eax\n outl %eax, $0x80\n cli\n", None,
     [("    iretl\nuser:", star(back="0018") + "    iretl\nuser:")], [], extra="\n.code32\n entry: sysret\n .code16\n",
     check=lambda got, n, m, w: None if got[:2] == [0x1B, 0x23] else "got %s" % got[:4], limit=0x400, **M7)
-# From V86 mode: the handler is not in V86 mode
+# From V86 mode: the handler is not in V86 mode. PUSHF never shows VM, but a segment load there would give 64 Kbytes
 pmx("model7.syscall-v86", "SYS: SYSCALL clears VM", "syscall\n say $1\n", None,
     [("    pushl $0x23\n    pushl $0x6000\n    pushl $0x3202\n    pushl $0x1B\n    pushl $user\n",
       star() + "    pushl $0\n    pushl $0\n    pushl $0\n    pushl $0\n    pushl $0\n    pushl $0x6000\n    pushl $0x23002\n    pushl $0\n    pushl $user\n"),
-     ("    iretl\nuser:", "    iretl\n.code16\nuser:")], V86, extra="\n.code32\n" + ENTRY + " done4: outb %al, $0xFE\n 1: jmp 1b\n .code16\n",
-    check=lambda got, n, m, w: None if got[1:4] == [8, 0x10, 0] else "got %s" % got[:4], limit=0x400, **M7)
+     ("    iretl\nuser:", "    iretl\n.code16\nuser:")], V86, extra="\n.code32\n" + ENTRY + " movw $0x10, %ax\n movw %ax, %es\n movl %es:0x12340, %eax\n say $2\n done4: outb %al, $0xFE\n 1: jmp 1b\n .code16\n",
+    check=lambda got, n, m, w: None if got[1:5] == [8, 0x10, 0, 2] else "got %s" % got[:5], limit=0x400, **M7)
 # A 4-Gbyte code segment: a jump beyond the limit of 1 Mbyte that user code has would fault
 rule("model7.syscall-real", "SYS: also in real mode, to a flat 32-bit segment", "msr 0xC0000080\n movl $1, %eax\n movl $0, %edx\n wrmsr\n msr 0xC0000081\n movl $entry, %eax\n movl $0x00000008, %edx\n wrmsr\n syscall\n back: say $1",
      None, extra=".org 0x9400\n .code32\n entry: say %ecx\n movl %cs, %eax\n outl %eax, $0x80\n outb %al, $0xFE\n 1: jmp 1b\n .code16", check=lambda got, n, m, w: None if got[:2] == [n["back"], 8] else "got %s" % got, **M7)
