@@ -1,6 +1,6 @@
 # 2026-12-27 - x86: locks, snoops and HOLD with a second bus master
 
-**Design:** `design/i486_reference` (also the 486SX, Am486DX and Cx486DX), `design/intel_80386` (the core of every 386 and 486 class chip here except the 80486DX pipeline), `design/intel_pentium/p5`, `design/intel_80286`.
+**Design:** `design/i486_reference` (also the 486SX, Am486DX and Cx486DX), `design/intel_80386` (the core of every 386 and 486 class chip here except the 80486DX pipeline), `design/intel_80486dx`, `design/intel_pentium/p5`, `design/intel_80286`.
 **Found by:** an external audit, [hevangel/ai_hw_engineer#623](https://github.com/hevangel/ai_hw_engineer/issues/623). Its oracle is the text of Intel's and AMD's manuals.
 
 ## What broke
@@ -30,16 +30,30 @@
 
 ## Prevention
 
-- `design/i486_reference/scripts/run_arbitration.sh` runs the audit's programs on 12 models against a second master. It is part of `run_all.sh` of the 8086, 8088, 80286, 80386, i486 reference, Am5x86 and Pentium designs.
+- `design/i486_reference/scripts/run_arbitration.sh` runs the audit's programs on 13 models against a second master. It is part of `run_all.sh` of the 8086, 8088, 80286, 80386, 80486DX, i486 reference, Am5x86 and Pentium designs.
 - The formal check of the 486 cache controller now forbids installing a line that was snooped at any time since the fill began. It fails on the old RTL.
 - **Rule:** a processor with bus arbitration needs a test in which another master changes the same memory, and the test checks the memory.
 - **Rule:** a comment that accepts a departure from the manual is an open defect. List it with its effect.
 
+## Findings 6, 8, 9 and 10
+
+These were first left open and were fixed the same day.
+
+| Finding | Defect | Fix |
+| --- | --- | --- |
+| 6 | The 80486DX pipeline had no `LOCK#` | `mem_lock`. Locked reads go to the bus, locked writes are not posted, and no fetch comes between them |
+| 8 | The 386DX made HOLD wait for both cycles of a misaligned transfer | HOLD is granted between them, but not inside a locked or BS16# pair |
+| 9 | The Pentium did not acknowledge HOLD while BOFF# was low | HLDA does not depend on BOFF# |
+| 10 | A Pentium snoop that hit a line already being written back caused a second write-back | The running write-back serves the snoop |
+
+- **Finding 3 was in the 80486DX pipeline too.** With the new locks disabled, the CPU undid about 1000 page-table and 540 descriptor updates in a run. The first pass had only noted the missing pin.
+- **Finding 8 does not apply to the 386SX.** Its datasheet says that HOLD waits for the end of the whole transfer. The DX manual (231732-005 sec. 3.6) says the opposite for the DX.
+- **HOLD on the Pentium also waited for a locked instruction that had not started its first locked cycle.** A system that kept BOFF# low until HLDA would have stopped for ever.
+- **A formal harness hid finding 8.** It assumed that HOLD is never high during a transfer.
+- **Rule:** when a finding names one member of a family, check the others for it, and check each one's own manual before changing it.
+
 ## Left open
 
-- **6:** the 80486DX pipeline has no `LOCK#`, so its locked instructions are not atomic on a shared bus.
-- **8:** the 386 makes HOLD wait for both halves of a misaligned transfer. The real chip does not. This is safe, but slower for the other master.
-- **9:** the Pentium does not acknowledge HOLD while BOFF# is active.
-- **10:** a Pentium snoop that hits a line already being written back causes a second write-back. The data is correct.
+- The Cyrix 5x86 uses the 80486DX pipeline with its own cache and has no `LOCK#`.
 - P and the type of a descriptor are not checked again after the locked read.
 - 80286 descriptor updates and processor-extension transfers have no lock.

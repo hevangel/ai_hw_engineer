@@ -309,15 +309,24 @@ fetch runs with `LOCK#` low. Both were wrong before.
 
 | Check | Result |
 | --- | --- |
-| `../../i486_reference/scripts/run_arbitration.sh 386dx 386sx dlc slc` | 22 of 22 runs pass. Before: 853 descriptor and 1372 page-table updates undone in 1500 loops on the DX |
+| `../../i486_reference/scripts/run_arbitration.sh 386dx 386sx dlc slc` | all runs pass. Before: 853 descriptor and 1372 page-table updates undone in 1500 loops on the DX |
 | Physical-capture replay | 1,758,690 records pass, 0 fail |
 | Lint, review, LOADALL, x87 trap and protection cases | pass |
 | Linux 1.2.13 boot | pass, 83,083,264 clocks |
 | Yosys synthesis | pass, core 124,172 cells |
 
 A page walk that sets a bit has more bus cycles than before. The lockstep runs with Bochs were
-not repeated. HOLD still waits for both halves of a misaligned transfer. The real 386
-allows it in between (231732-005 sec. 3.6). See the
+not repeated.
+
+The DX now grants HOLD between the two cycles of an unlocked misaligned transfer (231732-005
+sec. 3.6, finding 8). The `+split` runs check it. The SX keeps the whole transfer together,
+as its datasheet says. Lint, review, the bus unit's synthesis and the Linux boot pass again.
+The replay was not repeated, because it drives the core and does not contain the bus unit.
+
+`formal/intel_80386dx_bus.sby` now allows HOLD during a transfer. Its covers pass, and a unit
+that splits a BS16# pair fails. The bounded proof found nothing up to step 14 of 30, and did
+not finish in 8 minutes. The proof of the old unit did not finish in 20 minutes either.
+See the
 [failure note](../../../../failure_notes/2026-12-27-x86-second-bus-master.md).
 
 ## Limits
