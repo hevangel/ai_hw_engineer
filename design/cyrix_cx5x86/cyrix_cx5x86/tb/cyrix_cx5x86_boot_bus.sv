@@ -32,7 +32,7 @@ module cyrix_cx5x86_boot_bus #(
     /* verilator lint_off PINCONNECTEMPTY */
     cyrix_cx5x86 #(.PCR0_RESET(`ifdef CX_PCR0 `CX_PCR0 `else 8'h07 `endif), .CCR2_RESET(WRITE_BACK ? 8'h06 : 8'h00)) cpu (
         .clk, .rst_n, .clkmul(1'b0), .flush_n(1'b1), .snoop_valid(1'b0), .snoop_addr('0),
-        .snoop_invalidate(1'b0), .snoop_done(), .hitm(), .mem_copy_back(),
+        .snoop_invalidate(1'b0), .snoop_done(), .hitm(), .mem_copy_back(), .mem_lock(),
         .mem_valid(physical_valid), .mem_addr(physical_addr), .mem_be(physical_be),
         .mem_write(physical_write), .mem_wdata(physical_wdata), .mem_ready(physical_valid),
         // The 640K to 1M device window is not cacheable.

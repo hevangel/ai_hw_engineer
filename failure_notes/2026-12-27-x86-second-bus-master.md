@@ -30,7 +30,7 @@
 
 ## Prevention
 
-- `design/i486_reference/scripts/run_arbitration.sh` runs the audit's programs on 13 models against a second master. It is part of `run_all.sh` of the 8086, 8088, 80286, 80386, 80486DX, i486 reference, Am5x86 and Pentium designs.
+- `design/i486_reference/scripts/run_arbitration.sh` runs the audit's programs on 15 models against a second master. It is part of `run_all.sh` of the 8086, 8088, 80286, 80386, 80486DX, i486 reference, Am5x86 and Pentium designs.
 - The formal check of the 486 cache controller now forbids installing a line that was snooped at any time since the fill began. It fails on the old RTL.
 - **Rule:** a processor with bus arbitration needs a test in which another master changes the same memory, and the test checks the memory.
 - **Rule:** a comment that accepts a departure from the manual is an open defect. List it with its effect.
@@ -50,10 +50,10 @@ These were first left open and were fixed the same day.
 - **Finding 8 does not apply to the 386SX.** Its datasheet says that HOLD waits for the end of the whole transfer. The DX manual (231732-005 sec. 3.6) says the opposite for the DX.
 - **HOLD on the Pentium also waited for a locked instruction that had not started its first locked cycle.** A system that kept BOFF# low until HLDA would have stopped for ever.
 - **A formal harness hid finding 8.** It assumed that HOLD is never high during a transfer.
+- **The Cyrix 5x86 had no `LOCK#` either.** It uses the 80486DX pipeline with its own cache. Its cache also answered snoops only when idle, so a master that owned the bus could wait for ever. Both are fixed. No bench had snooped while a transfer was waiting.
 - **Rule:** when a finding names one member of a family, check the others for it, and check each one's own manual before changing it.
 
 ## Left open
 
-- The Cyrix 5x86 uses the 80486DX pipeline with its own cache and has no `LOCK#`.
 - P and the type of a descriptor are not checked again after the locked read.
 - 80286 descriptor updates and processor-extension transfers have no lock.

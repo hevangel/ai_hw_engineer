@@ -12,7 +12,8 @@ ARB_DESIGN_ROOT=/other/checkout/design bash design/i486_reference/scripts/run_ar
 ```
 
 Models: `8086`, `8088`, `286`, `386dx`, `386sx`, `dlc` and `slc` (Cx486), `ref`
-(i486 reference), `486dx` (80486DX pipeline), `am486`, `cx486` (Cx486DX), `am5x86`, `p5`.
+(i486 reference), `486dx` (80486DX pipeline), `cx5x86` and `cx5x86wt`
+(Cyrix 5x86, write-back and write-through), `am486`, `cx486` (Cx486DX), `am5x86`, `p5`.
 
 | File | Purpose |
 | --- | --- |
@@ -21,7 +22,7 @@ Models: `8086`, `8088`, `286`, `386dx`, `386sx`, `dlc` and `slc` (Cx486), `ref`
 | `tss.s` | Task switches and LTR set and clear the Busy bit while the master changes the DPL of the same descriptor |
 | `inta.s` | 80286: Ti states between the two INTA cycles |
 | `master.svh` | The second master and the final checks |
-| `tb86.sv` to `tbp5.sv` | One bench for each bus |
+| `tb86.sv` to `tbp5.sv`, `tbcx5.sv` | One bench for each bus |
 
 What a run detects:
 
@@ -37,7 +38,7 @@ Three buses have checks of their own:
 - **386DX (`+split`):** HOLD is granted between the two cycles of a misaligned transfer.
 - **Pentium (`+pins`):** an inquiry during a write-back causes no second one, and HLDA
   follows HOLD while BOFF# is low.
-- **80486DX pipeline:** it has a word port with `mem_lock` in place of pins, so the arbiter
+- **80486DX pipeline and Cyrix 5x86:** each has a word port with `mem_lock` in place of pins, so the arbiter
   is in the bench. No code fetch runs with `mem_lock` high, and it stays high from a
   locked read to its write.
 
@@ -50,6 +51,6 @@ text of Intel's and AMD's manuals. The programs were translated from NASM to GNU
 
 ## Not covered
 
-- The Cyrix 5x86, which has no `LOCK#`.
+- A locked read of a dirty line in the Cyrix 5x86. Its cache bench covers it.
 - The AMD K5, which has its own cache and bus benches.
 - 80286 descriptor updates and processor-extension transfers.

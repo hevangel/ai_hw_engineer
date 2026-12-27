@@ -18,9 +18,14 @@ Sources are listed in [architecture.md](architecture.md).
 - **Cache**: 16 KB unified, four-way, 16-byte lines, one dirty bit per
   doubleword. Write-through by default; write-back with `CCR2.USE_WBAK` and
   `CR0.NW`. Three or more dirty doublewords are written back as a whole line.
-  `WT1`, `LOCK_NW`, snoops with HITM, `INVD`, `WBINVD` and `FLUSH#`. There is no
-  LOCK# output, so locked instructions and A, D and Busy bit updates are not atomic
-  against another bus master.
+  `WT1`, `LOCK_NW`, snoops with HITM, `INVD`, `WBINVD` and `FLUSH#`.
+- **Lock**: `mem_lock` is the LOCK# pin, active high. It covers `XCHG` with memory,
+  instructions with a LOCK prefix, and A, D and Busy bit updates, as in the
+  [80486DX](../../../intel_80486dx/spec/spec.md). Locked reads and writes always
+  use the bus, and a locked read does not fill a line.
+- **Snoops**: answered while the cache is idle or a transfer waits for `mem_ready`.
+  The copy-back of a dirty line replaces the waiting transfer, which then starts
+  again. The system must accept that copy-back and must sample `hitm` with the clock.
 - **Instructions added**: BSWAP, XADD, CMPXCHG, CPUID (`CyrixInstead`, gated by
   `CCR4.CPUIDEN`, with EFLAGS.ID), BOUND and the decimal adjusts.
 - **Configuration**: indexed registers on ports 22h/23h: `PCR0`, `CCR1-4`,
@@ -29,8 +34,8 @@ Sources are listed in [architecture.md](architecture.md).
 
 ## Not modelled
 
-- The 486 pin bus: burst order, linear burst, 8/16-bit bus sizing, BOFF#, AHOLD
-  and locked-cycle signalling. The port carries one doubleword at a time.
+- The 486 pin bus: burst order, linear burst, 8/16-bit bus sizing, BOFF#
+  and AHOLD. The port carries one doubleword at a time.
 - SMM, suspend mode, power management, clock doubling and tripling.
 - The three-deep load queue: the cache is blocking and loads finish in order.
 - Single-clock moves of a whole line between the cache and the fill and flush
@@ -52,6 +57,7 @@ Sources are listed in [architecture.md](architecture.md).
 | B1 | The branch target buffer is 32 sets of four ways, round-robin, indexed by the low address bits. |
 | B2 | A branch enters the buffer when first taken, as weakly taken. A missing conditional branch is predicted not taken. |
 | B3 | The return stack is updated at decode and not repaired after a wrong path. |
+| L1 | A dirty line is copied to memory before a locked read of it, and `mem_lock` stays high if this happens inside a locked sequence. The data sheet only names the LOCK# pin. The [6x86 data book](https://datasheets.chipdb.org/Cyrix/M1/6x86/6X-DBOOK.PDF) says that locked cycles are not cacheable. |
 | P1 | A write into bytes held by the instruction buffer forbids reuse until it is refilled from empty. |
 | C1 | Only the next port 23h access is claimed after selecting a register. |
 | C2 | Reserved indexes and bits read zero and ignore writes. |

@@ -3,7 +3,7 @@
 # and BOFF#. Checks locked operations, cache coherency, words at odd addresses
 # and the update of Accessed, Dirty and Busy bits (tb/arbitration/README.md).
 # Needs GNU binutils, python3 and Verilator.
-# Usage: run_arbitration.sh [8086|8088|286|386dx|386sx|dlc|slc|ref|am486|cx486|am5x86|486dx|p5 ...]
+# Usage: run_arbitration.sh [8086|8088|286|386dx|386sx|dlc|slc|ref|am486|cx486|am5x86|486dx|cx5x86|cx5x86wt|p5 ...]
 #        (default: all)
 # Environment: JOBS (processors), ARB_DESIGN_ROOT (another design/ tree to test).
 set -euo pipefail
@@ -11,7 +11,7 @@ here=$(cd "$(dirname "$0")/../tb/arbitration" && pwd)
 root=$(cd "${ARB_DESIGN_ROOT:-$here/../../..}" && pwd)
 jobs_max=${JOBS:-$(nproc)}
 models=("$@")
-[ $# -gt 0 ] || models=(p5 am5x86 ref am486 cx486 486dx 386dx 386sx dlc slc 286 8086 8088)
+[ $# -gt 0 ] || models=(p5 am5x86 ref am486 cx486 486dx cx5x86 cx5x86wt 386dx 386sx dlc slc 286 8086 8088)
 build=$(mktemp -d)
 trap 'rm -rf "$build"' EXIT
 
@@ -62,6 +62,11 @@ model() {
         486dx) compile 486dx tb486dx "$i386"/intel_80386_{pkg,decode,divider}.sv "$x87"/intel_8087{_alu,_trans,}.sv \
                    "$ref/i486_reference_cache.sv" \
                    "$root"/intel_80486dx/src/intel_80486dx{_prefetch,_write_buffer,_irq_gate,_task_switch,_l1,_page_walk,_cached,}.sv ;;
+        cx5x86 | cx5x86wt)
+            local mode=(); [ "$1" = cx5x86wt ] || mode=(+define+WRITEBACK)
+            compile "$1" tbcx5 "${mode[@]}" "$i386"/intel_80386_{pkg,decode,divider}.sv "$x87"/intel_8087{_alu,_trans,}.sv \
+                "$root"/intel_80486dx/src/intel_80486dx{_prefetch,_write_buffer,_irq_gate,_task_switch,_page_walk,}.sv \
+                "$root"/cyrix_cx5x86/cyrix_cx5x86/src/cyrix_cx5x86{_config,_bpu,_prefetch,_l1,}.sv ;;
         am5x86) compile am5x86 tb486 +define+AM5X86 "$am5/amd_am5x86_pkg.sv" "${core[@]}" \
                     "$am5"/amd_am5x86{_cache,_cache_controller,_bus,_clock,_unit,}.sv ;;
         p5) compile p5 tbp5 "-I$p5/tb" "-I$p5/src" \
@@ -82,7 +87,7 @@ cases() { # model: one run per line, program and plusargs
         am5x86) echo "pm486 +ops=c00 +gap=12 +wb +modes=7"; echo "pm486 +ops=c00 +gap=12 +modes=7"
                 echo "tss486 +ops=400 +gap=12 +tss +wb +modes=7" ;;
         386dx | 386sx | dlc | slc) echo "pm386 +ops=c00 +gap=12"; echo "tss386 +ops=400 +gap=12 +tss" ;;
-        486dx)
+        486dx | cx5x86 | cx5x86wt)
             for mode in 1 2; do
                 echo "pm486 +ops=c00 +gap=12 +modes=$mode"; echo "tss486 +ops=400 +gap=12 +tss +modes=$mode"
             done
@@ -103,7 +108,7 @@ cases() { # model: one run per line, program and plusargs
             386sx) echo "arb386 +gap=30 +na=1 +waits=0 +seed=$seed"; echo "arb386 +seed=$seed" ;;
             dlc) echo "arb386 +gap=30 +b16=1 +seed=$seed" ;;
             slc) echo "arb386 +gap=30 +seed=$seed" ;;
-            486dx) for mode in 1 2 3; do echo "arb486 +modes=$mode +seed=$seed"; done ;;
+            486dx | cx5x86 | cx5x86wt) for mode in 1 2 3; do echo "arb486 +modes=$mode +seed=$seed"; done ;;
             ref | am486 | cx486) for mode in 1 2 4 7; do echo "arb486 +modes=$mode +width=$((seed - 1)) +seed=$seed"; done ;;
             am5x86) for mode in 1 2 4 7; do
                         echo "arb486 +wb +modes=$mode +seed=$seed"; echo "arb486 +modes=$mode +width=3 +seed=$seed"

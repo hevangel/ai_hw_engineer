@@ -59,7 +59,7 @@ that the 486 profile did not check the alignment of x87 operands; it does now.
 
 ## Bus arbitration (2026-12-27, issue #623)
 
-`scripts/run_arbitration.sh` with Verilator 5.054 passes all 166 runs on 13 models. The
+`scripts/run_arbitration.sh` with Verilator 5.054 passes all 194 runs on 15 models. The
 RTL before the fixes failed 57 of the first 141. See [tb/arbitration](../tb/arbitration/README.md).
 
 | Check | Result |
