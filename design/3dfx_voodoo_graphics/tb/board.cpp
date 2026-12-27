@@ -65,16 +65,19 @@ struct Test {
     Vsst1_board d;
     Bank frame, tex;
     unsigned cycles=0;
-    void tick() {
+    uint32_t tick() {
         d.eval();
         d.fb_dq_in=frame.pins(d.fb_ma,d.fb_ras_n,d.fb_cas_n,d.fb_we_n,d.fb_oe_n,d.fb_dq_oe,d.fb_dq_out);
         d.tex_dq_in=tex.pins(d.tex_ma,d.tex_ras_n,d.tex_cas_n,d.tex_we_n,d.tex_oe_n,d.tex_dq_oe,d.tex_dq_out);
+        d.eval();
+        uint32_t bus=d.ad_out;
         unsigned par=__builtin_parity(d.ad_in ^ d.cbe_n);
         d.clk=1; d.eval();
         d.parity_in=par;
         d.clk=0; d.eval();
         ++cycles;
         check(!d.fault && !d.underrun, "diagnostic fault or missed display fetch");
+        return bus;
     }
     void fence() {
         for (int i=0;i<100000 && d.busy;++i) tick();
@@ -89,6 +92,25 @@ struct Test {
         check(!d.devsel_n && !d.trdy_n, "unexpected PCI wait");
         tick(); d.irdy_n=1; tick();
     }
+    uint32_t read(unsigned reg) {
+        fence();
+        d.ad_in=0xe0000000+reg; d.cbe_n=6;
+        d.frame_n=0; d.irdy_n=1; tick();
+        d.frame_n=1; d.irdy_n=0; d.cbe_n=0;
+        for (unsigned wait=0;wait<32;++wait) {
+            d.eval();
+            check(!d.devsel_n && d.stop_n, "unexpected PCI read termination");
+            if (!d.trdy_n) {
+                check(d.ad_oe, "PCI read bus not driven");
+                unsigned result=tick();
+                check(d.parity_oe && d.parity_out==__builtin_parity(result), "PCI read parity");
+                d.irdy_n=1; tick();
+                return result;
+            }
+            tick();
+        }
+        throw runtime_error("EDO read timeout");
+    }
     void run() {
         d.rst_n=0; d.frame_n=d.irdy_n=1; d.pixel_ce=0;
         tick(); tick(); d.rst_n=1; tick();
@@ -99,6 +121,7 @@ struct Test {
         write(0x400004,0x11223344,false,6);
         fence();
         check(frame.words[0]==0xab22330112345678ULL, "byte lanes");
+        check(read(0x400000)==0x12345678 && read(0x400004)==0xab223301, "EDO to PCI lanes");
         write(0xb00,0x300); write(0x80000c,0xdeadbeef); fence();
         check(tex.words[0]==0xbeef000000000000ULL && tex.words[1]==0xdead, "split upload");
         write(0xb00,0x08241a00); write(0x800000,0x07e0f800);
@@ -108,6 +131,7 @@ struct Test {
         write(0x80,0); fence();
         check((frame.words[0]&65535)==0xf800 && tex.reads==1, "texture path");
 
+        check(read(0x400000)==0x1234f800, "textured EDO pixel readback");
         // Front = red, green, blue, white. Start a competing back buffer
         // fill at the first visible line. Scan two complete VGA frames.
         for (int i=0;i<640*480/4;++i) frame.words[i]=0xffff001f07e0f800ULL;
