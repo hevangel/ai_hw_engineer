@@ -1132,6 +1132,21 @@ the manual while its top element is in the register; the tests leave it out.
 - **B68 — Environments in the interconnect space.** The manual does not say
   what ENTER ENVIRONMENT of an interconnect object does. The result is not
   defined. **Open.**
+- **B69 — Who waits at a port.** The algorithms test for a blocked carrier and
+  the queue, not for the direction. ASSUMPTION (with D2): at an empty queue a
+  carrier at the port waits for a message, at a queue with messages it is a
+  blocked sender. A wake-up to a locked or busy processor communication object
+  is dropped. **Open.**
+- **B70 — Current Port of a carrier.** Forward Carrier writes the second port
+  into it [p.10-90]; no step clears it. ASSUMPTION: Dequeue Carrier clears Next
+  Carrier and Current Port. AdaPX sets Current Port only when the carrier is
+  queued. **Open.**
+- **B71 — Level check of SEND.** The fault is raised when the level of the
+  message object is less than that of the port, as printed [p.10-93]; a
+  refinement as a message is not yet checked against this. **Open.**
+- **B72 — Port Time in priority ports.** ASSUMPTION: only deadline and delay
+  ports have deadline information, so only they write Port Time. AdaPX writes
+  it for priority ports too. **Open.**
 - **D4 — Negate and absolute value. Corrected.** Section 6.2 used to say
   that they do not check their operand, against the fault table of this same
   specification. The comparison with AdaPX exposed it.
