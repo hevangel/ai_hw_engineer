@@ -39,6 +39,17 @@ fi
 grep -E '^ +[0-9]+ cells$' "$WORK_DIR/synth/at_diskette_adapter.log" | tail -1
 echo "PASS: at_diskette_adapter synthesized; log $WORK_DIR/synth/at_diskette_adapter.log"
 
+echo "== synth: at_fixed_disk"
+yosys -Q -l "$WORK_DIR/synth/at_fixed_disk.log" -p "read_verilog -sv \
+    $SYS_DIR/src/at_fixed_disk.sv; \
+    hierarchy -check -top at_fixed_disk; synth -top at_fixed_disk; check -assert; stat" > /dev/null
+if grep 'Latch inferred' "$WORK_DIR/synth/at_fixed_disk.log"; then
+    echo "FAIL: unexpected latch inferred" >&2
+    exit 1
+fi
+grep -E '^ +[0-9]+ cells$' "$WORK_DIR/synth/at_fixed_disk.log" | tail -1
+echo "PASS: at_fixed_disk synthesized; log $WORK_DIR/synth/at_fixed_disk.log"
+
 # The machine with the EGA card: the card's four 64 KB plane RAMs and its
 # ROM are black boxes, as in the card's own synthesis.
 echo "== synth: ibm_pc_at_5170_ega"

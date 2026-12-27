@@ -33,7 +33,7 @@ module tb_calc;
     logic ptr_empty;
     logic ptr_full;
     logic [7:0] ptr_byte;
-    logic [31:0] ptr_read_count;
+    logic [31:0] ptr_read_count, memory_bytes;
 
     scelbi_8b dut (.*);
 

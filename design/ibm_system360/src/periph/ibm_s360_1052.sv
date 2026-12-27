@@ -93,7 +93,7 @@ module ibm_s360_1052 #(
       C_READ: begin
         if (rx_line_ready_q) begin
           if (rx_rd_ptr_q < rx_wr_ptr_q) begin
-            dev_rd_valid = 1'b1;
+            dev_rd_valid = (idle_cnt_q < 3'd6);
             dev_rd_data  = rx_mem[rx_rd_ptr_q[5:0]];
           end else begin
             dev_rd_eof = 1'b1;
@@ -104,7 +104,7 @@ module ibm_s360_1052 #(
       end
       C_SENSE: begin
         dev_rd_valid = 1'b1;
-        dev_rd_data  = sense_q;
+        dev_rd_data  = sense_q | (!online ? 8'h40 : 8'h00);
       end
       C_FINISH: begin
         dev_done   = 1'b1;
@@ -140,6 +140,11 @@ module ibm_s360_1052 #(
       end
 
       if (dev_halt_req) begin
+        if (state == C_READ) begin
+          rx_wr_ptr_q     <= 7'd0;
+          rx_rd_ptr_q     <= 7'd0;
+          rx_line_ready_q <= 1'b0;
+        end
         state <= C_IDLE;
       end else begin
         case (state)
@@ -174,7 +179,7 @@ module ibm_s360_1052 #(
           C_WRITE: begin
             if (dev_wr_valid) begin
               idle_cnt_q <= 3'd0;
-            end else if (idle_cnt_q == 3'd5) begin
+            end else if (idle_cnt_q == 3'd6) begin
               if (cmd_q == 8'h09) begin
                 tx_cr_q <= 1'b1;
               end
@@ -188,8 +193,18 @@ module ibm_s360_1052 #(
           C_READ: begin
             if (rx_line_ready_q) begin
               if (rx_rd_ptr_q < rx_wr_ptr_q) begin
-                if (dev_rd_req) begin
+                if (dev_rd_req && (idle_cnt_q < 3'd6)) begin
                   rx_rd_ptr_q <= rx_rd_ptr_q + 7'd1;
+                  idle_cnt_q  <= 3'd0;
+                end else if (idle_cnt_q == 3'd6) begin
+                  // Channel stopped reading early (CCW count < line length): discard rest and finish
+                  rx_wr_ptr_q     <= 7'd0;
+                  rx_rd_ptr_q     <= 7'd0;
+                  rx_line_ready_q <= 1'b0;
+                  fin_stat_q      <= US_CE | US_DE;
+                  state           <= C_FINISH;
+                end else begin
+                  idle_cnt_q <= idle_cnt_q + 3'd1;
                 end
               end else begin
                 rx_wr_ptr_q     <= 7'd0;

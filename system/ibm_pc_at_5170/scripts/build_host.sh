@@ -44,6 +44,14 @@ CMOS=${AT_HOST_CMOS:-$SYS_DIR/tb/cmos_ega.hex}
 OBJ_DIR=${AT_HOST_OBJ:-$OUT_DIR/obj}
 # C++ optimization of the generated model; Verilator's default is -Os.
 OPT=${AT_HOST_OPT:--O2}
+SB_RTL="$REPO_DIR/design/yamaha_ym3812/src/ym3812_tables_pkg.sv \
+ $REPO_DIR/design/yamaha_ym3812/src/ym3812_dac_enc.sv \
+ $REPO_DIR/design/yamaha_ym3812/src/yamaha_ym3812.sv \
+ $REPO_DIR/design/yamaha_ymf262/src/yamaha_ymf262.sv \
+ $REPO_DIR/design/philips_saa1099/src/philips_saa1099.sv \
+ $REPO_DIR/design/sound_blaster/src/sb_dsp.sv \
+ $REPO_DIR/design/sound_blaster/src/sb_mixer.sv \
+ $REPO_DIR/design/sound_blaster/src/sound_blaster.sv"
 echo "== build host simulator (threads $THREADS)" >&2
 # shellcheck disable=SC2086
 if ! verilator --cc --exe --build -j 8 -O3 -Wall -Wno-SYNCASYNCNET --timescale-override 1ns/1ps \
@@ -53,8 +61,8 @@ if ! verilator --cc --exe --build -j 8 -O3 -Wall -Wno-SYNCASYNCNET --timescale-o
     "-GKBC_ROM_FILE=\"$OUT_DIR/kbc_1503033.hex\"" \
     "-GRTC_NVRAM_FILE=\"$CMOS\"" \
     "-GVGA_ROM_FILE=\"$VGA_HEX\"" \
-    --top-module ibm_pc_at_5170_vga_host --Mdir "$OBJ_DIR" $BOARD_RTL $CHANNEL_RTL $VGA_RTL \
-    "$SYS_DIR/src/ibm_pc_at_5170_vga.sv" "$SYS_DIR/host/ibm_pc_at_5170_vga_host.sv" \
+    --top-module ibm_pc_at_5170_vga_host --Mdir "$OBJ_DIR" $BOARD_RTL $CHANNEL_RTL $VGA_RTL $SB_RTL \
+    "$SYS_DIR/src/ibm_pc_at_5170_vga_sb.sv" "$SYS_DIR/host/ibm_pc_at_5170_vga_host.sv" \
     "$SYS_DIR/host/simulator.cpp" > "$OUT_DIR/build.log" 2>&1; then
     cat "$OUT_DIR/build.log" >&2
     exit 1

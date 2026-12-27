@@ -73,6 +73,7 @@
 // DMA host interface), and main() hands --fda/--fdb to diskette_options().
 #ifdef AT_DISKETTE
 #include "at_diskette_media.hpp"
+#include "at_fixed_disk_media.hpp"
 
 struct DisketteConfig {
     std::array<std::string, 2> path;
@@ -364,6 +365,10 @@ public:
     std::unique_ptr<at_diskette::Diskettes> fd;
     at_diskette::DriveLines fdl;
     bool was_irq6 = false;
+    FixedDiskConfig hd_cfg;
+    std::unique_ptr<at_fixed_disk_media::FixedDisks> hd;
+    uint64_t irq14_rises = 0;
+    bool was_irq14 = false;
 #endif
     int last_port60 = -1;
     std::vector<uint8_t> port60_log;   // the last 32 values the processor read from port 60h
@@ -387,12 +392,12 @@ public:
 
     Machine(std::vector<uint8_t> bios, const std::vector<uint8_t>& vga_rom, unsigned ext_kb, std::string fst
 #ifdef AT_DISKETTE
-            , DisketteConfig disk_cfg = {}
+            , DisketteConfig disk_cfg = {}, FixedDiskConfig fixed_cfg = {}
 #endif
             )
         : rom(std::move(bios)), ext(size_t(ext_kb) * 1024, 0),
 #ifdef AT_DISKETTE
-          fd_cfg(std::move(disk_cfg)),
+          fd_cfg(std::move(disk_cfg)), hd_cfg(std::move(fixed_cfg)),
 #endif
           screen(vga_rom), fst_path(std::move(fst)) {
         if (rom.size() != 65536) throw std::runtime_error("expected a 64 KiB BIOS image");
@@ -445,6 +450,28 @@ public:
             }
         }
     }
+
+    void mount_fixed_disks() {
+        hd = std::make_unique<at_fixed_disk_media::FixedDisks>();
+        for (unsigned u = 0; u < 2; u++) {
+            if (!hd_cfg.path[u].empty()) {
+                hd->mount(u, hd_cfg.path[u], hd_cfg.type[u],
+                          hd_cfg.cyls[u], hd_cfg.heads[u], hd_cfg.spt[u], hd_cfg.ro[u]);
+            }
+        }
+        was_irq14 = false;
+        irq14_rises = 0;
+        hd->apply_config(d.get());
+    }
+
+    void save_fixed_disks() {
+        if (!hd || !hd_cfg.write_back) return;
+        for (unsigned u = 0; u < 2; u++) {
+            if (!hd_cfg.path[u].empty() && hd->drive[u].dirty) {
+                hd->save(u, hd_cfg.path[u]);
+            }
+        }
+    }
 #endif
 
     // Power-on: a fresh model (as at the start of post_runner), RAM zero
@@ -488,6 +515,7 @@ public:
         d->chan_irq_i = 0;
 #ifdef AT_DISKETTE
         mount_diskettes();
+        mount_fixed_disks();
 #endif
         d->eval();
         for (int i = 0; i < 16; i++) { half_clock(true); half_clock(false); }
@@ -586,6 +614,10 @@ public:
           << ",\"irq6\":" << irq6_rises
           << ",\"headA\":" << (fd ? fd->drive[0].position : 0)
           << ",\"headB\":" << (fd ? fd->drive[1].position : 0) << "}"
+          << ",\"fixedDisk\":{\"present\":" << ((hd && hd->drive[0].present ? 1 : 0) | (hd && hd->drive[1].present ? 2 : 0))
+          << ",\"sectorReads\":" << (hd ? hd->sector_reads : 0)
+          << ",\"sectorWrites\":" << (hd ? hd->sector_writes : 0)
+          << ",\"irq14\":" << irq14_rises << "}"
 #endif
           << ",\"traceEnd\":" << json_string(trace_end) << ",\"traceInstructions\":" << trace_retired
           << ",\"captureStart\":" << capture_start << ",\"captureClocks\":" << capture_clocks
@@ -604,7 +636,46 @@ public:
         std::cerr << "TRACE end=" << trace_end << " instructions=" << trace_retired << " clocks=" << cycle << '\n';
     }
 
+    uint64_t audio_samples = 0;
+
+    void open_audio_wav(const std::string& path) {
+        audio_path = path;
+        audio_samples = 0;
+        audio_wav.open(path, std::ios::binary | std::ios::trunc);
+        if (!audio_wav) throw std::runtime_error("cannot open audio WAV " + path);
+        uint8_t hdr[44] = {};
+        audio_wav.write(reinterpret_cast<const char*>(hdr), 44);
+        flush_audio_wav();
+    }
+
+    void flush_audio_wav() {
+        if (!audio_wav.is_open()) return;
+        audio_wav.flush();
+        const uint32_t data_bytes = uint32_t(audio_samples * 4);
+        const uint32_t riff_size = 36 + data_bytes;
+        const uint32_t fmt_size = 16, sample_rate = 49716, byte_rate = sample_rate * 4;
+        const uint16_t audio_fmt = 1, channels = 2, block_align = 4, bits = 16;
+        const auto pos = audio_wav.tellp();
+        audio_wav.seekp(0);
+        audio_wav.write("RIFF", 4);
+        audio_wav.write(reinterpret_cast<const char*>(&riff_size), 4);
+        audio_wav.write("WAVEfmt ", 8);
+        audio_wav.write(reinterpret_cast<const char*>(&fmt_size), 4);
+        audio_wav.write(reinterpret_cast<const char*>(&audio_fmt), 2);
+        audio_wav.write(reinterpret_cast<const char*>(&channels), 2);
+        audio_wav.write(reinterpret_cast<const char*>(&sample_rate), 4);
+        audio_wav.write(reinterpret_cast<const char*>(&byte_rate), 4);
+        audio_wav.write(reinterpret_cast<const char*>(&block_align), 2);
+        audio_wav.write(reinterpret_cast<const char*>(&bits), 2);
+        audio_wav.write("data", 4);
+        audio_wav.write(reinterpret_cast<const char*>(&data_bytes), 4);
+        audio_wav.seekp(pos);
+        audio_wav.flush();
+    }
+
 private:
+    std::ofstream audio_wav;
+    std::string audio_path;
     std::vector<std::vector<uint32_t>> lines;
     bool was_hsync = false, was_vsync = false;
     uint64_t timer_acc = 0;
@@ -645,12 +716,21 @@ private:
         was_hsync = d->hsync_o; was_vsync = d->vsync_o;
         if (d->de_o) lines.back().push_back(pixel());
     }
+    void audio_sample() {
+        if (!d->audio_valid_o) return;
+        if (audio_wav.is_open()) {
+            int16_t lr[2] = { int16_t(d->audio_l_o), int16_t(d->audio_r_o) };
+            audio_wav.write(reinterpret_cast<const char*>(lr), 4);
+        }
+        ++audio_samples;
+    }
     // post_runner's half_clock with VID_SECOND = 1 (the VGA build).
     void half_clock(bool rising) {
         d->clk_i = rising; d->clk_2x_i = 1;
         d->vid_clk_i = 1;
         d->eval();
         video_sample();
+        audio_sample();
         dump();
         d->clk_2x_i = 0;
         d->vid_clk_i = 0;
@@ -670,6 +750,9 @@ private:
         drive_tick();
         if (d->fd_irq6_o && !was_irq6) ++irq6_rises;
         was_irq6 = d->fd_irq6_o;
+        if (hd) hd->service(d.get());
+        if (d->hd_irq14_o && !was_irq14) ++irq14_rises;
+        was_irq14 = d->hd_irq14_o;
 #endif
         d->eval();
         if (d->refresh_o) d->refresh_ready_i = ++refresh_cycles >= 3;
@@ -779,6 +862,7 @@ private:
             }
         }
         video_sample();
+        audio_sample();
         dump();
         d->clk_2x_i = 0;
         d->vid_clk_i = 0;
@@ -881,13 +965,9 @@ public:
 
 namespace {
 void write_text(const std::filesystem::path& p, const std::string& s) {
-    const auto tmp = p.string() + ".next";
-    {
-        std::ofstream f(tmp, std::ios::binary);
-        f << s;
-        if (!f) throw std::runtime_error("cannot write " + tmp);
-    }
-    std::filesystem::rename(tmp, p);
+    std::ofstream f(p, std::ios::binary | std::ios::trunc);
+    f << s;
+    if (!f) throw std::runtime_error("cannot write " + p.string());
 }
 
 std::string screen_json(const std::vector<std::string>& rows) {
@@ -904,6 +984,7 @@ int batch(Machine& m, Script& script, uint64_t clocks, uint64_t save_every, cons
           bool until_script) {
     namespace fs = std::filesystem;
     fs::create_directories(fs::path(dir) / "frames");
+    m.open_audio_wav((fs::path(dir) / "audio.wav").string());
     std::vector<std::pair<uint64_t, std::string>> saved;
     uint64_t saved_hash = 0;
     const auto t0 = std::chrono::steady_clock::now();
@@ -915,9 +996,8 @@ int batch(Machine& m, Script& script, uint64_t clocks, uint64_t save_every, cons
             const auto p = m.frame_png();
             uint64_t h = 1469598103934665603ull;
             for (uint8_t b : p) h = (h ^ b) * 1099511628211ull;
-            std::ofstream(fs::path(dir) / "latest.png.next", std::ios::binary).write(
+            std::ofstream(fs::path(dir) / "latest.png", std::ios::binary | std::ios::trunc).write(
                 reinterpret_cast<const char*>(p.data()), long(p.size()));
-            fs::rename(fs::path(dir) / "latest.png.next", fs::path(dir) / "latest.png");
             if (h != saved_hash) {
                 saved_hash = h;
                 const std::string name = hex(uint32_t(m.cycle >> 32), 4) + hex(uint32_t(m.cycle), 8) + ".png";
@@ -931,6 +1011,7 @@ int batch(Machine& m, Script& script, uint64_t clocks, uint64_t save_every, cons
             list += std::string(i ? "," : "") + "{\"clock\":" + std::to_string(saved[i].first) +
                     ",\"file\":\"" + saved[i].second + "\"}";
         write_text(fs::path(dir) / "frames.json", list + "]\n");
+        m.flush_audio_wav();
         std::string text;
         for (const auto& r : rows) text += r + "\n";
         write_text(fs::path(dir) / "screen.txt", text);
@@ -980,6 +1061,7 @@ int main(int argc, char** argv) {
         uint64_t trace_clocks = ~0ull;
 #ifdef AT_DISKETTE
         DisketteConfig fd_cfg;
+        FixedDiskConfig hd_cfg;
         auto diskette_options = [&](const std::string& o) -> bool {
             if (o.rfind("--fda=", 0) == 0) fd_cfg.path[0] = o.substr(6);
             else if (o.rfind("--fdb=", 0) == 0) fd_cfg.path[1] = o.substr(6);
@@ -987,7 +1069,22 @@ int main(int argc, char** argv) {
             else if (o == "--fdb-ro") fd_cfg.ro[1] = true;
             else if (o.rfind("--fda-type=", 0) == 0) fd_cfg.type[0] = o.substr(11);
             else if (o.rfind("--fdb-type=", 0) == 0) fd_cfg.type[1] = o.substr(11);
-            else if (o == "--write-back") fd_cfg.write_back = true;
+            else if (o.rfind("--hda=", 0) == 0) hd_cfg.path[0] = o.substr(6);
+            else if (o.rfind("--hdb=", 0) == 0) hd_cfg.path[1] = o.substr(6);
+            else if (o == "--hda-ro") hd_cfg.ro[0] = true;
+            else if (o == "--hdb-ro") hd_cfg.ro[1] = true;
+            else if (o.rfind("--hda-type=", 0) == 0) hd_cfg.type[0] = std::stoi(o.substr(11));
+            else if (o.rfind("--hdb-type=", 0) == 0) hd_cfg.type[1] = std::stoi(o.substr(11));
+            else if (o.rfind("--hda-chs=", 0) == 0) {
+                auto g = at_fixed_disk_media::parse_chs(o.substr(10));
+                hd_cfg.cyls[0] = g.cyls; hd_cfg.heads[0] = g.heads; hd_cfg.spt[0] = g.spt;
+            } else if (o.rfind("--hdb-chs=", 0) == 0) {
+                auto g = at_fixed_disk_media::parse_chs(o.substr(10));
+                hd_cfg.cyls[1] = g.cyls; hd_cfg.heads[1] = g.heads; hd_cfg.spt[1] = g.spt;
+            } else if (o == "--write-back") {
+                fd_cfg.write_back = true;
+                hd_cfg.write_back = true;
+            }
             else return false;
             return true;
         };
@@ -1011,7 +1108,7 @@ int main(int argc, char** argv) {
         }
         Machine m(read_file(argv[1]), read_file(argv[2]), ext_kb, fst
 #ifdef AT_DISKETTE
-                  , std::move(fd_cfg)
+                  , std::move(fd_cfg), std::move(hd_cfg)
 #endif
                   );
         if (!m.screen.ok()) throw std::runtime_error("8 x 16 font not found in the VGA ROM");
@@ -1030,6 +1127,7 @@ int main(int argc, char** argv) {
             if (m.trace.is_open()) m.end_trace("boundary");
 #ifdef AT_DISKETTE
             m.save_diskettes();
+            m.save_fixed_disks();
 #endif
             return rc;
         }
@@ -1123,6 +1221,7 @@ int main(int argc, char** argv) {
         m.d->final();
 #ifdef AT_DISKETTE
         m.save_diskettes();
+        m.save_fixed_disks();
 #endif
         return 0;
     } catch (const std::exception& e) {

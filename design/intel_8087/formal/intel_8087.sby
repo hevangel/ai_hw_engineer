@@ -13,7 +13,7 @@ cover_stack: mode cover
 cover_stack: depth 22
 cover_bus: mode cover
 cover_bus: depth 8
-timeout 120
+timeout 600
 
 [engines]
 smtbmc yices

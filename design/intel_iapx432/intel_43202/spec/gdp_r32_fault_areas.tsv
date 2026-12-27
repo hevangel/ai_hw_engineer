@@ -1,0 +1,33 @@
+# iAPX 432 GDP Release 3.2 fault area layouts. Source: Intel 171860-004 pp.12-2 to 12-8 and 12-37 (trace control data area), checked against the page images.
+# unit AD: first/last are AD indices in the owning access part. unit byte: first/last are byte displacements in the owning data part; for fault_data_area they are relative to the area base n.
+area	unit	first	last	field	page	note
+processor_fault_access_area	AD	8	8	current_carrier	12-2	carrier of the faulted processor port operation
+processor_fault_access_area	AD	9	9	current_port	12-2	port of the faulted processor port operation
+process_fault_access_area	AD	8	8	current_carrier_or_new_ad	12-3	new AD after an allocation fault
+process_fault_access_area	AD	9	9	current_port	12-3
+process_fault_access_area	AD	10	10	current_surrogate_carrier	12-3	text says AD 11; ledger B13
+allocation_fault_area	byte	8	11	sro_ad_image	12-4	0 = process allocation stack
+allocation_fault_area	byte	12	13	destination_access_selector	12-4	or AS of a boolean result's data object
+allocation_fault_area	byte	14	15	destination_displacement	12-4	boolean result displacement
+fault_data_area	byte	0	1	faulted_instruction_object_dai	12-6
+fault_data_area	byte	2	3	post_instruction_ip	12-6	undefined if the fault occurred in decode
+fault_data_area	byte	4	5	pre_instruction_ip	12-6
+fault_data_area	byte	6	7	post_instruction_sp	12-6	add 2 if post-inst. stack full
+fault_data_area	byte	8	9	pre_instruction_sp	12-6	add 2 if pre-inst. stack full
+fault_data_area	byte	10	11	fault_status	12-6	bits in gdp_r32_formats.tsv
+fault_data_area	byte	12	13	process_status	12-7
+fault_data_area	byte	14	15	processor_status	12-7
+fault_data_area	byte	16	17	faulted_operator_id	12-7	0 if the fault occurred in decode
+fault_data_area	byte	18	19	fault_code	12-7
+fault_data_area	byte	20	21	fault_access_selector	12-7	fault-specific
+fault_data_area	byte	22	23	fault_displacement	12-7	fault-specific
+fault_data_area	byte	24	27	reserved	12-5
+fault_data_area	byte	28	37	second_fault_data_item	12-8	pre-operation: source operand 1 (p.12-8); ledger B14
+fault_data_area	byte	38	47	first_fault_data_item	12-8	pre-operation: source operand 2 (p.12-8); post-operation: exceptional result; ledger B14
+process_fault_restart_area	byte	16	17	restart_status	12-8	bit 0 = Restart Boolean
+process_fault_restart_area	byte	18	19	operand_stack_pointer	12-9
+process_fault_restart_area	byte	20	21	instruction_object_dai	12-9
+process_fault_restart_area	byte	22	23	instruction_pointer	12-9
+trace_control_data_area	byte	8	9	trace_dai	12-37	DAI of the instruction object to resume in
+trace_control_data_area	byte	10	11	trace_instruction_pointer	12-37
+trace_control_data_area	byte	12	13	trace_event_code	12-37	1 BR_ISEG_WO_TRACE resume, 2 RETURN, 3 RETURN AND FAULT, 4 fault trace (no DAI/IP), 5 BREAKPOINT

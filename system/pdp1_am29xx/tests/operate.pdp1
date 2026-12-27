@@ -8,4 +8,6 @@
         clf 3           ; clear flag 3
         law -1
         cma             ; AC <- +0
+        law i 6         ; AC <- -6 (777771): law i loads the complement
+        law i 0         ; AC <- -0 (777777)
         hlt

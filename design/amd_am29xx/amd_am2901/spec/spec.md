@@ -20,6 +20,16 @@ to the currently selected B address. Q loads/shifts on CP's rising edge.
 Control/data/address setup and hold requirements remain caller obligations;
 the model has zero propagation delay and does not model analog races.
 
+Q is modelled as a master-slave register: a master latch, transparent while
+CP is LOW, holds Q's next value (F, or Q shifted with the Q3/Q0 pin), and
+the rising edge loads it. Q therefore takes the values settled before the
+edge, as the chip's Q setup time requires. This matters on RAMQD/RAMQU,
+where a board wires a Q shift pin to an F0/F3 output (its own or a
+neighbour's): at the rising edge the read latches reopen on the RAM word
+just written and F starts to change, and with a plain edge-triggered Q a
+zero-delay simulation could sample the next word's F. `tb/race_top.sv`
+wires Q3 to the slice's own RAM0 (F0) and Q0 to RAM3 (F3) to test this.
+
 The Y and RAM0/RAM3/Q0/Q3 bidirectional pins are represented by separate data
 and output-enable ports. Y is enabled exactly when OE is LOW. Disabled data
 values have no electrical meaning; a board adapter resolves tri-state buses.
@@ -73,8 +83,9 @@ microprogram, rather than a newly invented arithmetic demonstration.
 ASSUMPTION: timing-valid stable controls at a phase transition represent a
 legal manufacturer cycle. Validate using the original microcode and dedicated
 phase tests before sign-off. Validated by the 69,732 original-program product
-runs and directed native-phase checks; the zero-delay fixture holds its
-external Q3 shift value across the rising edge. No reset, undefined-state clearing, or analog
+runs and directed native-phase checks. The four-slice fixture wires Q15
+straight to F0, with no setup/hold adapter (see the Q master latch above).
+No reset, undefined-state clearing, or analog
 behavior is inferred. Results before software initialization are unspecified.
 
 Sources: [1978 manufacturer book](https://bitsavers.trailing-edge.com/components/amd/bitslice/1978_The_Am2900_Family_Data_Book.pdf),

@@ -58,9 +58,9 @@
    write transfer); reachable covers for each page, each interrupt mode, each
    block-instruction phase, HALT entry/exit and the refresh cycle.
 10. **Native engine.** `zilog_z80_native` wraps the same core with pin-level
-    M-cycle generation: M1 with refresh (R on A0–A6, A7 = 0, IFF2 on A15),
+    M-cycle generation: M1 with refresh (I on A15–A8, R on A7–A0),
     3-T memory cycles, 4-T I/O with its automatic wait, 6-T interrupt
-    acknowledge, `WAIT` sampling at T2 falling edge, `BUSRQ`/`BUSACK` float and
+    acknowledge, `WAIT` sampled for as long as it is low, `BUSRQ`/`BUSACK` float and
     `HALT` refresh continuation. Verify cycle shapes and T-state counts against
     the extracted UM0080 tables instruction by instruction, with the
     instruction-level oracle used only for architectural state.
@@ -102,12 +102,12 @@ reach into the functional engine for pin behavior.
 
 | Milestone | Evidence required | Status |
 |---|---|---|
-| Sources pinned | hashes in `references/README.md` | Not started |
-| Flag/timing tables extracted | hashed table file + review | Not started |
-| Functional core, documented set | lint clean, per-page opcode tests | Not started |
-| Undocumented set | assumption rows fulfilled, ZEXALL pass | Not started |
-| Oracle differential | zero mismatches over the corpus, negative control fails | Not started |
-| Real software | CP/M 2.2 software transcript + hash | Not started |
-| Formal | bmc/prove/cover all pass, covers reachable | Not started |
-| Native timing | per-instruction cycle-shape comparison | Not started |
-| Synthesis and report | tool logs, area, honest limitations | Not started |
+| Sources pinned | hashes in `references/README.md` | Oracle and exercisers pinned; manuals are linked, not vendored |
+| Flag/timing tables extracted | hashed table file + review | Not done. Flags are checked against the instruction corpus instead |
+| Functional core, documented set | lint clean, per-page opcode tests | Done |
+| Undocumented set | assumption rows fulfilled, ZEXALL pass | Done |
+| Oracle differential | zero mismatches over the corpus, negative control fails | Done |
+| Real software | CP/M 2.2 software transcript + hash | Exercisers run under a BDOS harness; no application program yet |
+| Formal | bmc/prove/cover all pass, covers reachable | Done for the bus contract and interrupts; ALU equivalence and decoder totality open |
+| Native timing | per-instruction cycle-shape comparison | Cycle shapes done; internal T-states open |
+| Synthesis and report | tool logs, area, honest limitations | Done for generic cells and iCE40 |

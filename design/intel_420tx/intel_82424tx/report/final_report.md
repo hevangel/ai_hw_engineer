@@ -1,0 +1,86 @@
+# 82424TX report
+
+`scripts/run_all.sh` passed on 2026-12-26 (Verilator 5.020, SymbiYosys with
+Yices and Yosys 0.72).
+
+| Step | Result |
+|---|---|
+| Lint (`-Wall`; DECLFILENAME, PINCONNECTEMPTY waived) | pass |
+| Formal | prove and cover pass |
+| Simulation | core 360, processor bus 36938, PCI master 141972, end to end 2333, DRAM controller 24014, PCI target 790617, L2 445589, CPU to PCI buffer 428871, CPU to memory buffer 535408 checks; 0 failures |
+| Register and attribute map comparison with 86Box (b9fb279) | 8744 values, 8 explained differences |
+| Generic synthesis | 9909 cells; `check` clean, no latches |
+
+Deliberate bugs, all caught: an off-by-one row boundary, a lock that leaves
+SMRAM open, swapped read and write enables, IDSEL one bit low, and (by formal)
+a lock that is ignored; on the bus, a line fill that keeps the CPU's byte
+enables, no burst continuation, both interrupt acknowledges forwarded, a
+shutdown counted as a master abort, and a dword write reaching CSE; on PCI,
+an early DEVSEL# time-out, a retry reported as done, odd parity and a missed
+target abort; in the DRAM controller, a page hit that ignores the row address,
+a short refresh pulse, too rare a refresh, an ignored bank bit and swapped row
+address bits. Removing the precharge wait was not caught: the state sequence
+already gives two clocks, so the counter was removed.
+
+A first version of the properties read internal signals through hierarchical
+names, which Yosys turns into one-bit wires. It failed, so nothing passed
+falsely; the properties now sit in the core under `FORMAL`.
+
+In the PCI target and snoop logic, also all caught: MEMCS# looked for in one
+clock only, the CDC's own cycles claimed, a write not invalidated, byte enables
+ignored, bursts not disconnected, one side starving or losing its DRAM grant,
+no snoop while waiting for PCI, a missing EADS#, the address driven a clock
+early, and a burst address taken while floating. Going straight to idle after a
+transaction instead of through a turn-off wait behaves the same, so was not a
+defect.
+
+Building the target showed that the 82378IB gave no MEMCS# for its own DMA
+cycles ([failure note](../../../../failure_notes/2026-12-26-intel82378ib-memcs-own-cycles.md)).
+
+In the cache, also all caught: a hit without the valid bit, PCI writes marking
+lines dirty or skipping the SRAM, write hits that do not set dirty, no
+write-back, SMRAM or addresses beyond the tags cached, every entry written
+valid, the hit timing bit ignored, a flush that skips lines, allocation on
+uncached reads, PCI accesses treated as the processor's, and a flush cycle
+answered without flushing.
+
+In the buffers, all caught: a PCI burst that ignores STOP# or ends without it,
+a latency timer ignored, pushes past four, a wrong queue tail, read around
+write ignoring the line, a master let in ahead of posted writes, a target burst
+past the line or without linear order, read data taken while the buffer is
+full, TRDY# withdrawn by an early drain, the buffer hidden from the rest of the
+chip, and processor cycles not held for it. Two other mutations of the PCI
+master behave the same as the original against any target that keeps the bus
+rules.
+
+Formal found two defects before they were committed: the master would burst a
+read if asked, and the target read 54h bit 0 during a transaction, so a
+processor write to it could withdraw TRDY#.
+
+Yosys 0.72 fails an internal assertion when it re-encodes this design's state
+machines, so synthesis runs with `-nofsm` and `check -assert`.
+
+## Limits
+
+- No data sheet for this chip. Register meaning rests on the sources tagged in
+  the spec and on its assumptions.
+- No cache or DRAM parity. In
+  [saturn_486](../../../../system/saturn_486/report/final_report.md) a BIOS self
+  test runs with the reset settings, and only firmware written here runs with
+  the caches and posting on.
+- The cache's organisation and timing are our own (A16-A19). A hit is slower
+  than the chip's 2-1-1-1 burst, and the SRAMs are behavioural models.
+- A flush walks one line at a time: about 65,000 clocks for 512 KB, during
+  which a PCI master may wait long for a cache invalidation.
+- PCI reads fetch one dword at a time from DRAM; a burst waits for each.
+  LOCK# is not honoured.
+- The posting buffers' depths and ordering rules are this design's (A20-A22);
+  there is no proof of the CPU to PCI buffer, and no timing was compared with
+  the chip.
+- The DRAM model and its part limits were written here from recalled 70 ns
+  figures, not taken from a vendor model or data sheet.
+- The PCI rules are from memory of the specification (A11). The test with the
+  82378IB checks the two against each other, but both were written here, so a
+  shared misreading would pass.
+- The processor bus was checked only against a bus master written for this
+  testbench from Intel's description, not against a 486 model.

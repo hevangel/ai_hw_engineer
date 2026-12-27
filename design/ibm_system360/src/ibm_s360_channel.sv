@@ -24,6 +24,7 @@ module ibm_s360_channel #(
 ) (
     input  logic        clk,
     input  logic        rst_n,
+    input  logic        sys_reset = 1'b0,
 
     // CPU I/O instruction interface (SIO=0, TIO=1, HIO=2, TCH=3)
     input  logic        cpu_req,
@@ -33,6 +34,7 @@ module ibm_s360_channel #(
     output logic        cpu_done,
     output logic [1:0]  cpu_cc,
     output logic        cpu_store_csw,
+    output logic        cpu_csw_status_only,
     output logic [63:0] cpu_csw,
 
     // IPL control interface
@@ -101,6 +103,7 @@ module ibm_s360_channel #(
   logic        busy_q;
   logic        ipl_mode_q;
   logic [10:0] dev_addr_q;
+  logic        dev_ready_q;
   logic [3:0]  key_q;
   logic [23:0] ccw_addr_q;
   logic [7:0]  cmd_q;
@@ -124,6 +127,7 @@ module ibm_s360_channel #(
   logic        cpu_done_q;
   logic [1:0]  cpu_cc_q;
   logic        cpu_store_csw_q;
+  logic        cpu_csw_status_only_q;
   logic [63:0] cpu_csw_q;
 
   // Registered IPL completion pulses
@@ -242,7 +246,7 @@ module ibm_s360_channel #(
   assign ccw_flags_bad  = (w1_flags[2:0] != 3'b000);
   assign ccw_count_zero = (w1_count == 16'd0);
 
-  // Channel presence check for TCH (channels 0..6 valid; channel 7 not operational)
+  // Channel presence check (channels 0..6 valid; channel 7 not operational)
   logic tch_ch_present;
   always_comb begin
     if (cpu_io_addr[10:8] < 3'd7) begin
@@ -252,107 +256,142 @@ module ibm_s360_channel #(
     end
   end
 
+  // True only when HIO terminates the currently active burst operation.
+  logic hio_halts_active;
+  assign hio_halts_active = cpu_req && (cpu_op == CHOP_HIO) &&
+                            tch_ch_present && busy_q && (dev_addr_q == cpu_io_addr);
+
   // Main channel FSM
   always_ff @(posedge clk) begin
-    if (!rst_n) begin
-      cstate             <= CH_IDLE;
-      busy_q             <= 1'b0;
-      ipl_mode_q         <= 1'b0;
-      dev_addr_q         <= 11'd0;
-      key_q              <= 4'd0;
-      ccw_addr_q         <= 24'd0;
-      cmd_q              <= 8'd0;
-      data_addr_q        <= 24'd0;
-      flags_q            <= 8'd0;
-      count_q            <= 16'd0;
-      ch_stat_q          <= 8'd0;
-      data_chain_q       <= 1'b0;
-      tic_seen_q         <= 1'b0;
-      ccw_is_tic_q       <= 1'b0;
-      eof_seen_q         <= 1'b0;
-      dev_done_latched_q <= 1'b0;
-      dev_stat_latched_q <= 8'd0;
-      pend_valid_q       <= 1'b0;
-      pend_addr_q        <= 11'd0;
-      pend_csw_q         <= 64'd0;
-      cpu_done_q         <= 1'b0;
-      cpu_cc_q           <= 2'd0;
-      cpu_store_csw_q    <= 1'b0;
-      cpu_csw_q          <= 64'd0;
-      ipl_done_q         <= 1'b0;
-      ipl_err_q          <= 1'b0;
-      io_cmd_valid_q     <= 1'b0;
-      io_cmd_code_q      <= 8'd0;
-      io_halt_req_q      <= 1'b0;
+    if (!rst_n || sys_reset) begin
+      cstate                <= CH_IDLE;
+      busy_q                <= 1'b0;
+      ipl_mode_q            <= 1'b0;
+      dev_addr_q            <= 11'd0;
+      dev_ready_q           <= 1'b0;
+      key_q                 <= 4'd0;
+      ccw_addr_q            <= 24'd0;
+      cmd_q                 <= 8'd0;
+      data_addr_q           <= 24'd0;
+      flags_q               <= 8'd0;
+      count_q               <= 16'd0;
+      ch_stat_q             <= 8'd0;
+      data_chain_q          <= 1'b0;
+      tic_seen_q            <= 1'b0;
+      ccw_is_tic_q          <= 1'b0;
+      eof_seen_q            <= 1'b0;
+      dev_done_latched_q    <= 1'b0;
+      dev_stat_latched_q    <= 8'd0;
+      pend_valid_q          <= 1'b0;
+      pend_addr_q           <= 11'd0;
+      pend_csw_q            <= 64'd0;
+      cpu_done_q            <= 1'b0;
+      cpu_cc_q              <= 2'd0;
+      cpu_store_csw_q       <= 1'b0;
+      cpu_csw_status_only_q <= 1'b0;
+      cpu_csw_q             <= 64'd0;
+      ipl_done_q            <= 1'b0;
+      ipl_err_q             <= 1'b0;
+      io_cmd_valid_q        <= 1'b0;
+      io_cmd_code_q         <= 8'd0;
+      io_halt_req_q         <= 1'b0;
     end else begin
       // Default single-cycle pulses
-      cpu_done_q     <= 1'b0;
-      cpu_store_csw_q<= 1'b0;
-      ipl_done_q     <= 1'b0;
-      ipl_err_q      <= 1'b0;
-      io_cmd_valid_q <= 1'b0;
-      io_halt_req_q  <= 1'b0;
+      cpu_done_q            <= 1'b0;
+      cpu_store_csw_q       <= 1'b0;
+      cpu_csw_status_only_q <= 1'b0;
+      ipl_done_q            <= 1'b0;
+      ipl_err_q             <= 1'b0;
+      io_cmd_valid_q        <= 1'b0;
+      io_halt_req_q         <= 1'b0;
 
       // Clear pending I/O interruption on CPU acknowledge
       if (io_int_ack) begin
         pend_valid_q <= 1'b0;
+        ch_stat_q    <= ch_stat_q & ~CS_PCI;
       end
 
-      // Handle TCH and TIO concurrently with channel DMA so CPU polling
-      // never stalls or drops a byte transfer.
-      if (cpu_req && cpu_op == CHOP_TCH) begin
+      // Handle TCH, TIO, HIO, and busy-state SIO concurrently with channel DMA
+      // so CPU I/O instructions never hang or drop a byte transfer (A22-6821-7 pp. 92-98).
+      if (cpu_req && (cpu_op == CHOP_TCH)) begin
         cpu_done_q <= 1'b1;
         if (!tch_ch_present) begin
           cpu_cc_q <= 2'd3; // channel not operational
-        end else if (busy_q && dev_addr_q[10:8] == cpu_io_addr[10:8]) begin
+        end else if (busy_q && (dev_addr_q[10:8] == cpu_io_addr[10:8])) begin
           cpu_cc_q <= 2'd2; // operating in burst mode
-        end else if (pend_valid_q && pend_addr_q[10:8] == cpu_io_addr[10:8]) begin
+        end else if (pend_valid_q && (pend_addr_q[10:8] == cpu_io_addr[10:8])) begin
           cpu_cc_q <= 2'd1; // interruption pending in channel
         end else begin
           cpu_cc_q <= 2'd0; // channel available
         end
-      end else if (cpu_req && cpu_op == CHOP_TIO) begin
+      end else if (cpu_req && (cpu_op == CHOP_TIO)) begin
         cpu_done_q <= 1'b1;
-        if (!io_dev_present && !(busy_q && dev_addr_q == cpu_io_addr)) begin
+        if (!tch_ch_present) begin
+          cpu_cc_q <= 2'd3; // uninstalled channel -> not operational
+        end else if (busy_q) begin
+          cpu_cc_q <= 2'd2; // channel working -> busy
+        end else if (pend_valid_q && (pend_addr_q == cpu_io_addr)) begin
+          cpu_cc_q              <= 2'd1; // full CSW stored
+          cpu_store_csw_q       <= 1'b1;
+          cpu_csw_status_only_q <= 1'b0;
+          cpu_csw_q             <= pend_csw_q;
+          pend_valid_q          <= 1'b0;
+        end else if (pend_valid_q && (pend_addr_q[10:8] == cpu_io_addr[10:8])) begin
+          cpu_cc_q <= 2'd2; // interruption pending for another device on channel
+        end else if (!io_dev_present) begin
           cpu_cc_q <= 2'd3; // not operational
-        end else if (busy_q && dev_addr_q == cpu_io_addr) begin
-          cpu_cc_q <= 2'd2; // busy
-        end else if (pend_valid_q && pend_addr_q == cpu_io_addr) begin
-          cpu_cc_q        <= 2'd1; // CSW stored
-          cpu_store_csw_q <= 1'b1;
-          cpu_csw_q       <= pend_csw_q;
-          pend_valid_q    <= 1'b0;
         end else if (!io_dev_ready) begin
-          cpu_cc_q        <= 2'd1; // unit check (intervention required)
-          cpu_store_csw_q <= 1'b1;
-          cpu_csw_q       <= {4'd0, 4'd0, 24'd0, US_UC, 8'h00, 16'd0};
+          cpu_cc_q              <= 2'd1; // unit check (intervention required)
+          cpu_store_csw_q       <= 1'b1;
+          cpu_csw_status_only_q <= 1'b0;
+          cpu_csw_q             <= {4'd0, 4'd0, 24'd0, US_UC, 8'h00, 16'd0};
         end else begin
           cpu_cc_q <= 2'd0; // available
         end
+      end else if (cpu_req && (cpu_op == CHOP_HIO)) begin
+        cpu_done_q <= 1'b1;
+        if (!tch_ch_present) begin
+          cpu_cc_q <= 2'd3; // uninstalled channel -> not operational
+        end else if (busy_q) begin
+          if (dev_addr_q == cpu_io_addr) begin
+            // A22-6821-7 pp. 92, 97, 110: HIO during burst returns CC 2,
+            // terminates the operation, and queues an interruption with residual count.
+            io_halt_req_q <= 1'b1;
+            busy_q        <= 1'b0;
+            ipl_mode_q    <= 1'b0;
+            cstate        <= CH_IDLE;
+            cpu_cc_q      <= 2'd2;
+            pend_valid_q  <= 1'b1;
+            pend_addr_q   <= dev_addr_q;
+            pend_csw_q    <= {key_q, 4'd0, ccw_addr_q + 24'd8,
+                              US_CE | US_DE, ch_stat_q, count_q};
+          end else begin
+            // Channel busy on another device: CC 2, active transfer undisturbed.
+            cpu_cc_q <= 2'd2;
+          end
+        end else if (!io_dev_present) begin
+          cpu_cc_q <= 2'd3; // not operational
+        end else if (pend_valid_q && (pend_addr_q == cpu_io_addr)) begin
+          cpu_cc_q <= 2'd0; // interruption pending in subchannel
+        end else begin
+          // Idle device: CC 1 with CSW status field stored as zero (pp. 92, 97, 119).
+          cpu_cc_q              <= 2'd1;
+          cpu_store_csw_q       <= 1'b1;
+          cpu_csw_status_only_q <= 1'b1;
+          cpu_csw_q             <= 64'd0;
+        end
+      end else if (cpu_req && (cpu_op == CHOP_SIO) && (cstate != CH_IDLE)) begin
+        // SIO while channel is working: CC 3 if channel absent, else CC 2 (p. 92).
+        cpu_done_q <= 1'b1;
+        cpu_cc_q   <= !tch_ch_present ? 2'd3 : 2'd2;
       end
 
-      // Handle HIO asynchronously even when busy; otherwise advance channel FSM.
-      if (cpu_req && cpu_op == CHOP_HIO) begin
-        cpu_done_q <= 1'b1;
-        if (!io_dev_present && !(busy_q && dev_addr_q == cpu_io_addr)) begin
-          cpu_cc_q <= 2'd3; // not operational
-        end else if (busy_q && dev_addr_q == cpu_io_addr) begin
-          io_halt_req_q   <= 1'b1;
-          busy_q          <= 1'b0;
-          ipl_mode_q      <= 1'b0;
-          cstate          <= CH_IDLE;
-          cpu_cc_q        <= 2'd1; // CSW stored
-          cpu_store_csw_q <= 1'b1;
-          cpu_csw_q       <= {key_q, 4'd0, ccw_addr_q + 24'd8,
-                              US_CE | US_DE, ch_stat_q, count_q};
-        end else begin
-          cpu_cc_q <= 2'd0; // subchannel not working
-        end
-      end else begin
+      // Always advance the channel FSM unless HIO halted the active operation.
+      if (!hio_halts_active) begin
         case (cstate)
           CH_IDLE: begin
             if (ipl_start) begin
-              // Standalone IPL (A22-6821-7 p. 106): implicit READ 24 bytes into 0x000000
+              // Standalone IPL (A22-6821-7 p. 123): implicit READ 24 bytes into 0x000000
               // with CC | SLI flags (0x60), key 0.
               if (!io_dev_present || !io_dev_ready) begin
                 ipl_done_q <= 1'b1;
@@ -378,26 +417,25 @@ module ibm_s360_channel #(
                 io_cmd_code_q      <= 8'h02;
                 cstate             <= CH_XFER;
               end
-            end else if (cpu_req && cpu_op == CHOP_SIO) begin
-              if (!io_dev_present) begin
+            end else if (cpu_req && (cpu_op == CHOP_SIO)) begin
+              if (!tch_ch_present || !io_dev_present) begin
                 cpu_done_q <= 1'b1;
                 cpu_cc_q   <= 2'd3; // not operational
-              end else if (busy_q || (pend_valid_q && pend_addr_q == cpu_io_addr)) begin
+              end else if (busy_q || pend_valid_q) begin
+                // Pending interruption in channel/subchannel: CC 2, preserve slot (p. 92).
                 cpu_done_q <= 1'b1;
-                cpu_cc_q   <= 2'd2; // channel or subchannel busy
+                cpu_cc_q   <= 2'd2;
               end else if (cpu_caw[27:24] != 4'd0 || cpu_caw[2:0] != 3'd0 ||
                            cpu_caw[23:0] >= MEM_SIZE_BYTES) begin
-                cpu_done_q      <= 1'b1;
-                cpu_cc_q        <= 2'd1;
-                cpu_store_csw_q <= 1'b1;
-                cpu_csw_q       <= {cpu_caw[31:28], 4'd0, 24'd0, 8'h00, CS_PROG, 16'd0};
-              end else if (!io_dev_ready) begin
-                cpu_done_q      <= 1'b1;
-                cpu_cc_q        <= 2'd1;
-                cpu_store_csw_q <= 1'b1;
-                cpu_csw_q       <= {cpu_caw[31:28], 4'd0, 24'd0, US_UC, 8'h00, 16'd0};
+                cpu_done_q            <= 1'b1;
+                cpu_cc_q              <= 2'd1;
+                cpu_store_csw_q       <= 1'b1;
+                cpu_csw_status_only_q <= 1'b1;
+                cpu_csw_q             <= {cpu_caw[31:28], 4'd0, 24'd0, 8'h00, CS_PROG, 16'd0};
               end else begin
+                // Latch readiness and fetch first CCW (Sense is allowed when not ready).
                 dev_addr_q   <= cpu_io_addr;
+                dev_ready_q  <= io_dev_ready;
                 key_q        <= cpu_caw[31:28];
                 ccw_addr_q   <= cpu_caw[23:0];
                 ipl_mode_q   <= 1'b0;
@@ -411,23 +449,54 @@ module ibm_s360_channel #(
           end
 
           CH_SIO_FETCH0: begin
-            cmd_q       <= ch_mem_rdata[31:24];
-            data_addr_q <= ch_mem_rdata[23:0];
-            cstate      <= CH_SIO_FETCH1;
+            if (ch_mem_prot_err) begin
+              // CCW fetch protection check (A22-6821-7 pp. 93, 107).
+              cpu_done_q            <= 1'b1;
+              cpu_cc_q              <= 2'd1;
+              cpu_store_csw_q       <= 1'b1;
+              cpu_csw_status_only_q <= 1'b1;
+              cpu_csw_q             <= {key_q, 4'd0, 24'd0, 8'h00, CS_PROT, 16'd0};
+              cstate                <= CH_IDLE;
+            end else begin
+              cmd_q       <= ch_mem_rdata[31:24];
+              data_addr_q <= ch_mem_rdata[23:0];
+              cstate      <= CH_SIO_FETCH1;
+            end
           end
 
           CH_SIO_FETCH1: begin
-            // First CCW cannot be TIC, invalid command, zero count, or have reserved flags.
-            if (ccw_is_tic || ccw_cmd_bad || ccw_flags_bad || ccw_count_zero) begin
-              cpu_done_q      <= 1'b1;
-              cpu_cc_q        <= 2'd1;
-              cpu_store_csw_q <= 1'b1;
-              cpu_csw_q       <= {key_q, 4'd0, ccw_addr_q + 24'd8, 8'h00, CS_PROG, 16'd0};
-              cstate          <= CH_IDLE;
+            if (ch_mem_prot_err) begin
+              cpu_done_q            <= 1'b1;
+              cpu_cc_q              <= 2'd1;
+              cpu_store_csw_q       <= 1'b1;
+              cpu_csw_status_only_q <= 1'b1;
+              cpu_csw_q             <= {key_q, 4'd0, 24'd0, 8'h00, CS_PROT, 16'd0};
+              cstate                <= CH_IDLE;
+            end else if (ccw_is_tic || ccw_cmd_bad || ccw_flags_bad || ccw_count_zero) begin
+              // First CCW cannot be TIC, invalid command, zero count, or have reserved flags.
+              cpu_done_q            <= 1'b1;
+              cpu_cc_q              <= 2'd1;
+              cpu_store_csw_q       <= 1'b1;
+              cpu_csw_status_only_q <= 1'b1;
+              cpu_csw_q             <= {key_q, 4'd0, ccw_addr_q + 24'd8, 8'h00, CS_PROG, 16'd0};
+              cstate                <= CH_IDLE;
+            end else if (!dev_ready_q && (cmd_q[3:0] != 4'h4)) begin
+              // Not ready: reject non-Sense commands with Unit Check (2821 p. 23).
+              cpu_done_q            <= 1'b1;
+              cpu_cc_q              <= 2'd1;
+              cpu_store_csw_q       <= 1'b1;
+              cpu_csw_status_only_q <= 1'b1;
+              cpu_csw_q             <= {key_q, 4'd0, 24'd0, US_UC, 8'h00, 16'd0};
+              cstate                <= CH_IDLE;
             end else begin
               flags_q            <= w1_flags;
               count_q            <= w1_count;
               ch_stat_q          <= ((w1_flags & CCW_PCI) != 8'd0) ? CS_PCI : 8'h00;
+              if ((w1_flags & CCW_PCI) != 8'd0) begin
+                pend_valid_q <= 1'b1;
+                pend_addr_q  <= dev_addr_q;
+                pend_csw_q   <= {key_q, 4'd0, ccw_addr_q + 24'd8, 8'h00, CS_PCI, w1_count};
+              end
               busy_q             <= 1'b1;
               eof_seen_q         <= 1'b0;
               dev_done_latched_q <= 1'b0;
@@ -441,9 +510,12 @@ module ibm_s360_channel #(
           end
 
           CH_FETCH0: begin
-            if (ccw_addr_q[2:0] != 3'd0 || ccw_addr_q >= MEM_SIZE_BYTES) begin
-              // Program check on chained CCW fetch
+            if (ccw_addr_q[2:0] != 3'd0 || ccw_addr_q >= MEM_SIZE_BYTES || ch_mem_prot_err) begin
+              // Program/protection check on chained CCW fetch; halt device if data-chaining.
               busy_q <= 1'b0;
+              if (data_chain_q) begin
+                io_halt_req_q <= 1'b1;
+              end
               cstate <= CH_IDLE;
               if (ipl_mode_q) begin
                 ipl_done_q <= 1'b1;
@@ -451,7 +523,8 @@ module ibm_s360_channel #(
               end else begin
                 pend_valid_q <= 1'b1;
                 pend_addr_q  <= dev_addr_q;
-                pend_csw_q   <= {key_q, 4'd0, ccw_addr_q, 8'h00, ch_stat_q | CS_PROG, 16'd0};
+                pend_csw_q   <= {key_q, 4'd0, ccw_addr_q + 24'd8, 8'h00,
+                                 ch_stat_q | (ch_mem_prot_err ? CS_PROT : CS_PROG), 16'd0};
               end
             end else begin
               // During data chaining, preserve original command even across a TIC.
@@ -465,9 +538,26 @@ module ibm_s360_channel #(
           end
 
           CH_FETCH1: begin
-            if (ccw_is_tic_q) begin
+            if (ch_mem_prot_err) begin
+              busy_q <= 1'b0;
+              if (data_chain_q) begin
+                io_halt_req_q <= 1'b1;
+              end
+              cstate <= CH_IDLE;
+              if (ipl_mode_q) begin
+                ipl_done_q <= 1'b1;
+                ipl_err_q  <= 1'b1;
+              end else begin
+                pend_valid_q <= 1'b1;
+                pend_addr_q  <= dev_addr_q;
+                pend_csw_q   <= {key_q, 4'd0, ccw_addr_q + 24'd8, 8'h00, ch_stat_q | CS_PROT, 16'd0};
+              end
+            end else if (ccw_is_tic_q) begin
               if (tic_seen_q || data_addr_q[2:0] != 3'd0 || data_addr_q >= MEM_SIZE_BYTES) begin
                 busy_q <= 1'b0;
+                if (data_chain_q) begin
+                  io_halt_req_q <= 1'b1;
+                end
                 cstate <= CH_IDLE;
                 if (ipl_mode_q) begin
                   ipl_done_q <= 1'b1;
@@ -484,6 +574,9 @@ module ibm_s360_channel #(
               end
             end else if ((!data_chain_q && ccw_cmd_bad) || ccw_flags_bad || ccw_count_zero) begin
               busy_q <= 1'b0;
+              if (data_chain_q) begin
+                io_halt_req_q <= 1'b1;
+              end
               cstate <= CH_IDLE;
               if (ipl_mode_q) begin
                 ipl_done_q <= 1'b1;
@@ -498,7 +591,10 @@ module ibm_s360_channel #(
               count_q    <= w1_count;
               tic_seen_q <= 1'b0;
               if ((w1_flags & CCW_PCI) != 8'd0) begin
-                ch_stat_q <= ch_stat_q | CS_PCI;
+                ch_stat_q    <= ch_stat_q | CS_PCI;
+                pend_valid_q <= 1'b1;
+                pend_addr_q  <= dev_addr_q;
+                pend_csw_q   <= {key_q, 4'd0, ccw_addr_q + 24'd8, 8'h00, CS_PCI, w1_count};
               end
               if (!data_chain_q) begin
                 eof_seen_q         <= 1'b0;
@@ -574,7 +670,9 @@ module ibm_s360_channel #(
               logic       il_flag;
               logic       do_chain;
               ustat   = dev_done_latched_q ? dev_stat_latched_q : io_dev_status;
-              il_flag = (count_q != 16'd0) && ((flags_q & CCW_SLI) == 8'd0) &&
+              // A22-6821-7 p. 105: SLI is ignored when CD (data chaining) is set.
+              il_flag = (count_q != 16'd0) &&
+                        (((flags_q & CCW_SLI) == 8'd0) || ((flags_q & CCW_CD) != 8'd0)) &&
                         (is_read_cmd || is_write_cmd);
               cstat   = ch_stat_q | (il_flag ? CS_IL : 8'h00);
               do_chain = ((flags_q & CCW_CC) != 8'd0) &&
@@ -584,7 +682,7 @@ module ibm_s360_channel #(
               if (do_chain) begin
                 data_chain_q <= 1'b0;
                 tic_seen_q   <= 1'b0;
-                ch_stat_q    <= 8'd0;
+                ch_stat_q    <= ch_stat_q & CS_PCI;
                 ccw_addr_q   <= ccw_addr_q + ((ustat & US_SM) != 8'd0 ? 24'd16 : 24'd8);
                 cstate       <= CH_FETCH0;
               end else begin
@@ -609,19 +707,20 @@ module ibm_s360_channel #(
     end
   end
 
-  assign cpu_done       = cpu_done_q;
-  assign cpu_cc         = cpu_cc_q;
-  assign cpu_store_csw  = cpu_store_csw_q;
-  assign cpu_csw        = cpu_csw_q;
-  assign ipl_done       = ipl_done_q;
-  assign ipl_err        = ipl_err_q;
-  assign io_int_pending = pend_valid_q;
-  assign io_int_addr    = pend_addr_q;
-  assign io_int_csw     = pend_csw_q;
-  assign io_cmd_valid   = io_cmd_valid_q;
-  assign io_cmd_code    = io_cmd_code_q;
-  assign io_halt_req    = io_halt_req_q;
-  assign busy           = busy_q;
+  assign cpu_done            = cpu_done_q;
+  assign cpu_cc              = cpu_cc_q;
+  assign cpu_store_csw       = cpu_store_csw_q;
+  assign cpu_csw_status_only = cpu_csw_status_only_q;
+  assign cpu_csw             = cpu_csw_q;
+  assign ipl_done            = ipl_done_q;
+  assign ipl_err             = ipl_err_q;
+  assign io_int_pending      = pend_valid_q;
+  assign io_int_addr         = pend_addr_q;
+  assign io_int_csw          = pend_csw_q;
+  assign io_cmd_valid        = io_cmd_valid_q;
+  assign io_cmd_code         = io_cmd_code_q;
+  assign io_halt_req         = io_halt_req_q;
+  assign busy                = busy_q;
 
 endmodule
 

@@ -1,0 +1,19 @@
+{
+  "family": "altair",
+  "description": "Pinned Altair 8800 historical tape software (never committed to Git).",
+  "artifacts": [
+    {
+      "id": "altair_4k_basic_32",
+      "kind": "tape",
+      "description": "MITS Altair 4K BASIC Version 3.2 paper tape image",
+      "url": "https://deramp.com/downloads/altair/software/papertape_cassette/4K%20BASIC%20Ver%203-2.tap",
+      "allowed_hosts": ["deramp.com", "www.deramp.com"],
+      "hash_type": "sha256",
+      "hash": "fd01fd8b5c3dfbf67709809a1da6409ff1e0cb9c108fbe6a5129f8ad8e68d90f",
+      "converter": "raw",
+      "archive_name": "4kbas32.tap",
+      "output": "4kbas32.tap",
+      "redistributable": false
+    }
+  ]
+}

@@ -31,3 +31,12 @@ endfunction
 function automatic logic [86:0] fp_store(input logic [79:0] x,input logic [2:0] fmt,input logic [1:0] rc);
     fp_store={7'd0,x};
 endfunction
+function automatic logic [80:0] fp_normalize(input logic [79:0] x);
+    fp_normalize={17'd0,x[63:0]};
+endfunction
+function automatic logic [86:0] fp_pack(input logic sign_bit,
+    input integer exponent, input logic [130:0] magnitude,
+    input logic [1:0] rc, input integer precision,
+    input integer emin, input integer emax);
+    fp_pack={7'd0,sign_bit,15'd0,magnitude[66:3]};
+endfunction

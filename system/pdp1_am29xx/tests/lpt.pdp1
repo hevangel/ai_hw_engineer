@@ -1,0 +1,32 @@
+; Type 64 line printer: fill (pulse 010), print (pulse 0), space (pulse 020+n).
+; Prints three lines of text, an overprint line, then spaces and a form feed.
+.org 0
+        jmp main
+.org 0o100
+w1:     .word 0o010203     ; chars "123"
+w2:     .word 0o414243     ; 'J' 'K' 'L'
+w3:     .word 0o757677     ; ']' '|' '['
+w4:     .word 0o616263     ; 'A' 'B' 'C'
+.org 0o200
+main:   lio w1
+        iot 0o45 0o10
+        lio w2
+        iot 0o45 0o10
+        lio w3
+        iot 0o45 0o10
+        ioti 0o45 0           ; print
+        ioti 0o45 0o20        ; space 1
+        lio w4
+        iot 0o45 0o10
+        iot 0o45 0o10         ; same word twice
+        ioti 0o45 0           ; print
+        lio w1
+        iot 0o45 0o10
+        ioti 0o45 0           ; overprint (CR first)
+        ioti 0o45 0o23        ; space 6
+        lio w2
+        iot 0o45 0o10
+        ioti 0o45 0           ; print
+        ioti 0o45 0o27        ; form feed
+        ioti 0o45 0o22        ; space 3
+        hlt

@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Intel SIM8-01</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Intel SIM8-01 <span>MCS-8 development board · 8008-1 · 500 kHz</span></h1>
+  <div id="health" class="badge">connecting…</div>
+</header>
+
+<main>
+  <section class="panel">
+    <h2>Front panel</h2>
+    <div class="row">
+      <button id="btnReset" class="big">Reset</button>
+      <button id="btnRun" class="big">Run</button>
+      <button id="btnPause" class="big">Pause</button>
+      <button id="btnStep" class="big">Step</button>
+      <button id="btnCycle" class="big">Cycle</button>
+    </div>
+    <div class="row">
+      <label>Interrupt jam</label>
+      <select id="jamSel">
+        <option value="5">RST 0 (reset)</option>
+        <option value="0">NOP (start)</option>
+        <option value="ff">0xFF</option>
+      </select>
+      <button id="btnJam">Interrupt</button>
+    </div>
+    <div class="row">
+      <label>Status</label>
+      <span id="stateLine" class="mono"></span>
+    </div>
+    <div class="row">
+      <span class="led" id="ledHalt"></span> HALT
+      <span class="led" id="ledPark"></span> STOPPED
+      <span class="led" id="ledRun"></span> RUN
+    </div>
+    <div class="regs">
+      <div>PC <b id="regPc" class="mono">0000</b></div>
+      <div>A <b id="regA" class="mono">00</b></div>
+      <div>F <b id="regF" class="mono">0000</b></div>
+      <div>CY <b id="regCy" class="mono">0000</b></div>
+      <div>INS <b id="regIns" class="mono">0</b></div>
+      <div>Bus <b id="regBus" class="mono">0000/00</b></div>
+    </div>
+    <h3>Output latches (write-inverted)</h3>
+    <div id="outputs" class="outputs"></div>
+    <h3>RAM (banks 0-3 @ 0x800)</h3>
+    <div class="row">
+      <label>Address</label>
+      <input id="memAddr" type="text" value="800" class="mono">
+      <label>Value</label>
+      <input id="memVal" type="text" value="00" class="mono">
+      <button id="btnPoke">POKE</button>
+    </div>
+    <pre id="ramdump" class="mono"></pre>
+  </section>
+
+  <section class="tty">
+    <h2>ASR-33 Teletype</h2>
+    <div id="printer" class="printer mono"></div>
+    <div class="row">
+      <input id="ttyInput" type="text" placeholder="type here…" autocomplete="off">
+      <button id="btnTtySend">Send</button>
+    </div>
+    <h3>Paper tape reader</h3>
+    <div class="row">
+      <input id="tapeFile" type="file" accept=".tape,.bin,.hex">
+      <span id="tapeInfo" class="mono"></span>
+    </div>
+    <div class="row">
+      <span class="led" id="ledReader"></span> READER CONTROL
+      <span class="led" id="ledRx"></span> RX busy
+    </div>
+  </section>
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>

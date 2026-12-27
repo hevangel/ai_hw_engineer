@@ -152,6 +152,9 @@ module ibm_s360_channel_props (
     assert (!io_wr_valid || !ch_mem_prot_err);
   end
 
+  logic ch_present;
+  assign ch_present = (cpu_io_addr[10:8] < 3'd7) && io_chan_present[cpu_io_addr[10:8]];
+
   always_ff @(posedge clk) begin
     if (f_past_valid && rst_n && $past(!rst_n)) begin
       assert (!busy);
@@ -172,8 +175,9 @@ module ibm_s360_channel_props (
         assert (cpu_done && cpu_cc == 2'd3 && !cpu_store_csw);
       end
 
-      // SIO with unaligned CAW or nonzero CAW[27:24] -> CC 1 + CS_PROG.
+      // SIO with unaligned CAW or nonzero CAW[27:24] -> CC 1 + CS_PROG (when channel & device present).
       if ($past(cpu_req) && $past(cpu_op) == 2'd0 && !$past(busy) &&
+          $past(ch_present) &&
           $past(io_dev_present) && !$past(io_int_pending) && !$past(ch_mem_req) &&
           ($past(cpu_caw[27:24]) != 4'd0 || $past(cpu_caw[2:0]) != 3'd0 ||
            $past(cpu_caw[23:0]) >= MEM_SIZE)) begin
@@ -181,10 +185,28 @@ module ibm_s360_channel_props (
                 ((cpu_csw[23:16] & CS_PROG) != 8'd0));
       end
 
-      // HIO on busy addressed device -> halts, clears busy, stores CSW (CC 1).
-      if ($past(cpu_req) && $past(cpu_op) == 2'd2 && $past(busy) &&
-          $past(cpu_io_addr) == $past(io_dev_addr)) begin
-        assert (cpu_done && cpu_cc == 2'd1 && cpu_store_csw && io_halt_req && !busy);
+      // Bounded-response: any CPU I/O request while channel is busy responds in 1 cycle (#18, #44).
+      if ($past(cpu_req) && $past(busy)) begin
+        assert (cpu_done);
+      end
+
+      // SIO while channel is busy -> CC 2 (or CC 3 if channel absent), never hangs (#18).
+      if ($past(cpu_req) && ($past(cpu_op) == 2'd0) && $past(busy)) begin
+        assert (cpu_done && ((cpu_cc == 2'd2) || (cpu_cc == 2'd3)) && !cpu_store_csw);
+      end
+
+      // SIO while an interruption is pending -> CC 2 (or CC 3), pending slot preserved (#21).
+      if ($past(cpu_req) && ($past(cpu_op) == 2'd0) && !$past(busy) &&
+          $past(io_int_pending) && !$past(io_int_ack) && !$past(ch_mem_req)) begin
+        assert (cpu_done && ((cpu_cc == 2'd2) || (cpu_cc == 2'd3)) && io_int_pending);
+      end
+
+      // HIO on busy addressed device -> CC 2, halts, clears busy, queues pending int (#23).
+      if ($past(cpu_req) && ($past(cpu_op) == 2'd2) && $past(busy) &&
+          ($past(cpu_io_addr) == $past(io_dev_addr)) &&
+          $past(ch_present)) begin
+        assert (cpu_done && (cpu_cc == 2'd2) && !cpu_store_csw &&
+                io_halt_req && !busy && io_int_pending);
       end
 
       // IPL on absent/not-ready device -> immediate error pulse.
@@ -196,7 +218,7 @@ module ibm_s360_channel_props (
       // Non-vacuity cover points.
       cover (cpu_done && cpu_cc == 2'd0 && busy);
       cover (cpu_done && cpu_cc == 2'd1 && cpu_store_csw && ((cpu_csw[23:16] & CS_PROG) != 8'd0));
-      cover (cpu_done && cpu_cc == 2'd1 && io_halt_req);
+      cover (cpu_done && cpu_cc == 2'd2 && io_halt_req);
       cover (io_int_pending);
       cover (ch_mem_we);
       cover (ipl_done && !ipl_err);

@@ -47,6 +47,22 @@ class Simulator:
             self.cmd.append('--fda-ro')
         if args.fdb_ro:
             self.cmd.append('--fdb-ro')
+        if args.hda:
+            self.cmd.append(f'--hda={args.hda}')
+        if args.hdb:
+            self.cmd.append(f'--hdb={args.hdb}')
+        if args.hda_type is not None:
+            self.cmd.append(f'--hda-type={args.hda_type}')
+        if args.hdb_type is not None:
+            self.cmd.append(f'--hdb-type={args.hdb_type}')
+        if args.hda_chs:
+            self.cmd.append(f'--hda-chs={args.hda_chs}')
+        if args.hdb_chs:
+            self.cmd.append(f'--hdb-chs={args.hdb_chs}')
+        if args.hda_ro:
+            self.cmd.append('--hda-ro')
+        if args.hdb_ro:
+            self.cmd.append('--hdb-ro')
         if args.write_back:
             self.cmd.append('--write-back')
         if args.script:
@@ -129,6 +145,14 @@ def main():
     parser.add_argument('--fdb-type')
     parser.add_argument('--fda-ro', action='store_true')
     parser.add_argument('--fdb-ro', action='store_true')
+    parser.add_argument('--hda')
+    parser.add_argument('--hdb')
+    parser.add_argument('--hda-type', type=int)
+    parser.add_argument('--hdb-type', type=int)
+    parser.add_argument('--hda-chs')
+    parser.add_argument('--hdb-chs')
+    parser.add_argument('--hda-ro', action='store_true')
+    parser.add_argument('--hdb-ro', action='store_true')
     parser.add_argument('--write-back', action='store_true')
     parser.add_argument('--batch-dir')
     parser.add_argument('--script')
@@ -212,6 +236,11 @@ def main():
                     self.send({'batch': True, 'dir': str(batch_dir),
                                'status': json.loads(status.read_text()) if status.exists() else None,
                                'frames': json.loads(frames.read_text()) if frames.exists() else []})
+                elif path == '/api/batch/audio.wav':
+                    if not batch_dir or not (batch_dir / 'audio.wav').exists():
+                        self.send({'error': 'no audio yet'}, 404)
+                        return
+                    self.send((batch_dir / 'audio.wav').read_bytes(), kind='audio/wav')
                 elif path.startswith('/api/batch/'):
                     name = path[len('/api/batch/'):]
                     if not batch_dir or not re.fullmatch(r'(latest|frames/[0-9A-F]{12})\.png', name):

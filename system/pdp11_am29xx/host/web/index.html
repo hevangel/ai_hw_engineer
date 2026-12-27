@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDP-11/20 Am29xx Panel</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>DEC PDP-11/20 <span>KA11 · Am2901 × 4 · Am2910 · 28K × 16</span></h1>
+  <div class="status"><span id="run-lamp" class="lamp"></span><span id="status-text">stopped</span><span id="cycle-text"></span></div>
+</header>
+<main>
+  <section class="panel console">
+    <h2>Indicators</h2>
+    <div class="lamps" id="lamps"></div>
+    <h2>Switch register (177570)</h2>
+    <div class="row"><div id="sw-bits" class="bits"></div><output id="sw-value">000000</output></div>
+    <div class="buttons">
+      <button id="halt" title="HALT/ENABLE switch">ENABLE</button>
+      <button id="ldad">LOAD ADDR</button>
+      <button id="exam">EXAM</button>
+      <button id="dep">DEP</button>
+      <button id="cont">CONT</button>
+      <button id="start">START</button>
+      <button id="step" title="CONT with HALT down: one instruction">S-INST</button>
+      <button id="demo">LOAD DEMO</button>
+    </div>
+    <p class="hint" id="memline">Octal throughout. LOAD ADDR takes the address from the switches; EXAM and DEP step by 2. With HALT down, CONT executes one instruction.</p>
+    <h2>Registers</h2>
+    <table class="regs" id="regs"></table>
+  </section>
+  <section class="panel tty">
+    <h2>Console teletype (KL11, 177560)</h2>
+    <pre id="terminal"></pre>
+    <div class="keys"><input id="key-input" placeholder="type here, Enter sends"><button id="send">SEND</button></div>
+  </section>
+  <section class="panel wide">
+    <h2>Microcycle waveform <span class="sub">last 96 microcycles · sequencer address, Y bus, MAR, IR, trace</span></h2>
+    <div class="wave-wrap"><svg id="wave" role="img" aria-label="Microcycle waveform"></svg></div>
+  </section>
+  <section class="panel wide">
+    <h2>Instruction trace <span class="sub">PC, SP and PSW at each fetch (the SIMH history columns)</span></h2>
+    <div class="trace-wrap"><table class="trace" id="trace"></table></div>
+  </section>
+</main>
+<script id="bootstrap" type="application/json">{}</script>
+<script src="app.js"></script>
+</body>
+</html>

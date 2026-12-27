@@ -1,0 +1,23 @@
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 3
+cover: mode cover
+cover: depth 6
+
+[engines]
+smtbmc --unroll z3
+
+[script]
+read -formal -sv intel_43204_regs.sv intel_43204_regs_props.sv
+# A case statement turned into a ROM would have free contents in the induction step.
+hierarchy -check -top intel_43204_regs_props
+proc -norom
+prep -top intel_43204_regs_props
+
+[files]
+../src/intel_43204_regs.sv
+intel_43204_regs_props.sv

@@ -1,0 +1,320 @@
+`timescale 1ns/1ps
+// Second level cache controller of the 82424TX: direct mapped, 64 to 512 KB,
+// 16 byte lines, write-through or write-back, a 9 bit tag with a valid bit and
+// a separate dirty bit in external SRAM. It sits on the DRAM port, so the
+// processor and PCI masters see one memory and no snoop has to write back.
+// ASSUMPTION: A16-A19 (spec): organisation, when lines are allocated, PCI
+// accesses, the flush walk and the SRAM timing.
+module cdc_l2 (
+    input  wire logic        clk,
+    input  wire logic        rst_n,
+    // register 52h: size 7:6, present 5, fast 2, write-back 1, enable 0
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  wire logic [7:0]  scc,
+    /* verilator lint_on UNUSEDSIGNAL */
+    // requests, held until done
+    input  wire logic        req,
+    input  wire logic        we,
+    input  wire logic        code,
+    input  wire logic        alloc,        // a line fill of the processor
+    input  wire logic        thru,         // a PCI master: writes go to DRAM too
+    input  wire logic [31:2] addr,
+    input  wire logic [2:0]  row,
+    input  wire logic [3:0]  be,
+    input  wire logic [31:0] wdata,
+    output logic             done,
+    output logic [31:0]      rdata,
+    // the processor's flush special cycle, held until flush_done
+    input  wire logic        flush_req,
+    output logic             flush_done,
+    // DRAM controller
+    output logic             m_req,
+    output logic             m_we,
+    output logic             m_code,
+    output logic [31:2]      m_addr,
+    output logic [2:0]       m_row,
+    output logic [3:0]       m_be,
+    output logic [31:0]      m_wdata,
+    input  wire logic        m_done,
+    input  wire logic [31:0] m_rdata,
+    // decoder, for the address of a line written back
+    output logic [31:0]      v_addr,
+    input  wire logic        v_ok,
+    input  wire logic [2:0]  v_row,
+    // SRAMs: asynchronous read, written at the clock edge while WE# is low
+    output logic [18:4]      c_idx,
+    output logic [3:2]       c_dw,
+    output logic [31:0]      cd_o,
+    input  wire logic [31:0] cd_i,
+    output logic [3:0]       cwe_n,
+    output logic             coe_n,
+    output logic [8:0]       ta_o,
+    input  wire logic [8:0]  ta_i,
+    output logic             valid_o,
+    input  wire logic        valid_i,
+    output logic             twe_n,
+    output logic             dirty_o,
+    input  wire logic        dirty_i,
+    output logic             dwe_n
+);
+    typedef enum logic [3:0] {
+        LIdle, LWait, LLook, LThru, LWbRd, LWbWr, LFill, LTag, LFlLook, LInval
+    } state_e;
+    state_e      state_q;
+    logic [1:0]  word_q;
+    logic [8:0]  vtag_q;
+    logic [31:0] wb_q;
+    logic [14:0] walk_q;
+    logic        flushing_q;
+
+    logic       enable, wback, fast, present;
+    logic [1:0] size;
+    assign enable  = scc[0];
+    assign wback   = scc[1];
+    assign fast    = scc[2];
+    assign present = scc[5];
+    assign size    = scc[7:6];
+
+    // Index A[15+size:4], tag the nine bits above; higher addresses, and
+    // SMRAM at A0000-BFFFF, are not cached.
+    logic [14:0] mask, idx;
+    logic [31:0] req_addr, above;
+    logic [8:0]  tag;
+    logic        in_range, active, walking, hit;
+    assign mask     = {size == 2'd3, size >= 2'd2, size >= 2'd1, 12'hFFF};
+    assign req_addr = {addr, 2'b00};
+    assign above    = req_addr >> (5'd16 + 5'(size));
+    assign tag      = above[8:0];
+    assign in_range = above[31:9] == '0 && addr[31:17] != 15'h0005;
+    assign active   = present && enable && in_range;
+    assign walking  = state_q == LFlLook || state_q == LInval || flushing_q;
+    assign idx      = walking ? walk_q & mask : addr[18:4] & mask;
+    assign hit      = valid_i && ta_i == tag;
+
+    // The line now in the indexed entry.
+    logic [8:0] vtag;
+    assign vtag   = state_q == LLook || state_q == LFlLook ? ta_i : vtag_q;
+    assign v_addr = (32'(vtag) << (5'd16 + 5'(size))) | {13'h0, idx, 4'h0};
+    logic victim;                        // must be written back before reuse
+    assign victim = valid_i && dirty_i && wback && v_ok;
+
+    logic last_line, rd_hit, wr_hit, wr_local;
+    assign last_line = (walk_q & mask) == mask;
+    assign rd_hit    = state_q == LLook && hit && !we;
+    assign wr_hit    = state_q == LLook && hit && we;
+    assign wr_local  = wr_hit && wback && !thru;
+
+    assign c_idx = idx;
+    assign c_dw  = state_q == LWbRd || state_q == LFill ? word_q : addr[3:2];
+    assign coe_n = !(state_q == LWbRd || (state_q == LLook && !we));
+    assign cd_o  = state_q == LFill ? m_rdata : wdata;
+    assign cwe_n = wr_hit ? ~be : state_q == LFill && m_done ? 4'h0 : 4'hF;
+
+    assign ta_o    = tag;
+    assign valid_o = state_q == LTag;
+    assign twe_n   = !(state_q == LTag || state_q == LInval
+                       || (state_q == LFlLook && !victim));
+    assign dirty_o = wr_local;
+    assign dwe_n   = !(wr_local || state_q == LTag);
+
+    logic pass;                          // the request goes straight to DRAM
+    assign pass = state_q == LThru || (state_q == LIdle && req && !active);
+
+    assign m_req   = pass || state_q == LWbWr || state_q == LFill;
+    assign m_we    = state_q == LWbWr || (pass && we);
+    assign m_code  = code && state_q != LWbWr;
+    assign m_addr  = state_q == LWbWr ? {v_addr[31:4], word_q}
+                     : state_q == LFill ? {addr[31:4], word_q} : addr;
+    assign m_row   = state_q == LWbWr ? v_row : row;
+    assign m_be    = pass ? be : 4'hF;
+    assign m_wdata = state_q == LWbWr ? wb_q : wdata;
+
+    assign done  = (pass && m_done) || rd_hit || wr_local;
+    assign rdata = state_q == LLook ? cd_i : m_rdata;
+
+    assign flush_done = flush_req
+        && ((state_q == LIdle && !present)
+            || ((state_q == LInval || (state_q == LFlLook && !victim))
+                && last_line));
+
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            state_q <= LIdle; word_q <= '0; vtag_q <= '0; wb_q <= '0;
+            walk_q <= '0; flushing_q <= 1'b0;
+        end else begin
+            unique case (state_q)
+                LIdle: if (req) begin
+                    if (!active) state_q <= m_done ? LIdle : LThru;
+                    else state_q <= fast ? LLook : LWait;
+                end else if (flush_req && present) begin
+                    state_q <= LFlLook;
+                end
+                LWait: state_q <= LLook;
+                LLook: begin
+                    word_q <= '0;
+                    vtag_q <= ta_i;
+                    if (hit) state_q <= !we || wr_local ? LIdle : LThru;
+                    else if (we || !alloc) state_q <= LThru;
+                    else state_q <= victim ? LWbRd : LFill;
+                end
+                LThru: if (m_done) state_q <= LIdle;
+                LWbRd: begin
+                    wb_q <= cd_i;
+                    state_q <= LWbWr;
+                end
+                LWbWr: if (m_done) begin
+                    word_q <= word_q + 2'd1;
+                    if (word_q != 2'd3) state_q <= LWbRd;
+                    else state_q <= flushing_q ? LInval : LFill;
+                end
+                LFill: if (m_done) begin
+                    word_q <= word_q + 2'd1;
+                    if (word_q == 2'd3) state_q <= LTag;
+                end
+                LTag: state_q <= LLook;      // and hit
+                LFlLook: begin
+                    word_q <= '0;
+                    vtag_q <= ta_i;
+                    if (victim) begin
+                        flushing_q <= 1'b1;
+                        state_q <= LWbRd;
+                    end else begin
+                        walk_q <= last_line ? '0 : walk_q + 15'd1;
+                        state_q <= LIdle;    // a PCI master may come between
+                    end
+                end
+                LInval: begin
+                    flushing_q <= 1'b0;
+                    walk_q <= last_line ? '0 : walk_q + 15'd1;
+                    state_q <= LIdle;
+                end
+                default: state_q <= LIdle;
+            endcase
+        end
+    end
+
+`ifdef FORMAL
+    // Coherence of one dword, any one: the SRAM entry it maps to and its DRAM
+    // word are followed exactly; everything else is free. The cache is on, its
+    // policy fixed, and it starts invalid.
+    (* anyconst *) logic [31:2] f_w;
+    (* anyconst *) logic [7:0]  f_scc;
+    (* anyconst *) logic [31:0] f_init;
+    logic [31:0] f_ref, f_dram, f_data;       // last written; DRAM; SRAM
+    logic [8:0]  f_tag;                       // the entry's tag, valid, dirty
+    logic        f_valid, f_dirty, f_past = 1'b0;
+    always_ff @(posedge clk) f_past <= rst_n;
+
+    logic [1:0]  f_size;
+    logic [14:0] f_mask, f_idx;
+    logic [31:0] f_above;
+    logic [8:0]  f_wtag;
+    assign f_size  = f_scc[7:6];
+    assign f_mask  = {f_size == 2'd3, f_size >= 2'd2, f_size >= 2'd1, 12'hFFF};
+    assign f_idx   = f_w[18:4] & f_mask;
+    assign f_above = {f_w, 2'b00} >> (5'd16 + 5'(f_size));
+    assign f_wtag  = f_above[8:0];
+
+    function automatic logic [31:0] f_merge(input logic [31:0] old, neu,
+                                            input logic [3:0] en);
+        for (int i = 0; i < 4; i++)
+            f_merge[8*i +: 8] = en[i] ? neu[8*i +: 8] : old[8*i +: 8];
+    endfunction
+
+    logic f_at, f_res, f_mine, f_line;
+    assign f_at   = idx == f_idx;                         // entry indexed
+    assign f_res  = f_valid && f_tag == f_wtag;           // the line is in it
+    assign f_mine = addr == f_w;                          // the request's dword
+    assign f_line = addr[31:4] == f_w[31:4];
+
+    logic f_started = 1'b0;               // one reset, at the start
+    always_ff @(posedge clk) f_started <= 1'b1;
+
+    always_comb begin
+        assume (rst_n == f_started);
+        assume (f_scc[5] && f_scc[0] && scc == f_scc);
+        assume (f_above[31:9] == '0 && f_w[31:17] != 15'h0005);
+        if (f_at) assume (ta_i == f_tag && valid_i == f_valid
+                          && dirty_i == f_dirty);
+        if (f_at && c_dw == f_w[3:2]) assume (cd_i == f_data);
+        if (m_req && m_addr == f_w) assume (m_rdata == f_dram);
+        if (v_addr[31:4] == f_w[31:4]) assume (v_ok);
+        if (!m_req) assume (!m_done);
+        if (alloc) assume (!we && !thru);
+        // a flush is the processor's cycle: only PCI asks meanwhile
+        if (flush_req && req) assume (thru);
+    end
+
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            f_ref <= f_init; f_dram <= f_init; f_valid <= 1'b0;
+        end else begin
+            if (f_at) begin
+                if (!twe_n) begin f_tag <= ta_o; f_valid <= valid_o; end
+                if (!dwe_n) f_dirty <= dirty_o;
+                if (c_dw == f_w[3:2]) f_data <= f_merge(f_data, cd_o, ~cwe_n);
+            end
+            if (m_done && m_we && m_addr == f_w)
+                f_dram <= f_merge(f_dram, m_wdata, m_be);
+            if (done && we && f_mine) f_ref <= f_merge(f_ref, wdata, be);
+        end
+    end
+
+    // Requests are held until done.
+    always_ff @(posedge clk) if (f_past && rst_n) begin
+        if ($past(req && !done))
+            assume (req && $stable({we, code, alloc, thru, addr, row, be, wdata}));
+        if ($past(flush_req && !flush_done)) assume (flush_req);
+    end
+
+    logic f_wb, f_filling, f_wrthru;
+    assign f_wb      = state_q == LWbRd || state_q == LWbWr;
+    assign f_filling = state_q == LFill || state_q == LTag;
+    assign f_wrthru  = state_q == LThru && we && f_mine;
+
+    always_comb if (rst_n) begin
+        // the property: a read returns what was last written
+        if (done && !we && f_mine) assert (rdata == f_ref);
+
+        // what must hold for that
+        assert (state_q <= LInval);
+        if (!f_res) assert (f_dram == f_ref);
+        if (f_res && !(f_filling && f_at)) begin
+            assert (f_data == (f_wrthru ? f_merge(f_ref, wdata, be) : f_ref));
+            assert (f_dirty && f_scc[1] || f_dram == f_ref);
+        end
+        if (state_q == LWait || state_q == LLook) assert (req && active);
+        if (state_q == LThru) assert (req);
+        if (state_q == LThru && f_mine && !we) assert (!f_res);
+        if (f_wrthru && f_res) assert (thru || !wback);
+        if (flushing_q) assert (flush_req && (f_wb || state_q == LInval));
+        if (state_q == LInval) assert (flushing_q);
+        if (state_q == LFlLook) assert (!flushing_q);
+        if ((f_wb || f_filling) && !flushing_q)
+            assert (req && !we && alloc && active);
+        if (f_filling && !flushing_q && f_at) begin
+            assert (f_dram == f_ref);
+            if (f_line) begin
+                if (state_q == LTag || word_q > f_w[3:2]) assert (f_data == f_ref);
+            end
+        end
+        if (f_wb && f_at) begin
+            assert (f_valid && f_tag == vtag_q);
+            if (!flushing_q) assert (vtag_q != tag);
+            if (vtag_q == f_wtag) begin
+                if (word_q > f_w[3:2]) assert (f_dram == f_ref);
+                else assert (f_dirty && wback && f_data == f_ref);
+                if (state_q == LWbWr && word_q == f_w[3:2]) assert (wb_q == f_ref);
+            end
+        end
+        if (state_q == LInval && f_at) assert (f_dram == f_ref);
+    end
+
+    always_ff @(posedge clk) if (f_past && rst_n) begin
+        cover (done && !we && f_mine && state_q == LLook && f_dirty);
+        cover (done && we && f_mine && state_q == LLook);
+        cover (state_q == LWbWr && m_done && m_addr == f_w);
+        cover (state_q == LInval && f_at);    // a flush wrote a line back
+    end
+`endif
+endmodule

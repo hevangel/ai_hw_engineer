@@ -1,0 +1,60 @@
+{
+  "family": "commodore",
+  "description": "Pinned original Commodore 64 ROMs (shared by system/commodore_64 and MOS 6526/6567 suites; never committed to Git).",
+  "artifacts": [
+    {
+      "id": "c64_basic_901226_01",
+      "kind": "rom",
+      "description": "Commodore 64 BASIC V2 ROM (901226-01)",
+      "urls": [
+        "https://www.zimmers.net/anonftp/pub/cbm/firmware/computers/c64/basic.901226-01.bin",
+        "https://raw.githubusercontent.com/VICE-Team/svn-mirror/d928b850b7ef4c1b1826a6efd175d8eaa80344d8/vice/data/C64/basic-901226-01.bin"
+      ],
+      "allowed_hosts": ["www.zimmers.net", "raw.githubusercontent.com"],
+      "hash_type": "sha256",
+      "hash": "89878cea0a268734696de11c4bae593eaaa506465d2029d619c0e0cbccdfa62d",
+      "sha256": "89878cea0a268734696de11c4bae593eaaa506465d2029d619c0e0cbccdfa62d",
+      "sha1": "79015323128650c742a3694c9429aa91f355905e",
+      "converter": "raw",
+      "output": "basic.bin",
+      "size": 8192,
+      "redistributable": false
+    },
+    {
+      "id": "c64_kernal_901227_03",
+      "kind": "rom",
+      "description": "Commodore 64 KERNAL Rev 3 ROM (901227-03)",
+      "urls": [
+        "https://www.zimmers.net/anonftp/pub/cbm/firmware/computers/c64/kernal.901227-03.bin",
+        "https://raw.githubusercontent.com/VICE-Team/svn-mirror/d928b850b7ef4c1b1826a6efd175d8eaa80344d8/vice/data/C64/kernal-901227-03.bin"
+      ],
+      "allowed_hosts": ["www.zimmers.net", "raw.githubusercontent.com"],
+      "hash_type": "sha256",
+      "hash": "83c60d47047d7beab8e5b7bf6f67f80daa088b7a6a27de0d7e016f6484042721",
+      "sha256": "83c60d47047d7beab8e5b7bf6f67f80daa088b7a6a27de0d7e016f6484042721",
+      "sha1": "1d503e56df85a62fee696e7618dc5b4e781df1bb",
+      "converter": "raw",
+      "output": "kernal.bin",
+      "size": 8192,
+      "redistributable": false
+    },
+    {
+      "id": "c64_chargen_901225_01",
+      "kind": "rom",
+      "description": "Commodore 64 Character Generator ROM (901225-01)",
+      "urls": [
+        "https://www.zimmers.net/anonftp/pub/cbm/firmware/computers/c64/characters.901225-01.bin",
+        "https://raw.githubusercontent.com/VICE-Team/svn-mirror/d928b850b7ef4c1b1826a6efd175d8eaa80344d8/vice/data/C64/chargen-901225-01.bin"
+      ],
+      "allowed_hosts": ["www.zimmers.net", "raw.githubusercontent.com"],
+      "hash_type": "sha256",
+      "hash": "fd0d53b8480e86163ac98998976c72cc58d5dd8eb824ed7b829774e74213b420",
+      "sha256": "fd0d53b8480e86163ac98998976c72cc58d5dd8eb824ed7b829774e74213b420",
+      "sha1": "adc7c31e18c7c7413d54802ef2f4193da14711aa",
+      "converter": "raw",
+      "output": "chargen.bin",
+      "size": 4096,
+      "redistributable": false
+    }
+  ]
+}

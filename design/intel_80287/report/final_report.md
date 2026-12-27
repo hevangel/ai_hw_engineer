@@ -40,3 +40,11 @@ Everything else is the shared 8087 suite run unchanged on the `VARIANT = 1` buil
 - **P-A1:** the 80287's numerics are taken to be the 8087's, on the strength of Intel's statement that the differences are system-level. There is no 80287-specific numeric capture yet.
 - **P-A3:** the conflicting FSTENV text in the 1987 manual is resolved in favour of the 8087 behaviour. This is unvalidated.
 - **Not covered:** native pins, PEREQ/PEACK# operand transfers, BUSY#/ERROR# timing and instruction timing.
+
+## Update of 2026-12-23
+
+The audit of issue #601 corrected the shared core for unnormals, exception order
+and blocked instructions. On the 80287 it also found that status bit B never read
+as one. The suite passes with **247,733 checks** (Verilator 5.055), lint and
+synthesis elaboration pass.
+[Failure note](../../../failure_notes/2026-12-23-x87-intel-table-and-exception-gaps.md)

@@ -1,14 +1,14 @@
 # IBM PC AT 5170 implementation plan
 
-Status: M1 done and merged (board skeleton, stops at the first 8042
-read). M2 done (8042 and MC146818 on the board, stops at the first
-coprocessor-port write); decision D3 is resolved (Option A, below). M3 done
-(coprocessor ports, both 8259As, shutdown-to-reset and the I/O bus
-conversion on the board; stops at the read of fixed-disk status port 1F7h at
-POST checkpoint 3Ch). Every instruction matches Unicorn and the board
-synthesizes. M4a done (I/O channel and an IBM EGA in a slot; same stop,
-with a working display). M4b part 1 done (the IBM VGA card on the AT;
-same stop, 720 x 400 display). The rest of M4b is next.
+Status: M1–M4 done; M5 done on this branch (`system/ibm-pc-at-5170-os2-boot`):
+VGA machine has full WD1003-compatible fixed-disk controller (`src/at_fixed_disk.sv`,
+`-I/O CS16`, `IRQ 14`, `1F0h–1F7h`/`3F6h`/`3F7h[6:0]`), passes AT BIOS fixed-disk
+POST + C: boot (`scripts/run_hd_boot.sh`), and boots IBM PC DOS 3.00 standalone
+from `C:` after `FDISK` and `FORMAT C: /S` (`scripts/run_dos_hd_boot.sh`). The
+slave-PIC cascade bug discovered during OS/2 1.0 boot was also fixed in
+`design/intel_8259` (`failure_notes/2026-12-08-intel8259-cascade-cas-timing.md`).
+See [the M5 fixed-disk report](../report/2026-12-08-fixed-disk-adapter.md). M6 (full
+OS/2 1.0 + `CPGREP` + PCE/PCjs baseline comparison) is next.
 
 Each milestone ends with a report in `report/` and an update to issue
 https://github.com/hevangel/ai_hw_engineer/issues/254. A milestone is done
@@ -226,7 +226,7 @@ device and the full POST remain.
   waveform screenshot in the README. Screen text compared with an
   independent machine (86Box or PCjs).
 
-## M5: PC DOS
+## M5: PC DOS and AT fixed disk (done)
 
 - Boot PC DOS from diskette, run DIR, write and read back a file (done for
   PC DOS 3.00 via `scripts/get_dos.py` and `scripts/run_dos_boot.sh`,
@@ -235,7 +235,14 @@ device and the full POST remain.
   results as the 8088 machines (done: `scripts/run_dos_8086.sh`, drive B,
   360 KB drive type, 160/180 KB media, FORMAT; see the
   [8086 compatibility report](../report/2026-11-22-8086-compatibility.md)).
-- AT fixed-disk controller at 1F0h (new design), then boot from it.
+- AT fixed-disk controller at 1F0h–1F7h / 3F6h–3F7h (`src/at_fixed_disk.sv`),
+  `-I/O CS16` 16-bit I/O path (`ibm_pc_at_5170.sv`, `at_io_channel.sv`), `IRQ 14`,
+  host decoded-sector media backend (`tb/at_fixed_disk_media.hpp`), Type 2
+  CMOS setups (`tb/cmos_vga_hd2.hex`, `tb/cmos_vga_2mb_hd2.hex`), unit tests
+  (`scripts/run_fixed_disk_unit.sh`), AT BIOS POST + `C:` boot
+  (`scripts/run_hd_boot.sh`), and standalone PC DOS 3.00 `C:` boot after
+  `FDISK` and `FORMAT C: /S` (`scripts/run_dos_hd_boot.sh`): done. See
+  [the M5 fixed-disk report](../report/2026-12-08-fixed-disk-adapter.md).
 
 ## M6: OS/2 1.0 and CPGREP
 

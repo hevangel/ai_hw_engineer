@@ -1,5 +1,11 @@
 # Xezim Documentation
 
+The root image pins [Xezim 0.11.8](https://github.com/aionhw/xezim/releases/tag/0.11.8).
+Recompile saved `.xez` and `.xzc` designs when upgrading. With `-v` and `-y`,
+library files start with command-line macro definitions. The
+`--carry-src-macros` and `--carry-lib-macros` options enable inheritance from
+source and earlier library files, respectively.
+
 Xezim is an open-source, AI-native SystemVerilog simulator written in Rust. It features 4-state event-driven simulation, IEEE 1800-2023 compliance, and runs real UVM testbenches end-to-end.
 
 ## Documentation Files

@@ -14,7 +14,7 @@ The overlay applies a two-assignment `sed` fix that removes only the standalone 
 
 ## Prevention
 
-`system/apple_ii/Dockerfile` runs `scripts/check_eda_tools.py --tools iverilog` at build time, making helper build/load failures fail the image build. Both compiler-language paths are exercised. The tool guide documents the exact package, targeted fix and tests. The [audit report](../docs/eda-tool-qualification.md) records image identities and qualifications.
+`system/apple_ii/Dockerfile` runs `eda_tools/check_eda_tools.py --tools icarus` at build time, making helper build/load failures fail the image build. Both compiler-language paths are exercised. The tool guide documents the exact package, targeted fix and tests. The [audit report](../docs/eda-tool-qualification.md) records image identities and qualifications.
 
 ## Confirmed origin and full cause
 

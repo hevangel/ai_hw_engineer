@@ -117,16 +117,19 @@ are preserved. A memory destination is checked as read-modify-write before its
 read; it is written only when its RPL changes. Real Address Mode still raises
 #UD. These semantics follow Appendix B's ARPL entry (B-10).
 
-The Intel 80286(B-2/B-3) Information Sheet dated 1984-11-21 says on all 286
-components that a null source selector also raises #GP(0). The implementation
-checks this before accessing a memory destination. Focused tests cover the
-null-source protected fault packet and a 384-case reachable CPL1/CPL2/CPL3
-matrix: every source/destination RPL pair, register and SS-based memory forms,
-both incoming ZF values and both READY policies. Each case reaches its ring
-through outer IRET and checks exact fetch length, only-ZF flag changes,
-conditional RMW traffic and unprivileged successor execution. ARPL's separate
-segment-limit/fault-priority combinations, independent stepping captures and
-whole-core formal proof remain open. See [the instruction entry](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf)
+The Intel 80286(B-2/B-3) Information Sheet (1984-11-21) documented an early-stepping
+quirk where a null source selector (`src[15:2] == 0`) raised `#GP(0)`. Production
+80286 C/E-step silicon and Intel 210498-005 Appendix B (`ARPL`, p. B-10) execute
+`ARPL` as a pure low-2-bit RPL comparison without faulting on `src[15:2] == 0`
+(IBM OS/2 1.10 `OS2KRNL` executes `MOV DI, 2; ARPL AX, DI` directly). The RTL
+follows Appendix B and production 80286 behavior (`failure_notes/2026-12-12-intel80286-arpl-null-source-gp.md`).
+Focused tests cover both register and SS/DS memory destinations with `src[15:2] == 0`,
+plus a 384-case reachable CPL1/CPL2/CPL3 matrix: every source/destination RPL pair,
+register and SS-based memory forms, both incoming ZF values and both READY policies.
+Each case reaches its ring through outer IRET and checks exact fetch length,
+only-ZF flag changes, conditional RMW traffic and unprivileged successor execution.
+ARPL's separate segment-limit/fault-priority combinations, independent stepping
+captures and whole-core formal proof remain open. See [the instruction entry](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf)
 and [the Intel information sheet](https://docs.pcjs.org/manuals/intel/80286/80286_B2_B3_Errata-1984-11-21.pdf).
 
 No stage may silently execute a protected instruction using real-mode

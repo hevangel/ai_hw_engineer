@@ -1,0 +1,383 @@
+; Type 550 DECtape on unit 1: forward search to block 16, write 256 words,
+; stop; reverse search logging block numbers; turn around and read-all
+; forward, logging every word with its flags; stop; search block 16 again
+; and read it (data words then the checksum with BEF). Memory and tape image are
+; compared with SIMH (scripts/test_dectape.py). Device 01 pulses:
+; 03 MSE select, 04 MLC load control, 05 MRD read buffer, 06 MWR write
+; buffer, 07 MRS read status. Control word: unit<15:12>, go<5>, reverse<4>,
+; function<2:0> (1 search, 3 write, 5 read all).
+.org 0
+        jmp main
+.org 0o100
+unit:   .word 0o10000
+csrch:  .word 0o10041
+cwrit:  .word 0o10043
+cstop:  .word 0o10000
+crsrch: .word 0o10061
+crall:  .word 0o10045
+target: .word 0o20
+t:      .word 0
+befm:   .word 0o200000
+errm:   .word 0o100000
+gom:    .word 0o004000
+wptr:   .word 0o1000
+lptr:   .word 0o3000
+lend:   .word 0o3012
+rptr:   .word 0o4000
+rend:   .word 0o5300
+nwr:    .word 0
+cread:  .word 0o10042
+bptr:   .word 0o6000
+.org 0o1000
+        .word 0o7
+        .word 0o1010
+        .word 0o2011
+        .word 0o3012
+        .word 0o4013
+        .word 0o5014
+        .word 0o6015
+        .word 0o7016
+        .word 0o10017
+        .word 0o11020
+        .word 0o12021
+        .word 0o13022
+        .word 0o14023
+        .word 0o15024
+        .word 0o16025
+        .word 0o17026
+        .word 0o20027
+        .word 0o21030
+        .word 0o22031
+        .word 0o23032
+        .word 0o24033
+        .word 0o25034
+        .word 0o26035
+        .word 0o27036
+        .word 0o30037
+        .word 0o31040
+        .word 0o32041
+        .word 0o33042
+        .word 0o34043
+        .word 0o35044
+        .word 0o36045
+        .word 0o37046
+        .word 0o40047
+        .word 0o41050
+        .word 0o42051
+        .word 0o43052
+        .word 0o44053
+        .word 0o45054
+        .word 0o46055
+        .word 0o47056
+        .word 0o50057
+        .word 0o51060
+        .word 0o52061
+        .word 0o53062
+        .word 0o54063
+        .word 0o55064
+        .word 0o56065
+        .word 0o57066
+        .word 0o60067
+        .word 0o61070
+        .word 0o62071
+        .word 0o63072
+        .word 0o64073
+        .word 0o65074
+        .word 0o66075
+        .word 0o67076
+        .word 0o70077
+        .word 0o71100
+        .word 0o72101
+        .word 0o73102
+        .word 0o74103
+        .word 0o75104
+        .word 0o76105
+        .word 0o77106
+        .word 0o100107
+        .word 0o101110
+        .word 0o102111
+        .word 0o103112
+        .word 0o104113
+        .word 0o105114
+        .word 0o106115
+        .word 0o107116
+        .word 0o110117
+        .word 0o111120
+        .word 0o112121
+        .word 0o113122
+        .word 0o114123
+        .word 0o115124
+        .word 0o116125
+        .word 0o117126
+        .word 0o120127
+        .word 0o121130
+        .word 0o122131
+        .word 0o123132
+        .word 0o124133
+        .word 0o125134
+        .word 0o126135
+        .word 0o127136
+        .word 0o130137
+        .word 0o131140
+        .word 0o132141
+        .word 0o133142
+        .word 0o134143
+        .word 0o135144
+        .word 0o136145
+        .word 0o137146
+        .word 0o140147
+        .word 0o141150
+        .word 0o142151
+        .word 0o143152
+        .word 0o144153
+        .word 0o145154
+        .word 0o146155
+        .word 0o147156
+        .word 0o150157
+        .word 0o151160
+        .word 0o152161
+        .word 0o153162
+        .word 0o154163
+        .word 0o155164
+        .word 0o156165
+        .word 0o157166
+        .word 0o160167
+        .word 0o161170
+        .word 0o162171
+        .word 0o163172
+        .word 0o164173
+        .word 0o165174
+        .word 0o166175
+        .word 0o167176
+        .word 0o170177
+        .word 0o171200
+        .word 0o172201
+        .word 0o173202
+        .word 0o174203
+        .word 0o175204
+        .word 0o176205
+        .word 0o177206
+        .word 0o200207
+        .word 0o201210
+        .word 0o202211
+        .word 0o203212
+        .word 0o204213
+        .word 0o205214
+        .word 0o206215
+        .word 0o207216
+        .word 0o210217
+        .word 0o211220
+        .word 0o212221
+        .word 0o213222
+        .word 0o214223
+        .word 0o215224
+        .word 0o216225
+        .word 0o217226
+        .word 0o220227
+        .word 0o221230
+        .word 0o222231
+        .word 0o223232
+        .word 0o224233
+        .word 0o225234
+        .word 0o226235
+        .word 0o227236
+        .word 0o230237
+        .word 0o231240
+        .word 0o232241
+        .word 0o233242
+        .word 0o234243
+        .word 0o235244
+        .word 0o236245
+        .word 0o237246
+        .word 0o240247
+        .word 0o241250
+        .word 0o242251
+        .word 0o243252
+        .word 0o244253
+        .word 0o245254
+        .word 0o246255
+        .word 0o247256
+        .word 0o250257
+        .word 0o251260
+        .word 0o252261
+        .word 0o253262
+        .word 0o254263
+        .word 0o255264
+        .word 0o256265
+        .word 0o257266
+        .word 0o260267
+        .word 0o261270
+        .word 0o262271
+        .word 0o263272
+        .word 0o264273
+        .word 0o265274
+        .word 0o266275
+        .word 0o267276
+        .word 0o270277
+        .word 0o271300
+        .word 0o272301
+        .word 0o273302
+        .word 0o274303
+        .word 0o275304
+        .word 0o276305
+        .word 0o277306
+        .word 0o300307
+        .word 0o301310
+        .word 0o302311
+        .word 0o303312
+        .word 0o304313
+        .word 0o305314
+        .word 0o306315
+        .word 0o307316
+        .word 0o310317
+        .word 0o311320
+        .word 0o312321
+        .word 0o313322
+        .word 0o314323
+        .word 0o315324
+        .word 0o316325
+        .word 0o317326
+        .word 0o320327
+        .word 0o321330
+        .word 0o322331
+        .word 0o323332
+        .word 0o324333
+        .word 0o325334
+        .word 0o326335
+        .word 0o327336
+        .word 0o330337
+        .word 0o331340
+        .word 0o332341
+        .word 0o333342
+        .word 0o334343
+        .word 0o335344
+        .word 0o336345
+        .word 0o337346
+        .word 0o340347
+        .word 0o341350
+        .word 0o342351
+        .word 0o343352
+        .word 0o344353
+        .word 0o345354
+        .word 0o346355
+        .word 0o347356
+        .word 0o350357
+        .word 0o351360
+        .word 0o352361
+        .word 0o353362
+        .word 0o354363
+        .word 0o355364
+        .word 0o356365
+        .word 0o357366
+        .word 0o360367
+        .word 0o361370
+        .word 0o362371
+        .word 0o363372
+        .word 0o364373
+        .word 0o365374
+        .word 0o366375
+        .word 0o367376
+        .word 0o370377
+        .word 0o371400
+        .word 0o372401
+        .word 0o373402
+        .word 0o374403
+        .word 0o375404
+        .word 0o376405
+        .word 0o377406
+.org 0o200
+main:   lio unit
+        iot 1 3         ; MSE unit 1
+        lio csrch
+        iot 1 4         ; MLC forward search
+s1:     jsp poll        ; AC = status after a flag
+        iot 1 5         ; MRD block number
+        dio t
+        lac t
+        sas target
+        jmp s1
+        lio cwrit       ; switch to write while at speed
+        iot 1 4
+w1:     jsp poll
+        and befm
+        sza
+        jmp wdone
+        lio i wptr      ; next word (pattern written below)
+        iot 1 6         ; MWR
+        idx wptr
+        jmp w1
+wdone:  lio cstop
+        iot 1 4
+        jsp stop
+        lio crsrch      ; reverse search: log ten block numbers
+        iot 1 4
+r1:     jsp poll
+        iot 1 5
+        dio i lptr
+        idx lptr
+        sas lend
+        jmp r1
+        lio crall       ; forward read all (reverses through decel/accel)
+        iot 1 4
+a1:     jsp poll
+        dio i rptr      ; status word
+        idx rptr
+        iot 1 5
+        dio i rptr      ; data word
+        idx rptr
+        sas rend
+        jmp a1
+        lio cstop
+        iot 1 4
+        jsp stop
+        lio csrch       ; search forward to block 16 again and read it back
+        iot 1 4
+b1:     jsp poll
+        iot 1 5
+        dio t
+        lac t
+        sas target
+        jmp b1
+        lio cread
+        iot 1 4
+c1:     jsp poll        ; DTF per data word, BEF with the checksum
+        dac t
+        iot 1 5
+        dio i bptr
+        idx bptr
+        lac t
+        and befm
+        sza
+        jmp c2
+        jmp c1
+c2:     lio cstop
+        iot 1 4
+        jsp stop
+        iot 1 7
+        hlt
+; poll: wait for DTF, BEF or ERF; returns AC = status (halts on error)
+poll:   dap pret
+p1:     iot 1 7
+        dio t
+        lac t
+        and errm
+        sza
+        hlt
+        lac t
+        sma             ; DTF (bit 0) set?
+        jmp p2
+        jmp pret
+p2:     and befm
+        sza
+        jmp pret
+        jmp p1
+pret:   jmp 0
+; stop: wait until GO clears
+stop:   dap sret
+st1:    iot 1 7
+        dio t
+        lac t
+        and gom
+        sza
+        jmp st1
+sret:   jmp 0

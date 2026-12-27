@@ -1,0 +1,208 @@
+# iAPX 432 GDP Release 3.2 fault groups and per-operator object faults. Source: Intel 171860-004 p.12-16 (general groups), p.12-29 (sub-operator groups), p.12-30 (non-instruction interface), pp.12-31..12-34 (object operators); every page checked against its image.
+# scope: group = fault group, interface = non-instruction interface, op = object operator (owner is the 43201 mnemonic). item: a fault, "<Group>" (includes that group), or "none" (manual: no explicit fault cases). Printed text as is, including "Bus Error", "Offset Overflow" and "Storage Claim Underflow Fault". encoding: LL EEEE for type 0, Z KKKKK for type 2.
+scope	owner	item	type	encoding	page
+group	Memory Reference Faults	Segment Overflow Fault	4 (SO)		12-16
+group	Memory Reference Faults	Memory Overflow Fault	5 (MO)		12-16
+group	Memory Reference Faults	Read Rights Fault	6 (RR)		12-16
+group	Memory Reference Faults	Write Rights Fault	7 (WR)		12-16
+group	Memory Reference Faults	Bus Error	0 (FF)	01 0010	12-16
+group	Instruction Fetch Fault	Instruction Fetch Fault	0 (FF)	10 0000	12-16
+group	Data Part Cache Qualification Faults	<Data Part Altered Faults>			12-16
+group	Data Part Altered Faults	Access Descriptor Validity Fault	0 (FF)	01 0000	12-16
+group	Data Part Altered Faults	Object Descriptor Type Fault	2 (TS)	0 11111	12-16
+group	Data Part Altered Faults	Object Descriptor Type Fault	2 (TS)	0 01110	12-16
+group	Object Table Cache Qualification Faults	Object Descriptor Type Fault	2 (TS)	0 11111	12-16
+group	Object Table Cache Qualification Faults	Object Type Fault	2 (TS)	1 00001	12-16
+group	Access Environment Altered Faults	Access Descriptor Validity Fault	0 (FF)	01 0000	12-16
+group	Access Environment Altered Faults	Object Descriptor Fault	0 (FF)	01 0001	12-16
+group	Store Access Descriptor Faults	Level Fault	0 (FF)	01 0100	12-29
+group	Store Access Descriptor Faults	Destination Delete Rights Fault	0 (FF)	01 0011	12-29
+group	Object Qualification Faults	Access Descriptor Validity Fault	0 (FF)	01 0000	12-29
+group	Object Qualification Faults	Object Descriptor Fault	0 (FF)	01 0001	12-29
+group	Object Qualification Faults	Object Descriptor Type Fault	2 (TS)	0 10111	12-29
+group	Object Qualification Faults	Object Descriptor Type Fault	2 (TS)	0 11111	12-29
+group	Descriptor Allocation Faults	SRO Type Rights Fault	0 (FF)	01 0111	12-29
+group	Descriptor Allocation Faults	<Object Qualification Faults (SRO)>	2 (TS)	1 01001	12-29
+group	Descriptor Allocation Faults	Object Descriptor Type Fault	2 (TS)	0 00100	12-29
+group	Descriptor Allocation Faults	Object Descriptor Exhaustion Fault	0 (FF)	01 1011	12-29
+group	Descriptor Allocation Faults	Object Descriptor Type Fault	2 (TS)	0 00000	12-29
+group	Segment Allocation Faults	<Object Qualification Faults (Claim)>	2 (TS)	1 01011	12-29
+group	Segment Allocation Faults	<Object Qualification Faults (PSO)>	2 (TS)	1 01010	12-29
+group	Segment Allocation Faults	PSO Lock Fault	0 (FF)	01 1001	12-29
+group	Segment Allocation Faults	Storage Block Index Overflow Fault	0 (FF)	01 1101	12-29
+group	Segment Allocation Faults	Storage Block Fragmentation Fault	0 (FF)	01 1110	12-29
+group	Segment Allocation Faults	Storage Claim Underflow Fault	0 (FF)	01 1111	12-29
+group	Segment Allocation Faults	Clear Memory Size Fault	0 (FF)	01 1000	12-29
+group	Port Operation Faults	<Object Qualification Faults (Carrier)>	2 (TS)	1 01000	12-29
+group	Port Operation Faults	<Object Qualification Faults (Port)>	2 (TS)	1 00111	12-29
+group	Port Operation Faults	Carrier Lock Fault	0 (FF)	01 1001	12-29
+group	Port Operation Faults	Port Lock Fault	0 (FF)	01 1010	12-29
+group	Port Operation Faults	Carrier Queued Fault	0 (FF)	01 1100	12-29
+group	Context Qualification Faults	<Object Qualification Faults (Context)>	2 (TS)	1 00100	12-29
+group	Context Qualification Faults	<Object Qualification Faults (Domain)>	2 (TS)	1 00010	12-29
+group	Context Qualification Faults	<Object Qualification Faults (Instruction)>	2 (TS)	1 00011	12-29
+group	Process Binding and Qualification Faults	<Object Qualification Faults (Process)>	2 (TS)	1 00101	12-29
+group	Process Binding and Qualification Faults	Process Level Object Lock Fault	0 (FF)	11 0001	12-29
+group	Process Binding and Qualification Faults	<Context Qualification Faults>			12-29
+interface	Initialization	<Object Qualification Faults (Processor)>	2 (TS)	1 00110	12-30
+interface	Initialization	<Object Qualification Faults (Obj. Table Directory)>	2 (TS)	1 00001	12-30
+interface	Initialization	<IPC Faults>			12-30
+interface	IPC Faults	<Object Qualification Faults (PCO)>	2 (TS)	1 10000	12-30
+interface	IPC Faults	PCO Response Count Fault	0 (FF)	11 0010	12-30
+interface	IPC Faults	PCO Lock Fault	0 (FF)	11 0011	12-30
+interface	Idle	<Delay Port Service Faults>			12-30
+interface	Process Binding	<Object Qualification Faults (Carrier)>	2 (TS)	1 01000	12-30
+interface	Process Binding	Process Lock Fault	0 (FF)	11 0001	12-30
+interface	Process Binding	<Process Qualification Faults>			12-30
+interface	Process Binding	<Port Operation Faults>			12-30
+interface	Process Selection	<Delay Port Service Faults>			12-30
+interface	Process Selection	<Object Qualification Faults (Carrier)>	2 (TS)	1 01000	12-30
+interface	Process Selection	<Port Operation Faults>			12-30
+op	BR	Instruction Pointer Overflow Fault	1 (IP)		12-31
+op	BR	Instruction Object Displacement Fault	0 (FF)	10 0000	12-31
+op	BR_T	Instruction Pointer Overflow Fault	1 (IP)		12-31
+op	BR_T	Instruction Object Displacement Fault	0 (FF)	10 0000	12-31
+op	BR_F	Instruction Pointer Overflow Fault	1 (IP)		12-31
+op	BR_F	Instruction Object Displacement Fault	0 (FF)	10 0000	12-31
+op	BR_INDIRECT	Instruction Object Displacement Fault	0 (FF)	10 0000	12-31
+op	BR_ISEG	<Object Qualification Faults (Instruction)>	2 (TS)	1 00011	12-31
+op	BR_ISEG	Instruction Object Displacement Fault	0 (FF)	10 0000	12-31
+op	BR_ISEG_WO_TRACE	<Object Qualification Faults (Instruction)>	2 (TS)	1 00011	12-31
+op	BR_ISEG_WO_TRACE	Instruction Object Displacement Fault	0 (FF)	10 0000	12-31
+op	BR_ISEG_LINK	<Object Qualification Faults (Instruction)>	2 (TS)	1 00011	12-31
+op	BR_ISEG_LINK	Instruction Object Displacement Fault	0 (FF)	10 0000	12-31
+op	BREAKPOINT	none			12-31
+op	COPY_AD	<Store Access Descriptor Faults>			12-31
+op	NULL_AD	Destination Delete Rights Fault	0 (FF)	01 0011	12-31
+op	AMPLIFY_RIGHTS	TCO Type Rights Fault	0 (FF)	01 0110	12-31
+op	AMPLIFY_RIGHTS	<Object Qualification Faults (TCO)>	2 (TS)	1 01110	12-31
+op	AMPLIFY_RIGHTS	Type Fault	0 (FF)	01 1000	12-31
+op	AMPLIFY_RIGHTS	Race Condition Fault	0 (FF)	01 0011	12-31
+op	RESTRICT_RIGHTS	none			12-31
+op	RETRIEVE_TYPE_DEF	Source AD Validity Fault	0 (FF)	01 0101	12-31
+op	RETRIEVE_TYPE_DEF	<Store Access Descriptor Faults>			12-31
+op	CREATE_RFN	Source AD Validity Fault	0 (FF)	01 0101	12-32
+op	CREATE_RFN	Object Descriptor Type Fault	2 (TS)	0 00110	12-32
+op	CREATE_RFN	Offset and Length Compatibility Fault	0 (FF)	01 1001	12-32
+op	CREATE_RFN	Refinement Overflow Fault	0 (FF)	01 1010	12-32
+op	CREATE_RFN	<Descriptor Allocation Faults>			12-32
+op	CREATE_RFN	Level Fault	0 (FF)	01 0100	12-32
+op	CREATE_RFN	<Store Access Descriptor Faults>			12-32
+op	CREATE_TYPED_RFN	TCO Type Rights Fault	0 (FF)	01 0110	12-32
+op	CREATE_TYPED_RFN	<Object Qualification Faults (TCO)>	2 (TS)	1 01110	12-32
+op	CREATE_TYPED_RFN	Source AD Validity Fault	0 (FF)	01 0101	12-32
+op	CREATE_TYPED_RFN	Object Descriptor Type Fault	2 (TS)	0 00110	12-32
+op	CREATE_TYPED_RFN	Type Fault	0 (FF)	01 1000	12-32
+op	CREATE_TYPED_RFN	Offset and Length Compatibility Fault	0 (FF)	01 1001	12-32
+op	CREATE_TYPED_RFN	Refinement Overflow Fault	0 (FF)	01 1010	12-32
+op	CREATE_TYPED_RFN	<Descriptor Allocation Faults>			12-32
+op	CREATE_TYPED_RFN	Level Fault	0 (FF)	01 0100	12-32
+op	CREATE_TYPED_RFN	<Store Access Descriptor Faults>			12-32
+op	CREATE_OBJ	<Descriptor Allocation Faults>			12-32
+op	CREATE_OBJ	<Segment Allocation Faults>			12-32
+op	CREATE_OBJ	<Store Access Descriptor Faults>			12-32
+op	CREATE_TYPED_OBJ	TCO Type Rights Fault	0 (FF)	01 0110	12-32
+op	CREATE_TYPED_OBJ	<Object Qualification Faults (TCO)>	2 (TS)	1 01110	12-32
+op	CREATE_TYPED_OBJ	<Descriptor Allocation Faults>			12-32
+op	CREATE_TYPED_OBJ	Level Fault	0 (FF)	01 0100	12-32
+op	CREATE_TYPED_OBJ	<Segment Allocation Faults>			12-32
+op	CREATE_TYPED_OBJ	<Store Access Descriptor Faults>			12-32
+op	INSPECT_AD	none			12-32
+op	INSPECT_OBJ	Access Path Object Descriptor Validity Fault	0 (FF)	01 0101	12-32
+op	EQL_ACCESS	none			12-32
+op	MOV_TO_EDV	none			12-32
+op	MOV_FM_EDV	none			12-32
+op	LOCK_OBJ	Source Representation Rights Fault	0 (FF)	01 0110	12-32
+op	LOCK_OBJ	<Object Qualification Faults>			12-32
+op	UNLOCK_OBJ	Source Representation Rights Fault	0 (FF)	01 0110	12-32
+op	UNLOCK_OBJ	<Object Qualification Faults>			12-32
+op	UNLOCK_OBJ	Object Lock ID/Type Fault	0 (FF)	01 1001	12-32
+op	INDIV_ADD_SO	none			12-33
+op	INDIV_ADD_O	none			12-33
+op	INDIV_INS_SO	none			12-33
+op	INDIV_INS_O	none			12-33
+op	ENTER_ENV_1	<Object Qualification Faults>			12-33
+op	ENTER_ENV_2	<Object Qualification Faults>			12-33
+op	ENTER_ENV_3	<Object Qualification Faults>			12-33
+op	COPY_PRCS_GLOBALS	<Store Access Descriptor Faults>			12-33
+op	SET_CTXT_MODE	none			12-33
+op	ADJ_SP	none			12-33
+op	CALL	<Object Qualification Faults (Domain)>	2 (TS)	1 00010	12-33
+op	CALL	Domain Access Index Overflow Fault	0 (FF)	01 0010	12-33
+op	CALL	Instruction Object Type Rights Fault	0 (FF)	01 0101	12-33
+op	CALL	<Object Qualification Faults (Instruction)>	2 (TS)	1 00011	12-33
+op	CALL	Context Parameters Size Fault	0 (FF)	01 0110	12-33
+op	CALL	Context Type Rights Fault	0 (FF)	01 0111	12-33
+op	CALL	<Object Qualification Faults (Context)>	2 (TS)	1 00100	12-33
+op	CALL	Instruction Object Displacement Fault	0 (FF)	10 0000	12-33
+op	CALL_THRU_DOMAIN	<Object Qualification Faults (Domain)>	2 (TS)	1 00010	12-33
+op	CALL_THRU_DOMAIN	Domain Access Index Overflow Fault	0 (FF)	01 0010	12-33
+op	CALL_THRU_DOMAIN	Instruction Object Type Rights Fault	0 (FF)	01 0101	12-33
+op	CALL_THRU_DOMAIN	<Object Qualification Faults (Instruction)>	2 (TS)	1 00011	12-33
+op	CALL_THRU_DOMAIN	Context Parameters Size Fault	0 (FF)	01 0110	12-33
+op	CALL_THRU_DOMAIN	Context Type Rights Fault	0 (FF)	01 0111	12-33
+op	CALL_THRU_DOMAIN	<Object Qualification Faults (Context)>	2 (TS)	1 00100	12-33
+op	CALL_THRU_DOMAIN	Instruction Object Displacement Fault	0 (FF)	10 0000	12-33
+op	RET	Context Type Rights Fault	0 (FF)	01 0111	12-33
+op	RET	<Context Qualification Faults>			12-33
+op	RET	<Object Qualification Faults (PSO)>	2 (TS)	1 01010	12-33
+op	RET	<Object Qualification Faults (Object Table)>	2 (TS)	0 00100	12-33
+op	RET	PSO Lock Fault	0 (FF)	01 1001	12-33
+op	RET	Instruction Object Displacement Fault	0 (FF)	10 0000	12-33
+op	RET_FAULT	<Return>			12-33
+op	RET_FAULT	Return Fault	0 (FF)	00 0100	12-33
+op	SEND	Surrogate Carrier Validity Fault	0 (FF)	01 0101	12-33
+op	SEND	Surrogate Carrier Type Rights Fault	0 (FF)	01 0101	12-33
+op	SEND	Destination Port Type Rights Fault	0 (FF)	01 0111	12-33
+op	SEND	Port Type Rights Fault	0 (FF)	01 0110	12-33
+op	SEND	Level Fault	0 (FF)	01 0100	12-33
+op	SEND	<Port Operation Faults>			12-33
+op	RECEIVE	Surrogate Carrier Validity Fault	0 (FF)	01 0101	12-33
+op	RECEIVE	Surrogate Carrier Type Rights Fault	0 (FF)	01 0101	12-33
+op	RECEIVE	Destination Port Type Rights Fault	0 (FF)	01 0111	12-33
+op	RECEIVE	Port Type Rights Fault	0 (FF)	01 0110	12-33
+op	RECEIVE	Level Fault	0 (FF)	01 0100	12-33
+op	RECEIVE	<Port Operation Faults>			12-33
+op	COND_SEND	Surrogate Carrier Validity Fault	0 (FF)	01 0101	12-33
+op	COND_SEND	Surrogate Carrier Type Rights Fault	0 (FF)	01 0101	12-33
+op	COND_SEND	Destination Port Type Rights Fault	0 (FF)	01 0111	12-33
+op	COND_SEND	Port Type Rights Fault	0 (FF)	01 0110	12-33
+op	COND_SEND	Level Fault	0 (FF)	01 0100	12-33
+op	COND_SEND	<Port Operation Faults>			12-33
+op	COND_RECEIVE	Surrogate Carrier Validity Fault	0 (FF)	01 0101	12-33
+op	COND_RECEIVE	Surrogate Carrier Type Rights Fault	0 (FF)	01 0101	12-33
+op	COND_RECEIVE	Destination Port Type Rights Fault	0 (FF)	01 0111	12-33
+op	COND_RECEIVE	Port Type Rights Fault	0 (FF)	01 0110	12-33
+op	COND_RECEIVE	Level Fault	0 (FF)	01 0100	12-33
+op	COND_RECEIVE	<Port Operation Faults>			12-33
+op	SUR_SEND	Surrogate Carrier Validity Fault	0 (FF)	01 0101	12-33
+op	SUR_SEND	Surrogate Carrier Type Rights Fault	0 (FF)	01 0101	12-33
+op	SUR_SEND	Destination Port Type Rights Fault	0 (FF)	01 0111	12-33
+op	SUR_SEND	Port Type Rights Fault	0 (FF)	01 0110	12-33
+op	SUR_SEND	Level Fault	0 (FF)	01 0100	12-33
+op	SUR_SEND	<Port Operation Faults>			12-33
+op	SUR_RECEIVE	Surrogate Carrier Validity Fault	0 (FF)	01 0101	12-33
+op	SUR_RECEIVE	Surrogate Carrier Type Rights Fault	0 (FF)	01 0101	12-33
+op	SUR_RECEIVE	Destination Port Type Rights Fault	0 (FF)	01 0111	12-33
+op	SUR_RECEIVE	Port Type Rights Fault	0 (FF)	01 0110	12-33
+op	SUR_RECEIVE	Level Fault	0 (FF)	01 0100	12-33
+op	SUR_RECEIVE	<Port Operation Faults>			12-33
+op	DELAY_PRCS	Port Type Rights Fault	0 (FF)	01 0110	12-34
+op	DELAY_PRCS	Level Fault	0 (FF)	01 0100	12-34
+op	DELAY_PRCS	<Port Operation Faults>			12-34
+op	SEND_PRCS	Port Type Rights Fault	0 (FF)	01 0110	12-34
+op	SEND_PRCS	Level Fault	0 (FF)	01 0100	12-34
+op	SEND_PRCS	<Port Operation Faults>			12-34
+op	SET_PRCS_MODE	Process Object Type Rights Fault	0 (FF)	01 0110	12-34
+op	SET_PRCS_MODE	Process Object Access Mismatch Fault	0 (FF)	01 1000	12-34
+op	READ_PRCS_CLOCK	none			12-34
+op	SEND_PSOR	PCO Type Rights Fault	0 (FF)	01 0110	12-34
+op	SEND_PSOR	<Object Qualification Faults (PCO)>	2 (TS)	1 01010	12-34
+op	READ_PSOR_STATUS	none			12-34
+op	MOV_TO_ICT	Odd Displacement Fault	0 (FF)	01 0110	12-34
+op	MOV_TO_ICT	Odd Interconnect Descriptor Base Address Fault	0 (FF)	01 0101	12-34
+op	MOV_TO_ICT	<Object Qualification Faults (Interconnect)>	2 (TS)	0 01100	12-34
+op	MOV_FM_ICT	Odd Displacement Fault	0 (FF)	01 0110	12-34
+op	MOV_FM_ICT	Odd Interconnect Descriptor Base Address Fault	0 (FF)	01 0101	12-34
+op	MOV_FM_ICT	<Object Qualification Faults (Interconnect)>	2 (TS)	0 01100	12-34
+op	BLK_MOV	Offset Overflow	0 (FF)	00 0001	12-34

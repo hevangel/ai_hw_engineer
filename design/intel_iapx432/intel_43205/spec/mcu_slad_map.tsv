@@ -1,0 +1,6 @@
+# Memory bus address bit placed on each SLAD bit, by RAM type. Source: Intel 172487-001 (Interconnect ARM, Dec 1982), p.C-9. Bits are after interleaving and partial-RAM remapping.
+# Numbers as printed. The manual calls them memory bus address bits; ledger K4 adopts 4-byte word address bits, so n means byte address bit n+2.
+tt	ram	slad19_to_0
+00	256K dynamic or static	19 18 17 16 15 14 13 12 11 10 9 8 7 6 5 4 3 2 1 0
+01	64K dynamic	17 16 19 15 14 13 12 11 10 9 8 18 7 6 5 4 3 2 1 0
+10	16K dynamic	15 14 19 17 13 12 11 10 9 8 7 18 16 6 5 4 3 2 1 0

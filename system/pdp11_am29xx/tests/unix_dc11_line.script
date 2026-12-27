@@ -1,0 +1,14 @@
+# DC11 line 0 side of the DC11 terminal test (scripts/run_unix.sh, step 3).
+# Logs in on tty0, writes to the console, waits for the console's answer,
+# then runs a command and logs out with control-D.
+expect login: 
+send root\r
+expect # 
+send echo hello, console >/dev/tty\r
+expect hello, line \n
+send \r
+expect # 
+send ls /bin\r
+expect # 
+send \^D
+expect login: 

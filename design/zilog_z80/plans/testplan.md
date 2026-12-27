@@ -9,6 +9,23 @@ that external evidence first and our own assertions second, because
 per-instruction agreement against a reference model we wrote from our own RTL
 would only prove internal consistency.
 
+## Implemented tests
+
+| Script | What it checks |
+|---|---|
+| `run_alu.sh` | Byte ALU against the pinned emulator, with a negative control |
+| `run_instr.sh` | Every encoding against the pinned emulator, full state and memory. `unmodelled()` in the bench lists the flags that emulator leaves out |
+| `run_corpus.sh` | Every encoding against SingleStepTests/z80: state, MEMPTR, Q latch, memory, and the order, address and data of each bus transfer |
+| `run_isa.sh` | Directed cases for what the pinned emulator leaves out, so that they are checked without the corpus download |
+| `run_int.sh` | NMI, INT in modes 0, 1 and 2, `EI`, HALT and R, with 0, 1 and 3 stalled clocks per transfer |
+| `run_native.sh` | Pin traces of each cycle, data sampling, `WAIT`, refresh address, acknowledge, HALT and `BUSRQ`. The bus carries garbage outside the strobes |
+| `run_cpm.sh`, `run_zex.sh` | The preliminary exerciser, and ZEXDOC and ZEXALL to completion |
+| `run_formal.sh` | Bus contract, HALT and interrupt acceptance |
+
+A bench must stall the bus, and must put garbage on it whenever no read is in
+progress. The defects of issue 291 passed because the first benches did neither.
+The sections below are the original plan; the UVM environment in it is not built.
+
 ## Verification goals
 
 - Every encoding in the primary, CB, ED, DD, FD and composite pages executes
@@ -101,7 +118,7 @@ by the user under the documented provenance manifest and lives in ignored
 
 Per instruction, compare the pin trace against the extracted UM0080 table:
 number of M-cycles, T-states per cycle, address/data valid windows, refresh
-address composition and A15 = IFF2, `WAIT` extension count, I/O automatic
+address composition (`{I, R}`), `WAIT` held for any length, I/O automatic
 wait, interrupt acknowledge shape, `BUSACK` float behavior. `HALT` must keep
 issuing refresh cycles. Any instruction whose trace is unmatched is a failure,
 not an approximation.

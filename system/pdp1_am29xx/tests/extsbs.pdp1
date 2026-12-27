@@ -1,0 +1,48 @@
+; Sequence break taken in bank 1 in extend mode (8K machine, one-channel
+; break; scripts/test_ext.py). Bank 1 types a character without waiting and
+; polls a bank-0 counter through 16-bit indirect addresses; the typewriter
+; completion breaks into the bank-0 handler, which records OV'EXT'bank of
+; the saved PC word (expected 210000), its own LAP (extend off, bank 0:
+; 000000) and counts. JMP I 1 restores bank 1 and extend mode: the 16-bit
+; indirect read after it only works in extend mode. Compared with SIMH in
+; memory (the break point depends on device timing); must end at end.
+.org 0
+        jmp main
+.org 3
+hand:   lac 1
+        and 0o300       ; 770000
+        dac 0o400
+        cla
+        lap
+        and 0o300
+        dac 0o403
+        idx 0o402
+        lac 0
+        jmp i 1         ; dismiss: OV, extend mode and the 16-bit PC
+.org 0o100
+main:   iot 0o55        ; esm: break system on
+        iot 0o74 0o40   ; eem
+        jsp i 0o301     ; to bank 1
+end:    hlt
+.org 0o300
+        .word 0o770000
+        .word 0o010200
+; ----------------------------------------------------------------- bank 1
+.org 0o10200
+b1:     lac 0o310
+        iot 0o03        ; tyo, no wait: completion requests a break
+wait:   lac i 0o311     ; bank-0 counter (16-bit address)
+        sza
+        jmp done
+        jmp wait
+done:   lac i 0o312     ; 010500, one level only in extend mode
+        dac i 0o313     ; to bank 0 word 401
+        jmp i 0o314     ; 16-bit address of end
+.org 0o10310
+        .word 0o000061  ; a character
+        .word 0o000402
+        .word 0o010500
+        .word 0o000401
+        .word end
+.org 0o10500
+        .word 0o246135

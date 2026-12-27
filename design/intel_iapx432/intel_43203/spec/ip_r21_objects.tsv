@@ -1,0 +1,95 @@
+# iAPX 43203 Release 2.0/2.1 processor-interpreted object layouts. Source: Intel 171863-003 App. A and C-2; checked against the page images.
+# part AS: first/last are access descriptor entries (4 bytes each). part DS: first/last are double-byte displacements from the structure base. last "-" = to the end of the segment.
+# control_window starts at double byte 4 of the processor data segment. map_entry, map_fault and fault_information are repeated inside other structures.
+object	part	first	last	field	page	note
+context	AS	0	0	Context Data Segment	A-2	created without delete rights
+context	AS	1	2	Reserved	A-2	
+context	AS	3	3	Message	A-2	
+context	AS	4	4	Context	A-2	also entered access segment 0
+context	AS	5	5	Entered Access Segment 1	A-2	
+context	AS	6	6	Entered Access Segment 2	A-2	
+context	AS	7	7	Entered Access Segment 3	A-2	
+context	AS	8	8	Defining Domain	A-2	kept for software; not interpreted
+process	AS	0	0	Process Data Segment	A-4	
+process	AS	1	1	Context	A-4	
+process	AS	2	2	Global Access Segment	A-4	
+process	AS	3	3	Reserved	A-4	
+process	AS	4	4	Process Carrier	A-4	
+process	AS	5	5	Dispatching Port	A-4	
+process	AS	6	6	Fault Port	A-4	
+process	AS	7	7	Reserved	A-4	
+process	AS	8	8	Current Message	A-4	
+process	AS	9	9	Current Port	A-4	
+process	AS	10	10	Current Carrier	A-4	
+process	AS	11	11	Surrogate Carrier	A-4	
+process	AS	12	-	Refined Context Access Segment	A-4	
+process	DS	0	0	Object Lock	A-5	
+process	DS	1	1	Process Status	A-5	
+process	DS	2	7	Reserved	A-5	
+process	DS	8	8	Process ID	A-5	bits 15:2; bits 1:0 must be zero
+process	DS	9	67	Reserved	A-5	
+process	DS	68	80	Context Fault Information	A-5	
+process	DS	81	93	Process Fault Information	A-5	
+process	DS	94	-	Refined Context Data Segment	A-5	
+processor	AS	0	0	Processor Data Segment	A-8	
+processor	AS	1	1	Current Process Carrier	A-8	Release 2.1: carrier of the dispatched process (p.A-9)
+processor	AS	2	2	Local Communication Segment	A-8	
+processor	AS	3	3	Global Communication Segment	A-8	
+processor	AS	4	4	Object Table Directory	A-8	
+processor	AS	5	5	Processor Carrier	A-8	
+processor	AS	6	6	Control Window	A-8	
+processor	AS	7	7	Processor Object	A-8	
+processor	AS	8	8	Current Message	A-8	
+processor	AS	9	9	Current Port	A-8	
+processor	AS	10	10	Current Carrier	A-8	
+processor	AS	11	11	Surrogate Carrier	A-8	
+processor	AS	12	12	Normal Dispatching Port	A-8	
+processor	AS	13	15	Reserved	A-8	
+processor	AS	16	20	Mapped Data Segments	A-8	windows 0 to 4
+processor	AS	21	-	Process Selection List	A-8	
+processor	DS	0	0	Object Lock	A-10	
+processor	DS	1	1	Processor Status	A-10	
+processor	DS	2	2	Current Process Index	A-10	
+processor	DS	3	3	Reserved	A-10	
+processor	DS	4	-	Control Window Area	A-10	
+control_window	DS	0	0	PS State	A-12	
+control_window	DS	1	1	IPC State	A-12	
+control_window	DS	2	2	Alarm State	A-12	
+control_window	DS	3	3	Dispatching State	A-12	
+control_window	DS	4	4	Reconfiguration State	A-12	
+control_window	DS	5	5	Reserved	A-12	
+control_window	DS	6	6	Process Selection Index	A-12	
+control_window	DS	7	7	Function State	A-12	
+control_window	DS	8	8	Function Code	A-12	writing the low byte starts the function
+control_window	DS	9	15	Operands	A-12	
+control_window	DS	16	25	Results	A-12	
+control_window	DS	26	26	IPC Function Request	A-12	
+control_window	DS	27	27	Reserved	A-12	
+control_window	DS	28	28	Block Count	A-16	
+control_window	DS	29	29	432 Displacement	A-16	
+control_window	DS	30	30	PS Displacement	A-16	
+control_window	DS	31	31	Reserved	A-16	written with the block count (p.G-1)
+control_window	DS	32	51	Map Entries	A-17	5 x map_entry
+control_window	DS	52	61	Mapping Fault Information	A-19	5 x map_fault
+control_window	DS	62	62	Selected Index	A-21	
+control_window	DS	63	63	Selected State	A-21	
+control_window	DS	64	76	Processor Fault Information	A-12	
+map_entry	DS	0	0	Entry State	A-17	
+map_entry	DS	1	1	Base Address	A-17	
+map_entry	DS	2	2	Mask	A-17	
+map_entry	DS	3	3	Base Displacement	A-17	
+map_fault	DS	0	0	Fault Code	A-19	
+map_fault	DS	1	1	Fault Displacement	A-19	
+fault_information	DS	0	0	Temp A	C-2	
+fault_information	DS	1	1	Temp B	C-2	
+fault_information	DS	2	2	Object Index	C-2	
+fault_information	DS	3	3	Directory Index	C-2	
+fault_information	DS	4	4	Reserved	C-2	
+fault_information	DS	5	5	Fault Access Selector or Displacement	C-2	
+fault_information	DS	6	6	Fault Code	C-2	
+fault_information	DS	7	7	PS Status	C-2	
+fault_information	DS	8	8	Context/Process Status	C-2	
+fault_information	DS	9	9	Processor Status	C-2	
+fault_information	DS	10	10	System Timer	C-2	
+fault_information	DS	11	11	Operator ID	C-2	bits 5:0 valid; bits 15:6 undefined (p.G-2)
+fault_information	DS	12	12	Execution State	C-2	bits 7:0; bits 15:8 reserved (p.C-3)

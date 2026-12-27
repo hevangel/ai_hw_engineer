@@ -2458,60 +2458,63 @@ static void protected_arpl_contracts() {
         check(b.d.halted_o,"protected ARPL sequence did not reach exact HLT");
     }
 
-    // The Intel B-2/B-3 information sheet says all 286 steppings fault when
-    // the ARPL source selector is null; the fault packet must retain the
-    // original instruction PC and suppress both register and FLAGS updates.
-    Bench b;
-    b.put(kResetVector,{0xea,0x00,0x01,0x00,0xf0});
-    // Set up the descriptor tables and PE entry with the production fixture.
-    b.put(kResetVector,{0xea,0x00,0x01,0x00,0xf0});
-    for (unsigned i=0;i<sizeof(kRealModeProgram);++i) b.memory[kRealCodeBase+0x0100+i]=kRealModeProgram[i];
-    for (unsigned i=0;i<sizeof(kGdtrImage);++i) b.memory[0x40+i]=kGdtrImage[i];
-    for (unsigned i=0;i<sizeof(kIdtrImage);++i) b.memory[0x46+i]=kIdtrImage[i];
-    for (unsigned i=0;i<sizeof(kGdtImage);++i) b.memory[kGdtBase+i]=kGdtImage[i];
-    for (unsigned i=0;i<sizeof(kVector13Gate);++i) b.memory[kIdtBase+kFaultVector*8+i]=kVector13Gate[i];
-    const uint8_t null_source_program[]={
-        0xb8,0x10,0x00, 0x8e,0xd8,             // MOV DS,0010
-        0xb8,0x28,0x00, 0x8e,0xd0,             // MOV SS,0028
-        0xbc,0x80,0x00,                        // MOV SP,0080
-        0xb8,0x09,0x00, 0xb9,0x03,0x00,       // AX=0009, CX=null selector 0003
-        0x63,0x0e,0x00,0x00, 0xf4             // ARPL [DS:0000],CX; HLT
-    };
-    for (unsigned i=0;i<sizeof(null_source_program);++i) b.memory[kCodeBase+0x0200+i]=null_source_program[i];
-    b.memory[kWideDataBase]=0x11; b.memory[kWideDataBase+1]=0x00;
-    b.reset();
-    b.step(kResetVector,0xea,0xf000,0x0100);
-    b.step(kRealCodeBase+0x0100,0x0f,0xf000,0x0105);
-    b.step(kRealCodeBase+0x0105,0x0f,0xf000,0x010a);
-    b.step(kRealCodeBase+0x010a,0xf9,0xf000,0x010b);
-    b.step(kRealCodeBase+0x010b,0xfd,0xf000,0x010c);
-    b.step(kRealCodeBase+0x010c,0xfb,0xf000,0x010d);
-    b.step(kRealCodeBase+0x010d,0xb8,0xf000,0x0110);
-    b.step(kRealCodeBase+0x0110,0x0f,0xf000,0x0113);
-    b.step(kRealCodeBase+0x0113,0xeb,0xf000,0x0115);
-    b.step(kRealCodeBase+0x0115,0xea,kCodeSelector,0x0200);
-    b.step(kCodeBase+0x0200,0xb8,kCodeSelector,0x0203);
-    b.step(kCodeBase+0x0203,0x8e,kCodeSelector,0x0205);
-    b.step(kCodeBase+0x0205,0xb8,kCodeSelector,0x0208);
-    b.step(kCodeBase+0x0208,0x8e,kCodeSelector,0x020a);
-    b.step(kCodeBase+0x020a,0xbc,kCodeSelector,0x020d);
-    b.step(kCodeBase+0x020d,0xb8,kCodeSelector,0x0210);
-    b.step(kCodeBase+0x0210,0xb9,kCodeSelector,0x0213);
-    b.data_transfers.clear();
-    const auto retired_before=b.retired;
-    for (unsigned n=0;n<100000 && !b.d.event_o && !b.d.fault_o;++n) b.tick();
-    check(!b.d.fault_o && b.d.event_o && b.d.event_vector_o==13 &&
-          b.d.event_packet_valid_o && b.d.event_packet_protected_o &&
-          b.d.event_packet_error_valid_o && b.d.event_packet_error_code_o==0 &&
-          b.d.event_packet_saved_cs_o==kCodeSelector && b.d.event_packet_saved_ip_o==0x0213 &&
-          b.d.event_packet_saved_flags_o==kSavedFlags && b.d.event_packet_saved_sp_o==kInitialSp &&
-          b.reg(0)==0x0009 && b.reg(1)==0x0003 && b.retired==retired_before &&
-          b.memory[kWideDataBase]==0x11 && b.memory[kWideDataBase+1]==0x00 &&
-          std::none_of(b.data_transfers.begin(),b.data_transfers.end(),[](const auto& t) {
-              return t.address==kWideDataBase || t.address==kWideDataBase+1;
-          }),
-          "null-source ARPL did not raise restartable protected #GP before architectural updates");
-    std::cout<<"PASS: protected ARPL register/memory RPL, ZF, conditional RMW, stalls and null-source #GP\n";
+    // Production 80286 silicon (Intel 210498-005 Appendix B, ARPL p. B-10)
+    // adjusts RPL without faulting when source[15:2] == 0 (for example,
+    // OS/2 1.10 OS2KRNL 00B0:7773..7776 executes MOV DI, 2; ARPL AX, DI).
+    for (bool wait : {false,true}) {
+        Bench b;
+        b.wait_mode=wait;
+        b.put(kResetVector,{0xea,0x00,0x01,0x00,0xf0});
+        for (unsigned i=0;i<sizeof(kRealModeProgram);++i) b.memory[kRealCodeBase+0x0100+i]=kRealModeProgram[i];
+        for (unsigned i=0;i<sizeof(kGdtrImage);++i) b.memory[0x40+i]=kGdtrImage[i];
+        for (unsigned i=0;i<sizeof(kIdtrImage);++i) b.memory[0x46+i]=kIdtrImage[i];
+        for (unsigned i=0;i<sizeof(kGdtImage);++i) b.memory[kGdtBase+i]=kGdtImage[i];
+        for (unsigned i=0;i<sizeof(kVector13Gate);++i) b.memory[kIdtBase+kFaultVector*8+i]=kVector13Gate[i];
+        const uint8_t null_source_program[]={
+            0xb8,0x10,0x00, 0x8e,0xd8,             // 0200 MOV DS,0010
+            0xb9,0x03,0x00, 0x63,0x0e,0x00,0x00, // 0205 MOV CX,0003; ARPL [DS:0000],CX
+            0xb8,0x60,0x00, 0xbf,0x02,0x00,       // 020C MOV AX,0060; MOV DI,0002
+            0x63,0xf8,                            // 0212 ARPL AX,DI -> 0062, ZF=1
+            0xb8,0x67,0x00, 0x63,0xf8,             // 0214 MOV AX,0067; ARPL AX,DI -> 0067, ZF=0
+            0xf4                                   // 0219 HLT
+        };
+        for (unsigned i=0;i<sizeof(null_source_program);++i) b.memory[kCodeBase+0x0200+i]=null_source_program[i];
+        b.memory[kWideDataBase]=0x11; b.memory[kWideDataBase+1]=0x00;
+        b.reset();
+        b.step(kResetVector,0xea,0xf000,0x0100);
+        b.step(kRealCodeBase+0x0100,0x0f,0xf000,0x0105);
+        b.step(kRealCodeBase+0x0105,0x0f,0xf000,0x010a);
+        b.step(kRealCodeBase+0x010a,0xf9,0xf000,0x010b);
+        b.step(kRealCodeBase+0x010b,0xfd,0xf000,0x010c);
+        b.step(kRealCodeBase+0x010c,0xfb,0xf000,0x010d);
+        b.step(kRealCodeBase+0x010d,0xb8,0xf000,0x0110);
+        b.step(kRealCodeBase+0x0110,0x0f,0xf000,0x0113);
+        b.step(kRealCodeBase+0x0113,0xeb,0xf000,0x0115);
+        b.step(kRealCodeBase+0x0115,0xea,kCodeSelector,0x0200);
+        b.step(kCodeBase+0x0200,0xb8,kCodeSelector,0x0203);
+        b.step(kCodeBase+0x0203,0x8e,kCodeSelector,0x0205);
+        b.step(kCodeBase+0x0205,0xb9,kCodeSelector,0x0208);
+        b.data_transfers.clear();
+        b.step(kCodeBase+0x0208,0x63,kCodeSelector,0x020c);
+        check(!b.d.event_o && !b.d.fault_o &&
+              b.memory[kWideDataBase]==0x13 && b.memory[kWideDataBase+1]==0x00 &&
+              (b.d.flags_o&0x0040) && b.data_transfers.size()==4 &&
+              !b.data_transfers[0].write && !b.data_transfers[1].write &&
+              b.data_transfers[2].write && b.data_transfers[3].write,
+              "ARPL memory form with src[15:2]==0 failed clean RMW update");
+        b.step(kCodeBase+0x020c,0xb8,kCodeSelector,0x020f);
+        b.step(kCodeBase+0x020f,0xbf,kCodeSelector,0x0212);
+        b.step(kCodeBase+0x0212,0x63,kCodeSelector,0x0214);
+        check(!b.d.event_o && b.reg(0)==0x0062 && (b.d.flags_o&0x0040),
+              "ARPL AX,DI (DI=0002, AX=0060) failed to adjust RPL or set ZF");
+        b.step(kCodeBase+0x0214,0xb8,kCodeSelector,0x0217);
+        b.step(kCodeBase+0x0217,0x63,kCodeSelector,0x0219);
+        check(!b.d.event_o && b.reg(0)==0x0067 && !(b.d.flags_o&0x0040),
+              "ARPL AX,DI (DI=0002, AX=0067) modified AX or left ZF set");
+        b.step(kCodeBase+0x0219,0xf4,kCodeSelector,0x021a);
+        check(b.d.halted_o,"src[15:2]==0 ARPL sequence did not reach HLT");
+    }
+    std::cout<<"PASS: protected ARPL register/memory RPL, ZF, conditional RMW, stalls and low-RPL-constant sources\n";
 }
 
 static void protected_mode_boot(Bench& b, bool wait);

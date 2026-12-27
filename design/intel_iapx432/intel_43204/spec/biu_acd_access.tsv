@@ -1,0 +1,26 @@
+# Access word on ACD15:0 in the first cycle (T1 or Tvo). Source: Intel 171873-001 (43201/43202 data sheet, Feb 1981), Table 1, p.13.
+# when: the access field value the row depends on. use: how the BIU treats it (ledger J18, J20).
+hi	lo	field	code	meaning	when	use
+15	15	access	0	memory	-	accept
+15	15	access	1	other	-	accept
+14	14	operation	0	read	-	accept
+14	14	operation	1	write	-	accept
+13	13	RMW	0	nominal	-	accept
+13	13	RMW	1	RMW	-	accept
+12	10	length	000	1	-	accept
+12	10	length	001	2	-	accept
+12	10	length	010	4	-	accept
+12	10	length	011	6	-	accept
+12	10	length	100	8	-	accept
+12	10	length	101	10	-	accept
+12	10	length	110	16	-	accept
+12	10	length	111	32	-	no answer
+9	8	modifier	00	instruction segment	0	ignored
+9	8	modifier	01	stack segment	0	ignored
+9	8	modifier	10	context control segment	0	ignored
+9	8	modifier	11	other	0	ignored
+9	8	modifier	00	reserved	1	no answer
+9	8	modifier	01	reserved	1	no answer
+9	8	modifier	10	reserved	1	no answer
+9	8	modifier	11	interconnect register	1	accept
+7	0	address 7:0	-	-	-	accept

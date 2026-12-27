@@ -356,50 +356,14 @@ module tb_ibm_s360_model30;
     @(posedge clk);
     check(lamp_manual, "STOP returned 2030 panel to MANUAL");
     panel_display_check(24'h00_0200, 32'h0000_0300, "External interrupt handler stored sentinel");
-    panel_display_check(24'h00_0018, 32'h0102_0080, "External Old PSW recorded code 0x0080");
+    panel_display_check(24'h00_0018, 32'h0102_0040, "External Old PSW recorded code 0x0040 (INTERRUPT key)");
 
     // =========================================================================
     // Test 2: Card IPL from 2540 Reader (0x00C) -> 1052 Console (0x01F) +
     // 2540 Punch (0x00D).
     // =========================================================================
     reset_system();
-    // Card 1 (IPL card): PSW IA=0x0400, IPL CCW1 = Read 40B -> 0x400, SLI=1
-    push_card(
-        32'h0000_0000, 32'h0000_0400,
-        32'h0200_0400, 32'h2000_0028,
-        32'h0000_0000, 32'h0000_0000,
-        32'h0000_0000, 32'h0000_0000,
-        32'h0000_0000, 32'h0000_0000
-    );
-    // Card 2 (boot program loaded at 0x0400..0x0427):
-    //   0x400: 4110 0418  LA 1,0x418 (1052 CCW)
-    //   0x404: 5010 0048  ST 1,0x48  (CAW)
-    //   0x408: 9C00 001F  SIO 0x01F  (Write+CR "CARD")
-    //   0x40C: 9D00 001F  TIO 0x01F
-    //   0x410: 4720 040C  BC 2,0x40C (poll while busy)
-    //   0x414: 4110 0420  LA 1,0x420 -> wait! Put punch CCW at 0x420 and loop at 0x41C?
-    //   Even simpler: 0x400..0x417 is 24 bytes:
-    //     0x400: 4110 0418 (LA 1,0x418)
-    //     0x404: 5010 0048 (ST 1,0x48)
-    //     0x408: 9C00 001F (SIO 01F)
-    //     0x40C: 9D00 001F (TIO 01F)
-    //     0x410: 4720 040C (BC 2,0x40C)
-    //     0x414: 47F0 0414 (self-loop) -> or add Punch:
-    //   Let's load 56 bytes (0x38) from Card 2!
-    //     0x400: 4110 0424 (LA 1,0x424 - 1052 CCW? must be 8B aligned -> 0x428!)
-    //     0x404: 5010 0048 (ST 1,0x48)
-    //     0x408: 9C00 001F (SIO 01F)
-    //     0x40C: 9D00 001F (TIO 01F)
-    //     0x410: 4720 040C (BC 2,0x40C)
-    //     0x414: 4110 0430 (LA 1,0x430 - 2540 Punch CCW)
-    //     0x418: 5010 0048 (ST 1,0x48)
-    //     0x41C: 9C00 000D (SIO 00D)
-    //     0x420: 47F0 0420 (self-loop)
-    //     0x424: C3C1 D9C4 ("CARD")
-    //     0x428: 0900 0424 2000 0004 (1052 Write+CR 4B from 0x424)
-    //     0x430: 0100 0424 2000 0004 (2540 Punch 4B from 0x424)
-    // Reset and reload Card 1 with count 0x38 (56B) and Card 2 with 56B!
-    reset_system();
+    // Card 1 (IPL card): PSW IA=0x0400, IPL CCW1 = Read 56 bytes -> 0x0400, SLI=1.
     push_card(
         32'h0000_0000, 32'h0000_0400,
         32'h0200_0400, 32'h2000_0038,
@@ -407,7 +371,8 @@ module tb_ibm_s360_model30;
         32'h0000_0000, 32'h0000_0000,
         32'h0000_0000, 32'h0000_0000
     );
-    // Card 2: 56 bytes (14 words -> use push_card for first 10 words + direct? Just push 80B loop!)
+    // Card 2 (56-byte boot program loaded at 0x0400..0x0437): writes "CARD" to
+    // 1052 console (0x01F) with auto-CR and punches "CARD" on 2540 punch (0x00D).
     begin
       logic [7:0] c2 [0:79];
       for (int i = 0; i < 80; i++) c2[i] = 8'h40;
@@ -453,44 +418,10 @@ module tb_ibm_s360_model30;
         32'h0600_0400, 32'h2000_0030,
         32'h0000_0000, 32'h0000_0000,
         0, 0, 0, 0, 0, 0);
-    // Cyl 0 Head 0 R2 (48B) loaded at 0x0400..0x042F:
-    //   0x400: 4110 0418  LA 1,0x418 (2311 CCW chain? 0x418 is 8B aligned!)
-    //   0x404: 5010 0048  ST 1,0x48
-    //   0x408: 9C00 0190  SIO 0x190  (Read Cyl 1 Head 0 R1 -> 0x0500)
-    //   0x40C: 9D00 0190  TIO 0x190
-    //   0x410: 4720 040C  BC 2,0x40C
-    //   0x414: 47F0 0414  -> let's chain 0x400..0x42F + R3? Even cleaner:
-    //   Put data record on Cyl 0 Head 0 R3 ("M30DISK!" = D4 F3 F0 C4 C9 E2 D2 5A)!
-    //   Then R2 just does SIO 0x190 Read Data (reads next record R3 -> 0x500), polls TIO,
-    //   then SIO 0x00E Write+Space1 8B from 0x500!
-    //   0x400: 4110 0420 (LA 1,0x420 - 2311 Read CCW)
-    //   0x404: 5010 0048 (ST 1,0x48)
-    //   0x408: 9C00 0190 (SIO 190)
-    //   0x40C: 9D00 0190 (TIO 190)
-    //   0x410: 4720 040C (BC 2,0x40C)
-    //   0x414: 4110 0428 (LA 1,0x428 - 1403 Write CCW)
-    //   0x418: 5010 0048 (ST 1,0x48)
-    //   0x41C: 9C00 000E (SIO 00E) -> and 0x420..0x42F are CCWs? Put loop at 0x420, CCWs at 0x428/0x430 (dlen=56? wait write_ckd_rec handles up to 48B!)
-    //   Tight 48B layout (0x400..0x42F):
-    //     0x400: 4110 0420 (LA 1,0x420)
-    //     0x404: 5010 0048 (ST 1,0x48)
-    //     0x408: 9C00 0190 (SIO 190)
-    //     0x40C: 9D00 0190 (TIO 190)
-    //     0x410: 4720 040C (BC 2,0x40C)
-    //     0x414: 4110 0428 (LA 1,0x428)
-    //     0x418: 5010 0048 (ST 1,0x48)
-    //     0x41C: 9C00 000E (SIO 00E) -- followed by 0x420? No, 0x420 would execute the CCW!
-    //   Use RR instructions (2 bytes each!):
-    //     0x400: 4110 0420 (4B) LA 1,0x420
-    //     0x404: 5010 0048 (4B) ST 1,0x48
-    //     0x408: 9C00 0190 (4B) SIO 190
-    //     0x40C: 9D00 0190 (4B) TIO 190
-    //     0x410: 4720 040C (4B) BC 2,0x40C
-    //     0x414: 4111 0008 (4B) LA 1,8(1) -> 0x428!
-    //     0x418: 5010 0048 (4B) ST 1,0x48
-    //     0x41C: 9C00 000E (4B) SIO 00E -> 0x420 is 07FE? No, put Wait PSW or BC 15 at 0x420 and CCWs at 0x428/0x430?
-    //   Just put 2311 Read CCW at 0x420 and 1403 CCW at 0x428, and use `47F0 041C`? No, 0x41C is SIO 00E.
-    //   Make R2 = 56 bytes (dlen=56): write_ckd_rec writes 48B and we poke the last 8B directly!
+    // Cyl 0 Head 0 R2 (56 bytes) loaded at 0x0400..0x0437:
+    //   0x400: LA 1,0x428; ST 1,0x48; SIO 0x190 (Read R3 -> 0x500); TIO loop;
+    //   0x414: LA 1,0x430; ST 1,0x48; SIO 0x00E (Write 8B from 0x500); self-loop.
+    //   0x428: 2311 Read Data CCW (8B -> 0x500); 0x430: 1403 Write+Space1 CCW.
     write_ckd_rec(0, 0, 32, 2, 48,
         32'h4110_0428, 32'h5010_0048,
         32'h9C00_0190, 32'h9D00_0190,
@@ -552,6 +483,94 @@ module tb_ibm_s360_model30;
           {prt_cap[4], prt_cap[5], prt_cap[6], prt_cap[7]} === 32'h61F3_F05A,
           "Tape-IPL program printed 'S360/30!' on 1403");
     check(prt_ff_seen, "Tape-IPL 1403 Write & Skip Ch 1 pulsed form feed");
+
+    // =========================================================================
+    // Test 5: Review #33-#42 -- STOP/START resume, failed IPL, SYSTEM RESET
+    // preserves 2540 hopper & GPRs, INTERRUPT while stopped, location 0x50
+    // interval timer, and ALTER out-of-range bounds check.
+    // =========================================================================
+    reset_system();
+    // 5a (#42): ALTER out-of-range address (0x010100) must not alias into 0x000100
+    panel_alter(24'h00_0100, 32'h1234_5678);
+    panel_alter(24'h01_0100, 32'hDEAD_BEEF);
+    panel_display_check(24'h00_0100, 32'h1234_5678, "ALTER out-of-range did not alias 0x100");
+    panel_display_check(24'h01_0100, 32'h0000_0000, "DISPLAY out-of-range returns 0");
+
+    // 5b (#34): LOAD from absent unit (0x099) must keep lamp_load=1 and NOT run 0x100
+    panel_alter(24'h00_0200, 32'h0000_0000);
+    panel_alter(24'h00_0100, 32'h4110_00AA); // LA 1,0xAA
+    panel_alter(24'h00_0104, 32'h5010_0200); // ST 1,0x200
+    panel_alter(24'h00_0108, 32'h47F0_0108); // loop
+    press_load(11'h099);
+    repeat (100) @(posedge clk);
+    check(lamp_load, "Failed IPL keeps LOAD lamp on");
+    check(!lamp_system, "Failed IPL keeps SYSTEM lamp off");
+    panel_display_check(24'h00_0200, 32'h0000_0000, "Failed IPL did not execute 0x100");
+
+    // 5c (#33, #38, #40, #41): STOP/START resumes without resetting PSW/GPRs;
+    // INTERRUPT key while stopped is taken on START; timer decrements 0x50.
+    reset_system();
+    // External new PSW at 0x58 -> 0x300 (masked)
+    panel_alter(24'h00_0058, 32'h0000_0000);
+    panel_alter(24'h00_005C, 32'h0000_0300);
+    // Handler at 0x300: ST 2,0x204; loop
+    panel_alter(24'h00_0300, 32'h5020_0204);
+    panel_alter(24'h00_0304, 32'h47F0_0304);
+    // Initial timer value at 0x50 = 0x0000_0200
+    panel_alter(24'h00_0050, 32'h0000_0200);
+    // Program at 0x100: LPSW 0x210 (ext mask on, IA=0x110)
+    panel_alter(24'h00_0210, 32'h0100_0000);
+    panel_alter(24'h00_0214, 32'h0000_0110);
+    panel_alter(24'h00_0100, 32'h8200_0210);
+    // At 0x110: LA 2,0x55; LA 3,1; AR 2,3 (0x56); ST 2,0x200; loop at 0x11E
+    panel_alter(24'h00_0110, 32'h4120_0055);
+    panel_alter(24'h00_0114, 32'h4130_0001);
+    panel_alter(24'h00_0118, 32'h1A23_5020);
+    panel_alter(24'h00_011C, 32'h0200_47F0);
+    panel_alter(24'h00_0120, 32'h011E_0000);
+
+    panel_start = 1'b1; @(posedge clk); #1; panel_start = 1'b0;
+    repeat (60) @(posedge clk);
+    // Press STOP
+    panel_stop = 1'b1; @(posedge clk); #1; panel_stop = 1'b0;
+    repeat (20) @(posedge clk);
+    check(lamp_manual, "STOP entered MANUAL state");
+    panel_display_check(24'h00_0200, 32'h0000_0056, "Program ran before STOP");
+    // Press INTERRUPT key while stopped (#40)
+    panel_ext_int = 1'b1; @(posedge clk); #1; panel_ext_int = 1'b0;
+    repeat (10) @(posedge clk);
+    // Press START -> resumes from stopped PC with R2=0x56 intact, takes code 0040!
+    panel_start = 1'b1; @(posedge clk); #1; panel_start = 1'b0;
+    repeat (120) @(posedge clk);
+    panel_stop = 1'b1; @(posedge clk); #1; panel_stop = 1'b0;
+    repeat (10) @(posedge clk);
+    panel_display_check(24'h00_0018, 32'h0100_0040, "INTERRUPT key while stopped taken on START (code 0040)");
+    panel_display_check(24'h00_0204, 32'h0000_0056, "STOP/START preserved GPR 2 (0x56)");
+
+    // 5d (#39): SYSTEM RESET preserves 2540 card hopper
+    reset_system();
+    push_card(
+        32'h0000_0000, 32'h0000_0400,
+        32'h0200_0400, 32'h2000_0010,
+        32'h0000_0000, 32'h0000_0000,
+        32'h0000_0000, 32'h0000_0000,
+        32'h0000_0000, 32'h0000_0000
+    );
+    push_card(
+        32'h4110_0077, 32'h5010_0200,
+        32'h47F0_0408, 32'h0000_0000,
+        32'h0000_0000, 32'h0000_0000,
+        32'h0000_0000, 32'h0000_0000,
+        32'h0000_0000, 32'h0000_0000
+    );
+    panel_sys_reset = 1'b1; @(posedge clk); #1; panel_sys_reset = 1'b0;
+    repeat (10) @(posedge clk);
+    press_load(11'h00C);
+    repeat (600) @(posedge clk);
+    panel_stop = 1'b1; @(posedge clk); #1; panel_stop = 1'b0;
+    repeat (10) @(posedge clk);
+    check(!lamp_load, "IPL succeeded after SYSTEM RESET (2540 hopper preserved)");
+    panel_display_check(24'h00_0200, 32'h0000_0077, "Card IPL after SYSTEM RESET stored 0x77");
 
     if (errors == 0) begin
       $display("IBM S360 MODEL 30 SYSTEM TESTS PASSED (%0d checks)", checks);

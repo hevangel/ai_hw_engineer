@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -108,6 +109,65 @@ def main():
         st, hdrs, fst = req('/waveform.fst')
         assert st == 200 and len(fst) > 256, f'Expected non-empty FST waveform, got {len(fst)} bytes'
         assert hdrs.get('X-Waveform-Version') == '1', 'Missing X-Waveform-Version header'
+
+        # 7. Security validation (#37): command injection, Content-Type, Origin
+        def req_expect_error(path, raw_body, headers, expected_status):
+            r = urllib.request.Request(BASE + path, data=raw_body, headers=headers)
+            try:
+                urllib.request.urlopen(r, timeout=10)
+            except urllib.error.HTTPError as e:
+                assert e.code == expected_status, (
+                    f'{path}: expected HTTP {expected_status}, got {e.code}'
+                )
+                return
+            raise AssertionError(f'{path}: expected HTTP {expected_status}, got 200')
+
+        req_expect_error(
+            '/api/panel',
+            json.dumps({'action': 'LOAD', 'unit': '00C\nQUIT'}).encode(),
+            {'Content-Type': 'application/json'},
+            400,
+        )
+        # Simulator must still be alive after rejected injection
+        st, _, raw = req('/api/health')
+        assert st == 200 and json.loads(raw)['ok'], 'Simulator died after rejected injection'
+
+        req_expect_error(
+            '/api/panel',
+            b'{"action":"STOP"}',
+            {'Content-Type': 'text/plain'},
+            415,
+        )
+        req_expect_error(
+            '/api/panel',
+            b'{"action":"STOP"}',
+            {'Content-Type': 'application/json', 'Origin': 'https://evil.example'},
+            403,
+        )
+
+        # 8. Conflict reporting (#48): ALTER while running -> 409, 5th card -> 409
+        req('/api/panel', {'action': 'START'})
+        req_expect_error(
+            '/api/panel',
+            json.dumps({'action': 'ALTER', 'addr': '000200', 'data': '11223344'}).encode(),
+            {'Content-Type': 'application/json'},
+            409,
+        )
+        req('/api/panel', {'action': 'STOP'})
+
+        # Push cards until hopper is full (4 cards), then 5th card must return 409
+        req('/api/panel', {'action': 'SYSRESET'})
+        # Drain any existing cards by checking status
+        _, _, raw = req('/api/state')
+        cur_cards = json.loads(raw)['media']['cardsQueued']
+        for _ in range(max(0, 4 - cur_cards)):
+            req('/api/media', {'kind': 'CARD_TEXT', 'text': 'TEST CARD'})
+        req_expect_error(
+            '/api/media',
+            json.dumps({'kind': 'CARD_TEXT', 'text': 'OVERFLOW'}).encode(),
+            {'Content-Type': 'application/json'},
+            409,
+        )
 
         print(f'IBM S360 MODEL 30 BACKEND & WAVEFORM TESTS PASSED (FST={len(fst)} bytes)')
     finally:

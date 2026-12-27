@@ -1,0 +1,189 @@
+// cdc_l2 against SRAMs full of random bits and a DRAM model: random processor
+// and PCI accesses on addresses that collide in the cache, in every size and
+// policy, with flushes. A flat copy of memory says what every read must return
+// and, after a flush, what DRAM must hold.
+#include "Vcdc_l2.h"
+#include "sram_model.h"
+#include "verilated.h"
+#include <cstdio>
+#include <map>
+#include <memory>
+
+static std::unique_ptr<Vcdc_l2> d;
+static SramModel *sram;
+static int checks, fails;
+#define CHECK(c, what) do { checks++; if (!(c)) { fails++; \
+    if (fails < 20) std::printf("FAIL %s:%d %s\n", __func__, __LINE__, what); } \
+    } while (0)
+
+static std::map<uint32_t, uint32_t> dram, flat;    // by dword address
+static int wait_ = -1, m_reads, m_writes;
+static bool done_seen;
+static const uint32_t RAM_TOP = 0x0A000000;        // 160 MB
+
+static uint32_t init_word(uint32_t a) { return a * 0x9E3779B1u ^ 0x5A5A5A5Au; }
+static uint32_t &mem(std::map<uint32_t, uint32_t> &m, uint32_t a) {
+    auto it = m.find(a);
+    if (it == m.end()) it = m.emplace(a, init_word(a)).first;
+    return it->second;
+}
+static uint32_t merge(uint32_t old, uint32_t v, unsigned be) {
+    for (int i = 0; i < 4; i++)
+        if (be >> i & 1) old = (old & ~(0xFFu << 8 * i)) | (v & 0xFFu << 8 * i);
+    return old;
+}
+
+// One clock. Returns true when the request or flush ended in it.
+static bool tick(uint32_t *got = nullptr) {
+    d->m_done = 0;
+    sram->read(*d);
+    d->v_ok = d->v_addr < RAM_TOP;
+    d->v_row = d->v_addr >> 25;
+    sram->read(*d);
+    if (d->m_req) {
+        if (wait_ < 0) wait_ = 1 + std::rand() % 4;
+        if (--wait_ <= 0) {
+            d->m_done = 1;
+            uint32_t a = d->m_addr;
+            if (d->m_we) {
+                CHECK(a < RAM_TOP / 4, "DRAM write outside memory");
+                mem(dram, a) = merge(mem(dram, a), d->m_wdata, d->m_be);
+                CHECK(d->m_row == (a >> 23), "row of the address written");
+                m_writes++;
+            } else {
+                d->m_rdata = mem(dram, a);
+                m_reads++;
+            }
+            wait_ = -1;
+        }
+    }
+    sram->read(*d);
+    bool end = d->done || d->flush_done;
+    done_seen = d->done;
+    if (got && d->done) *got = d->rdata;
+    sram->write(*d);
+    d->clk = 1; d->eval(); d->clk = 0; d->eval();
+    return end;
+}
+
+struct Acc { bool pci, we, alloc; uint32_t addr; unsigned be; uint32_t wdata; };
+
+static int run(const Acc &a, uint32_t *got) {
+    d->req = 1; d->we = a.we; d->code = 0; d->alloc = a.alloc; d->thru = a.pci;
+    d->addr = a.addr >> 2; d->row = a.addr >> 25; d->be = a.be; d->wdata = a.wdata;
+    int n = 1;
+    while (!tick(got)) if (++n > 100) { CHECK(false, "request hangs"); break; }
+    d->req = 0;
+    return n;
+}
+
+static void access(const Acc &a) {
+    uint32_t got = 0, w = a.addr >> 2;
+    run(a, &got);
+    if (a.we) mem(flat, w) = merge(mem(flat, w), a.wdata, a.be);
+    else CHECK(got == mem(flat, w), "read returns the last value written");
+    for (int i = std::rand() % 3; i > 0; i--) tick();
+}
+
+// A flush, with PCI masters breaking in.
+static void flush(bool pci_during) {
+    d->flush_req = 1;
+    int n = 0;
+    for (;;) {
+        d->req = 0;
+        if (pci_during && std::rand() % 2000 == 0) {
+            uint32_t addr = (std::rand() % 16) * 0x10000 + 4 * (std::rand() % 64);
+            Acc a{true, bool(std::rand() & 1), false, addr, 0xF, uint32_t(std::rand())};
+            d->req = 1; d->we = a.we; d->thru = 1; d->alloc = 0; d->addr = addr >> 2;
+            d->row = addr >> 25; d->be = a.be; d->wdata = a.wdata;
+            uint32_t got = 0;
+            int k = 0;
+            do {
+                tick(&got);
+                if (++k > 200) { CHECK(false, "PCI hangs in a flush"); break; }
+            } while (!done_seen);
+            if (a.we) mem(flat, addr >> 2) = a.wdata;
+            else CHECK(got == mem(flat, addr >> 2), "PCI read during a flush");
+            d->req = 0;
+        }
+        if (tick()) break;
+        if (++n > 2000000) { CHECK(false, "flush hangs"); break; }
+    }
+    d->flush_req = 0;
+    tick();
+}
+
+static void same_memory() {
+    for (auto &kv : flat) CHECK(mem(dram, kv.first) == kv.second, "DRAM after flush");
+}
+
+int main(int argc, char **argv) {
+    Verilated::commandArgs(argc, argv);
+    std::srand(82424);
+    d = std::make_unique<Vcdc_l2>();
+    sram = new SramModel;
+    d->rst_n = 0; tick(); tick(); d->rst_n = 1;
+
+    for (int round = 0; round < 48; round++) {
+        unsigned size = round % 4, wb = round >> 2 & 1, fast = round >> 3 & 1;
+        // Change the policy only on a flushed cache, as software must.
+        d->scc = 0x20 | size << 6 | wb << 1 | fast << 2;
+        flush(false);                                // invalidates it all
+        same_memory();
+        d->scc = d->scc | 1;
+        uint32_t span = 0x10000u << size;
+        for (int i = 0; i < 4000; i++) {
+            // a few lines, each with several tags, some above the cached range
+            uint32_t addr = 4 * (std::rand() % 32)
+                            + span * (std::rand() % 5)
+                            + (std::rand() % 2 ? 0 : span / 2);
+            if (std::rand() % 40 == 0) addr += span * 512;   // beyond the tags
+            if (addr >= RAM_TOP) addr %= RAM_TOP;
+            bool pci = std::rand() % 4 == 0, we = std::rand() % 3 == 0;
+            access({pci, we, !pci && !we && std::rand() % 4 != 0, addr,
+                    we ? unsigned(std::rand() % 15 + 1) : 0xFu,
+                    uint32_t(std::rand()) * 40503u});
+        }
+        flush(round % 4 == 1);
+        same_memory();
+    }
+
+    // Behaviour that the random traffic does not pin down.
+    d->scc = 0x20 | 0x80 | 2; flush(false); d->scc |= 1;      // 256 KB, WB
+    uint32_t got;
+    int r0 = m_reads;
+    run({false, false, true, 0x1000, 0xF, 0}, &got);
+    CHECK(m_reads == r0 + 4, "a miss fills a line");
+    int n = run({false, false, true, 0x1004, 0xF, 0}, &got);
+    CHECK(m_reads == r0 + 4 && n == 3, "a hit, 3-1-1-1 setting");
+    d->scc |= 4;
+    n = run({false, false, true, 0x1008, 0xF, 0}, &got);
+    CHECK(n == 2, "a hit, 2-1-1-1 setting");
+    int w0 = m_writes;
+    run({false, true, false, 0x1008, 0xF, 1}, &got);
+    mem(flat, 0x1008 >> 2) = 1;
+    CHECK(m_writes == w0, "a write-back hit stays in the cache");
+    run({false, false, true, 0x41000, 0xF, 0}, &got);
+    CHECK(m_writes == w0 + 4, "a dirty line is written back on replacement");
+    r0 = m_reads;
+    run({true, false, false, 0x81000, 0xF, 0}, &got);
+    run({true, false, false, 0x81000, 0xF, 0}, &got);
+    CHECK(m_reads == r0 + 2, "PCI reads do not allocate");
+    r0 = m_reads;
+    run({false, false, true, 0xB0000, 0xF, 0}, &got);
+    run({false, false, true, 0xB0000, 0xF, 0}, &got);
+    CHECK(m_reads == r0 + 2, "SMRAM is not cached");
+    d->scc = 0x80; r0 = m_reads;                              // not present
+    run({false, false, true, 0x2000, 0xF, 0}, &got);
+    CHECK(m_reads == r0 + 1, "no SRAM, straight to DRAM");
+    d->flush_req = 1; n = 0;
+    while (!tick()) n++;
+    d->flush_req = 0;
+    CHECK(n == 0, "no SRAM, nothing to flush");
+
+    d->final();
+    std::printf("%s: %d checks, %d failures\n", fails ? "FAIL" : "PASS", checks, fails);
+    delete sram;
+    d.reset();
+    return fails != 0;
+}

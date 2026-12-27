@@ -55,6 +55,10 @@ module ibm_pc_at_5170 #(
     // I/O channel interrupt request lines IRQ 3-7, 9-12, 14 and 15 (bits
     // 0-2, 8 and 13 are unused: those levels are on the system board).
     input  logic [15:0] chan_irq_i,
+    // 16-bit I/O channel select (-I/O CS16, active low). When low on an
+    // even-aligned word I/O cycle, the board passes all 16 bits in one
+    // transfer instead of converting to two 8-bit cycles.
+    input  logic        io_cs16_n_i = 1'b1,
     output logic        kbd_clk_o, kbd_data_o,   // line levels as the keyboard sees them
     output logic [23:0] address_o,
     output logic [15:0] data_o,
@@ -145,7 +149,7 @@ module ibm_pc_at_5170 #(
     logic [15:0] io_addr, dev_data;
     assign cpu_io_req = address_oe_o && !status_oe && io_cycle_o;
     assign cpu_io_done = completed_bytes_o != 2'd0;
-    assign word_io = cpu_io_req && !bhe_n_o && !cpu_address[0];
+    assign word_io = cpu_io_req && !bhe_n_o && !cpu_address[0] && io_cs16_n_i;
     assign io_req = cpu_io_req && !(word_io && conv == 2'd1);
     assign io_accept = !word_io ? cpu_io_done :
                        conv == 2'd0 ? !ready_n_i : conv == 2'd2 && cpu_io_done;
@@ -346,7 +350,7 @@ module ibm_pc_at_5170 #(
 
     /* verilator lint_off PINCONNECTEMPTY */
     intel_8259 pic1 (
-        .clk(clk_i), .rst_n(!reset_i),
+        .level_i(8'h00), .clk(clk_i), .rst_n(!reset_i),
         .cs_n(!pic1_sel), .rd_n(!pic1_valid), .wr_n(!(pic1_sel && io_write && io_accept)),
         .a0(io_addr[0]), .data_i(io_wdata), .data_o(pic1_rdata), .data_oe(pic1_oe),
         .ir({chan_irq_i[7:3], pic2_int, kbc_obf_o, timer_out[0]}),
@@ -355,7 +359,7 @@ module ibm_pc_at_5170 #(
         .sp_n_i(1'b1), .en_n_o(), .en_n_oe()
     );
     intel_8259 pic2 (
-        .clk(clk_i), .rst_n(!reset_i),
+        .level_i(8'h00), .clk(clk_i), .rst_n(!reset_i),
         .cs_n(!pic2_sel), .rd_n(!pic2_valid), .wr_n(!(pic2_sel && io_write && io_accept)),
         .a0(io_addr[0]), .data_i(io_wdata), .data_o(pic2_rdata), .data_oe(pic2_oe),
         .ir({chan_irq_i[15:14], irq13, chan_irq_i[12:9], irq8_o}),

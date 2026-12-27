@@ -8,7 +8,7 @@ prove: mode prove
 cover: mode cover
 depth 2
 [engines]
-smtbmc z3
+smtbmc --unroll z3
 [script]
 read -formal -sv amd_am2901_alu.sv amd_am2901_alu_props.sv
 prep -top amd_am2901_alu_props

@@ -67,12 +67,29 @@ module ibm_pc_at_5170_vga_host #(
     output logic        a20_gate_o,
     // 8042 port 2 (P26 drives the keyboard clock low through an inverter,
     // P27 drives data).
-    output logic [7:0]  kbc_p2_o
+    output logic [7:0]  kbc_p2_o,
+    // Fixed-disk decoded-sector media interface and IRQ 14 tap.
+    input  logic [1:0]  hd_present_i = 2'b00,
+    input  logic [1:0]  hd_ro_i = 2'b00,
+    input  logic [10:0] hd0_cyls_i = 11'd0, hd1_cyls_i = 11'd0,
+    input  logic [4:0]  hd0_heads_i = 5'd0, hd1_heads_i = 5'd0,
+    input  logic [7:0]  hd0_spt_i = 8'd0,   hd1_spt_i = 8'd0,
+    output logic        hd_media_rd_o, hd_media_wr_o, hd_media_drive_o,
+    output logic [23:0] hd_media_lba_o,
+    output logic [8:0]  hd_media_byte_o,
+    output logic [7:0]  hd_media_wdata_o,
+    input  logic [7:0]  hd_media_rdata_i = 8'h00,
+    input  logic        hd_media_err_i = 1'b0,
+    output logic        hd_irq14_o,
+    // Sound Blaster 16 / AdLib stereo 16-bit PCM audio (~49,716 Hz)
+    output logic signed [15:0] audio_l_o,
+    output logic signed [15:0] audio_r_o,
+    output logic        audio_valid_o
 );
 
     /* verilator lint_off PINMISSING */
-    ibm_pc_at_5170_vga #(.KBC_ROM_FILE(KBC_ROM_FILE), .RTC_NVRAM_FILE(RTC_NVRAM_FILE),
-                         .VGA_ROM_FILE(VGA_ROM_FILE)) machine (
+    ibm_pc_at_5170_vga_sb #(.KBC_ROM_FILE(KBC_ROM_FILE), .RTC_NVRAM_FILE(RTC_NVRAM_FILE),
+                            .VGA_ROM_FILE(VGA_ROM_FILE)) machine (
         .vid_clk_i, .chan_sel_o, .chan_driven_o,
         .pix_en_o, .r_o, .g_o, .b_o, .hsync_o, .vsync_o, .de_o,
         .clk_i, .clk_2x_i, .reset_i, .ready_n_i, .dma_clk_n_i, .hold_permit_i,
@@ -88,7 +105,13 @@ module ibm_pc_at_5170_vga_host #(
         .fd_track0_i, .fd_write_protect_i, .fd_change_i,
         .fd_active_o, .fd_write_o, .fd_format_o, .fd_mfm_o, .fd_index_i, .fd_header_i,
         .fd_c_i, .fd_h_i, .fd_r_i, .fd_n_i, .fd_byte_valid_i, .fd_byte_i, .fd_end_i, .fd_slot_i,
-        .fd_sector_begin_o, .fd_sector_end_o, .fd_tx_valid_o, .fd_tx_byte_o, .fd_sector_r_o
+        .fd_sector_begin_o, .fd_sector_end_o, .fd_tx_valid_o, .fd_tx_byte_o, .fd_sector_r_o,
+        .hd_present_i, .hd_ro_i,
+        .hd0_cyls_i, .hd1_cyls_i, .hd0_heads_i, .hd1_heads_i, .hd0_spt_i, .hd1_spt_i,
+        .hd_media_rd_o, .hd_media_wr_o, .hd_media_drive_o,
+        .hd_media_lba_o, .hd_media_byte_o, .hd_media_wdata_o,
+        .hd_media_rdata_i, .hd_media_err_i,
+        .audio_l_o, .audio_r_o, .audio_valid_o
     );
     /* verilator lint_on PINMISSING */
     assign cpu_data_o = machine.unit.board.cpu_data;
@@ -105,4 +128,5 @@ module ibm_pc_at_5170_vga_host #(
     assign fd_irq6_o = machine.unit.fdc_irq;
     assign fd_drq2_o = machine.unit.fdc_drq;
     assign fd_tc_o = machine.unit.tc;
+    assign hd_irq14_o = machine.unit.hd_irq14;
 endmodule

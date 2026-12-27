@@ -2,7 +2,8 @@
 # Unattended batch run of the IBM PC AT 5170 with the VGA card.
 #
 # Usage: scripts/run_batch.sh /path/to/atbios.bin CLOCKS OUT_DIR [simulator options]
-#   simulator options: --ext-kb=N --script=FILE --save-every=N
+#   simulator options: --ext-kb=N --fda=IMG --hda=IMG --hda-type=N --write-back
+#                      --script=FILE --save-every=N
 # Runs CLOCKS processor clocks headless. Every --save-every clocks (default
 # 50,000,000) it writes OUT_DIR/status.json, latest.png and screen.txt and
 # adds the frame to OUT_DIR/frames/ when it changed (listed in

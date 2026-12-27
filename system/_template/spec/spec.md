@@ -16,6 +16,10 @@ and connections. Record unsupported behavior and assumptions explicitly.
 ## Host interface
 
 Define the front panel, storage/media bridge, user input and waveform capture.
+Follow [the host interface convention](../../HOST.md): list the simulator's
+line-protocol commands, the run unit and its real-machine rate (`real_rate`),
+the drain fields, the `/api/control` actions and the default port. Record
+the reason for any departure from the convention.
 
 ## Acceptance criteria
 

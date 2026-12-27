@@ -104,3 +104,13 @@ The controller now also builds the 80287 (`VARIANT = 1`) and 80387 (`VARIANT = 2
 The regression adds checks for each. Against the old RTL, the constant check, the `0 < +denormal` check and the FRNDINT check fail. The suite now passes **246,729 checks** (Verilator 5.052).
 
 **Controller formal.** BMC, induction and both covers pass on the modified controller with the pinned Yosys 0.69 and yices 2.7.0, using the unchanged job file. `cover_stack` takes 116 s against its 120 s budget when it runs alone; with all four tasks running in parallel on this 3-core container it timed out once. **Synthesis elaboration** passes with 15,270 cells. See [failure_notes/2026-11-27-x87-zero-denormal-compare.md](../../../failure_notes/2026-11-27-x87-zero-denormal-compare.md).
+
+## 2026-12-23 update: Intel's tables for unnormals and exceptions
+
+An external audit (issue #601) compared the core with the tables in Intel's
+manuals. Denormals now load as unnormals, unnormal operands keep their form through
+products and sums, and the order of the exceptions and the results of blocked
+instructions follow the tables. The suite passes with **247,494 checks**
+(Verilator 5.055). `intel_tables()` in `tb/test_8087.cpp` checks each corrected
+rule. BMC, induction, both covers and synthesis elaboration pass.
+[Failure note](../../../failure_notes/2026-12-23-x87-intel-table-and-exception-gaps.md)

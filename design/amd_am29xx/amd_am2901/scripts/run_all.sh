@@ -12,6 +12,7 @@ verilator --lint-only -Wall -fno-dfg --top-module tb_top \
     "$DESIGN_DIR/src/amd_am2901_alu.sv" "$DESIGN_DIR/src/amd_am2901.sv" "$DESIGN_DIR/tb/tb_top.sv" > "$DESIGN_DIR/work/lint/cascade.log" 2>&1
 sh "$SCRIPT_DIR/run_formal.sh"
 sh "$SCRIPT_DIR/run_sim.sh"
+sh "$SCRIPT_DIR/run_race.sh"
 sh "$SCRIPT_DIR/run_software.sh"
 sh "$SCRIPT_DIR/run_synth.sh"
 echo '=== Am2901 complete verification PASSED ==='

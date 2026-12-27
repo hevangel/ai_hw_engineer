@@ -1,0 +1,26 @@
+[tasks]
+bmc
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 12
+bmc: multiclock off
+cover: mode cover
+cover: depth 15
+cover: multiclock off
+
+[engines]
+bmc: smtbmc yices
+cover: smtbmc yices
+
+[script]
+bmc: read -formal -D FORMAL ibm_s360_2702.sv ibm_s360_2702_props.sv
+bmc: prep -top ibm_s360_2702_props
+cover: read -formal -D FORMAL ibm_s360_2702.sv ibm_s360_2702_props.sv
+cover: prep -top ibm_s360_2702_props
+
+[files]
+../src/ibm_s360_defs.svh
+../src/periph/ibm_s360_2702.sv
+ibm_s360_2702_props.sv

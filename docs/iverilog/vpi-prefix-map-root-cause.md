@@ -39,7 +39,7 @@ $(filter-out -ffile-prefix-map=%,$(CXXFLAGS))
 
 The [source patch](../../scripts/patches/iverilog-prefix-map-filter.patch) applies after Debian's filter patch. It removes only complete `-ffile-prefix-map=...` words and preserves the full `-fdebug-prefix-map` argument, hardening flags and C++ standard. Filtering additional map types for distribution privacy/reproducibility policy is a separate decision; the fix does not silently remove other options.
 
-The existing Docker `0-3` cleanup remains a **binary-package workaround for the pinned 12.0-3 snapshot**, not the source-level repair. It makes that helper usable but cannot reconstruct valid flags already deleted while the package was built. Do not generalize its literal version suffix to another package version without requalification.
+The former Docker `0-3` cleanup was a **binary-package workaround for the pinned 12.0-3 snapshot**, not the source-level repair. It makes that helper usable but cannot reconstruct valid flags already deleted while the package was built. Do not generalize its literal version suffix to another package version without requalification.
 
 ## Reproduce
 

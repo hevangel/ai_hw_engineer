@@ -28,6 +28,7 @@ module intel_80286 #(
     output logic [2:0] bus_size_o,
     output logic [15:0] bus_wdata_o,
     output logic [1:0] bus_beat_bytes_o,
+    output logic bus_mid_word_o,
     output logic halted_o, shutdown_o, fault_o,
     output logic [1:0] fault_code_o,
     output logic retire_o,
@@ -196,7 +197,8 @@ module intel_80286 #(
     logic wide, alu_enable, alu_write;
     logic [2:0] destination, alu_kind;
     logic [15:0] alu_lhs, alu_rhs, alu_value, alu_flags, segment_value;
-    logic [15:0] arpl_source, arpl_value;
+    logic [15:0] arpl_value;
+    logic [1:0]  arpl_source_rpl;
     logic arpl_adjust;
     logic [4:0] shift_count, shift_remaining;
     logic [15:0] shift_value, shift_flags, shifted_value, shifted_flags;
@@ -1011,6 +1013,7 @@ module intel_80286 #(
     assign bus_beat_bytes_o=(NATIVE_BEATS && !owner_bus_context[0] &&
                              !owner_bus_addr[0] && owner_bus_context[9:7]>=2) ? 2'd2 : 2'd1;
     assign bus_offset_o=owner_bus_context[25:10];
+    assign bus_mid_word_o=state==BUS && memory_index[0];
     intel_80286_ea effective_address(.address_mode_i({modrm[7:6],modrm[2:0]}),.bx_i(gpr[3]),.bp_i(gpr[5]),
         .si_i(gpr[6]),.di_i(gpr[7]),.displacement_i(displacement),.offset_o(ea_offset),
         .stack_o(ea_stack),.displacement_bytes_o(displacement_bytes));
@@ -1210,9 +1213,9 @@ module intel_80286 #(
             alu_rhs = opcode == 8'h83 ? {{8{immediate[7]}},immediate[7:0]} : immediate[15:0];
         if (incdec) alu_rhs = 1;
         if (unary_op && modrm[5:3] == 3) begin alu_lhs = 0; alu_rhs = rm_value; end
-        arpl_source = read_register(modrm[5:3],1'b1);
-        arpl_adjust = rm_value[1:0] < arpl_source[1:0];
-        arpl_value = {rm_value[15:2],arpl_source[1:0]};
+        arpl_source_rpl = gpr[modrm[5:3]][1:0];
+        arpl_adjust = rm_value[1:0] < arpl_source_rpl;
+        arpl_value = {rm_value[15:2],arpl_source_rpl};
         alu_enable = binary_rm || binary_acc || group_alu || test_op || (incdec && (!opcode_modrm || modrm[5:3] <= 1)) ||
                      (unary_op && modrm[5:3] == 3);
         alu_write = alu_enable && !test_op && !((binary_rm || binary_acc || group_alu) && alu_kind == 7);
@@ -1654,8 +1657,9 @@ module intel_80286 #(
                         // system loads/controls fault before any r/m operand read.
                         enter_event(13,instruction_ip,1'b0,1'b1,1'b1,16'd0);
                         state<=EVENT_START;
-                    end else if (arpl_op && arpl_source[15:2]==0) begin
-                        enter_event(13,instruction_ip,1'b0,1'b1,1'b1,16'd0); state<=EVENT_START;
+                    // Intel 210498-005 Appendix B ARPL (p. B-10): production 80286 silicon compares
+                    // low 2 RPL bits without raising #GP(0) when arpl_source[15:2]==0 (early B-2/B-3
+                    // erratum removed; OS/2 1.10 OS2KRNL uses MOV DI,2; ARPL AX,DI at 00B0:7773).
                     end else if (rm_memory && opcode != 8'h8d && !(opcode==8'h8f && !msw[0]) &&
                         // A37: real-mode POP m pops before its destination check.
                         (((wide || escape_op) && ea_offset == 16'hffff) ||

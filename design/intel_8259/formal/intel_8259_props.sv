@@ -206,15 +206,24 @@ module intel_8259_props (
         end
     end
 
-    assign expected_cas_oe = (role_master && ack_slave && (ack_phase != 2'd0))
+    logic       master_start_slave;
+    logic [2:0] expected_cas_o;
+    logic [2:0] sel_level_p;
+    assign sel_level_p = elig_valid ? elig_level : 3'd7;
+    assign master_start_slave = initialized && role_master && !sngl &&
+                                (ack_phase == 2'd0) && (prev_inta_n && !inta_n) &&
+                                icw3[sel_level_p];
+    assign expected_cas_oe = (role_master &&
+                              ((ack_slave && (ack_phase != 2'd0)) || master_start_slave))
                              ? 3'b111 : 3'b000;
+    assign expected_cas_o  = master_start_slave ? sel_level_p : ack_level;
 
     // Combinational equivalence and structural safety (hold for any state)
     always_comb begin
         assert (int_o == expected_int);
         assert ({data_o, data_oe} == {expected_data_o, expected_data_oe});
         assert (cas_oe == expected_cas_oe);
-        assert (cas_o == ack_level);
+        assert (cas_o == expected_cas_o);
         assert (en_n_oe == (initialized && buf_mode));
         assert (en_n_o == ~data_oe);
 
@@ -223,7 +232,7 @@ module intel_8259_props (
         assert (!int_o || (initialized && (|(irr & ~imr & ir))));
         assert ((cas_oe == 3'b000) || (cas_oe == 3'b111));
         assert ((cas_oe == 3'b000) ||
-                (role_master && ack_slave && (ack_phase != 2'd0)));
+                (role_master && ((ack_slave && (ack_phase != 2'd0)) || master_start_slave)));
     end
 
     // Sequential behavioral properties

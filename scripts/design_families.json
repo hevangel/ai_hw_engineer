@@ -1,5 +1,13 @@
 {
   "families": {
+    "cyrix_cx5x86": [
+      "cyrix_cx5x86"
+    ],
+    "cyrix_cx486": [
+      "cyrix_cx486slc",
+      "cyrix_cx486dlc",
+      "cyrix_cx486dx"
+    ],
     "xilinx_xc2000": [
       "xc2064"
     ],
@@ -44,6 +52,10 @@
       "intel_8086",
       "intel_8088"
     ],
+    "intel_80186": [
+      "intel_80186",
+      "intel_80188"
+    ],
     "intel_mcs48": [
       "intel_8042"
     ],
@@ -75,6 +87,33 @@
     "intel_80387": [
       "intel_80387dx",
       "intel_80387sx"
+    ],
+    "intel_iapx432": [
+      "intel_43201",
+      "intel_43202",
+      "intel_43203",
+      "intel_43204",
+      "intel_43205"
+    ],
+    "amd_640": [
+      "amd_640",
+      "amd_645"
+    ],
+    "intel_420tx": [
+      "intel_82424tx",
+      "intel_82378ib"
+    ],
+    "ati": [
+      "graphics_solution",
+      "ega_wonder"
+    ],
+    "dec_cvax": [
+      "dec_78034",
+      "dec_78134"
+    ],
+    "dec_vax": [
+      "microvax_78032",
+      "microvax_78132"
     ]
   },
   "catalogs": {

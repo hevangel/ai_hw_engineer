@@ -73,6 +73,22 @@ interrupt-disable mask; INT respects that mask unless `cpu_wait_i` reports a
 waiting CPU, implementing Intel S.6 deadlock avoidance. Control commands
 remain available for recovery.
 
+**Unnormals** (tables S-24 to S-26, S-32, S-33). A short or long denormal
+loads as the equivalent unnormal, with D. A product, and a sum in which the
+unnormal has the larger exponent, keep their leading zeros. Division by an
+unnormal and its square root are invalid. FRNDINT normalizes first. A store to
+short or long real is invalid if the value is in range and an underflow if it
+is below the destination's boundary. A pseudo-zero acts as a zero.
+
+**Infinities and NaNs** (tables S-27, S-32). FXTRACT of either is invalid.
+FSCALE by infinity is invalid unless the operand is zero.
+
+**Exception order.** D, when unmasked, is reported alone and precedes I
+(387PRM appendix C, 8087/80287 column). An unmasked overflow does not report P.
+FPTAN on a full stack reports I and keeps its operand. An instruction that an
+unmasked exception blocks reports no later exception and leaves C1 and the
+FPREM condition codes alone.
+
 The implementation coverage and any numeric restrictions must be listed in
 the report; an unimplemented encoding cannot be represented as verified.
 Original 8087 transcendental domains differ from later x87: FPTAN takes
@@ -96,6 +112,19 @@ are undefined in the manufacturer specification.
   a uniform error bound, complete exception equivalence and original
   transcendental software validation are not established. Do not use this
   evidence as a full original-silicon compatibility sign-off.
+- **ASSUMPTION: unnormal products and differences.** A product keeps the sum of
+  the exponents and is not normalized, which is how table S-25's rule that
+  more than 64 leading zeros give a pseudo-zero can arise. The difference of
+  two equal unnormals is a true zero. The tables state neither directly.
+- **ASSUMPTION: unnormal store boundary.** Whether an unnormal store underflows
+  is judged by the value (S-25), not by the exponent field alone (S-32). Short
+  and long denormals then survive a load and store unchanged.
+- **ASSUMPTION: FXTRACT stack fault.** Both result registers receive the
+  indefinite value; the manual names only the stack top.
+- **ASSUMPTION: directed overflow.** A masked overflow reports O in every
+  rounding mode. The manual's wording for directed rounding can be read as not
+  reporting it; [issue 601](https://github.com/hevangel/ai_hw_engineer/issues/601)
+  also calls the source unclear.
 - **ASSUMPTION: serialized control.** One command executes at a time and
   BUSY includes command/memory activity; original CU/NEU overlap and exact
   BUSY pulse timing are outside this transaction contract.

@@ -1,0 +1,11 @@
+# iAPX 43204 INIT parameters. Source: Intel 172487-001 (Interconnect ARM, Dec 1982), pp.D-2, D-3.
+bus	hi	lo	name	destination
+ACD	15	8	processor ID	0A processor ID; 02 module ID (bits 13:8); 04 logical ID (bits 13:8 reversed)
+ACD	7	6	board type	01 board type; 06 EN and BEN (bit 7)
+ACD	5	3	processor type	01 processor type
+ACD	2	2	reserved	-
+ACD	1	1	module ID even parity	internal flip-flop
+ACD	0	0	master	internal flip-flop, 1 = master
+MACD	15	11	customer value	0B (whole bus loaded)
+MACD	10	8	bus ID	02 bus ID
+MACD	7	0	customer value	0B (whole bus loaded)

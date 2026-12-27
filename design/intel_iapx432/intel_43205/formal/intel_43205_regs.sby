@@ -1,0 +1,20 @@
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 3
+cover: mode cover
+cover: depth 6
+
+[engines]
+smtbmc --unroll z3
+
+[script]
+read -formal -sv intel_43205_regs.sv intel_43205_regs_props.sv
+prep -top intel_43205_regs_props
+
+[files]
+../src/intel_43205_regs.sv
+intel_43205_regs_props.sv

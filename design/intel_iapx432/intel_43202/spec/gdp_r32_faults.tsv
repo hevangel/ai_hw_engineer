@@ -1,0 +1,53 @@
+# iAPX 432 GDP Release 3.2 Type 0 fault list. Source: Intel 171860-004 pp.12-11, 12-12 (checked against the page images).
+# Encoding is LL EEEE (fault code bits 10:9 and 3:0, TTTT=0000). Several faults share one encoding, as printed.
+fault	ll	eeee	page
+Domain Error Fault	00	0000	12-11
+Overflow Fault	00	0001	12-11
+Underflow Fault	00	0010	12-11
+Inexact Fault	00	0011	12-11
+Return Fault	00	0100	12-11
+Access Descriptor Validity Fault	01	0000	12-11
+Object Descriptor Fault	01	0001	12-11
+Domain Access Index Overflow Fault	01	0010	12-11
+Destination Delete Rights Fault	01	0011	12-11
+Race Condition Fault	01	0011	12-11
+Level Fault	01	0100	12-11
+Access Path Object Descriptor Validity Faults	01	0101	12-11
+Instruction Object Type Rights Fault	01	0101	12-11
+Odd Interconnect Descriptor Base Address Fault	01	0101	12-11
+Source AD Validity Fault	01	0101	12-11
+Surrogate Carrier Validity	01	0101	12-11
+Surrogate Carrier Type Rights Fault	01	0101	12-11
+Context Parameters Size Faults	01	0110	12-11
+TCO Type Rights Fault	01	0110	12-11
+Odd Displacement Fault	01	0110	12-11
+Port Type Rights Fault	01	0110	12-11
+PCO Type Rights Fault	01	0110	12-11
+Process Object Type Rights Fault	01	0110	12-11
+Source Representation Rights Fault	01	0110	12-11
+Context Object Type Rights Fault	01	0111	12-11
+SRO Type Rights Fault	01	0111	12-11
+Destination Port Type Rights Fault	01	0111	12-11
+Clear Memory Size Fault	01	1000	12-11
+Process Object Access Mismatch Fault	01	1000	12-11
+Type Fault	01	1000	12-11
+Carrier Lock Fault	01	1001	12-11
+Object Lock ID/Type Fault	01	1001	12-11
+Offset and Length Compatibility Fault	01	1001	12-11
+PSO Lock Fault	01	1001	12-11
+SRO Lock Fault	01	1001	12-11
+Domain Access Index Overflow Fault	01	1010	12-11
+Port Lock Fault	01	1010	12-11
+Refinement Overflow Fault	01	1010	12-11
+Object Descriptor Exhaustion Fault	01	1011	12-11
+Carrier Queued Fault	01	1100	12-11
+Storage Block Index Overflow Fault	01	1101	12-11
+Storage Block Fragmentation Fault	01	1110	12-11
+Storage Claim Underflow Fault	01	1111	12-11
+Instruction Fetch Fault	10	0000	12-11
+Instruction Object Displacement Fault	10	0000	12-11
+Bus Error Fault	11	0000	12-12
+Process Level Objects Lock Fault	11	0001	12-12
+Process Lock Fault	11	0001	12-12
+PCO Response Count Fault	11	0010	12-12
+PCO Lock Fault	11	0011	12-12

@@ -17,7 +17,7 @@ Date: 2026-11-27. Canonical issue: [hevangel/ai_engineer#115](https://github.com
 | Synthesis elaboration (Yosys 0.69, `proc; opt; check -assert`) | pass, 0 problems; 23,215 word-level cells |
 
 This is an **architectural** 80387. It is not a complete one:
-- the native 386 coprocessor bus does not exist;
+- the native 386 interface came later (see the last sections), and its timing is not modelled;
 - the RESET signature is not modelled;
 - transcendental results are within 8 ULP of the host, not bit-identical to the 387's microcode.
 
@@ -79,8 +79,8 @@ Two of these were defects of the shared 8087 controller itself: zero-vs-denormal
   - FSIN, FCOS, FSINCOS and FPTAN reduce the argument exactly modulo π/2 with the documented 66-bit π, then evaluate series.
   - FPATAN covers every octant and quadrant.
   - Agreement with the host is within 8 ULP, not bit-exact. The round-up bit (C1) and PE/UE are not compared for these instructions.
-  - FYL2X and FYL2XP1 are tested only in their main domains (x > 0, and \|x\| < 1 − √2/2). Their behaviour for zero, negative and infinite operands is the inherited 8087 behaviour and is unverified.
-- **Unmasked exceptions:** covered only by directed tests and the shared 8087 suite. The host bench runs with all exceptions masked.
+  - FYL2X and FYL2XP1 are compared for every operand class since 2026-12-23.
+- **Unmasked exceptions:** compared with the host since 2026-12-23. Two differences are open (spec A1, A8).
 - **Reserved image bits:** the reserved fields of the 32-bit images (A6) are unvalidated.
 - **Interface and timing:** RESET signature, native bus, timing and electrical behaviour are outside M1.
 - **Oracle:** it is a later IA-32 FPU, not a physical 80387. Rules for which the 387 might differ from its successors are listed in spec section 4.1. A physical-387 capture would be the next oracle step.
@@ -104,3 +104,21 @@ The 80387 now connects to the 80386 through `src/intel_80387_cpi.sv`, which impl
 | MFTEST (ERROR# to the 386; #MF at FWAIT, FLD1 and a prefixed FADD; control forms not faulting) against Bochs at CPU level 4 with CR0.NE = 1 | 0 mismatches on core, DX and SX |
 
 **Defect found.** The status bit B did not mirror ES (spec N24, `failure_notes/2026-11-30-x87-status-b-bit.md`); it is fixed for VARIANT 2.
+
+## Special operands and unmasked exceptions (2026-12-23)
+
+An external audit (issue #601) found wrong results of F2XM1, FYL2X and FYL2XP1 for
+zero, negative, infinite, NaN and denormal operands, wrong flags after a blocked
+instruction, and FICOMP m16 popping twice. All are fixed. The host bench now runs
+62 instruction forms. A third of its cases use random unmasked exceptions and
+different stack depths. Every status bit is compared.
+
+| Check (Verilator 5.055) | Result |
+| --- | --- |
+| Host differential, 62 forms | 186,026 of 186,026 |
+| Transcendentals | 4,008 of 4,008 |
+| Lint and synthesis elaboration | pass |
+
+Two differences from the host remain. They are in the spec as A1 (incomplete
+FPREM) and A8 (load of a denormal with D unmasked).
+[Failure note](../../../../failure_notes/2026-12-23-x87-intel-table-and-exception-gaps.md)

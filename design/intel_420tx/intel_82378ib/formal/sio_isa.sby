@@ -1,0 +1,20 @@
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 16
+cover: mode cover
+cover: depth 80
+
+[engines]
+smtbmc yices
+
+[script]
+read_verilog -sv -formal sio_isa.sv sio_isa_props.sv
+prep -top sio_isa_props
+
+[files]
+../src/sio_isa.sv
+sio_isa_props.sv

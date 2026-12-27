@@ -1,0 +1,62 @@
+; 16-channel sequence break (SIMH default): software requests (ISB, IOT 52)
+; on levels 1-3, nesting by priority, per-level dismiss with JMP I 4*l+1,
+; DSC/ASC/CAC, and OV saved/restored through the break word.
+.org 0
+        jmp main
+.org 7
+        jmp h1          ; level 1 entry (block 4-6)
+.org 0o13
+        jmp h2          ; level 2 entry (block 10-12)
+.org 0o17
+        jmp h3          ; level 3 entry (block 14-16)
+.org 0o100
+ptr:    .word 0o140
+one:    .word 1
+two:    .word 2
+three:  .word 3
+big:    .word 0o377777
+.org 0o140
+log:    .word 0
+.org 0o200
+main:   iot 0o55        ; sequence break on
+        iot 0o51 1      ; activate levels 1-3
+        iot 0o51 2
+        iot 0o51 3
+        lac big
+        add one         ; set OV (saved with the break word, restored by dismiss)
+        iot 0o52 2      ; request level 2
+        ioti 3          ; typewriter out with wait: SIMH evaluates breaks at device events
+        lac three
+        dac i ptr       ; main resumes after all breaks
+        idx ptr
+        iot 0o50 3      ; deactivate level 3
+        iot 0o52 3      ; request: ISB is not gated by the level enable (SIMH sbs_eval)
+        ioti 3
+        lac one
+        dac i ptr
+        idx ptr
+        iot 0o51 3
+        iot 0o53        ; clear all channels
+        iot 0o52 1      ; still taken after CAC (CAC clears enables only)
+        ioti 3
+        iot 0o56        ; clear sequence break system
+        szo i           ; skip if OV set (OV restored by the dismisses)
+        hlt
+        hlt
+h2:     lac two
+        dac i ptr
+        idx ptr
+        iot 0o52 1      ; higher priority: nests immediately
+        iot 0o52 3      ; lower priority: waits until level 2 dismisses
+        lac two
+        dac i ptr
+        idx ptr
+        jmp i 0o11
+h1:     lac one
+        dac i ptr
+        idx ptr
+        jmp i 5
+h3:     lac three
+        dac i ptr
+        idx ptr
+        jmp i 0o15

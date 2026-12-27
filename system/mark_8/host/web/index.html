@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MARK-8 Minicomputer</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="masthead">
+  <div class="brand">MARK-8</div>
+  <div class="subtitle">PERSONAL MINICOMPUTER &middot; INTEL 8008</div>
+  <div class="issue">RADIO-ELECTRONICS &middot; JULY 1974 &middot; JON TITUS</div>
+</header>
+
+<main>
+<section class="console" aria-label="Mark-8 front panel">
+  <div class="readout" aria-label="LED register display">
+    <div class="led-row" data-row="hi"><span class="row-label">HI ADDRESS</span><div class="leds" id="led-hi"></div></div>
+    <div class="led-row" data-row="lo"><span class="row-label">LO ADDRESS</span><div class="leds" id="led-lo"></div></div>
+    <div class="led-row" data-row="mem"><span class="row-label">MEMORY DATA</span><div class="leds" id="led-mem"></div></div>
+    <div class="led-row" data-row="out"><span class="row-label">OUTPUT PORT 0</span><div class="leds" id="led-out"></div></div>
+    <div class="power"><span class="power-led" id="power-led"></span><span>POWER</span></div>
+  </div>
+
+  <div class="switch-register">
+    <div class="section-title">SWITCH REGISTER</div>
+    <div class="switches" id="sr-switches"></div>
+    <div class="sr-value">VALUE <strong id="sr-value">000</strong> OCT &nbsp; <span id="sr-hex">00</span> HEX</div>
+  </div>
+
+  <div class="controls">
+    <div class="control-group">
+      <div class="section-title">MODE</div>
+      <label class="toggle"><input type="checkbox" id="mode-jam"><span></span>INTERRUPT / JAM</label>
+      <label class="toggle"><input type="checkbox" id="mode-run"><span></span>RUN / SINGLE STEP</label>
+    </div>
+    <div class="control-group">
+      <div class="section-title">MANUAL CONTROLS</div>
+      <button class="panel-btn" id="btn-lah">LOAD ADDRESS HI<small>LAH</small></button>
+      <button class="panel-btn" id="btn-lal">LOAD ADDRESS LO<small>LAL</small></button>
+      <button class="panel-btn" id="btn-deposit">DEPOSIT<small>WRITE + INCREMENT</small></button>
+      <button class="panel-btn" id="btn-examine">EXAMINE<small>INCREMENT</small></button>
+    </div>
+    <div class="control-group">
+      <div class="section-title">MACHINE</div>
+      <button class="panel-btn" id="btn-interrupt">INTERRUPT</button>
+      <button class="panel-btn" id="btn-step">SINGLE STEP<small>ONE MACHINE CYCLE</small></button>
+      <button class="panel-btn" id="btn-run">RUN</button>
+      <button class="panel-btn" id="btn-pause">PAUSE</button>
+      <button class="panel-btn" id="btn-init">INIT</button>
+    </div>
+  </div>
+
+  <div class="statusline">
+    <span id="status" class="status">RESET</span>
+    <span>PC <strong id="st-pc">0000</strong></span>
+    <span>A <strong id="st-a">000</strong></span>
+    <span>FLAGS <strong id="st-flags">----</strong></span>
+    <span>CYCLES <strong id="st-cycles">0</strong></span>
+    <span>INSTR <strong id="st-instr">0</strong></span>
+    <span>OUT <strong id="st-out">-- / --</strong></span>
+  </div>
+</section>
+
+<section class="workbench">
+  <div class="card">
+    <h2>External input ports</h2>
+    <label>INP 0 <input id="inport0" type="text" inputmode="numeric" value="0" size="4"></label>
+    <label>INP 1 <input id="inport1" type="text" inputmode="numeric" value="0" size="4"></label>
+    <p class="hint">Values are 0-377 octal. The switch register is the interrupt instruction port.</p>
+  </div>
+
+  <div class="card">
+    <h2>Program loader</h2>
+    <label class="inline">Address <input id="load-address" value="0000" size="6">
+      <select id="load-base"><option value="8" selected>octal</option><option value="16">hex</option></select>
+    </label>
+    <textarea id="load-text" rows="6" spellcheck="false">/ I/O and HALT demo, 000000:
+0000: 101 121 000 104 000 000
+</textarea>
+    <div class="row">
+      <button id="btn-load">LOAD</button>
+      <button id="btn-example-io" class="secondary">I/O DEMO</button>
+      <button id="btn-example-counter" class="secondary">COUNTER</button>
+    </div>
+    <p class="hint">One line per block: <code>ADDRESS: BYTE BYTE ...</code>. Lines starting with <code>/</code> or <code>;</code> are ignored.</p>
+  </div>
+
+  <div class="card">
+    <h2>Memory window</h2>
+    <div class="row">
+      <input id="mem-start" value="0000" size="6">
+      <button id="btn-mem">READ 256</button>
+    </div>
+    <pre id="mem-now" class="mem-dump"></pre>
+    <pre id="mem-dump" class="mem-dump"></pre>
+    <p class="hint">The first block follows the panel address on every poll; the second is a 256-byte read.</p>
+  </div>
+
+  <div class="card">
+    <h2>Activity</h2>
+    <pre id="log" class="log"></pre>
+    <p class="hint">No waveform capture in this milestone; the browser panel drives the RTL simulation and shows its state.</p>
+  </div>
+</section>
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>

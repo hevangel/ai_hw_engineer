@@ -1,5 +1,7 @@
 # UVM Library Usage Guide
 
+For Docker, `/opt/uvm/1800.2-2020` contains the official Accellera 2020.3.2 release. The earlier profiles are copied from the submodule.
+
 This repository contains multiple UVM versions for use with xezim and Verilator.
 
 ## Available Versions
@@ -9,7 +11,7 @@ This repository contains multiple UVM versions for use with xezim and Verilator.
 | `1.1d/` | UVM 1.1d | Legacy |
 | `1.2/` | UVM 1.2 | Widely used in industry |
 | `1800.2-2017/` | IEEE 1800.2-2017 | Current standard |
-| `1800.2-2020/` | IEEE 1800.2-2020.3.1 | Latest standard |
+| `1800.2-2020/` | IEEE 1800.2-2020.3.1 | Latest profile in the checked-out submodule |
 
 ## Using with xezim
 

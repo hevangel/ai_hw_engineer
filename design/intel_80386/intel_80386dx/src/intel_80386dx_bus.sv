@@ -29,6 +29,12 @@
 // the current cycle is the last of its transaction: READY# then completes
 // the transaction (ack_o) and the lookahead read continues in its T2.
 //
+// HOLD is granted between transactions and between the two cycles of an
+// unlocked misaligned transfer, but not before the second cycle that BS16#
+// needs (hardware manual 231732-005, section 3.6). A second cycle that NA#
+// has already put on the pins runs first. The 386 SX never splits a transfer
+// (datasheet, "HOLD latency"), so intel_80386sx_bus has no such state.
+//
 // ASSUMPTION: B1. Only the prefetch queue's next code read is known ahead:
 // core data transactions are presented after the previous one completes and
 // start with a T1. A cycle that has bytes in both halves is not pipelined,
@@ -72,7 +78,7 @@ module intel_80386dx_bus (
     input  logic        hold,
     output logic        hlda
 );
-  typedef enum logic [1:0] {B_IDLE, B_T1, B_T2, B_DONE} bstate_t;
+  typedef enum logic [2:0] {B_IDLE, B_T1, B_T2, B_DONE, B_SPLIT} bstate_t;
   bstate_t st;
   logic [3:0] mask0, mask1, cur_mask;
   logic [29:0] dw0;
@@ -103,7 +109,7 @@ module intel_80386dx_bus (
     both_halves = cur_mask[1:0] != 2'b0 && cur_mask[3:2] != 2'b0;
   end
 
-  assign hlda = hold && st == B_IDLE && lock_n;
+  assign hlda = hold && (st == B_IDLE || st == B_SPLIT) && lock_n;
   // The data bus follows the current cycle, not the (possibly pipelined)
   // address and status pins.
   assign d_oe = (st == B_T1 || st == B_T2) && cur_doe;
@@ -196,8 +202,11 @@ module intel_80386dx_bus (
                 cur_mask <= ~be_n_next(); be_n <= be_n_next();
                 d_o <= wdup(wbuf, ~be_n_next());
               end
-              ads_n <= 1'b0;
-              st <= B_T1;
+              if (hold && !is_inta && lock_n) st <= B_SPLIT;
+              else begin
+                ads_n <= 1'b0;
+                st <= B_T1;
+              end
             end else if (xpiped) begin
               // End of the transaction; the lookahead read is already
               // addressed and continues in its T2.
@@ -223,6 +232,10 @@ module intel_80386dx_bus (
             if (is_inta) a_o <= 30'd0;
             else begin a_o <= dw0 + 30'd1; be_n <= be_n_next(); end
           end
+        end
+        B_SPLIT: if (!hold) begin  // HLDA; the second cycle is on the other pins
+          ads_n <= 1'b0;
+          st <= B_T1;
         end
         default: begin
           if (!lock_i) lock_n <= 1'b1;

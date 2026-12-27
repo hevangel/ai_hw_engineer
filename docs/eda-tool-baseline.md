@@ -1,5 +1,7 @@
 # EDA tool baseline: pins, licenses, compatibility and limits
 
+For the current root image and runner, see [EDA qualification](../eda_tools/README.md). Image names, commands and counts below are historical evidence from the revisions tested.
+
 This page is the acceptance record for the maintained hardware EDA tools. It
 complements [the qualification report](eda-tool-qualification.md), which holds
 the original positive and negative probe results. Everything here describes
@@ -18,7 +20,7 @@ unqualified below.
 | Mode | Headless. The Surfer desktop GUI is built (`surfer --version`) but only exercised through the web viewer served by `surver`/`serve_web.sh` and a real browser. |
 | Network at runtime | Not required by any probe. Image builds need GitHub, GitLab, crates.io, PyPI and the Ubuntu snapshot service. |
 | Resources | Probes ran with Docker Desktop defaults. Large-waveform memory and time are measured in [Surfer](#surfer-waveform-viewer). |
-| Base vs overlay | The base image has no Icarus Verilog and no GHDL. Icarus 12.0-3 is in `ai-hw-engineer-apple-ii` and in the extended image `ai-hw-engineer-extended`; GHDL 5.0.1 is only in the extended image. All are built `FROM ai-hw-engineer` and leave the base unchanged. |
+| Base vs overlay at the time of qualification | The base image has no Icarus Verilog and no GHDL. Icarus 12.0-3 is in `ai-hw-engineer-apple-ii` and in the extended image `ai-hw-engineer-extended`; GHDL 5.0.1 is only in the extended image. All are built `FROM ai-hw-engineer` and leave the base unchanged. |
 
 ## Pinned tools, sources and licenses
 

@@ -11,6 +11,7 @@ MODE=${1:-}
 
 sh "$HERE/run_lint.sh"
 sh "$HERE/run_sim.sh"
+sh "$HERE/run_diff.sh"
 sh "$HERE/run_synth.sh"
 
 if [ "$MODE" = "--quick" ]; then
@@ -19,4 +20,4 @@ else
     sh "$HERE/run_formal.sh"
 fi
 
-echo "S/360 M5 COMPLETE FLOW PASSED"
+echo "S/360 COMPLETE FLOW PASSED"

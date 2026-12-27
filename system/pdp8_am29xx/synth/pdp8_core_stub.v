@@ -10,6 +10,9 @@ module pdp8_core (
     input  logic        init_we_i,
     input  logic [11:0] init_addr_i,
     input  logic [11:0] init_data_i,
+    input  logic        dma_re_i,
+    input  logic [11:0] dma_raddr_i,
+    output logic [11:0] dma_rdata_o,
     output logic [11:0] rdata_o
 );
 endmodule

@@ -26,6 +26,100 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-27 - x86: locks, snoops and HOLD with a second bus master](2026-12-27-x86-second-bus-master.md)
+  Stale 486 cache lines, a Pentium lock that opened, and A, D and B updates that undid another processor's change. The benches moved the arbitration pins but no second master changed memory.
+- [2026-12-26 - 82378IB: no MEMCS# for its own DMA cycles](2026-12-26-intel82378ib-memcs-own-cycles.md)
+  MEMCS# came from the chip's PCI target state, which ignores its own cycles, so ISA DMA could not have reached memory. Found when the 82424TX's PCI target was written.
+- [2026-12-24 - PDP-1 `dzm` stored an unwritten slice register; three undefined shifts ran](2026-12-24-pdp1-instruction-proof-findings.md)
+  Simulation starts the Am2901 RAM at zero, which hid a constant that reset never wrote. The first whole-instruction proof found both.
+- [2026-12-24 - PDP-8 printer flag set at power-on; SIMH display logger did not compile](2026-12-24-pdp8-printer-flag-and-display-oracle.md)
+  D0FC had been skipped for a wrong reason. The display oracle's source was edited but not rebuilt.
+- [2026-12-25 - 82378IB: DMA mask registers read zero](2026-12-25-intel82378ib-dma-mask-readback.md)
+  The reused 8237A has no mask read-back and the chip set does. No test read ports 0Fh or DEh; comparing with 86Box found it.
+- [2026-12-24 - PDP-1 `law i` loaded +N instead of -N](2026-12-24-pdp1-law-indirect-complement.md)
+  The LAW handler tested the memory-reference indirect flag, which is forced to 0 for LAW. The tests never used `law i`; comparing Spacewar! with SIMH as it ran found it.
+- [2026-12-24 - PDP-1 unused opcodes ran a DECtape step instead of halting](2026-12-24-pdp1-illegal-opcodes-ran-dectape-step.md)
+  The dispatch ROM's fixed illegal address had been given to the DECtape handler, and the SIMH trace compare accepted traces of different lengths. The PDP-1 Rust emulator in ai_sw_engineer found it.
+- [2026-12-24 - Pentium FPU: instruction pointer of FNOP and FNSTSW AX](2026-12-24-p5-fip-fnop-fnstsw.md)
+  FNOP kept the x87 instruction pointer and FNSTSW AX changed it, the reverse of the processor. Unicorn has the same error, and no other check looked at FIP.
+- [2026-12-24 - AMD K5: a user program could stop the processor; x87 exceptions were tested only when masked](2026-12-24-amd-k5-unmasked-exceptions-and-user-fetch.md)
+- [2026-12-23 - PDP-1 assembler encoded shift counts wrongly](2026-12-23-pdp1asm-shift-count-encoding.md)
+  `pdp1asm.py` wrote popcount(n) into the shift field instead of n ones, so multi-step shifts ran one or two steps. RTL and SIMH ran the same image and agreed; a paper-tape round trip checked against frames predicted from the input tape exposed it.
+- [2026-12-23 - AMD K5: a locked operand in two cache lines was not atomic and could stop the processor](2026-12-23-amd-k5-split-locked-access.md)
+- [2026-12-23 - AMD K5: an interrupt during a misaligned load stopped the processor](2026-12-23-amd-k5-interrupt-split-load-deadlock.md)
+- [2026-12-23 - AMD K5: instructions ran from a line that a retired store was about to change](2026-12-23-amd-k5-self-modifying-code.md)
+- [2026-12-23 - AMD K5: every cacheable-type read enabled all eight bytes](2026-12-23-amd-k5-read-byte-enables.md)
+  Doom's border was drawn wrong through the VGA latches. The program's data
+  was right, and no check looked at which bytes BE# named.
+- [2026-12-23 - AMD K5: a prefetch line was written back over another line's cache way](2026-12-23-amd-k5-icache-way-reuse.md)
+  DOS/4GW took a general protection fault on a plain jump because the
+  instruction cache returned another line. The system programs ran from
+  uncacheable ROM, so they hardly used that cache.
+- [2026-12-23 - 43205: a repeated Force Bad ECC request shut down healthy memory](2026-12-23-intel43205-repeated-force-bad-ecc.md)
+  The chip took its own mark for damage. Found when the real 43204 was connected; the modelled BIU had never repeated this request.
+- [2026-12-23 - Datapoint 2200: DECK READY followed the manual, not the drawing](2026-12-23-datapoint-2200-tape-ready.md)
+  Datapoint's TAPTIM cassette hung after a rewind. The tests repeated a sentence of the manual that the original drawing contradicts.
+- [2026-12-23 - Z80: interrupt taken straight after EI when the bus stalls](2026-12-23-z80-ei-delay-stalled-bus.md)
+  The EI delay counted clocks, not instructions. Every interrupt test used a bus that was always ready.
+- [2026-12-23 - Z80: LDI and LDD flags taken from the bus during the write](2026-12-23-z80-ldi-flags-bus-value.md)
+  The benches put memory data on the bus during writes and moved only zeros, which hid it. ZEXALL had not been run.
+- [2026-12-23 - Z80 native engine: data sampling, WAIT and refresh address](2026-12-23-z80-native-bus-cycles.md)
+  The bench ignored the strobes, never used WAIT and compared only clock totals. The refresh address was wrong in the specification as well.
+- [2026-12-23 - Protection: rings, task switches and virtual-8086 mode](2026-12-23-protection-audit.md)
+  An external audit found that ring 3 was not confined on the 80486DX pipeline, and eight smaller defects on the 386 core and the Pentium. Booting real operating systems had hidden all of them, because correct software does not violate protection.
+- [2026-12-23 - x87 family: special operands, unmasked exceptions and pointers](2026-12-23-x87-intel-table-and-exception-gaps.md)
+  An external audit found wrong logarithms of special operands, 8087 unnormal rules, stores that wrote memory after a blocked exception, and no numeric error delivery in the 80486DX pipeline. The host bench had masked every exception and skipped the forms and flags that differed.
+- [2026-12-22 - Intel P5 core: architectural defects found by a source audit](2026-12-22-intel-p5-core-audit.md)
+  Undefined encodings, interrupt shadows, task-switch faults, signed bit offsets and decimal adjust were wrong. Snoop write-backs could deadlock. The fixtures never generated those forms and the emulator oracle was silent; a directed program derived from Intel's manual now covers them.
+- [2026-12-22 - Shared 386/486 core: an interrupt during an x87 store hung the processor](2026-12-22-i386-x87-store-interrupt-deadlock.md)
+  Quake 1.06 stopped at an `FSTP` because the core abandoned and restarted the
+  instruction after the x87 unit had already popped its stack.
+- [2026-12-22 - Am2901: Q sampled the next word's F on RAMQD/RAMQU shifts](2026-12-22-am2901-ramqd-q-shift-race.md)
+  The PDP-11's KE11-E MUL got its low word wrong. Q clocked in the same
+  evaluation in which the read latches reopened, and a test-fixture hold
+  adapter had hidden the race from the Am2901's own suite. Q now has a
+  master latch, and a new race test covers it.
+- [2026-12-14 - PDP-1: check-status showed "break on" for a request](2026-12-14-pdp1-cks-sequence-break-bit.md)
+  CKS bit 6 was enable OR request OR in progress, so a device completion with
+  the break system off showed it on; SIMH shows the enable alone. Found by the
+  new check-status test, which reads CKS after every completion.
+- [2026-12-14 - PDP-8 TC08: units test passed while its last read never ran](2026-12-14-pdp8-tc08-units-test-ran-to-tape-end.md)
+  A search for block 2 from rest could never succeed (acceleration passes
+  blocks 0-2); RTL and SIMH ran to the tape end alike, so the comparison
+  passed. Device tests now require the halt at the program's final HLT.
+- [2026-12-14 - PDP-10 KA10: a misdiagnosed SIMH flake and DATAO one count early](2026-12-14-pdp10-device-timing-oracle.md)
+  A retry loop absorbed SIMH's late-event catch-up bug and hid a DATAO
+  timing fault until the paper tape and LP10 tests exposed both; the oracle
+  is now a pinned, patched SIMH build.
+- [2026-12-14 - PDP-11: device DONE one instruction early at the end of a wait](2026-12-14-pdp11-device-wait-edge.md)
+- [2026-12-14 - PDP-11: regression log truncated by `tee /dev/stderr`](2026-12-14-pdp11-regression-log-truncation.md)
+  Adding the LP11 showed polls through a 100-count wait seeing DONE one
+  instruction before SIMH; interrupt-driven tests could not see it.
+- [2026-12-12 - Intel 80286 ARPL raised #GP(0) on null-index source selector (`src[15:2] == 0`)](2026-12-12-intel80286-arpl-null-source-gp.md)
+  Booting IBM OS/2 1.10 (`OS2KRNL` `00B0:7773` executing `MOV DI, 2; ARPL AX, DI`) hit `TRAP 000D` because the RTL modeled the early B-2/B-3 information-sheet `#GP(0)` quirk on `src[15:2] == 0` while `waivers.json` waived the 48 PCE-286 oracle disagreements. Removed the quirk per Intel 210498-005 Appendix B (`ARPL`, p. B-10), dropped the waiver, and added positive `src[15:2] == 0` contract checks.
+- [2026-12-12 - PDP-10 KA10: non-existent memory, fetch abort and PI parity flag missing](2026-12-12-pdp10-ka10-nxm-and-parity-flag.md)
+  DEC's KA10 diagnostic DAKAH, run for the first time, halted on NXM and
+  parity-enable checks; the SIMH oracle ran at full 256K memory, so no check
+  reached the non-existent-memory boundary. DEC's 21 diagnostics now run in
+  the regression.
+- [2026-12-12 - PDP-7: IORS did not report clock enable](2026-12-12-pdp7-iors-clock-enable.md)
+  DEC's CONTEST II halted at "CLON did not turn on enable flag"; SIMH defines
+  but never sets IORS bit 7, and the RTL had copied SIMH.
+- [2026-12-09 - x87 core: FYL2X lost precision for arguments just below 1.0](2026-12-09-x87-fyl2x-near-one-cancellation.md)
+  Paranoia's `X^((X+1)/(X-1))` test found a `1.18e-2` error because `FYL2X` normalized `[0.5, 1)` to `[1, 2)` before subtracting `1`, causing 53-bit significand cancellation near `1.0`.
+
+- [2026-12-14 - Am2901 model: F changed in the step Q sampled](2026-12-14-am2901-q-edge-race.md)
+  The slice's read latches reopened at Q's edge; worked around in the fixture, the PDP-10 and the PDP-11 until fixed in the model; that `cp_late` fix was later replaced by the master-latch fix of 2026-12-22.
+
+- [2026-12-09 - x87 core: projective infinity comparison raised IE instead of equal](2026-12-09-x87-projective-infinity-compare.md)
+  DOS 8087 detection failed because `compare_value()` raised Invalid Operation on projective `±∞ : ±∞` instead of returning `C3=1` (equal) per Intel 121586-001 Table S-27.
+
+- [2026-12-08 - Intel 8259A cascade CAS0-CAS2 driven one clock after INTA falling edge](2026-12-08-intel8259-cascade-cas-timing.md)
+  Booting Microsoft OS/2 1.0 on the IBM PC AT 5170 (first slave-PIC IRQ 8 from MC146818) exposed that the master 8259A drove `cas_o`/`cas_oe` from registered `ack_phase != 0`, one clock too late for a co-clocked slave sampling `cas_i == own_id` on the first `inta_n` falling edge; standalone master/slave tests had preset `cas_i` beforehand. Fixed master `CAS` timing per Intel 231468-003 and added a two-chip co-clocked cascade test.
+
+- [2026-12-07 - IBM System/360 and Model 30 defects found by external review](2026-12-07-ibm-system360-fable-review.md)
+  External review against A22-6821-7 and component manuals found 48 defects across storage key 0, `SPM`, `SLA`/`SLDA`, interruption priority, `EX` old PSW, `MP`/`CP`/`AP`/`NC`/`OC`/`XC`/`ED`/`TR`, `HDR`/`HER`/`CER`, channel/DMA hangs, Model 30 panel/timer behavior, and host command injection; fixed with a 12,010-case FPU and randomized/exhaustive CPU differential suite (`scripts/run_diff.sh`).
+
 - [2026-12-04 - Am9512 rounding and bus handshake defects found by external review](2026-12-04-amd-am9512-review.md)
   The old arithmetic oracle shared the RTL's missing sticky bit. Directed pin tests now also catch stack corruption during division and a half-clock END pulse.
 

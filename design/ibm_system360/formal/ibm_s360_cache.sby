@@ -1,0 +1,25 @@
+[tasks]
+bmc
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 6
+bmc: multiclock off
+cover: mode cover
+cover: depth 6
+cover: multiclock off
+
+[engines]
+bmc: smtbmc yices
+cover: smtbmc yices
+
+[script]
+bmc: read -formal -D FORMAL ibm_s360_cache.sv ibm_s360_cache_props.sv
+bmc: prep -top ibm_s360_cache_props
+cover: read -formal -D FORMAL ibm_s360_cache.sv ibm_s360_cache_props.sv
+cover: prep -top ibm_s360_cache_props
+
+[files]
+../src/ibm_s360_cache.sv
+ibm_s360_cache_props.sv

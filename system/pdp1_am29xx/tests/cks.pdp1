@@ -1,0 +1,36 @@
+; Check-status word after device completions (compared with SIMH by
+; scripts/test_cks.py): power-up, after a punch (bit 4, 010000), after a
+; print (bit 14, 000010), after a space (bit 15, 000004), after a second
+; print. Each IOT waits for its completion pulse (ioti), so the flags are
+; settled on both machines.
+.org 0
+        jmp main
+.org 0o100
+s0:     .word 0
+s1:     .word 0
+s2:     .word 0
+s3:     .word 0
+s4:     .word 0
+w1:     .word 0o616263  ; 'A' 'B' 'C'
+c1:     .word 0o123
+.org 0o200
+main:   cks
+        dio s0
+        lio c1
+        ioti 0o05       ; punch, wait for completion
+        cks
+        dio s1
+        lio w1
+        iot 0o45 0o10   ; fill
+        ioti 0o45 0     ; print
+        cks
+        dio s2
+        ioti 0o45 0o20  ; space 1
+        cks
+        dio s3
+        lio w1
+        iot 0o45 0o10
+        ioti 0o45 0     ; print again
+        cks
+        dio s4
+end:    hlt

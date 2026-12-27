@@ -1,0 +1,174 @@
+000  0001c018f0000000000000000  RESET            a=ZERO, b=AC, d=ZERO, dest=3
+001  0001c018f0800000800000000                   a=ZERO, b=MQ, d=ZERO, dest=3, lop=CLR
+002  00126908e0000000000000000  F0               seq=CJP, cc=EVT, next=EV0
+003  001a6208e0000000000000000                   seq=CJP, cc=INT, next=INTR
+004  0001c008e0000c00000000000  F1               ma=PC
+005  0001c008e0000280000000000                   ir_load, pc_inc
+006  0001c008e0000040020000000  F3               trace, ea_dir
+007  00202108e0000000000000000                   seq=CJS, cc=IND, next=IND
+008  00004008e0000000008000000                   seq=JMAP, disp=OP
+009  00166988e0000000000000000  EV0              seq=CJP, cc=CLKT, next=EVC
+00a  00046088e0000000001000000                   evt_ack, seq=CJP, cc=TRUE, next=F0
+00b  0001c008e0140400000000007  EVC              ma=D, d=IMM, imm=7
+00c  00046088e0480000041000000                   d=MEM, cn=1, mem_we, evt_ack, seq=CJP, cc=TRUE, next=F0
+00d  0001c008e0000400000000000  INTR             ma=D, d=ZERO
+00e  0001c008e0160000040000000                   d=JMSW, mem_we
+00f  00086088e0020100002000000                   pc_load, d=ONE, int_ack, seq=CJP, cc=TRUE, next=F1
+010  00246188e0000800000000000  IND              ma=EA, seq=CJP, cc=AUTOIDX, next=AUTO
+011  00014088e0080020000000000                   d=MEM, ea_ind, seq=CRTN, cc=TRUE
+012  00014088e0480020040000000  AUTO             d=MEM, cn=1, mem_we, ea_ind, seq=CRTN, cc=TRUE
+013  00046088e0000000100000000  SKIP             skip, seq=CJP, cc=TRUE, next=F0
+014  00014098f0000000000000000  SUB_CLA          a=ZERO, b=AC, d=ZERO, dest=3, seq=CRTN, cc=TRUE
+015  0001409ea0040000000000000  SUB_CMA          a=AC, b=AC, d=ONES18, src=DA, fn=XOR, dest=3, seq=CRTN, cc=TRUE
+016  0001409ba0120000000000000  SUB_OAS          a=AC, b=AC, d=SR, src=DA, fn=OR, dest=3, seq=CRTN, cc=TRUE
+017  0001409ca0040000000000000  SUB_MASK         a=AC, b=AC, d=ONES18, src=DA, fn=AND, dest=3, seq=CRTN, cc=TRUE
+018  00014098f0800000000000000  SUB_CLRMQ        a=ZERO, b=MQ, d=ZERO, dest=3, seq=CRTN, cc=TRUE
+019  0001409ea4840000000000000  SUB_CMQ          a=MQ, b=MQ, d=ONES18, src=DA, fn=XOR, dest=3, seq=CRTN, cc=TRUE
+01a  00014088e0000004000000000  SUB_LAC17        lop=AC17, seq=CRTN, cc=TRUE
+01b  0001409b24000000000000000  SUB_ACMQ         a=MQ, b=AC, src=AB, fn=OR, dest=3, seq=CRTN, cc=TRUE
+01c  0001409ba01a0000000000000  SUB_ACSC         a=AC, b=AC, d=NSC, src=DA, fn=OR, dest=3, seq=CRTN, cc=TRUE
+01d  003e7208e0000000000000000  SUB_ROT          seq=CJP, cc=IR4, next=SUB_RAR
+01e  00014090e01c9002800000000                   a=AC, b=AC, dest=2, d=SHF, shf=L, fill=L, lop=SHF, seq=CRTN, cc=TRUE
+01f  00014090e01d1002800000000  SUB_RAR          a=AC, b=AC, dest=2, d=SHF, shf=R, fill=L, lop=SHF, seq=CRTN, cc=TRUE
+020  0001c008e0000000080000000  HALT             halt
+021  00426288e0000000000000000  HALT_W           seq=CJP, cc=HALTED, next=HALT_W
+022  00046088e0000000000000000                   seq=CJP, cc=TRUE, next=F0
+0f8  00000008e0000000000000000  JZ               seq=JZ
+100  04006088e0000000000000000                   seq=CJP, cc=TRUE, next=H_CAL
+108  040a6088e0000000000000000                   seq=CJP, cc=TRUE, next=H_DAC
+110  04046088e0000000000000000                   seq=CJP, cc=TRUE, next=H_JMS
+118  040e6088e0000000000000000                   seq=CJP, cc=TRUE, next=H_DZM
+120  04126088e0000000000000000                   seq=CJP, cc=TRUE, next=H_LAC
+128  04166088e0000000000000000                   seq=CJP, cc=TRUE, next=H_XOR
+130  041e6088e0000000000000000                   seq=CJP, cc=TRUE, next=H_ADD
+138  04286088e0000000000000000                   seq=CJP, cc=TRUE, next=H_TAD
+140  04306088e0000000000000000                   seq=CJP, cc=TRUE, next=H_XCT
+148  04346088e0000000000000000                   seq=CJP, cc=TRUE, next=H_ISZ
+150  041a6088e0000000000000000                   seq=CJP, cc=TRUE, next=H_AND
+158  043a6088e0000000000000000                   seq=CJP, cc=TRUE, next=H_SAD
+160  04406088e0000000000000000                   seq=CJP, cc=TRUE, next=H_JMP
+168  04606088e0000000000000000                   seq=CJP, cc=TRUE, next=H_EAE
+170  04586088e0000000000000000                   seq=CJP, cc=TRUE, next=H_IOT
+178  04427688e0000000000000000                   seq=CJP, cc=IR13, next=H_LAW
+179  04446088e0000000000000000                   seq=CJP, cc=TRUE, next=H_OPR
+180  04706088e0000000000000000                   seq=CJP, cc=TRUE, next=E_SETUP
+188  04786088e0000000000000000                   seq=CJP, cc=TRUE, next=E_MUL
+190  00046088e0000000000000000                   seq=CJP, cc=TRUE, next=F0
+198  048e6088e0000000000000000                   seq=CJP, cc=TRUE, next=E_DIV
+1a0  04bc6088e0000000000000000                   seq=CJP, cc=TRUE, next=E_NORM
+1a8  04c66088e0000000000000000                   seq=CJP, cc=TRUE, next=E_LRS
+1b0  04d06088e0000000000000000                   seq=CJP, cc=TRUE, next=E_LLS
+1b8  04da6088e0000000000000000                   seq=CJP, cc=TRUE, next=E_ALS
+200  0001c008e01e0010000000000  H_CAL            ea_load, d=CAL20
+201  00203688e0000000000000000                   seq=CJS, cc=IR13, next=IND
+202  0001c008e0000800000000000  H_JMS            ma=EA
+203  0001c008e0160000040000000                   d=JMSW, mem_we
+204  00046088e00c0100000000000                   pc_load, d=EA1, seq=CJP, cc=TRUE, next=F0
+205  0001c008e0000800000000000  H_DAC            ma=EA
+206  0004608880000000040000000                   a=AC, src=ZA, mem_we, seq=CJP, cc=TRUE, next=F0
+207  0001c008e0000800000000000  H_DZM            ma=EA
+208  00046088e0000000040000000                   d=ZERO, mem_we, seq=CJP, cc=TRUE, next=F0
+209  0001c008e0000800000000000  H_LAC            ma=EA
+20a  00046098e0080000000000000                   b=AC, d=MEM, dest=3, seq=CJP, cc=TRUE, next=F0
+20b  0001c008e0000800000000000  H_XOR            ma=EA
+20c  0004609ea0080000000000000                   a=AC, b=AC, d=MEM, src=DA, fn=XOR, dest=3, seq=CJP, cc=TRUE, next=F0
+20d  0001c008e0000800000000000  H_AND            ma=EA
+20e  0004609ca0080000000000000                   a=AC, b=AC, d=MEM, src=DA, fn=AND, dest=3, seq=CJP, cc=TRUE, next=F0
+20f  0001c008e0000800000000000  H_ADD            ma=EA
+210  0001c018a1080008000040000                   mb_load, a=AC, b=TMP0, d=MEM, src=DA, dest=3, cy_cap
+211  0001c01ca9040000000000000                   a=TMP0, b=TMP0, d=ONES18, src=DA, fn=AND, dest=3
+212  0001c018a9200003000000000                   a=TMP0, b=TMP0, d=CY, src=DA, dest=3, lop=OVF
+213  0004609888000000000000000                   a=TMP0, b=AC, src=ZA, dest=3, seq=CJP, cc=TRUE, next=F0
+214  0001c008e0000800000000000  H_TAD            ma=EA
+215  0001c018a0080001800000000                   a=AC, b=AC, d=MEM, src=DA, dest=3, lop=TGL18
+216  002e2088e0000000000000000                   seq=CJS, cc=TRUE, next=SUB_MASK
+217  00046088e0000000000000000                   seq=CJP, cc=TRUE, next=F0
+218  0001c008e0000800000000000  H_XCT            ma=EA
+219  000c6088e0000080000000000                   ir_load, seq=CJP, cc=TRUE, next=F3
+21a  0001c008e0000800000000000  H_ISZ            ma=EA
+21b  00266388e0480000040000000                   d=MEM, cn=1, mem_we, seq=CJP, cc=Y_ZERO, next=SKIP
+21c  00046088e0000000000000000                   seq=CJP, cc=TRUE, next=F0
+21d  0001c008e0000800000000000  H_SAD            ma=EA
+21e  002663cea0080000000000000                   a=AC, d=MEM, src=DA, fn=XOR, seq=CJP, cc=Y_ZERO, cc_inv, next=SKIP
+21f  00046088e0000000000000000                   seq=CJP, cc=TRUE, next=F0
+220  00046088e00a0100000000000  H_JMP            pc_load, d=EA, seq=CJP, cc=TRUE, next=F0
+221  00046098e0100000000000000  H_LAW            b=AC, d=IR, dest=3, seq=CJP, cc=TRUE, next=F0
+222  0001c008e0000003c00000000  H_OPR            skp_cap, lop=OPRL
+223  00283608e0000000000000000                   seq=CJS, cc=IR12, next=SUB_CLA
+224  002a3008e0000000000000000                   seq=CJS, cc=IR0, next=SUB_CMA
+225  002c3108e0000000000000000                   seq=CJS, cc=IR2, next=SUB_OAS
+226  04526348e0000000000000000                   seq=CJP, cc=ROT, cc_inv, next=OPR_S
+227  003a2088e0000000000000000                   seq=CJS, cc=TRUE, next=SUB_ROT
+228  003a3508e0000000000000000                   seq=CJS, cc=IR10, next=SUB_ROT
+229  0001c008e0000000200000000  OPR_S            skp_do
+22a  00407288e0000000000000000                   seq=CJP, cc=IR5, next=HALT
+22b  00046088e0000000000000000                   seq=CJP, cc=TRUE, next=F0
+22c  00283188e0000000000000000  H_IOT            seq=CJS, cc=IR3, next=SUB_CLA
+22d  0001c008e0000000004000000                   io_strobe
+22e  00266498e0180000000000000                   b=AC, d=DEVDATA, dest=3, seq=CJP, cc=IO_SKIP, next=SKIP
+22f  00046088e0000000000000000                   seq=CJP, cc=TRUE, next=F0
+230  00343688e0000000000000000  H_EAE            seq=CJS, cc=IR13, next=SUB_LAC17
+231  00303608e0000000000000000                   seq=CJS, cc=IR12, next=SUB_CLRMQ
+232  046a7508e0000000000200000                   sgn_cap, seq=CJP, cc=IR10, next=EAE_OR
+233  002a2808e0000000000000000                   seq=CJS, cc=SGN, next=SUB_CMA
+234  046c6088e0000000000000000                   seq=CJP, cc=TRUE, next=EAE_C
+235  0001c01b20800000000000000  EAE_OR           a=AC, b=MQ, src=AB, fn=OR, dest=3
+236  00283488e0000000000000000  EAE_C            seq=CJS, cc=IR9, next=SUB_CLA
+237  00004008e0000000010100000                   linit_cap, seq=JMAP, disp=EAE
+238  00323108e0000000000000000  E_SETUP          seq=CJS, cc=IR2, next=SUB_CMQ
+239  00363088e0000000000000000                   seq=CJS, cc=IR1, next=SUB_ACMQ
+23a  00383008e0000000000000000                   seq=CJS, cc=IR0, next=SUB_ACSC
+23b  00046088e0000000000000000                   seq=CJP, cc=TRUE, next=F0
+23c  0001c008e0000c00000000000  E_MUL            ma=PC
+23d  0001c008e0000208800400000                   mb_load, pc_inc, lop=CLR, sc=LOAD
+23e  00322808e0000000000000000                   seq=CJS, cc=SGN, next=SUB_CMQ
+23f  04826748e0000000000000000  MUL_L            seq=CJP, cc=MQ0, cc_inv, next=MUL_S
+240  0001c018a0060002000000000                   a=AC, b=AC, d=MB, src=DA, dest=3, lop=Y18
+241  0001c010e49d2000000000000  MUL_S            a=MQ, b=MQ, dest=2, d=SHF, shf=R, fill=AC0
+242  047e6550e01d1000800800000                   a=AC, b=AC, dest=2, d=SHF, shf=R, fill=L, lop=CLR, sc=DEC, seq=CJP, cc=SC_LAST, cc_inv, next=MUL_L
+243  000468c8e0000000000000000  EAE_FIX          seq=CJP, cc=SGNXLI, cc_inv, next=F0
+244  002a2088e0000000000000000                   seq=CJS, cc=TRUE, next=SUB_CMA
+245  00322088e0000000000000000                   seq=CJS, cc=TRUE, next=SUB_CMQ
+246  00046088e0000000000000000                   seq=CJP, cc=TRUE, next=F0
+247  0001c008e0000c00000000000  E_DIV            ma=PC
+248  0001c008e0000208000000000                   mb_load, pc_inc
+249  00322808e0000000000000000                   seq=CJS, cc=SGN, next=SUB_CMQ
+24a  049c6409a0460000000000000                   a=AC, d=MB, src=DA, fn=SUBR, cn=1, seq=CJP, cc=Y18, next=DIV_GO
+24b  0001c019a0460001000000000                   a=AC, b=AC, d=MB, src=DA, fn=SUBR, cn=1, dest=3, lop=SET
+24c  002e2088e0000000000000000                   seq=CJS, cc=TRUE, next=SUB_MASK
+24d  00046088e0000000000000000                   seq=CJP, cc=TRUE, next=F0
+24e  0001c008e0000000800400000  DIV_GO           lop=CLR, sc=LOAD
+24f  0001c008e0000000000080000                   t_cap
+250  04a46688e0000000000000000  DIV_L            seq=CJP, cc=T, next=DIV_A
+251  04a66099a0460001800000000                   a=AC, b=AC, d=MB, src=DA, fn=SUBR, cn=1, dest=3, lop=TGL18, seq=CJP, cc=TRUE, next=DIV_M
+252  0001c018a0060001800000000  DIV_A            a=AC, b=AC, d=MB, src=DA, dest=3, lop=TGL18
+253  002e2088e0000000000000000  DIV_M            seq=CJS, cc=TRUE, next=SUB_MASK
+254  04ac65c8e0000000000080000                   t_cap, seq=CJP, cc=SC_GT1, cc_inv, next=DIV_Q
+255  0001c010e01cb002800000000                   a=AC, b=AC, dest=2, d=SHF, shf=L, fill=MQ17, lop=SHF
+256  04a06550e49cd000000800000  DIV_Q            a=MQ, b=MQ, dest=2, d=SHF, shf=L, fill=NOT_T, sc=DEC, seq=CJP, cc=SC_LAST, cc_inv, next=DIV_L
+257  04b466c8e0000000000000000                   seq=CJP, cc=T, cc_inv, next=DIV_F
+258  0001c018a0060001800000000                   a=AC, b=AC, d=MB, src=DA, dest=3, lop=TGL18
+259  002e2088e0000000000000000                   seq=CJS, cc=TRUE, next=SUB_MASK
+25a  002a2808e0000000000000000  DIV_F            seq=CJS, cc=SGN, next=SUB_CMA
+25b  000468c8e0000000000000000                   seq=CJP, cc=SGNXLI, cc_inv, next=F0
+25c  00322088e0000000000000000                   seq=CJS, cc=TRUE, next=SUB_CMQ
+25d  00046088e0000000000000000                   seq=CJP, cc=TRUE, next=F0
+25e  0001c008e0000000000400000  E_NORM           sc=LOAD
+25f  00046788e0000000000000000  NRM_L            seq=CJP, cc=NORM, next=F0
+260  0001c010e01cb000000000000                   a=AC, b=AC, dest=2, d=SHF, shf=L, fill=MQ17
+261  04be6550e49cc000000800000                   a=MQ, b=MQ, dest=2, d=SHF, shf=L, fill=LINIT, sc=DEC, seq=CJP, cc=SC_LAST, cc_inv, next=NRM_L
+262  00046088e0000000000000000                   seq=CJP, cc=TRUE, next=F0
+263  0001c008e0000000000400000  E_LRS            sc=LOAD
+264  00046608e0000000000000000                   seq=CJP, cc=SC_ZERO, next=F0
+265  0001c010e49d2000000000000  LRS_L            a=MQ, b=MQ, dest=2, d=SHF, shf=R, fill=AC0
+266  04ca6550e01d4000000800000                   a=AC, b=AC, dest=2, d=SHF, shf=R, fill=LINIT, sc=DEC, seq=CJP, cc=SC_LAST, cc_inv, next=LRS_L
+267  00046088e0000000000000000                   seq=CJP, cc=TRUE, next=F0
+268  0001c008e0000000000400000  E_LLS            sc=LOAD
+269  00046608e0000000000000000                   seq=CJP, cc=SC_ZERO, next=F0
+26a  0001c010e01cb000000000000  LLS_L            a=AC, b=AC, dest=2, d=SHF, shf=L, fill=MQ17
+26b  04d46550e49cc000000800000                   a=MQ, b=MQ, dest=2, d=SHF, shf=L, fill=LINIT, sc=DEC, seq=CJP, cc=SC_LAST, cc_inv, next=LLS_L
+26c  00046088e0000000000000000                   seq=CJP, cc=TRUE, next=F0
+26d  0001c008e0000000000400000  E_ALS            sc=LOAD
+26e  00046608e0000000000000000                   seq=CJP, cc=SC_ZERO, next=F0
+26f  04de6550e01cc000000800000  ALS_L            a=AC, b=AC, dest=2, d=SHF, shf=L, fill=LINIT, sc=DEC, seq=CJP, cc=SC_LAST, cc_inv, next=ALS_L
+270  00046088e0000000000000000                   seq=CJP, cc=TRUE, next=F0

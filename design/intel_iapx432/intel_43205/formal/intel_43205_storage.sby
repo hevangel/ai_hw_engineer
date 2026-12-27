@@ -1,0 +1,23 @@
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 3
+cover: mode cover
+cover: depth 16
+
+[engines]
+smtbmc --unroll z3
+
+[script]
+prove: read -formal -sv intel_43205_storage.sv intel_43205_array_map.sv intel_43205_ecc.sv intel_43205_storage_props.sv
+cover: read -formal -sv -D FORMAL_COVER intel_43205_storage.sv intel_43205_array_map.sv intel_43205_ecc.sv intel_43205_storage_props.sv
+prep -top intel_43205_storage_props
+
+[files]
+../src/intel_43205_storage.sv
+../src/intel_43205_array_map.sv
+../src/intel_43205_ecc.sv
+intel_43205_storage_props.sv

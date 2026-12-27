@@ -19,6 +19,9 @@ module pdp8_core (
     input  logic        init_we_i,
     input  logic [11:0] init_addr_i,
     input  logic [11:0] init_data_i,
+    input  logic        dma_re_i,
+    input  logic [11:0] dma_raddr_i,
+    output logic [11:0] dma_rdata_o,
     output logic [11:0] rdata_o
 );
   logic [11:0] mem[0:4095];
@@ -27,5 +30,6 @@ module pdp8_core (
     if (init_we_i) mem[init_addr_i] <= init_data_i;
     if (we_i) mem[waddr_i] <= wdata_i;
     if (re_i) rdata_o <= mem[raddr_i];
+    if (dma_re_i) dma_rdata_o <= mem[dma_raddr_i];
   end
 endmodule

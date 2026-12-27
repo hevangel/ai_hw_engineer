@@ -1,0 +1,18 @@
+# iAPX 432 GDP Release 3.2 interprocessor messages [171860-004 Table 6-1 p.6-6, Figure 6-1 p.6-5, pp.6-1 to 6-8, 9-33, 9-34]
+# flushes: every cache flushed (all = the five caches). ip: yes = also defined for Interface Processors (codes 0-7, p.9-33).
+code	name	flushes	mode	ip	page	note
+0	Wakeup	none	-	yes	6-6	wakes an idle processor when a process is bound to it
+1	Start	none	-	yes	6-6	run the bound process or go to a dispatching port, by state
+2	Stop	process,context,data_object	-	yes	6-6	stop the current process and idle until another IPC
+3	Accept Global IPCs	none	-	yes	6-6	
+4	Ignore Global IPCs	none	-	yes	6-6	
+5	Requalify Object Table Cache	object_table,data_object	-	yes	6-5	
+6	Reset Processor	processor,process,context,object_table,data_object	-	yes	6-6	then run the initialization sequence
+7	Requalify Processor	processor,process,context,object_table,data_object	-	yes	6-5	
+8	Requalify Process	process,context,data_object	-	no	6-5	erratum: unreliable if GDPs may idle; see B25
+9	Requalify Context	context,data_object	-	no	6-5	
+10	Requalify Data Object Cache	data_object	-	no	6-5	
+11	Enter Normal Mode	unstated	00	no	6-6	mode change flushes caches, extent not stated [p.6-7]
+12	Enter Alarm Mode	unstated	01	no	6-6	as code 11; also ALARM pin
+13	Enter Reconfiguration Mode	unstated	10	no	6-6	as code 11
+14	Enter Diagnostic Mode	unstated	11	no	6-6	as code 11; also processor-level fault or master/checker error

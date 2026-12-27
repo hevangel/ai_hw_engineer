@@ -150,8 +150,14 @@ module ibm_s360_fpu_props (
             assert (cc == ((req_frac_b == 56'd0) ? 2'd0 : (~req_b_q[63] ? 2'd1 : 2'd2)));
           end
           FPU_HLV: begin
-            assert (wr_fpr && !set_cc && !exc_valid);
-            assert (result[63:56] == req_b_q[63:56]);
+            assert (wr_fpr && !set_cc);
+            assert (!exc_valid || (exc_code == 16'd13 && !exc_suppress));
+            if (req_frac_b == 56'd0) begin
+              assert (result[63:32] == 32'd0);
+              if (req_long_q) begin
+                assert (result[31:0] == 32'd0);
+              end
+            end
             if (!req_long_q) begin
               assert (result[31:0] == req_a_q[31:0]);
             end

@@ -22,11 +22,14 @@ module pdp1_datapath (
     input  logic [17:0]            ir_i,
     input  logic [17:0]            mb_i,
     input  logic [17:0]            mem_i,
-    input  logic [11:0]            pc_i,
-    input  logic [11:0]            ma_i,
+    input  logic [15:0]            pc_i,
+    input  logic [15:0]            ma_i,
+    input  logic [3:0]             eabank_i,   // bank of the effective address
     input  logic [17:0]            tw_i,
+    input  logic [15:0]            ta_i,       // console extension and address switches
     input  logic [5:0]             ss_i,
     input  logic [17:0]            status_i,
+    input  logic [17:0]            epc_i,
     input  logic [17:0]            devdata_i,
     output logic [19:0]            y_o,
     output logic [17:0]            shf_o,
@@ -52,6 +55,7 @@ module pdp1_datapath (
   logic        fill_bit;
   logic        ext_a_q, ext_b_q;
   logic [19:0] ac_q, io_q;
+  logic        sgn_a_q, sgn_d_q;
   logic [19:0] writeback;
   logic        ac_we, io_we;
 
@@ -109,6 +113,20 @@ module pdp1_datapath (
   endgenerate
   /* verilator lint_on UNOPTFLAT */
 
+  // Y as the shift network and the D mux see it. Y -> D -> ALU -> Y is broken
+  // by destination code 2 (Y = the A latch), which every microinstruction
+  // that selects D_Y or D_SHF uses (scripts/run_formal.py checks the source).
+  // The formal netlist needs the structural loop cut, as in amd_am2901.
+`ifdef FORMAL
+  (* anyseq *) logic [17:0] y_loop;
+  always_comb assume (y_loop == y_bus[17:0]);
+`else
+  /* verilator lint_off UNOPTFLAT */
+  logic [17:0] y_loop;
+  /* verilator lint_on UNOPTFLAT */
+  assign y_loop = y_bus[17:0];
+`endif
+
   assign y_o = y_bus;
   assign shf_o = shf_value;
   assign d_o = d_eff;
@@ -123,16 +141,20 @@ module pdp1_datapath (
       D_MB:      d_value = mb_i;
       D_MEM:     d_value = mem_i;
       D_ADDR:    d_value = {6'd0, ir_i[11:0]};
-      D_ADDR1:   d_value = {6'd0, ir_i[11:0] + 12'd1};
-      D_PC:      d_value = {6'd0, pc_i};
-      D_MA:      d_value = {6'd0, ma_i};
+      D_ADDR1:   d_value = {2'd0, eabank_i, ir_i[11:0] + 12'd1};   // SIMH INCR_ADDR
+      D_PC:      d_value = {2'd0, pc_i};
+      D_MA:      d_value = {2'd0, ma_i};
+      D_EA:      d_value = {2'd0, eabank_i, ir_i[11:0]};
+      D_IMMB:    d_value = {2'd0, pc_i[15:12], uc_i.imm[11:0]};
       D_TW:      d_value = tw_i;
+      D_TA:      d_value = {2'd0, ta_i};
       D_SS:      d_value = {12'd0, ss_i};
-      D_Y:       d_value = y_bus[17:0];
+      D_Y:       d_value = y_loop;
       D_SHF:     d_value = shf_value;
       D_IMM:     d_value = uc_i.imm;
       D_STATUS:  d_value = status_i;
       D_DEVDATA: d_value = devdata_i;
+      D_EPC:     d_value = epc_i;
       default:   d_value = 18'd0;
     endcase
   end
@@ -142,7 +164,7 @@ module pdp1_datapath (
   // 18-bit one-place shift network. Its input is the A-port value, which the
   // slices present on Y exactly when the destination field is 2; gating on the
   // same code is what keeps Y -> shift -> D -> ALU -> Y from being a loop.
-  assign shf_input = (uc_i.dest == DEST_RAM_Y_A) ? y_bus[17:0] : 18'd0;
+  assign shf_input = (uc_i.dest == DEST_RAM_Y_A) ? y_loop : 18'd0;
 
   // FILL_SIGN is the arithmetic fill; shf_sign preserves the accumulator sign
   // for arithmetic left shifts.
@@ -150,10 +172,10 @@ module pdp1_datapath (
   always_comb begin
     unique case (uc_i.shf_fill)
       FILL_ZERO: fill_bit = 1'b0;
-      FILL_SIGN: fill_bit = y_bus[17];
+      FILL_SIGN: fill_bit = y_loop[17];
       FILL_EXT_A: fill_bit = ext_a_q;
       FILL_EXT_B: fill_bit = ext_b_q;
-      FILL_ROT:  fill_bit = (uc_i.shf_dir == SHF_LEFT) ? y_bus[17] : y_bus[0];
+      FILL_ROT:  fill_bit = (uc_i.shf_dir == SHF_LEFT) ? y_loop[17] : y_loop[0];
       default:   fill_bit = 1'b0;
     endcase
     unique case (uc_i.shf_dir)
@@ -192,7 +214,10 @@ module pdp1_datapath (
   // One's-complement overflow: the A operand is the accumulator for every
   // micro-op that reports overflow, so its sign comes from the mirror.
   // (The slice OVR pin observes bit 19 and is unusable here, ASSUMPTION A3.)
-  assign ov_next_o = (ac_q[17] ^ y_bus[17]) & (d_eff[17] ^ ac_q[17]);
+  // Evaluated one step after the add (ov_cap on the add, ov_upd after the
+  // end-around-carry repair), so the result sign is the final one: overflow
+  // is "operands share a sign, result does not" (handbook, SIMH).
+  assign ov_next_o = ~(sgn_a_q ^ sgn_d_q) & (sgn_a_q ^ ac_q[17]);
 
   // Architectural mirrors: exact because every AC/IO write passes through a
   // known writeback path (shf_value for destination 2, Y = F otherwise).
@@ -200,9 +225,15 @@ module pdp1_datapath (
   // rising edge would race the transparent address latches.
   always_ff @(negedge clk_i or negedge rst_n_i) begin
     if (!rst_n_i) begin
+      sgn_a_q <= 1'b0;
+      sgn_d_q <= 1'b0;
       ac_q <= 20'd0;
       io_q <= 20'd0;
     end else begin
+      if (uc_i.ov_cap) begin
+        sgn_a_q <= ac_q[17];
+        sgn_d_q <= d_eff[17];
+      end
       if (ac_we) ac_q <= writeback;
       if (io_we) io_q <= writeback;
     end

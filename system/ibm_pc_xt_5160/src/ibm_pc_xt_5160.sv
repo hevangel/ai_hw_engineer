@@ -3,6 +3,7 @@
 // RAM/ROM storage and decoded media live across explicit external interfaces.
 module ibm_pc_xt_5160 (
     input logic clk, rst_n,
+    input logic ram_640k,
     input logic [7:0] mem_rdata,
     output logic [19:0] mem_addr,
     output logic [7:0] mem_wdata,
@@ -163,8 +164,10 @@ module ibm_pc_xt_5160 (
     // IBM page latches: port 81 -> channel 2, 82 -> channel 3, 83 -> channel 1.
     assign mem_addr=fpu_grant ? fpu_address:hlda ? {page[dma_channel==0 ? 2'd0:dma_channel==1 ? 2'd3:
         dma_channel==2 ? 2'd1:2'd2],dma_address}:bus_addr;
-    assign mem_selected=mem_addr<20'h40000 || mem_addr[19:15]==5'b10111 || mem_addr[19:13]==7'h64 || mem_addr>=20'hf6000;
-    assign mem_writable=mem_addr<20'h40000 || mem_addr[19:15]==5'b10111;
+    logic [19:0] ram_limit;
+    assign ram_limit=ram_640k ? 20'ha0000 : 20'h40000;
+    assign mem_selected=mem_addr<ram_limit || mem_addr[19:15]==5'b10111 || mem_addr[19:13]==7'h64 || mem_addr>=20'hf6000;
+    assign mem_writable=mem_addr<ram_limit || mem_addr[19:15]==5'b10111;
     assign mem_wdata=fpu_grant?fpu_wdata:hlda?(dma_channel==3?hd_rdata:fdc_data):bus_data;
     assign mem_write=rst_n && mem_writable && (fpu_grant ? fpu_mem_write:hlda ? dma_valid && !dma_memw_n :
         bus_strobe && !bus_io && !bus_intack && bus_write);
@@ -187,7 +190,7 @@ module ibm_pc_xt_5160 (
         .eop_out_n(dma_eop_n),.dma_addr(dma_address),.addr_oe(dma_addr_oe),
         .adstb(dma_adstb),.aen(dma_aen),.memr_n(dma_memr_n),.memw_n(dma_memw_n),
         .dma_ior_n(dma_ior_n),.dma_iow_n(dma_iow_n),.transfer_valid(dma_valid),.transfer_channel(dma_channel));
-    intel_8259 pic(.clk(clk),.rst_n(rst_n),.cs_n(!pic_select),.rd_n(!io_read),
+    intel_8259 pic(.level_i(8'h00), .clk(clk),.rst_n(rst_n),.cs_n(!pic_select),.rd_n(!io_read),
         .wr_n(!io_write),.a0(bus_addr[0]),.data_i(bus_data),.data_o(pic_data),.data_oe(pic_oe),
         .ir({1'b0,fdc_irq && floppy_dor[3],hd_irq,3'b0,key_irq,pit_out[0]}),.int_o(pic_int),
         .inta_n(!inta_active),.cas_i(3'b0),.cas_o(unused_cas),

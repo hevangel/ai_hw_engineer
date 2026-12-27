@@ -11,6 +11,9 @@ one origin and does not block the connection as a cross-origin request. The
 proxy preserves Surver's `Server: Surfer` header, which the WASM UI uses to
 recognize that the URL is a remote-server connection.
 
+System front panels embed the same webapp at `/surfer/` and pass the capture
+with `?load_url=`; see [system/HOST.md](../../system/HOST.md#browser-panel-hostweb).
+
 ## Build the image
 
 From the repository root in WSL or another shell with Docker access:

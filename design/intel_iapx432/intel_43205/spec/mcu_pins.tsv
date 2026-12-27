@@ -1,0 +1,72 @@
+# iAPX 43205 68-pad package.
+# Pads: Intel 210963-001 Figures 9 and 11. Direction and active-low marks: Intel 172487-001 Tables 5-5 and 5-6, except ICS (ledger J11).
+# frc: report raised by an FRC mismatch, from Table 7-1 and pp.5-9, 10-2 (ledger J7). NC pads must be left open.
+pad	signal	dir	frc
+1	SLAD1	IO	unsafe module
+2	SLAD0	IO	unsafe module
+3	VSS	-	-
+4	BCHKIN/M	I	-
+5	BUSSEL	O	-
+6	BCHK	O	-
+7	NC	-	-
+8	VCC	-	-
+9	RQ#	I	-
+10	CONT#	I	-
+11	CHK0	IO	module
+12	CHK1	IO	module
+13	MACD0	IO	module
+14	MACD1	IO	module
+15	MACD2	IO	module
+16	MACD3	IO	module
+17	MACD4	IO	module
+18	MACD5	IO	module
+19	MACD6	IO	module
+20	MACD7	IO	module
+21	MACD8	IO	module
+22	MACD9	IO	module
+23	MACD10	IO	module
+24	MACD11	IO	module
+25	MACD12	IO	module
+26	MACD13	IO	module
+27	MACD14	IO	module
+28	MACD15	IO	module
+29	CTL0	IO	module
+30	CTL1	IO	module
+31	CTL2	IO	module
+32	MBOUT	O	bus/module-high
+33	VSS	-	-
+34	NC	-	-
+35	NC	-	-
+36	VCC	-	-
+37	INIT#	I	-
+38	BERL1#	I	-
+39	BERL2#	I	-
+40	BERLOUT#	O	-
+41	CLKA	I	-
+42	CLKB	I	-
+43	VSS	-	-
+44	REFRESH	O	unsafe module
+45	ABCHK	I	-
+46	WE#	O	unsafe module
+47	DEIN#	O	unsafe module
+48	RAS#	O	unsafe module
+49	VCC	-	-
+50	NC	-	-
+51	SLAD19	IO	unsafe module
+52	SLAD18	IO	unsafe module
+53	SLAD17	IO	unsafe module
+54	SLAD16	IO	unsafe module
+55	SLAD15	IO	unsafe module
+56	SLAD14	IO	unsafe module
+57	SLAD13	IO	unsafe module
+58	SLAD12	IO	unsafe module
+59	SLAD11	IO	unsafe module
+60	SLAD10	IO	unsafe module
+61	SLAD9	IO	unsafe module
+62	SLAD8	IO	unsafe module
+63	SLAD7	IO	unsafe module
+64	SLAD6	IO	unsafe module
+65	SLAD5	IO	unsafe module
+66	SLAD4	IO	unsafe module
+67	SLAD3	IO	unsafe module
+68	SLAD2	IO	unsafe module

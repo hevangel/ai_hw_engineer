@@ -1,0 +1,95 @@
+; Type 15 memory extension on an 8K machine (RTL --mem 8, SIMH "set cpu 8K"),
+; compared with SIMH instruction by instruction and in all 8K of memory by
+; scripts/test_ext.py; the run must end at the HLT labelled end.
+; Bank 0: LAP with extend off and on, a multi-level indirect chain in bank 0,
+; EEM, 16-bit indirect addresses reaching bank 1 data and an unfitted bank 3
+; (reads 0, write ignored), JSP I to bank 1. Bank 1: LEM, a multi-level chain
+; inside bank 1, CAL (100/101 of bank 1), JDA, XCT, DAP, the PC wrapping from
+; 17777 to 10000 (not 20000), EEM and JMP I back to bank 0, where LEM makes
+; the same indirect word a 12-bit bank-0 address.
+.org 0
+        jmp main
+.org 0o100
+main:   cla
+        lap             ; AC = OV'EXT'PC, extend off
+        dac 0o400
+        lac i 0o300     ; chain 300 -> 302 -> 304 in bank 0
+        dac 0o401
+        iot 0o74 0o40   ; eem
+        cla
+        lap             ; extend bit (numeric bit 16) set
+        dac 0o402
+        lac i 0o310     ; 16-bit address 010500: bank 1 data
+        dac 0o403
+        lac 0o312
+        dac i 0o311     ; store into bank 1 at 010501
+        lac i 0o313     ; 030000: bank 3 is not fitted, reads 0
+        dac 0o404
+        lac 0o312
+        dac i 0o313     ; ignored
+        jsp i 0o314     ; to bank 1, AC = OV'EXT'PC
+back:   dac 0o405       ; AC from bank 1
+        iot 0o74        ; lem
+        lac i 0o313     ; now 12-bit: 030000 has the indirect bit: 0000 -> 0100
+        dac 0o406
+end:    hlt
+.org 0o300
+        .word 0o010302  ; indirect again
+        .word 0
+        .word 0o000304
+        .word 0
+        .word 0o123456
+.org 0o310
+        .word 0o010500
+        .word 0o010501
+        .word 0o000005
+        .word 0o030000
+        .word 0o010200
+; ----------------------------------------------------------------- bank 1
+.org 0o10100
+        .word 0         ; CAL stores AC here
+        dac 0o402       ; CAL continues at 101 of bank 1: AC = link word
+        jmp b1c
+.org 0o10200
+b1:     dac 0o400       ; link word from JSP (bank 1 copy of 400)
+        iot 0o74        ; lem
+        lac i 0o300     ; chain inside bank 1: 10300 -> 10302 -> 10304
+        dac 0o401
+        cal             ; M[10100] = AC; AC = OV'EXT'PC; PC = 10101
+b1c:    lac 0o312
+        jda 0o410       ; M[10410] = AC; AC = link; PC = 10411
+        jmp b1w
+b1w:    xct 0o420       ; executes "lac 421" of bank 1
+        dac 0o404
+        lac 0o422
+        dap 0o423       ; low 12 bits into bank-1 word
+        jmp 0o7776      ; to 17776; the PC wraps to 10000
+b1x:    dac 0o405
+        iot 0o74 0o40   ; eem
+        lac 0o312
+        jmp i 0o424     ; 16-bit address back to bank 0
+.org 0o10300
+        .word 0o010302
+        .word 0
+        .word 0o000304
+        .word 0
+        .word 0o654321
+.org 0o10312
+        .word 0o000007
+.org 0o10410
+        .word 0
+        dac 0o403       ; JDA continues at 411: AC = link word
+        jmp b1w
+.org 0o10420
+        lac 0o421
+        .word 0o333333
+        .word 0o456123
+        .word 0o777000
+        .word back      ; 16-bit address of back (bank 0)
+.org 0o10500
+        .word 0o246135
+.org 0o17776
+        cla
+        lap             ; last word of bank 1
+.org 0o10000
+        jmp b1x         ; reached by the wrap

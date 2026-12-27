@@ -9,9 +9,9 @@ cover: mode cover
 depth 16
 multiclock on
 [engines]
-bmc: abc bmc3
-prove: abc pdr
-cover: smtbmc z3
+bmc: smtbmc --unroll z3
+prove: smtbmc --unroll z3
+cover: smtbmc --unroll z3
 [script]
 read -formal -sv -I . amd_am2901_alu.sv amd_am2901.sv
 prep -top amd_am2901

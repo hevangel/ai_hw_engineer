@@ -110,6 +110,12 @@ Total single-pass wall time: `12,907 s` (`3 h 35 m 07 s`).
   is settled with PCE-286 only; A48 (shadows across WAIT) is a choice the
   review left to the owner; A31 rests on Appendix B where the manual
   contradicts itself. None is confirmed on a physical 286.
+- **#TS or #SS/#GP for a bad segment in a new task.** Table 8-1 of the manual
+  (used here) says #SS or #GP. Table 9-5 and Appendix B `SWITCH_TASKS` say #TS.
+  PCE-286 agrees with the RTL. The protection audit of issue #602 found this. Its other 82
+  cases match. The three cases are listed as open in the
+  [shared protection cases](../../i486_reference/tb/privilege/README.md),
+  which `run_all.sh` now runs.
 - **Finding 11** was confirmed fixed with the pinned Verilator only; the
   newer build the review used was not run.
 - **Standalone mutation suites outside the gate.** All `16` mutation suites
@@ -123,3 +129,15 @@ Total single-pass wall time: `12,907 s` (`3 h 35 m 07 s`).
   remaining protected-mode/ISA combinations, native timing/pin behavior, and
   attached-80287 validation remain open as listed in
   [the completion requirements](../plans/completion_requirements.md).
+
+## Bus arbitration (2026-12-27, issue #623)
+
+HOLD no longer splits a word at an odd address, and three `Ti` separate the two INTA
+cycles. `../i486_reference/scripts/run_arbitration.sh 286` passes all 6 runs. Before, all
+of them failed: five had 4 to 9 torn words each, and the INTA cycles had no gap.
+`run_native_bus.sh`, `run_native_core.sh`, `run_bus_owner.sh`, `run_sim.sh` and the
+protection cases pass. The formal suite passes (39 SBY jobs, 52 of 52 core covers), and so
+does synthesis. The formal suite has no job for `intel_80286_native_bus`; simulation covers
+the HOLD and INTA changes there. The hardware replay and the software runs were not
+repeated. Descriptor updates and processor-extension transfers still have no lock. See the
+[failure note](../../../failure_notes/2026-12-27-x86-second-bus-master.md).

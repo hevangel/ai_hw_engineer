@@ -56,7 +56,7 @@ The UVM repo contains:
 - `1.1d/` — UVM 1.1d
 - `1.2/` — UVM 1.2
 - `1800.2-2017/` — Accellera 1800.2-2017
-- `1800.2-2020/` — Accellera 1800.2-2020.3.1
+- `1800.2-2020/` — Accellera 1800.2-2020.3.1 in `libs/uvm/`; the Docker toolchain installs the official 2020.3.2 release at `/opt/uvm/1800.2-2020`
 
 ## Docker
 

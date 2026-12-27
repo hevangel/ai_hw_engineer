@@ -1,0 +1,19 @@
+# Processor bus states. Source: Intel 171873-001, Figure 11 (p.12); PRQ from Table 3 and ICS from Table 2 (p.14).
+# prq: level in the state "from" (T2: 0 continue, 1 cancel). ics: meaning of ICS in that state.
+from	to	condition	prq	ics
+Ti	T1	access wanted	0	IPC
+Ti	Ti	no access wanted	0	IPC
+T1	T2	always	1	IPC
+T2	T3	ICS high	0	IPC
+T2	Tw	ICS low	0	IPC
+T2	T1	cancelled, access pending	1	IPC
+T2	Ti	cancelled, no access pending	1	IPC
+T3	T3	more transfers, ICS high	0	stretch
+T3	Tw	more transfers, ICS low	0	stretch
+T3	Tv	done, no overlapped access	0	stretch
+T3	Tvo	done, write with overlapped access	0	stretch
+Tw	Tw	ICS low	0	stretch
+Tw	T3	ICS high	0	stretch
+Tv	Ti	no access pending	0	error
+Tv	T1	access pending	0	error
+Tvo	T2	always	1	error

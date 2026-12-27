@@ -16,6 +16,8 @@
 // operands are collected before it starts and stores are buffered and read
 // out after it finishes. The bus side is transaction level: wr_i/rd_i
 // strobe one completed I/O cycle (the bench's board logic answers READY#).
+// A store that an unmasked exception blocks writes nothing (387PRM section
+// 3.2.5): BUSY# goes inactive without a PEREQ, and the CPU leaves memory alone.
 //
 // ASSUMPTION: P1. The opcode word is {5'b11011, opcode[2:0], modrm} in
 // D10-D0 (the escape prefix bits are not needed), D16 = 32-bit operand size
@@ -46,7 +48,8 @@ module intel_80387_cpi (
   typedef enum logic [1:0] {P_IDLE, P_LOAD, P_RUN, P_STORE} pstate_t;
   pstate_t st;
   logic [7:0] opcode, modrm;
-  logic o32, pm, store, started;
+  logic o32, pm, started;
+  logic stored;                    // the instruction wrote its operand image
   logic [6:0] len, cnt;
   logic [7:0] buf_q [108];
 
@@ -78,7 +81,7 @@ module intel_80387_cpi (
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin
-      st <= P_IDLE; opcode <= 8'b0; modrm <= 8'b0; o32 <= 1'b0; pm <= 1'b0; store <= 1'b0;
+      st <= P_IDLE; opcode <= 8'b0; modrm <= 8'b0; o32 <= 1'b0; pm <= 1'b0; stored <= 1'b0;
       started <= 1'b0; len <= 7'd0; cnt <= 7'd0;
     end else begin
       if (mem_valid && mem_write) buf_q[mem_addr[6:0]] <= mem_wdata;
@@ -89,7 +92,7 @@ module intel_80387_cpi (
           o32 <= wdata_i[16];
           pm <= wdata_i[17];
           len <= esc_len(wdata_i[10:8], wdata_i[7:0], wdata_i[16]);
-          store <= esc_store(wdata_i[10:8], wdata_i[7:0]);
+          stored <= 1'b0;
           cnt <= 7'd0;
           started <= 1'b0;
           st <= (esc_len(wdata_i[10:8], wdata_i[7:0], wdata_i[16]) != 7'd0 &&
@@ -102,9 +105,10 @@ module intel_80387_cpi (
         end
         P_RUN: begin
           if (cmd_valid && cmd_ready) started <= 1'b1;
+          if (mem_valid && mem_write) stored <= 1'b1;
           if (started && done) begin
             cnt <= 7'd0;
-            st <= (store && len != 7'd0) ? P_STORE : P_IDLE;
+            st <= stored ? P_STORE : P_IDLE;
           end
         end
         default: if (rd_i && !cmd_i) begin

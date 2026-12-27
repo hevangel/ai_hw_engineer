@@ -1,0 +1,34 @@
+# iAPX 43203 Release 2.0/2.1 function requests. Source: Intel 171863-003 App. B (function pages B-6 to B-34, Tables B-1 to B-3) and Table 2-2; checked against the page images.
+# mode: L logical, P physical. operands: index:name, in double bytes from operand 0. result: "Boolean"/"Original Value" are result 0. gdp: Table 2-2 comparison (IP = no GDP counterpart; - = not listed).
+# opid_page = Operator ID printed on the function page; opid_table = printed in Tables B-1 to B-3. They disagree on every function; see ledger I1.
+# Operands are as printed in the function boxes. The text of 0A and 0B differs from the boxes; see ledger I2.
+code	name	mode	opid_page	opid_table	operands	result	page	gdp
+00	ALTER MAP AND SELECT DATA SEGMENT	L	3	0	0:Window Index;1:Entry State;2:Base Address;3:Mask;4:Source Access Selector;5:Base Displacement;6:Block Count	-	B-6	IP
+00	ALTER MAP AND SELECT PHYSICAL SEGMENT	P	3	0	0:Window Index;1:Entry State;2:Base Address;3:Mask;4:Physical Address low 16;5:Physical Address high 8	-	B-7	IP
+01	SEND TO PROCESSOR	L	4	1	0:IPC Message;1:Destination Processor Access Selector	Boolean	B-29	GDP+IP
+01	SEND TO PROCESSOR	P	4	1	0:IPC Message;1:Physical Address low 16;2:Physical Address high 8	Boolean	B-30	-
+02	SET PERIPHERAL SUBSYSTEM MODE	LP	5	2	0:PS Mode;1:Processor Access Selector	-	B-31	IP
+03	READ PROCESSOR STATUS	LP	6	3	-	0:Processor Status;1:System Clock	B-21	GDP+IP
+04	COPY ACCESS DESCRIPTOR	L	7	4	0:Destination Access Selector;1:Source Access Selector	-	B-12	GDP+IP
+05	NULL ACCESS DESCRIPTOR	L	8	5	0:Destination Access Selector	-	B-20	GDP+IP
+06	ENTER GLOBAL ACCESS SEGMENT	L	9	6	0:EAS Index	-	B-14	GDP+IP
+07	ENTER ACCESS SEGMENT	L	10	7	0:EAS Index;1:Source Access Selector	-	B-13	GDP+IP
+08	AMPLIFY RIGHTS	L	11	8	0:Destination Access Selector;1:Descriptor Control Access Selector	-	B-8	GDP+IP
+09	RESTRICT RIGHTS	L	12	9	0:Destination Access Selector;1:Type Control Access Selector	-	B-23	GDP+IP
+0A	RETRIEVE TYPE REPRESENTATION	L	13	10	0:Destination Access Selector;1:Type Control Access Selector;2:Type Definition Access Selector	-	B-25	GDP+IP
+0B	RETRIEVE PUBLIC TYPE REPRESENTATION	L	14	11	0:Destination Access Selector;1:Source Access Selector;2:Type Definition Access Selector	-	B-24	GDP+IP
+0C	RETRIEVE TYPE DEFINITION	L	15	12	0:Destination Access Selector;1:Source Access Selector	-	B-27	GDP+IP
+0E	INSPECT ACCESS DESCRIPTOR	L	17	14	0:Source Access Selector	0-1:Access Descriptor Image	B-18	GDP+IP
+0F	INSPECT OBJECT	L	18	15	0:Source Access Selector	0-1:Access Descriptor Image;2-9:Object Table Entry Image	B-17	GDP+IP
+10	LOCK OBJECT	L	19	16	0:Access Selector;1:Displacement	Boolean	B-19	GDP+IP
+11	UNLOCK OBJECT	L	20	17	0:Access Selector;1:Displacement	-	B-34	GDP+IP
+12	SEND	L	21	18	0:Port Access Selector;3:Message Access Selector	-	B-28	GDP+IP
+13	CONDITIONAL SEND	L	22	19	0:Port Access Selector;3:Message Access Selector	Boolean	B-11	GDP+IP
+14	RECEIVE	L	23	20	0:Port Access Selector	-	B-22	GDP+IP
+15	CONDITIONAL RECEIVE	L	24	21	0:Port Access Selector	Boolean	B-10	GDP+IP
+16	SURROGATE SEND	L	25	22	0:Port Access Selector;1:Destination Access Selector;2:Carrier Access Selector;3:Message Access Selector	-	B-33	GDP+IP
+17	SURROGATE RECEIVE	L	26	23	0:Port Access Selector;1:Destination Access Selector;2:Carrier Access Selector	-	B-32	GDP+IP
+18	BROADCAST TO PROCESSORS	L	27	24	0:IPC Message;1:Destination Processor Access Selector	Boolean	B-9	GDP+IP
+19	INDIVISIBLE ADD SHORT ORDINAL	L	28	25	0:Source Access Selector;1:Displacement;2:Value	Original Value	B-15	GDP+IP
+1A	INDIVISIBLE INSERT SHORT ORDINAL	L	29	26	0:Source Access Selector;1:Displacement;2:Value;3:Mask	Original Value	B-16	similar
+1B	DISPATCH	L	30	27	0:Processor Access Selector	-	B-12.5	IP

@@ -1,0 +1,75 @@
+# iAPX 43205 interconnect registers. Source: Intel 172487-001 (Interconnect ARM, Dec 1982), App. C.
+# Access: R read-only, W writable by interconnect access, H altered by hardware, WO write-only, CR/CW command run by a read/write.
+# Bits not listed are reserved. Init: a value, the pins sampled at INIT, 'kept' (survives INIT), '-' (not stated).
+# D1.n and D2.n are SLADn in the first and second INIT phase.
+addr	register	field	hi	lo	init	access	page	note
+00	Error Report Log	module ID	5	0	kept	H	C-3	
+00	Error Report Log	bus ID	8	6	kept	H	C-3	
+00	Error Report Log	error type	12	9	kept	H	C-3	see ic_error_types.tsv
+00	Error Report Log	error count	14	13	0	H	C-3	saturates at 3; cleared by INIT and by an Interchange report
+00	Error Report Log	permanent	15	15	0	H	C-3	
+01	Interconnect Device Type	device type	2	0	0	R	C-7	000 = MCU
+01	Interconnect Device Type	F field	3	3	1	R	C-7	always 1
+01	Interconnect Device Type	device version	5	4	mask	R	C-7	fixed at manufacture; value not given
+01	Interconnect Device Type	E field	6	6	D2.4	R	C-7	must be 0
+01	Interconnect Device Type	speed read	7	7	D2.5	R	C-7	1 = Ripplemode DRAM access
+01	Interconnect Device Type	array speed	8	8	D2.2	R	C-7	1 nominal, 0 one clock longer
+01	Interconnect Device Type	boundary check	9	9	D2.3	R	C-7	must be 1 when speed read is 0
+01	Interconnect Device Type	board type	11	10	D1.16:15	R	C-7	bit 10 buffer check enable, bit 11 redundant bus enable
+01	Interconnect Device Type	partial RAM type	13	12	D1.18:17	R	C-7	
+01	Interconnect Device Type	RAM type	15	14	D2.1:0	R	C-7	
+02	Interconnect Device ID	module ID	5	0	D1.6:1	R	C-10	
+02	Interconnect Device ID	module ID parity	6	6	D1.7	R	C-10	even parity
+02	Interconnect Device ID	bus ID	10	8	MACD10:8	R	C-10	Toggle command inverts bit 9
+05	Spouse ID	spouse ID	5	0	0	W	C-11	
+06	State	married	0	0	0	HW	C-12	
+06	State	shadow	1	1	0	W	C-12	
+06	State	bus state	6	3	D1.16	HW	C-12	BEB BEN EB EN from bit 6 to bit 3; writable only while Diagnostic bit 12 is 1; load pin in ledger K2
+06	State	memory enabled	7	7	0	HW	C-12	
+06	State	four-way interleave	8	8	0	W	C-12	used only for bus switching
+06	State	force staging	9	9	0	W	C-12	
+06	State	warm start	10	10	MACD11	H	C-12	
+07	Diagnostic	disable MACD parity	0	0	0	W	C-15	
+07	Diagnostic	disable recovery	1	1	0	W	C-15	
+07	Diagnostic	toggle master/checker	2	2	0	W	C-15	
+07	Diagnostic	disable error report	3	3	0	W	C-15	
+07	Diagnostic	disable scrub report and log	4	4	0	W	C-15	
+07	Diagnostic	disable ECC error reporting	5	5	0	W	C-15	
+07	Diagnostic	disable MACD FRC	6	6	0	W	C-15	
+07	Diagnostic	disable SLAD FRC	7	7	0	W	C-15	
+07	Diagnostic	disable ECC correction	8	8	0	W	C-15	
+07	Diagnostic	enable scrubbing	9	9	0	W	C-15	
+07	Diagnostic	disable refresh	10	10	0	W	C-15	
+07	Diagnostic	continuous refresh	11	11	0	W	C-15	
+07	Diagnostic	enable bus state modification	12	12	0	W	C-15	
+07	Diagnostic	test mode	13	13	0	W	C-15	
+08	Timeout Duration	timeout duration MSB	7	0	0	W	C-17	
+08	Timeout Duration	timeout decrementer MSB	15	8	0	H	C-17	
+09	Memory Start and End	memory start	7	0	0	W	C-18	
+09	Memory Start and End	memory end	15	8	0	W	C-18	
+0A	Spare Bit Select	spare bit select	5	0	63	W	C-19	cold INIT only
+0B	Array Low-Order Address	array address low	15	0	MACD15:0	W	C-20	
+0C	Array High-Order Address	array address high	3	0	0	W	C-21	
+0D	Array Error Log Low	error address low	15	0	-	H	C-22	
+0E	Array Error Log High	error address high	3	0	0	H	C-23	zero after cold INIT per text; figure prints no value
+0E	Array Error Log High	correctable error	4	4	0	HW	C-23	cold INIT only
+0E	Array Error Log High	uncorrectable error	5	5	0	HW	C-23	cold INIT only
+0E	Array Error Log High	additional unlogged error	6	6	0	HW	C-23	cold INIT only
+0E	Array Error Log High	FBE executed	7	7	0	HW	C-23	cold INIT only
+0E	Array Error Log High	ECC syndrome	14	8	-	H	C-23	see mcu_ecc.tsv
+0E	Array Error Log High	scrub error	15	15	0	H	C-23	cold INIT only
+0F	Refresh Interval	refresh interval	7	0	77	W	C-25	
+10	Refresh Interval Decrementer	refresh interval decrementer	7	0	77	HW	C-26	loaded by Clear Memory; cold INIT value is assumption K52
+11	Array Address Size	array address size	13	8	D1.14:9	W	C-27	pins in ledger K1
+12	Refresh Address Decrementer	refresh address decrementer	13	0	16383	HW	C-28	low 14 of 20 bits; kept on warm INIT
+14	Access Data Low Command	array data low	15	0	-	CR+CW	C-29	
+15	Access Data High Command	array data high	15	0	-	CR+CW	C-30	
+16	Access ECC Bits Command	ECC bits	6	0	-	CR+CW	C-31	
+17	Toggle Normal and Back-up Bus Command	-	15	0	-	CW	C-32	
+18	Clear Memory Command	-	15	0	-	CW	C-33	
+19	Clear Location Command	-	15	0	-	CW	C-34	
+1B	Test Detection Command	-	15	0	-	CR	C-35	
+1C	Test Report Command	-	15	0	-	CW	C-36	
+1D	Bus Interchange Command	-	15	0	-	CW	C-37	
+1E	Detach Command	-	15	0	-	CW	C-38	
+1F	Attach Command	-	15	0	-	CW	C-39	

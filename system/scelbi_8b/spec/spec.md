@@ -30,7 +30,11 @@ build accepts.
 ## Hardware and integration
 
 - Intel 8008 core (the repository's `design/intel_mcs8/intel_8008`), 16 KiB RAM,
-  reset starts at address 0 where a `JMP 0040` reaches SCELBAL.
+  reset starts at address 0 where a `JMP 0040` reaches SCELBAL. The board
+  takes a `MEM_BYTES` parameter (default 16384 here); the 8H system
+  (`system/scelbi_8h/`) instantiates the same RTL at 4096 bytes, with
+  accesses above the fitted range reading 0 / ignored — see the 8H
+  spec's assumption A1. This system's default profile is unchanged.
 - Console card: bit-banger serial per SIMH's SCELBI 8B model. Receive:
   9 INPs per character (start bit reads 0, data bits LSB first in bit 7,
   idle reads 0x80); the card forces bit 7 on received bytes (the SCELBI

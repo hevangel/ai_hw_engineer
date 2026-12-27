@@ -1,0 +1,52 @@
+[tasks]
+mmu_bmc
+mmu_cover
+alu_prove
+alu_cover
+ifetch_prove
+ifetch_cover
+
+[options]
+mmu_bmc: mode bmc
+mmu_bmc: depth 6
+mmu_cover: mode cover
+mmu_cover: depth 8
+alu_prove: mode bmc
+alu_prove: depth 1
+alu_cover: mode cover
+alu_cover: depth 1
+ifetch_prove: mode prove
+ifetch_prove: depth 4
+ifetch_cover: mode cover
+ifetch_cover: depth 8
+
+[engines]
+mmu_bmc: smtbmc yices
+mmu_cover: smtbmc z3
+alu_prove: smtbmc yices
+alu_cover: smtbmc yices
+ifetch_prove: smtbmc yices
+ifetch_cover: smtbmc z3
+
+[script]
+mmu_bmc: read_slang -DFORMAL --top dec_78032_mmu_props dec_78032_mmu.sv dec_78032_mmu_props.sv
+mmu_bmc: prep -top dec_78032_mmu_props
+mmu_cover: read_slang -DFORMAL --top dec_78032_mmu_props dec_78032_mmu.sv dec_78032_mmu_props.sv
+mmu_cover: prep -top dec_78032_mmu_props
+alu_prove: read_slang -DFORMAL --top dec_78032_alu_props dec_vax_pkg.sv dec_78032_alu.sv dec_78032_alu_props.sv
+alu_prove: prep -top dec_78032_alu_props
+alu_cover: read_slang -DFORMAL --top dec_78032_alu_props dec_vax_pkg.sv dec_78032_alu.sv dec_78032_alu_props.sv
+alu_cover: prep -top dec_78032_alu_props
+ifetch_prove: read_slang -DFORMAL --top dec_78032_ifetch_props dec_78032_ifetch.sv dec_78032_ifetch_props.sv
+ifetch_prove: prep -top dec_78032_ifetch_props
+ifetch_cover: read_slang -DFORMAL --top dec_78032_ifetch_props dec_78032_ifetch.sv dec_78032_ifetch_props.sv
+ifetch_cover: prep -top dec_78032_ifetch_props
+
+[files]
+../src/dec_vax_pkg.sv
+../src/dec_78032_mmu.sv
+../src/dec_78032_alu.sv
+../src/dec_78032_ifetch.sv
+dec_78032_mmu_props.sv
+dec_78032_alu_props.sv
+dec_78032_ifetch_props.sv

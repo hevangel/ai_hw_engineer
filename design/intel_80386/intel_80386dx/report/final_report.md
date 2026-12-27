@@ -282,6 +282,53 @@ These waivers were granted by the project owner on 2026-11-30. They are not evid
 | `intel_80386_core` (with decoder and divider) | pass | 138,916 (including the 32-entry TLB, the 51-doubleword LOADALL buffer and the FPU pointer registers) |
 
 
+## Audits of 2026-12-23
+
+Issue #601 (x87) and issue #602 (protection), with Verilator 5.055:
+
+| Check | Result |
+| --- | --- |
+| Blocked x87 stores (`run_x87_traps.sh`), core and 386SX pins | pass |
+| Protection cases (`../../i486_reference/scripts/run_privilege.sh i386`) | 164 match, 1 open; 16-bit 79 match; debug and x87 26 match |
+| Physical-capture replay | gate passes, 0 open discrepancies |
+| LOADALL and review benches | pass |
+| Linux 1.2.13 boot | pass, 83,279,872 clocks |
+
+Four protection defects are fixed. A segment fault in a task switch restarted its
+own handler. A switch to a V86 task kept the old LDT, and a task switch kept the
+local breakpoint enables. IRETD to V86 cut an EIP above FFFFh. The lockstep runs with
+Bochs were not repeated, because the emulator build and the disks were not
+available. See the failure notes on the
+[x87 family](../../../../failure_notes/2026-12-23-x87-intel-table-and-exception-gaps.md)
+and on [protection](../../../../failure_notes/2026-12-23-protection-audit.md).
+
+## Bus arbitration (2026-12-27, issue #623)
+
+Updates of Accessed, Dirty and Busy bits are now one locked read and write. No code
+fetch runs with `LOCK#` low. Both were wrong before.
+
+| Check | Result |
+| --- | --- |
+| `../../i486_reference/scripts/run_arbitration.sh 386dx 386sx dlc slc` | all runs pass. Before: 853 descriptor and 1372 page-table updates undone in 1500 loops on the DX |
+| Physical-capture replay | 1,758,690 records pass, 0 fail |
+| Lint, review, LOADALL, x87 trap and protection cases | pass |
+| Linux 1.2.13 boot | pass, 83,083,264 clocks |
+| Yosys synthesis | pass, core 124,172 cells |
+
+A page walk that sets a bit has more bus cycles than before. The lockstep runs with Bochs were
+not repeated.
+
+The DX now grants HOLD between the two cycles of an unlocked misaligned transfer (231732-005
+sec. 3.6, finding 8). The `+split` runs check it. The SX keeps the whole transfer together,
+as its datasheet says. Lint, review, the bus unit's synthesis and the Linux boot pass again.
+The replay was not repeated, because it drives the core and does not contain the bus unit.
+
+`formal/intel_80386dx_bus.sby` now allows HOLD during a transfer. Its covers pass, and a unit
+that splits a BS16# pair fails. The bounded proof found nothing up to step 14 of 30, and did
+not finish in 8 minutes. The proof of the old unit did not finish in 20 minutes either.
+See the
+[failure note](../../../../failure_notes/2026-12-27-x86-second-bus-master.md).
+
 ## Limits
 
 - **Function only.** No clock-for-clock timing, no bus-cycle equivalence with a physical part, and no electrical behaviour. The bus units are checked functionally at their pins (lanes, byte enables, splitting, BS16#, wait states, INTA and halt cycles).

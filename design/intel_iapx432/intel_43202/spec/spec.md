@@ -1,0 +1,747 @@
+# Specification: Intel iAPX 43202 (GDP execution unit)
+
+**Status: specification in progress. No RTL exists.** This part records
+the Release 3.2 object-addressing data structures and fault codes that the
+GDP execution unit implements. The instruction encoding shared with the 43201
+is in the [43201 specification](../../intel_43201/spec/spec.md). The
+data-operator results and faults are in section 6. Floating-point
+formats, operand validity and signed zeros are in section 6.2.
+Fault levels, fault areas, per-operator fault lists and tracing are in
+sections 5.1 to 5.3. Every object operator's algorithm is condensed in
+[`object_operators.md`](object_operators.md).
+
+## 1. Sources and revision
+
+Primary source: Intel 171860-004, *iAPX 432 General Data Processor
+Architecture Reference Manual*, January 1984, Release 3.2 [ARM]. For the
+revision decision, see the [family README](../../README.md). Page references
+are the manual's printed labels.
+
+## 2. Object representation [ARM pp.9-2 to 9-5]
+
+- An object is a segment with an **access part** (AP, access descriptors only)
+  and a **data part** (DP, ordinary data), separated by the **fence**. AP
+  displacements count down from the fence; DP displacements count up. Index
+  fields are scaled by the processor: ×16 for object table entries and ×4 for
+  ADs.
+- A storage segment is 8-byte aligned. Below the visible AP it has an 8-byte
+  **segment prefix**: the first 4 bytes hold an image of the segment's
+  original AD, written with all rights at creation; the other 4 are
+  preserved. Each visible part holds at most 65,536 bytes; the AP holds 0 to
+  16,384 ADs. A 0–7 byte DP pad and a 0- or 4-byte AP pad keep 8-byte
+  alignment, and the GDP rounds automatically when it creates a segment.
+- An interconnect segment has a visible DP only: no pads and no prefix. It
+  must be 2-byte aligned and an even number of bytes long.
+- ADs are laid out one after another in decreasing physical address, each
+  with its least-significant bit at the lowest address. A copy of an AD
+  outside an access part is an **AD image**. It can neither be used as an AD
+  nor copied into an AP.
+
+## 3. Descriptor layouts
+
+[`gdp_r32_formats.tsv`](gdp_r32_formats.tsv) gives the bit fields of the
+access descriptor, embedded data value, object lock, the five object table
+entry kinds and the fault code, with page references. Field positions come
+from the per-field text ("Bits n - m"), which is unambiguous, rather than
+from the scanned diagrams.
+
+Object table entries are 16 bytes. Their kind is decoded from the low 5 bits
+[ARM p.9-13]:
+
+| Bits 4:3 | Bit 2 | Bits 1:0 | Entry |
+| --- | --- | --- | --- |
+| 00 | 0 | 00 | Free entry |
+| 00 | 1 | 00 | Header entry |
+| 01 | x (OD Valid) | 00 | Interconnect descriptor |
+| xx | x | 01 | Reserved |
+| xx | x | 10 | Refinement descriptor |
+| xx | x | 11 | Storage descriptor |
+
+Object addressing [ARM pp.9-7, 9-14]: AD.directory_index selects a storage
+descriptor in the **object table directory**, which locates an object table.
+AD.segment_index selects the object descriptor in that table. The object
+table directory's entry 0 is a header, entry 1 is the processor object table
+OD (indexed by the 8-bit processor ID during qualification), and entry 2 is
+the directory's own OD [p.9-13]. Refinement descriptors whose object type is
+object table are not supported by the GDP [p.9-12].
+
+Length fields hold the byte length minus one. A storage descriptor AP length
+of 0, 1 or 2 means "no access part" [p.9-20]. A DP reference faults when
+offset + operand size exceeds the length [p.9-20]. Physical base addresses
+are 24 bits.
+
+### 3.1 Object types [ARM pp.9-20, 9-21]
+
+Object type = processor type (bits 71:69) : system type (bits 68:64).
+Processor type 000 = all, 001 = GDP, 010 = IP, others reserved. A GDP may
+access only types "all" and "GDP".
+
+| System type | Object | Type right 3 | Type right 2 | Type right 1 |
+| --- | --- | --- | --- | --- |
+| 00000 | Generic | – | – | – |
+| 00001 | Object table | – | – | – |
+| 00010 | Domain | – | – | – |
+| 00011 | Instruction | – | Trace | – |
+| 00100 | Context | – | – | Return |
+| 00101 | Process | – | – | Set Mode |
+| 00110 | Processor | – | – | – |
+| 00111 | Port | Send Process | Receive | Send |
+| 01000 | Carrier | – | – | Surrogate |
+| 01001 | Storage resource (SRO) | – | – | Create |
+| 01010 | Physical storage (PSO) | – | – | – |
+| 01011 | Storage claim (SCO) | – | – | – |
+| 01100 | Dynamic type (DTO) | – | – | – |
+| 01101 | Type definition (TDO) | – | – | – |
+| 01110 | Type control (TCO) | Refine | Amplify | Create |
+| 01111 | Reserved | | | |
+| 10000 | Processor communication (PCO) | – | – | Send IPC |
+| 10001–11111 | Reserved | | | |
+
+Type rights: [p.9-11], checked against the page image. "–" means the GDP
+does not interpret the bit and preserves it.
+
+### 3.2 Object locks [ARM p.9-9]
+
+Lock status 00 = unlocked, 01 = hardware, 10 = long-term software (LOCK
+OBJECT / UNLOCK OBJECT), 11 = short-term software (held for one
+instruction). The locker ID is the nonzero processor ID in bits 15:8 (bits
+7:2 zero) for a hardware lock, or the nonzero process ID for a software lock.
+Lock retry is specified in the Object Locking sub-operator [p.10-63]: if the
+lock is not free, wait 300 machine cycles and retry, and report failure after
+32 retries.
+
+## 4. System objects [ARM pp.9-27 to 9-68]
+
+[`gdp_r32_system_objects.tsv`](gdp_r32_system_objects.tsv) lists every
+processor-interpreted access-part slot (AD index) and data-part field (byte
+range) of the 16 system object kinds, with pages. The bit fields of the
+status words, the message queuing value, the storage block specifier and the
+type control object data part are in `gdp_r32_formats.tsv`. Points the RTL
+must respect:
+
+- **Processor object.** The AP holds 20 ADs: current process and processor
+  carriers, the local and global PCOs, the object table directory, the
+  dispatching, delay and per-mode (normal, alarm, reconfiguration,
+  diagnostic) carriers and ports, a 2-AD fault access area, the generic TDO
+  and global constants. The processor status gives the processor state
+  (0 initialization to 5 suspension), dispatching mode, Stopped-by-IPC,
+  global IPC accept, and the 8-bit processor ID. The ID is read from
+  interconnect address 0 when the first local IPC arrives after INIT
+  [p.9-31].
+- **Processor communication object.** It holds the IPC message code (bytes
+  2–3), the response count, the processor count (1 in a local PCO) and the
+  processor ID (0 in a global PCO). Codes [p.9-34, page image]: 0 wakeup,
+  1 start, 2 stop, 3 accept global IPCs, 4 ignore global IPCs, 5 requalify
+  object table cache, 6 reset processor, 7 requalify processor, 8 requalify
+  process, 9 requalify context, 10 requalify data object cache, 11–14 enter
+  normal, alarm, reconfiguration or diagnostic mode. Codes 0–7 are common to
+  GDPs and IPs; codes 8–14 are ignored by IPs [p.9-33].
+- **Process object.** The process control area (bytes 0–47) holds the lock,
+  current allocation level (incremented by CALL, decremented by RETURN),
+  the context-list lengths, the allocation fault area, the period count
+  (all ones = never rescheduled), the service period, the process status,
+  the process clock, the entered ENV 1–3 levels (all ones when null) and the
+  process ID (low 2 bits 00). The context fault data area is bytes 48–95.
+- **Context object.** AP slots: 0 the context itself, 1 global constants,
+  2 context message, 3 defining domain, 4 local constants, 5–7
+  environments 1–3, 8 calling context, 9 context link, 10 top of descriptor
+  stack, 11 top of storage stack, 12 static link, 13 interprocess message.
+  DP: context status (precision and rounding control in bits 15:12), the
+  operand stack pointer (byte offset, kept 16-bit aligned; the stack grows
+  upward), the current instruction object DAI, the instruction pointer (bit
+  displacement), and the trace control data area. The SP, DAI and IP are
+  undefined while the context is active or faulted [p.9-46].
+- **Domain and instruction objects.** Domain AD 0 and AD 1 are the fault
+  and trace handlers, entered at bit 64. An instruction object DP is at
+  most 8,192 bytes; the first instruction is at bit 64. Its header holds the
+  context DP length − 1 (≥ 15), the context AP length − 1 (≥ 63), the even
+  initial operand stack pointer, and the local constants DAI. The GDP
+  fetches 32-bit units aligned on 16-bit boundaries, so software rounds the
+  object to a 16-bit boundary plus 32 bits [p.9-49].
+- **Port and carrier objects.** A port has carrier queue head and tail ADs
+  (AD 0–1) and a message queue access area from AD 2 (checked on the page
+  image). Its DP holds the port type (FIFO, priority, deadline within
+  priority, delay), free-list and queue head and tail byte offsets, the port
+  time, and 6-byte message queue entries from byte 16. A carrier has nine
+  AD slots (next carrier, current, second and save ports, second, blocked,
+  incoming and carried message ADs, PCO), its status, the blocked and
+  second-port queuing values, and, in process carriers only, the fault
+  restart and fault data areas.
+- **Storage and type objects.** SRO: PSO, OT header and SCO ADs, and the
+  allocation level (a null SCO means an unlimited claim). SCO: a 32-bit claim,
+  reduced indivisibly on allocation. PSO: block indices (≥ 1) and 16-byte
+  storage block specifiers from byte 16 (8-byte aligned addresses up to
+  2^24, plus Last and Dirty bits). TDO and DTO have no processor-interpreted
+  fields. A TCO has a defining TDO AD and one data word whose rights are
+  ORed in on AMPLIFY RIGHTS; it also gives the type-testing control and the
+  object type used by CREATE TYPED OBJECT and CREATE TYPED REFINEMENT.
+- Refinements are not supported for object table, instruction, port, SRO
+  and TCO objects. Typed refinements of domains are supported, but a
+  context's defining domain cannot be a refinement [pp.9-12, 9-48 to 9-67].
+
+## 5. Fault codes [ARM pp.12-9 to 12-16]
+
+A 16-bit fault code. TTTT (bits 8:5) gives the type:
+
+| TTTT | Mnemonic | Faults |
+| --- | --- | --- |
+| 0000 | FF | All others (type 0 list) |
+| 0001 | IP | Instruction pointer overflow on a relative branch |
+| 0010 | TS | Object type or object table entry type test |
+| 0100 | SO | Segment overflow |
+| 0101 | MO | Memory overflow (physical address ≥ 2^24) |
+| 0110 | RR | Read rights |
+| 0111 | WR | Write rights |
+
+TTTT values 3 and 8 to 15 are undefined. Types 1–7 are process-level faults.
+
+- **Type 0** (`xxxxx LL 0 | 000 x EEEE`): LL is the fault level (00
+  context, 01 process group 1, 10 process group 2, 11 processor) and EEEE
+  identifies the fault within the level. The full list is in
+  [`gdp_r32_faults.tsv`](gdp_r32_faults.tsv), transcribed from the page
+  images of pp.12-11 and 12-12.
+- **Type 2** (`Z Q xxxxx 0 | 010 KKKKK`): Z = 0 means an OTE kind test, and
+  KKKKK is the expected low 5 bits of the entry (for a storage descriptor:
+  Allocated, DP Valid, OD Valid, 11). Z = 1 means an object type test, and
+  KKKKK is the expected system type. Q = 1 means the fault arose during
+  object table qualification, and the fault displacement then holds the
+  directory index [p.12-12, 12-13].
+- **Types 4–7** (`Z W AAA xx T | TTT x SSSS`): W = 0 read, 1 write. AAA and
+  Z give the access kind: 0xx storage DP; 110/Z=0 storage AP; 100 access
+  environment; 110/Z=1 interconnect; 111 operand stack. SSSS names the
+  segment: 0000 context AP, 0101 processor object, 0111 process object,
+  1000 instruction object, 1010 defining domain, 1011 process carrier,
+  1100 context DP, 1101 object table directory, 1110 object cache,
+  1111 object table cache. Other values are undefined [pp.12-14, 12-15].
+
+`python3 scripts/check_formats.py` checks the tables: fields within width,
+no overlapping fields and well-formed fault encodings. It also checks that system-object slots and fields do not overlap and that DP
+fields are 16-bit aligned. Section 6 describes the data-operator checks.
+Current result: 21 structures, 115 fields, 50 type-0 faults, 113
+system-object fields, 276 data-fault rows for 192 operators, 6 fault
+areas, 0 errors. An injected overlap is
+reported, which confirms that the check runs.
+
+### 5.1 Fault levels and fault areas [ARM pp.12-1 to 12-9]
+
+There are three fault levels [p.12-1]:
+
+- **Context level.** The Context Fault Data Area of the process object is
+  filled in and Context Faulted is set in the process status. Then, in
+  effect, an intersegment branch is taken to offset 64 of the fault
+  instruction object, which is AD 0 of the defining domain.
+- **Process level.** The processor is preempted. The Process Fault Data
+  Area in the process carrier is filled in and Process Faulted is set. The
+  carrier's Second Port AD is copied to its Save Port AD. The carrier is
+  sent to the process's Fault Port, and the processor then dispatches
+  normally at its current dispatching port.
+- **Processor level.** The Processor Fault Access and Data Areas of the
+  processor object are filled in. A process that is not process-faulted is
+  preempted and forwarded to its carrier's second port. If the current
+  process is already process-faulted, the processor carrier's Message
+  Received bit is set and its incoming message references that process.
+  The processor then switches to Diagnostic mode and dispatches at the
+  Diagnostic Dispatching Port.
+
+[`gdp_r32_fault_areas.tsv`](gdp_r32_fault_areas.tsv) gives the fault area
+layouts; the page images were checked. The 48-byte Fault Data Area is
+common to all three levels:
+
+| Bytes | Field |
+| --- | --- |
+| 0–1 | Faulted instruction object DAI |
+| 2–3 | Post-instruction IP (undefined if the fault came during decode) |
+| 4–5 | Pre-instruction IP |
+| 6–7 | Post-instruction SP |
+| 8–9 | Pre-instruction SP |
+| 10–11 | Fault status |
+| 12–13 | Process status |
+| 14–15 | Processor status |
+| 16–17 | Faulted operator ID (0 if the fault came during decode) |
+| 18–19 | Fault code |
+| 20–21 | Fault access selector |
+| 22–23 | Fault displacement |
+| 24–27 | Reserved |
+| 28–37 | Second fault data item |
+| 38–47 | First fault data item |
+
+The fault data items are 10 bytes, so they hold a temporary real. If the
+GDP's 16-bit top-of-stack register was occupied, the corresponding "stack
+full" bit of the fault status is set and the saved SP must be incremented
+by 2. The fault status (`fault_status` in `gdp_r32_formats.tsv`) has these
+fields:
+
+- Result Destination (bit 0): 0 = stack, 1 = memory.
+- Inexact Result (bit 1).
+- Pre- and Post-instruction Stack Full (bits 2 and 3).
+- Execution Phase (bits 15:12). 0 means the instruction can be re-executed
+  without repair.
+
+The other areas are:
+
+- Processor Fault Access Area: processor AP 8 (carrier) and 9 (port).
+- Process Fault Access Area: process AP 8 (current carrier, or the new AD
+  after an allocation fault), 9 (port) and 10 (surrogate carrier).
+- Allocation Fault Area: process DP 8 to 15. It holds the SRO AD image
+  (0 = the process allocation stack), the destination access selector and
+  the destination displacement.
+- Process Fault Restart Area: carrier DP 16 to 23. It holds the restart
+  status, SP, instruction object DAI and IP. If the Restart Boolean
+  (bit 0) is set when the process is bound, the three context fields are
+  copied into the current context. The whole status word is copied into
+  the process status, so the Restart Boolean lands in Unbound. The GDP
+  then clears the Restart Boolean.
+
+The fault data area sits at processor DP 16, at process DP 48 (context
+level) and at carrier DP 24 (process level). `check_formats.py` checks two
+things. Each area's fields must tile its span with no gaps or overlaps.
+Each area's span must also equal the system-object slot recorded from
+chapter 9. With the printed chapter 9 label 24–70 restored, the size
+check reports the mismatch.
+
+### 5.2 Fault groups and object operator faults [ARM pp.12-16, 12-29 to 12-34]
+
+[`gdp_r32_object_faults.tsv`](gdp_r32_object_faults.tsv) holds 205 rows,
+each image-checked. They cover:
+
+- the general fault groups, which can occur anywhere (memory reference,
+  instruction fetch, data-part and object-table cache qualification,
+  access environment altered);
+- the sub-operator groups (store AD, object qualification, descriptor and
+  segment allocation, port operation, context and process qualification);
+- the non-instruction interfaces (initialization, IPC, idle, process
+  binding and selection);
+- the fault list of every object operator, keyed by 43201 mnemonic.
+
+A `<Group>` item includes that group. A parenthesised object, as in
+`<Object Qualification Faults (Port)>`, gives the object the type-2 test
+expects. Encodings are LL EEEE for type 0 and Z KKKKK for type 2.
+
+`scripts/check_object_faults.py` checks these pages against four other
+transcriptions:
+
+- **Opcode table:** all 53 object operators have a fault list, and no
+  unknown operator has one.
+- **Type 0 list:** every type 0 item names a fault in the list with the
+  same encoding.
+- **Object type table:** every object-type test (Z = 1) uses the system type
+  of the object it names.
+- **Object table entry kinds:** every entry-kind test (Z = 0) decodes to a
+  defined entry kind. For example, the interconnect test `0 01100` decodes
+  to "interconnect descriptor, OD valid".
+
+The script also checks that every group reference resolves. It also checks that
+[`object_operators.md`](object_operators.md) has one algorithm section per
+object operator, with the description page given in the opcode table. The
+manual's own discrepancies (B3, B15 to B18) are reported as KNOWN; anything
+else fails. Result: 0 errors. A changed type 0 code, a changed type-test code
+and a deleted operator list are each reported (3 FAIL lines).
+
+### 5.3 Tracing [ARM pp.12-35 to 12-37]
+
+On a trace event, the GDP records the instruction object DAI, the IP and a
+trace event code in the context's Trace Control Data Area. It then, in
+effect, takes an intersegment branch to bit displacement 64 of the trace
+instruction object, which is AD 1 of the defining domain. It always forces
+trace enable off when entering the trace routine.
+
+Trace mode (process status bits 5:4, set by SET PROCESS MODE) works as
+follows:
+
+| Mode | Trace events |
+| --- | --- |
+| 00 none | None |
+| 01 fault | Before the first instruction of a context-level fault handler |
+| 10 flow | As fault mode; after each instruction that changes the instruction object (intersegment branches, CALL, CALL THROUGH DOMAIN, RETURN, RETURN AND FAULT); also before RETURN and RETURN AND FAULT |
+| 11 full | As fault mode; before every instruction |
+
+Events occur only while the process executes an instruction object
+*open for tracing*, which means one reached through an AD with trace
+rights. The instruction-object type right 2 is "Trace" (section 3.1). The
+ordering rules for moving between open and closed objects [p.12-36] are:
+
+- **Full mode, closed to open:** the first event comes before the first
+  instruction in the open object.
+- **Full mode, open to closed:** the last event comes just before the
+  transferring instruction.
+- **Flow mode:** an event comes before the first instruction in any open
+  object, whether or not the transferring instruction was in an open
+  object.
+- **Flow mode, RETURN:** an event comes before a RETURN executed in an open
+  object. If the RETURN lands in an open object, another event comes
+  before the instruction following the CALL.
+
+The Trace Control Data Area is context DP 8 to 13 (`gdp_r32_fault_areas.tsv`).
+It holds the trace DAI (bytes 8–9), the trace IP (10–11) and the trace
+event code (12–13). The event codes are:
+
+| Code | Meaning |
+| --- | --- |
+| 1 | Resume with BRANCH INTERSEGMENT WITHOUT TRACE to DAI:IP |
+| 2 | Resume with RETURN |
+| 3 | Resume with RETURN AND FAULT |
+| 4 | Fault trace; DAI and IP not recorded |
+| 5 | BREAKPOINT executed |
+
+`check_formats.py` checks that this area tiles the ch.9 context slot.
+
+## 6. Data operator semantics [ARM ch.8, ch.10, pp.12-17 to 12-28]
+
+[`gdp_r32_data_faults.tsv`](gdp_r32_data_faults.tsv) is the chapter 12
+data-operator fault table. It has one row per (operator, fault), keyed by the
+43201 mnemonic. It was transcribed from the text layer, and each page
+(12-18 to 12-28) was checked against its rendered image. The manual's
+operator name is kept as printed, so "Range Check" appears where chapter 10
+says Move in Range (MIR). All data-operator faults are type 0 (FF), with
+LL EEEE values Domain Error 00 0000, Overflow 00 0001, Underflow 00 0010 and
+Inexact 00 0011 [p.12-17]. The number after a fault gives the exceptional
+result left in the First Fault Data Item [p.12-17]:
+
+| Note | Exceptional result |
+| --- | --- |
+| (1) | Undefined |
+| (2) | The single source operand |
+| (3) | Correct significand, wrapped-around exponent |
+| (4) | Fault raised only if the inexact control bit in the process status is set; the item holds the result |
+
+Domain Error carries no note number. Chapter 8 explains why: every Domain
+Error is a pre-operation fault, so no result exists (section 6.2).
+
+Rules taken from chapter 10 and the table:
+
+- **Character, short ordinal and ordinal** arithmetic is unsigned and
+  raises Overflow(1) when the true result leaves the range, including
+  increment of the maximum and decrement of zero. Logical, compare, move,
+  extract, insert and significant-bit operators never fault [pp.12-18 to
+  12-21].
+- **Short integer and integer** arithmetic raises Overflow(1) on range
+  exit. That covers negating, or dividing by −1, the most negative value.
+  Division truncates toward zero. The remainder takes the dividend's sign
+  [p.10-41]. Divide and remainder by zero raise Domain Error.
+- **Move in Range** (MIR_SI, MIR_I; no opcode field) takes a packed bound
+  pair in operand 1: lower bound in the low half, upper bound in the high
+  half. If operand 2 is below the lower bound, Underflow(1) is raised; if
+  it is above the upper bound, Overflow(1) is raised. Otherwise the value
+  is copied to operand 3 [pp.10-30, 10-43; pp.12-20, 12-22].
+- **Conversions.** Narrowing integer conversions raise Overflow(2). CVT_O_I
+  raises Overflow(2) when bit 31 is set. Temporary real to integer, short
+  real or real raises Overflow(2) or Underflow(2) on range or exponent
+  limits, and Inexact(4). See B10 for the conflicting CVT_I_O entry.
+- **Bit-field specifier** (EXT, INS): byte 0 is the beginning bit, byte 1
+  is the width minus 1. Short-ordinal operators use only the low 4 bits of
+  each byte; ordinal operators use the low 5. A field that runs past the MSB
+  wraps to bit 0 [pp.8-4, 8-5, 10-11]. Extract zero-fills the high bits.
+  Insert ignores the source bits above the field.
+- **Significant bit**: the bit number of the most significant 1. A zero
+  operand gives 16 for SIG_SO [p.10-22] and 32 for SIG_O [p.10-34].
+- **Index Ordinal** (IDX_O): the index is scaled by 2^k, where k is the low
+  4 bits of operand 1's low half. Bits 10:0 of the scaled index become the
+  displacement. The next 14 bits are added to the access index of the base
+  access selector in operand 1's high half, and the bits above are ignored.
+  These are bits 24:11 (ASSUMPTION B12). The page prints bits 12 through 25
+  [p.10-36].
+- **Floating point.** Every short-real and real arithmetic operator,
+  including SR+SR, produces a **temporary-real** result [p.10-45 onward].
+  So same-type SR and R add, subtract, multiply and divide list only Domain
+  Error and Inexact(4). Forms with a temporary-real operand also list
+  Overflow(3) and Underflow(3) at the temporary-real exponent limits (true
+  exponent > 16,383 or < −16,382). These operators, Square Root and the
+  temporary-real conversions to integer, ordinal, short real and real use
+  the Rounding control (R). The arithmetic forms also use Precision (P);
+  the conversions do not. Compare, negate, absolute value and conversions
+  to temporary real use neither, but fault on invalid operands. The
+  temporary-real compares also fault on unnormalized operands
+  [pp.12-23 to 12-28]. Operand validity rules are in section 6.2.
+
+The checker confirms that the table and the 43201 opcode table agree. Every
+data operator in [`gdp_r32_opcodes.tsv`](../../intel_43201/spec/gdp_r32_opcodes.tsv)
+has a fault entry. Every mnemonic in the fault table exists there. Each
+fault takes a legal note number. Each operator has one set of R/P marks,
+and Inexact appears only on rounding operators. A test that deleted one
+operator and corrupted another produced 4 FAIL lines.
+
+### 6.1 Port sub-operators [pp.10-90 to 10-92]
+
+The SEND and RECEIVE families run the shared sub-operators. Surrogate
+Common prepares a surrogate carrier. It follows a refinement to the base
+carrier and locks it (Carrier Lock Fault). It writes the destination port
+AD into the carrier's Second Port. With a null destination it sets Null
+Surrogate Destination and clears First Port Done. Otherwise it clears both
+bits. It raises the Level Fault unless the port, destination port and
+carrier levels are equal.
+
+Send Common locks the port (Port Lock Fault on failure) and takes one of
+three cases:
+
+1. **Queue not full, no carrier waiting for a message.** Enqueue the
+   message. Unlock the current carrier if First Port Done or Null Surrogate
+   Destination is set. Set First Port Done and unlock the port.
+2. **Queue empty, a carrier waiting.** Make the same carrier-unlock check.
+   Dequeue the waiting carrier and write the message AD into its Incoming
+   Message slot. Set its Message Received and Unblocked bits, set First
+   Port Done and unlock the port. Then send a Wake-Up IPC if it is a
+   processor carrier; otherwise forward it to its second port.
+3. **Queue full (Head of Free Entry List = 0).** Store the message AD and
+   queuing value in the carrier's Blocked Message and Blocked Queuing Value
+   slots, enqueue the carrier and unlock the port. A conditional send
+   instead unlocks and returns unsuccessful.
+
+Receive Common mirrors this:
+
+1. **Queue not empty, no blocked sender.** Dequeue a message into the
+   carrier's Incoming Message slot and set Message Received and Unblocked.
+2. **Queue full, a blocked sender.** Do the same as case 1, then dequeue
+   the blocked carrier. Enqueue its Blocked Message using its Blocked
+   Queuing Value, null its Blocked Message slot, and forward it to its
+   second port.
+3. **Queue empty.** Clear Message Received and Unblocked, then enqueue the
+   carrier. A conditional receive returns unsuccessful.
+
+Cases 1 and 2 set First Port Done. Two points are not stated and are
+modelled as follows (ASSUMPTION D2). First, the cases are taken as
+exhaustive given port invariants: a message waiting while a receiver waits,
+or a sender blocked while the queue is not full, should not arise. Second,
+Send Common's processor-carrier test names a "Carried Object Type" field.
+Carrier status has no field by that name. Its Carrier Type field (bits 1:0,
+00 = processor carrier) [p.9-57] is assumed. The queue arithmetic of Enqueue/Dequeue Message names only
+the "corresponding" AD for a queue entry, so B9 stays open.
+
+### 6.2 Floating point [ARM pp.8-6 to 8-25]
+
+The formats follow the 1981 IEEE P754 draft 8.0. Short real and real are
+IEEE single and double, with an implicit leading bit. Temporary real is an
+80-bit double-extended format with an explicit leading bit (bit 63). The
+bit layouts are in [`gdp_r32_formats.tsv`](gdp_r32_formats.tsv)
+(`short_real`, `real`, `temporary_real`). The exponent biases are 127, 1023
+and 16383 (Table 8-2). The normal true-exponent ranges are −126..127,
+−1022..1023 and −16382..16383.
+
+**Operand validity** (Tables 8-3 to 8-5). The GDP does no IEEE special-value
+arithmetic. It raises Domain Error (Invalid Operand) whenever an
+arithmetic, relational or conversion operator reads an invalid operand,
+leaving IEEE completion to software:
+
+| Encoding | Short real / real | Temporary real |
+| --- | --- | --- |
+| exp 0, fraction 0 (TR: MSB 0) | ±zero, valid | ±zero, valid |
+| exp 0, fraction ≠ 0 (TR: MSB 0) | denormal, invalid | denormal, invalid |
+| exp 0, TR MSB 1 | — | pseudo-denormal, invalid |
+| exp 1..max−1, TR MSB 1 | normal, valid | normal, valid |
+| exp 1..max−1, TR MSB 0, fraction ≠ 0 | — | unnormal, valid except below |
+| exp 1..max−1, TR MSB 0, fraction 0 | — | pseudo-zero, valid except below |
+| exp max | ±infinity / NaN, invalid | ±infinity / NaN, invalid |
+
+Unnormal and pseudo-zero temporary reals are invalid only for SQT_TR,
+EQL/EQZ/LSS/LEQ/PTV/NTV_TR and CVT_TR_O/I/SR/R. For DIV_TR, REM_TR,
+DIV_TR_SR and DIV_TR_R they are invalid only as the divisor [p.8-17].
+Moves, zero, save, negate and absolute value are not listed, so they do
+not classify operands. This assumption follows from the ch.12 table, which
+lists no fault for moves and Domain Error only for the others.
+
+**Arithmetic model.** All order-3 arithmetic produces a temporary-real
+result. Precision Control (context status bits 13:12: 00 temporary real,
+01 real, 10 short real) rounds the significand to 64, 53 or 24 bits; the
+low 11 or 40 fraction bits are then zero. Rounding Control (bits 15:14: 00
+nearest-even, 01 up, 10 down, 11 toward zero) selects the direction. Both
+are set only through SET CONTEXT MODE. They are local to a context and
+inherited by called contexts, and they are cached in the GDP [p.8-21,
+p.8-22]. Inexact Control is process-status bit 13 (SET PROCESS MODE).
+REM_TR does one step of the division algorithm per execution, exactly and
+independent of rounding and precision. Software loops until the partial
+remainder is smaller than the divisor [pp.8-17, 8-18]. ZRO stores +0.
+Integer to floating-point conversion of zero gives +0. Floating-point
+conversions keep the sign of zero [p.8-19].
+
+**Signed zeros.** [`gdp_r32_signed_zeros.tsv`](gdp_r32_signed_zeros.tsv)
+holds Table 8-6, transcribed from the page image. The checker
+`scripts/check_fp.py` compares all 110 cells with IEEE 754 results from
+the host C library, using the ch.10 operand order: SUB = op2 − op1,
+DIV = op2 / op1, REM takes the dividend op2's sign, LSS = op1 < op2. All
+110 agree, and every "+0*" entry is exactly an IEEE mode-dependent exact
+zero. It also checks the operand classifier above against the host's
+decoding of 40,013 short-real and real bit patterns. It checks that the
+p.8-17 unnormal list equals the ch.12 rows whose condition mentions
+unnormalized operands. Result: 0 errors. A single flipped cell is
+reported.
+
+**Fault timing** [pp.8-22 to 8-25]. Domain Error is a pre-operation fault.
+The operand stack pointer is restored to its value at instruction start,
+and no result is stored. The fault data items receive the
+source operands, right-justified, with undefined upper bytes (item order:
+ledger B14). This
+settles former ledger D1. Overflow, underflow and inexact are
+post-operation faults: the instruction runs up to, but not including, the
+store; the stack pointer is not restored; and the First Fault Data Item
+gets the exceptional result. For temporary-real overflow and underflow,
+that result is the rounded significand with the exponent wrapped by 32,767
+(ledger C3). For short-real and real conversion overflow and underflow, it
+is the source operand. For inexact, it is the temporary-real result before
+rounding [p.8-25].
+
+### 6.3 Processor behaviour [ARM ch.3 to ch.7]
+
+[`processor_behaviour.md`](processor_behaviour.md) covers address
+generation, the instruction cycle, the five caches, interprocessor messages,
+process scheduling, dispatching modes, initialization and storage lifetimes.
+[`gdp_r32_ipcs.tsv`](gdp_r32_ipcs.tsv) lists the messages and is checked by
+`scripts/check_ipcs.py`.
+
+## 7. Assumption and discrepancy ledger
+
+- **D1 — Domain Error result. Resolved.** Pages 8-23 and 8-24 make every
+  Domain Error a pre-operation fault: no store, stack pointer restored, and
+  the fault data items hold the source operands (section 6.2).
+
+- **B1 — Shared type-0 encodings.** Up to six type-0 faults share one LL
+  EEEE value (for example 01 0101). The manual prints it this way, so the
+  fault code alone does not identify the fault. Whether other fault-area
+  fields tell them apart is now partly answered. The fault data area adds
+  the Faulted Operator ID, Execution Phase, fault access selector and
+  displacement (section 5.1). Shared codes that arise in different
+  operators are therefore distinguishable. The manual names no field that
+  separates two shared codes raised by the same operator. **Open** for that
+  case.
+- **B2 — Domain Access Index Overflow appears twice** in the type-0 list:
+  01 0010 and 01 1010 [p.12-11]. Unresolved; both values are recorded.
+- **B3 — Bus Error encoding.** The type-0 list gives Bus Error as 11 0000
+  [p.12-12], but the General Fault Groups table lists Bus Error under
+  Memory Reference Faults as 01 0010 [p.12-16]. Unresolved.
+- **B4 — Completed bit.** Bit 112 of a storage descriptor is both the
+  Completed flag and the Delete Rights position of the TDO-AD image.
+  [p.9-21] says the image is never used in place, and Delete Rights is
+  forced to 1 when it is copied into an AP. The model must apply that
+  forcing.
+- **B5 — Refinement object type.** The refinement descriptor's object type
+  text is truncated in the scan [p.9-23]. It is assumed to use the same
+  encoding as the storage descriptor (bits 71:69 processor type, 68:64
+  system type).
+- **B6 — First Port Done polarity.** The process status text [p.9-42] says
+  0 = first-port operation completed and 1 = not completed. SEND [p.10-93]
+  and RECEIVE [p.10-94] say success is "indicated by the First Port Done bit
+  being 1". SEND PROCESS sets it to 1 before Send Common [p.10-100], and
+  SEND and RECEIVE clear it first. Send Common and Receive Common
+  [pp.10-91, 10-92] "set the First Port Done bit" on success. That makes
+  three operator-level statements for 1 = done against one status-table
+  sentence, so the operator descriptions are adopted. **Open** until
+  checked against real code.
+- **B7 — Area sizes. Resolved.** Chapter 9 labels the Allocation Fault
+  Area as bytes 8–14 [p.9-39] and the carrier Process Fault Data Area as
+  bytes 24–70 [p.9-58]. Pages 12-4 and 12-5 show both labels name the
+  start byte of the last 2-byte field. The areas are 8 bytes (8–15) and
+  48 bytes (24–71), matching the text. The system-object table uses the
+  full ranges.
+- **B8 — OCR page label.** The scan's text layer labels p.9-35 as "9-15".
+  The table uses 9-35.
+- **B9 — Message queue AD mapping.** Each message queue entry has a
+  corresponding AD from AD 2 [p.9-51], but the formula from an entry's byte
+  offset to its AD index is not stated on these pages. It must come from the
+  SEND and RECEIVE "Common" sub-operators in chapter 10.
+- **B10 — CVT_I_O fault.** CVT_O_I and CVT_I_O are one operator (43201 A2:
+  ID 88, class/opcode `1100`/`1110`), and both chapter 10 descriptions
+  raise an overflow fault when bit 31 is set [pp.10-38, 10-44]. The chapter
+  12 table agrees for CVT_O_I (Overflow(2)) but gives CVT_I_O a Domain Error
+  for a negative operand [p.12-22]. One encoding cannot raise both faults.
+  Overflow(2) is adopted because it has three statements against one. Both
+  rows are kept as printed. **Open** until checked against real code.
+- **B11 — Erratum p.12-25.** In the Real table, the row printed "Add
+  Temporary Real to Short Real" sits between Add Real and Add Real to
+  Temporary Real, where Add Temporary Real to Real belongs. It is mapped to
+  ADD_TR_R and marked "[sic]". Its faults match the other Real
+  mixed-precision rows.
+- **B12 — IDX_O bit 11.** The displacement is the low 11 bits of the scaled
+  index (2-Kbyte segments). The access-index increment is printed as bits
+  12 through 25, and bits 26 to 31 are ignored [p.10-36]. Bit 11 is used by
+  neither step, so as printed two adjacent 2-Kbyte ranges of the array
+  would map to the same segment and displacement. That contradicts the
+  stated purpose: the operator computes the segment "that contains the
+  indexed array element" [p.7-24], and successive access index values
+  select successive segments [p.10-36]. Bits 24:11 meet both statements,
+  and are what "12 through 25" means if bits are counted from 1. 24:11 is
+  adopted. The AdaPX emulator also uses 24:11. **Open** until checked
+  against real code.
+- **C1 — Table 8-1 short-real significand.** The table gives "Total number
+  of bits contributing to significand" as 64 for short real [p.8-11]. 23
+  explicit bits plus the implicit bit give 24, which p.8-22 also uses for
+  short-real precision. 24 is adopted.
+- **C2 — Temporary-real bias.** The text on p.8-16 says the bias is 32767,
+  and its value formula subtracts 1023. Table 8-2 gives 16383 [p.8-11],
+  matching the stated true-exponent range −16382..16383 and every
+  overflow/underflow bound in ch.8 and ch.12. 16383 is adopted.
+- **C3 — Wrapped exponent amount.** Pages 8-24 and 8-25 say the wrapped
+  temporary-real exponent is 32,767 less (overflow) or greater (underflow)
+  than the true exponent. The 15-bit field's modulus is 32,768, and the
+  8087 uses 24,576. The printed value is recorded, but 32,767 versus 32,768
+  is **open** until checked against real code or an emulator.
+- **C4 — Inexact exceptional result.** Note (4) on p.12-17 says the First
+  Fault Data Item holds "the exceptional result". Page 8-25 specifies the
+  temporary-real result before any rounding. The p.8-25 reading is
+  adopted.
+- **B13 — Surrogate carrier AD.** The Process Fault Access Area figure
+  puts Current Surrogate Carrier at AD 10. Its description says AD 11
+  [p.12-3]. Process AD 11 is the Faulted Context [p.9-36], so AD 10 is
+  adopted and the text is taken as a typo.
+- **B14 — Fault data item order.** For a pre-operation fault, p.12-8 says
+  the Second Fault Data Item holds source operand 1 and the First holds
+  source operand 2. Page 8-23 says the First holds source operand 1 and
+  the Second holds operand 2 "when appropriate". The pages agree that the
+  First item holds the post-operation result. Both readings are recorded.
+  Which item receives the single source of an order-2 operator is **open**
+  until checked against real fault-handler code.
+- **B15 — Block Move "Offset Overflow".** BLOCK MOVE lists "Offset
+  Overflow" with type 0 code 00 0001 [p.12-34]. No fault of that name is in
+  the type 0 list. 00 0001 is the context-level Overflow Fault, which is
+  adopted. The name tells the handler that the cause was a block move.
+- **B16 — PCO qualification code.** SEND TO PROCESSOR lists `<Object
+  Qualification Faults (PCO)>` with type test 1 01010, which is the PSO
+  system type [p.12-34]. The IPC fault group gives 1 10000 for the same
+  test [p.12-30], and the PCO system type is 10000 [p.9-11]. 1 10000 is
+  adopted.
+- **B17 — Return object table test.** RETURN lists `<Object Qualification
+  Faults (Object Table)>` as an entry-kind test, 0 00100 (header entry)
+  [p.12-33]. Every other named qualification is an object-type test, and
+  that test would be 1 00001. Header-entry checking of an object table is
+  plausible, because entry 0 of every table is a header [p.9-13]. Both
+  readings are recorded. **Open.**
+- **B18 — Undefined groups.** Idle and Process Selection reference
+  `<Delay Port Service Faults>`, and Process Binding references `<Process
+  Qualification Faults>` [p.12-30]. Neither group is defined in chapter 12.
+  The second is taken to be "Process Binding and Qualification Faults"
+  [p.12-29]. The delay port faults are assumed to be `<Port Operation
+  Faults>` on the delay port. **Open.**
+- **B19 — COND_RECEIVE result operand.** CONDITIONAL RECEIVE is an
+  order-2 operator, and its operand 2 is described as the boolean result.
+  The action text, copied from CONDITIONAL SEND, writes "operand 3"
+  [p.10-96]. Operand 2 is adopted.
+- **B20 — Block Move example.** The rule moves (region mod 2,048) bytes
+  from the top of the region, which is 904 bytes for the example's
+  1,000–5,999 region. That gives displacements 5,096–5,999, with a first
+  unit of 5,992–5,999. The page prints "5,096 to 5,099" and "5,092 to
+  5,099" (page image checked) [p.10-105]. The rule is adopted; the example
+  is a misprint.
+- **B21 — Clear size limit.** Page 4-5 says objects over 2,048 bytes are not
+  cleared and raise Clear Memory Size Fault, always. Page 10-64 raises it
+  when the rounded AP and DP lengths total more than 2,304 bytes, and only
+  if the storage block is dirty (both page images checked). The algorithm on
+  p.10-64 is more specific and is adopted. The AdaPX emulator does the same.
+  **Open.**
+- **B22 — Period Count.** Page 9-39 says the field is one less than the
+  number of service periods granted. Page 5-11 says a count of N limits
+  execution to N periods (both page images checked). Page 5-11 also says
+  that writing 0 makes the process report when its current period ends,
+  which fits p.9-39. (count + 1) periods is adopted, with the test and
+  decrement at timeout. The manual does not say when the decrement happens,
+  or whether a dispatch after blocking uses a period. **Open.**
+- **B23 — When the processor ID is read.** Page 6-8 lists it as part of
+  initialization. Page 9-31 says it is read when the first local IPC signal
+  arrives after INIT. The p.9-31 timing is adopted for INIT as the more
+  specific statement. The timing after a Reset Processor IPC is not stated.
+  **Open.**
+- **B24 — Initial directory address.** The initial object table directory
+  "begins at physical location 8" [p.6-8]. This is taken as the base of its
+  data part, so entry 1 is at address 24. ASSUMPTION, **open**.
+- **B25 — Requalify Process.** The manual says IPC 8 does not function
+  correctly if GDPs may go idle, without saying what goes wrong [p.6-5]. The
+  documented function is specified. The defect is not modelled.
+- **D3 — Event order between instructions.** The manual leaves the order of
+  the IPC, timeout and trace checks undefined [p.6-7]. Any fixed order
+  conforms, and a comparison against another model must allow for this.

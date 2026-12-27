@@ -1,0 +1,12 @@
+# Console side of the DC11 terminal test (scripts/run_unix.sh, step 3).
+# Once UNIX is up, dials in on DC11 line 0; waits for the message the
+# line-0 user writes to /dev/tty, logs in and writes back to /dev/tty0.
+expect login: 
+connect 0
+expect hello, console \n
+send root\r
+expect # 
+send echo hello, line >/dev/tty0\r
+expect # 
+send ls -l /dev\r
+expect # 
