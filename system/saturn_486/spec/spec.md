@@ -46,6 +46,15 @@ The DMA test device: a write to port E0h raises DREQ2; it supplies bytes
 i ^ 5Ch for a transfer to memory and sums bytes taken from memory, readable at
 E1h.
 
+## Disk
+
+An ATA master at 1F0h-1F7h and 3F6h on the ISA bus, in the testbench: PIO
+identify, read and write of the image held in memory, IRQ14, and IOCS16# on
+the data port so the 82378IB moves words in one cycle. With a disk, CMOS tells
+the BIOS to boot from it. The DOS run uses the FreeDOS 1.4 LiteUSB image and
+the startup files that the [486 reference](../../../design/i486_reference/)
+prepares.
+
 ## Acceptance
 
 The self test runs from the reset vector to the boot attempt: the VGA BIOS is
@@ -56,8 +65,11 @@ The set-up firmware reports "SETUP PASS" and the right DRAM size for two row
 populations, and the testbench itself sees PCI bursts, processor
 invalidations, L2 SRAM writes and the DMA bytes.
 
+FreeDOS prints "I486 DOS BOOT OK" from its startup file, with no DRAM timing
+violation.
+
 ## Not modelled
 
-A disk, a floppy drive, interrupts from ISA devices other than the timer, a
-real VGA, SMM. The Bochs BIOS has no PCI support and programs neither bridge,
+A floppy drive, a real IDE timing, interrupts from ISA devices other than the
+timer and the disk, a real VGA, SMM. The Bochs BIOS has no PCI support and programs neither bridge,
 so under it the chip set keeps its reset settings. There is no web interface.

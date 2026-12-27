@@ -10,4 +10,8 @@ of it was written for this repository.
 firmware and the chips were written from the same specifications. The
 testbench's own counters guard against features being silently off.
 
+`scripts/run_dos.sh` boots FreeDOS from the disk model and passes when the
+marker is on screen. The BIOS and the operating system are independent of this
+repository; the disk model is not.
+
 There is no formal or synthesis step of its own; the chips carry theirs.
