@@ -24,3 +24,11 @@
   command enables, pin release and byte-qualified status clearing.
   Queue more than seven swaps behind a stalled renderer and check saturation
   and retirement.
+* Write distinct W starts and gradients to each chip. Verify simultaneous
+  depth encoding and perspective texture addresses on adjacent pixels.
+* Check the nine defined LFB formats in all four channel orders. Rotate
+  three color pages and check all possible channel values with a programmed
+  33-entry gamma ramp. Confirm scanout goes black during blanking.
+* Isolate the title clear and first draw following swap 135. Match every
+  replayed write between ordinary and half-open captures, classify all
+  reference differences by position and compare every displayed RTL pixel.

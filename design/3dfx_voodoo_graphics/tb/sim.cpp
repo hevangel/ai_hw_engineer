@@ -27,12 +27,24 @@ static void quake(Board &b, const string &name) {
 }
 
 static int replay(Board &b, const string &dir, unsigned last) {
-    check(last>=60 && last<=68,"demo swap out of range");
-    b.reset(); b.cfg(16,bar); b.cfg(4,2); b.cfg(0x40,3); b.cfg(0xc0,0);
-    b.d.pixel_ce = 1;
+    bool title=last==137;
+    check(title || (last>=60 && last<=68),"demo swap out of range");
     ifstream trace(dir+"/sst1.trace", ios::binary);
     unsigned swap=0, writes=0, triangles=0, differences=0;
     uint32_t item[3];
+    if (title) {
+        // Isolate the palette and texture uploads after the startup sequence.
+        // The driver reinitializes rendering and clears before the first title draw.
+        b.boot();
+        b.wr(0x21c,0x77d0c02f);
+        while (swap<136) {
+            check(bool(trace.read((char *)item,sizeof(item))),"missing title transition");
+            if (item[0]==0x128) ++swap;
+        }
+    } else {
+        b.reset(); b.cfg(16,bar); b.cfg(4,2); b.cfg(0x40,3); b.cfg(0xc0,0);
+    }
+    b.d.pixel_ce = 1;
     while (trace.read((char *)item,sizeof(item))) {
         unsigned a=item[0], reg=a&1023;
         check(a<0x1000000 && !(a&3) && item[2]==~0u,"unexpected MMIO write");
@@ -48,19 +60,28 @@ static int replay(Board &b, const string &dir, unsigned last) {
             unsigned stride=((b.rd(0x214)>>4)&15)*64;
             check(stride==640,"unexpected width");
             ifstream ref(dir+"/reference_"+to_string(swap)+".rgb565",ios::binary);
-            unsigned diff=0, nonzero=0, expected=0;
+            unsigned diff=0, edge=0, nonzero=0, expected=0;
             uint16_t pixel;
             for (unsigned i=0;i<640*480;++i) {
                 check(bool(ref.read((char *)&pixel,2)),"truncated reference");
                 unsigned actual=get16(b.fb,base+2*i);
                 nonzero+=actual!=0;
                 expected+=pixel!=0;
-                diff+=pixel!=actual;
+                if (pixel!=actual) {
+                    ++diff;
+                    if (i%640==639) ++edge;
+                    else if (diff-edge<=4)
+                        cerr<<"mismatch at ("<<i%640<<","<<i/640<<") RTL "<<hex<<actual
+                            <<" reference "<<pixel<<dec<<endl;
+                }
             }
             cout<<"swap "<<swap<<" writes "<<writes<<" triangles "<<triangles
                 <<" cycles "<<b.cycles<<" tex reads "<<b.fetches<<" nonzero "<<nonzero
-                <<" expected "<<expected<<" different "<<diff<<endl;
-            check(expected && triangles && b.fetches,"empty frame");
+                <<" expected "<<expected<<" different "<<diff<<" right edge "<<edge<<endl;
+            if (swap==136) check(!expected && !triangles && writes==50063,"unexpected title clear");
+            else check(expected && triangles && b.fetches,"empty frame");
+            if (swap==137) check(writes==138787 && triangles==105 && expected>300000,
+                                "unexpected title workload");
             if (swap==60) check(triangles==2674 && writes==70004,"unexpected startup trace");
             differences+=diff;
             if (swap==last) return differences!=0;
@@ -76,6 +97,7 @@ int main(int argc, char **argv) {
     if (argc==2) { quake(b,argv[1]); return 0; }
     if (argc==3) return replay(b,argv[1],stoul(argv[2]));
     Board stress; stress.errors(); stress.stress(); stress.texture_modes();
+    Board independent; independent.distinct_w();
     b.boot(); b.linear(); b.render(); b.video();
     cout << "PCI frame passed, " << b.fb_writes << " writes, " << b.retries
          << " retries, " << b.cycles << " clocks\n";

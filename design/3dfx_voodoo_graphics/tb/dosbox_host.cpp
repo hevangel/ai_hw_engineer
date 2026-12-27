@@ -37,9 +37,15 @@ static bool environment(unsigned code, void *data) {
 }
 #ifdef LIVE
 extern "C" bool live_ok();
+static const char *last_frame="reference_68.rgb565";
+#else
+static const char *last_frame="reference_137.rgb565";
 #endif
+static bool half_open;
+extern "C" bool sst_half_open() { return half_open; }
 int main(int argc, char **argv) {
-    if (argc!=2 || !getcwd(cwd,sizeof(cwd))) return 2;
+    half_open=argc==3 && !strcmp(argv[2],"--mame-clip");
+    if ((!half_open && argc!=2) || !getcwd(cwd,sizeof(cwd))) return 2;
     retro_set_environment(environment);
     retro_set_input_poll([](){});
     retro_set_input_state([](unsigned,unsigned,unsigned,unsigned)->int16_t{return 0;});
@@ -51,12 +57,12 @@ int main(int argc, char **argv) {
     if (!retro_load_game(&game)) return 1;
     for (int frame=0;frame<1200 && !done;++frame) {
         retro_run();
-        if (!access("reference_68.rgb565",F_OK)) break;
+        if (!access(last_frame,F_OK)) break;
     }
     retro_unload_game();
     retro_deinit();
 #ifdef LIVE
     if (!live_ok()) return 1;
 #endif
-    return access("reference_68.rgb565",F_OK) ? 1 : 0;
+    return access(last_frame,F_OK) ? 1 : 0;
 }

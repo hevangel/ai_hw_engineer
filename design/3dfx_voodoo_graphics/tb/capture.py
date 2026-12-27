@@ -27,7 +27,8 @@ writers = {
     b"static void swapbuffer(voodoo_state *v, UINT32 data)\n{": b"""
     static unsigned swaps = 0;
     unsigned number = swaps++;
-    if (number >= 60 && number < 70 && v->fbi.ram && v->fbi.rowpixels >= 640 &&
+    if (((number >= 60 && number <= 68) || number == 136 || number == 137) &&
+        v->fbi.ram && v->fbi.rowpixels >= 640 &&
         v->fbi.rgboffs[v->fbi.backbuf] + 480*v->fbi.rowpixels*2 <= v->fbi.mask+1) {
         char path[64];
         snprintf(path, sizeof(path), "reference_%u.rgb565", number);
@@ -48,6 +49,10 @@ for marker, observer in writers.items():
 # Optional Linux co-simulation. Without the RTL executable all weak imports
 # are null and the emulator retains its ordinary read and write behavior.
 hooks = {
+    # Optional second reference with the current MAME exclusive stop rule.
+    # Ordinary capture and live driver tests leave the original limit intact.
+    b"stopx = tempclip - 1;":
+        b"\n            if (sst_half_open && sst_half_open()) stopx = tempclip;",
     b"static void voodoo_w(UINT32 offset, UINT32 data, UINT32 mask) {":
         b"\n    if (sst_mmio_write) sst_mmio_write(offset*4,data,mask);",
     b"static UINT32 voodoo_r(UINT32 offset) {":
@@ -59,13 +64,14 @@ hooks = {
     b"\t\t\t\tv->clock_enabled = false;":
         b"\n                if (sst_cfg_write) sst_cfg_write(0xe0,0);",
     b"fclose(dump);":
-        b"\n            if (sst_compare) sst_compare(number,path);",
+        b"\n            if (sst_compare && number <= 68) sst_compare(number,path);",
 }
 for marker, hook in hooks.items():
     if code.count(marker) != 1:
         raise SystemExit(f"Unexpected observer location {marker!r}")
     code = code.replace(marker, marker + hook)
 source.write_bytes(b"""
+extern "C" bool sst_half_open() __attribute__((weak));
 extern "C" void sst_mmio_write(unsigned,unsigned,unsigned) __attribute__((weak));
 extern "C" unsigned sst_mmio_read(unsigned) __attribute__((weak));
 extern "C" void sst_cfg_write(unsigned,unsigned) __attribute__((weak));

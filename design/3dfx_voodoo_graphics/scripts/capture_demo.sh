@@ -12,9 +12,10 @@ git -C "$DOSBOX_PURE" archive -o "$capture/core.tar" e39497e7c2a32c67c26e6598dd1
 tar -xf core.tar -C core
 python3 "$root/tb/capture.py" "$TOMB_DEMO"
 make -C core -j 2
-c++ -std=c++17 -Icore/libretro-common/include "$root/tb/dosbox_host.cpp" \
+c++ -std=c++17 -rdynamic -Icore/libretro-common/include "$root/tb/dosbox_host.cpp" \
     "$capture/core/dosbox_pure_libretro.so" -o host
 cd game
 ../host "$PWD/tomb3dem/TOMB.EXE"
 printf 'Replay with TOMB_TRACE=%s ./scripts/run_sim.sh\n' "$PWD"
 printf 'Live test with ./scripts/run_live.sh %s\n' "$capture"
+printf 'Title comparison with ./scripts/run_title.sh %s\n' "$capture"

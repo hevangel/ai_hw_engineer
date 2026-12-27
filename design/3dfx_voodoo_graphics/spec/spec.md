@@ -126,3 +126,25 @@ These are conventional PCI target assumptions pending SST-1 bus traces.
 Count each accepted swap until display rotation. Report at most seven
 in the [three-bit status field](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/sst1/incsrc/sst.h#L444-L458).
 The model counts posted commands even while an older draw occupies the FBI.
+
+## Linear writes and display color
+
+Use [3dfx lfbMode fields](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/sst1/incsrc/sst.h#L93-L130)
+and the [reference unpacker](https://github.com/libretro/dosbox-pure/blob/e39497e7c2a32c67c26e6598dd14f6d58c384bfd/src/hardware/voodoo.cpp#L7369-L7557).
+Formats 0, 1, 2 and 15 each carry two pixels (565, 555, 1555 or depth).
+Formats 4 and 5 carry one 888 or 8888 color. Formats 12 through 14 pair
+a low color word with a high depth word. Select ARGB, ABGR, RGBA or BGRA
+with bits 10:9. The write buffer selector accepts front or back. Although
+the header also names selector 2, the reference reserves it. Access depth
+through the packed formats and read it with bits 7:6 set to 2. W-select,
+partial 32-bit color merges and simultaneous depth and alpha are unverified.
+
+[Triple buffering](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/sst1/incsrc/sst.h#L510-L518)
+uses init2 bit 4. Rotate display indices 0, 1, 2 in order and suppress
+auxiliary writes while the third page holds color. For scanout follow
+[MAME's CLUT interpolation](https://github.com/mamedev/mame/blob/mame0280/src/devices/video/voodoo.cpp#L853-L879).
+Expand RGB565 by bit replication. A write to 228 selects one of 33 RGB888
+entries using bits 29:24. For each channel use the top five bits of its
+expanded value as the interval and the low three bits as the weight.
+Assume linear bypass until both endpoints are present. Ignore CLUT writes
+while video timing is in reset.

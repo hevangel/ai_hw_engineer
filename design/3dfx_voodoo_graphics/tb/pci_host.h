@@ -264,6 +264,22 @@ struct Board {
         check(fetches==32,"trilinear tap count");
         cout<<"TMU configuration and two-pass trilinear filtering passed\n";
     }
+    void distinct_w() {
+        boot();
+        clip(2,1);
+        wr(0x104,0x08000005); wr(0x110,0x609);
+        wr(0xb00,0x08241a01); wr(0xb04,0); wr(0xb0c,0);
+        wr(0x800000,0x07e0f800); wr(0x800004,0xffff001f);
+        fp(0x88,0); fp(0x8c,0); fp(0x90,4); fp(0x94,0); fp(0x98,0); fp(0x9c,4);
+        fp(0x8b4,1); fp(0x4b4,0); // FBI-only S must leave TMU S intact.
+        fp(0x4bc,0.5); fp(0x4dc,0.25);
+        fp(0x8bc,1); fp(0x8dc,-0.5);
+        wr(0x100,0);
+        check(rd(lfb)==0x001f07e0,"perspective used FBI W");
+        wr(0x114,0x80);
+        check(rd(lfb)==0x08001000,"depth used TMU W");
+        cout<<"Independent FBI and TMU W planes passed\n";
+    }
     void linear() {
         wr(0x114,0); wr(lfb,0xf80007e0);
         check(rd(lfb) == 0xf80007e0, "RGB565 pair");
