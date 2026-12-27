@@ -79,7 +79,7 @@ The longest case is a dynamic array element with three general indirect parts: 1
 
 A new DAI written with `WRS` counts from the `END` on; `RDS` gives the old one until then. A, B and R are 0 at the start of each instruction. After a fault A and B hold the operands that were read, and R the exceptional result, or operand 1 for an integer operator.
 
-`GETL` and `PUTU` are the two halves of a read-modify-write of an operand; `GETL` also copies the value to R, and `PUTUR` writes R as the second half. `PUSH` pushes a register. `RESI` is `RES` for an interconnect object. `PHYS` points a register at 8 bytes of physical memory, to write a new segment. `GET` of an 8-byte operand fills two registers. `WRS` to `MEM_SEL` sets the access selector that a fault of `LD` and `ST` names, until the `END`.
+`GETL` and `PUTU` are the two halves of a read-modify-write of an operand; `GETL` also copies the value to R, and `PUTUR` writes R as the second half. `PUSH` pushes a register. `RESI` is `RES` for an interconnect object. `PHYS` points a register at 8 bytes of physical memory, to write a new segment, and `PHYSI` at 8 bytes of the interconnect space, for the message register. `GET` of an 8-byte operand fills two registers. `WRS` to `MEM_SEL` sets the access selector that a fault of `LD` and `ST` names, until the `END`.
 
 `GETR` and `PUTR` move operand n to and from R. `TOPR` copies the top of the operand stack without a pop, for the SAVE operators. `DATA` runs the integer or the floating-point unit; its codes are in [`data_operations.tsv`](data_operations.tsv). It names the type of A, and the type of B if that differs, as in `DATA ADD SR TR`. The type chooses the unit. After a floating-point overflow, underflow or inexact fault R holds the exceptional result.
 
@@ -104,7 +104,7 @@ The ROM has 4,096 words of 16 bits, as many as [DS] gives for the original. Sour
 
 Attributes of an entry change how the decoder's microinstructions are formed: `read`, `write` or `modify` for the last operand, if it is not a plain destination, and `flow` for operators that can replace the IP. `late` is a destination whose routine changes the stack pointer before it stores the result. `.routine` names one that no operator starts: `FAULT` and the three trace routines.
 
-[`gen_microcode.py`](../scripts/gen_microcode.py) builds `intel_43201_rom.sv` from `data.uc`, `float.uc`, `branch.uc`, `object.uc`, `context.uc`, `storage.uc`, `create.uc`, `process.uc` and `fault.uc`: 2,302 of 4,096 words, for 235 operators with 214 opcodes of 256 possible ones. It follows every path from every entry and refuses a path that leaves the program, has no end, or nests more than 4 calls. `run_tables.sh` checks that the file in `src/` is current.
+[`gen_microcode.py`](../scripts/gen_microcode.py) builds `intel_43201_rom.sv` from `data.uc`, `float.uc`, `branch.uc`, `object.uc`, `context.uc`, `storage.uc`, `create.uc`, `process.uc`, `port.uc` and `fault.uc`: 2,734 of 4,096 words, for 237 operators with 216 opcodes of 256 possible ones. It follows every path from every entry and refuses a path that leaves the program, has no end, or nests more than 4 calls. `run_tables.sh` checks that the file in `src/` is current.
 
 ## 6. Is this interface enough?
 

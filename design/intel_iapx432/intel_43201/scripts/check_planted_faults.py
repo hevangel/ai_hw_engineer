@@ -20,6 +20,7 @@ o, x = "intel_43201/microcode/object.uc", "intel_43201/microcode/context.uc"
 g = "intel_43201/microcode/storage.uc"
 r = "intel_43201/microcode/create.uc"
 z = "intel_43201/microcode/process.uc"
+v = "intel_43201/microcode/port.uc"
 ELSEWHERE = {"entry last byte", "undecoded operator"}
 # name, file, text, text of the faulty version
 M = [
@@ -155,6 +156,40 @@ M = [
     ('mode kept bits',z,'        LIT   W10 0x43 ','        LIT   W10 0x42 '),
     ('mode new bits',z,'        BIC   W2 W10\n',''),
     ('clock field',z,'        LD    W8 4 S4 DP 22','        LD    W8 4 S4 DP 20'),
+    ('port send right',v,'        TBIT  W7 1\n        FAULT F 0x0206','        TBIT  W7 2\n        FAULT F 0x0206'),
+    ('port receive right',v,'p_p_receive: TBIT W7 2','p_p_receive: TBIT W7 1'),
+    ('port status bits',v,'        LIT16 W9 0xC000                 ; first port done, null','        LIT16 W9 0x8000                 ; first port done, null'),
+    ('port level',v,'        TLTU  W8 W9\n        FAULT T Level','        TLTU  W9 W8\n        FAULT T Level'),
+    ('port lock tries',v,'        LIT   W12 32\np_lock_try','        LIT   W12 31\np_lock_try'),
+    ('port lock word',v,'        BIC   W3 W9\n        LIT   W9 1\n        OR    W3 W9\n        LIT   W12','        BIC   W3 W9\n        LIT   W9 2\n        OR    W3 W9\n        LIT   W12'),
+    ('port waiter ignored',v,'        TBIT  W10 0\n        BC    F p_s_queue','        TBIT  W10 0\n        BC    T p_s_queue'),
+    ('port received bits',v,'        LIT   W9 12                     ; message received, unblocked\n        OR    W8 W9\n        ST    W8 2 S9 DP 2\n        CALL  p_done','        LIT   W9 4                      ; message received, unblocked\n        OR    W8 W9\n        ST    W8 2 S9 DP 2\n        CALL  p_done'),
+    ('port processor carrier',v,'        EXT   W8 W8 0 2\n        MOV   W6 W10','        EXT   W8 W8 1 1\n        MOV   W6 W10'),
+    ('port blocked bit',v,'        LIT   W9 8                      ; unblocked','        LIT   W9 4                      ; unblocked'),
+    ('port blocked value',v,'        ST    W5 4 S9 DP 4','        ST    W4 4 S9 DP 4'),
+    ('port tail link',v,'        ST    W6 4 S12 AP 0\n',''),
+    ('port queued port',v,'        ST    W7 4 S9 AP 1\np_s_unlock','p_s_unlock'),
+    ('port second cleared',v,'        ST    W8 4 S9 AP 2\n        LD    W4 4 S9 AP 4','        LD    W4 4 S9 AP 4'),
+    ('port forward value',v,'        LD    W5 4 S9 DP 8','        LD    W5 4 S9 DP 4'),
+    ('port forward unlock',v,'        BC    T p_f_port\n        LIT   W8 0\n        ST    W8 2 S9 DP 0\n','        BC    T p_f_port\n        LIT   W8 0\n'),
+    ('port release',v,'p_release: LIT16 W8 0xC000','p_release: LIT16 W8 0x0000'),
+    ('port delete right',v,'        LITH  W9 1\n        OR    W8 W9\np_deleted','        LITH  W9 0\n        OR    W8 W9\np_deleted'),
+    ('port copied',v,'        COP   W4\n        CALL  p_delete_message\n        ST    W8 4 S9 AP 6','        CALL  p_delete_message\n        ST    W8 4 S9 AP 6'),
+    ('port dequeue tail',v,'        BC    T p_dq_more\n        LIT   W9 0\n        ST    W9 4 S8 AP 1\n','        BC    T p_dq_more\n'),
+    ('port dequeue next',v,'        ST    W9 4 S9 AP 0\n',''),
+    ('port priority order',v,'        TLTU  W8 W9\n        BC    T p_eq_value','        TLTU  W9 W8\n        BC    F p_eq_value'),
+    ('port fifo tail',v,'        LD    W13 2 S8 DP 8\n','        LD    W13 2 S8 DP 6\n'),
+    ('port queue tail',v,'        ST    W12 2 S8 DP 8\np_eq_done','p_eq_done'),
+    ('port free list',v,'        ST    W8 2 S8 DP 4\n        COP   W4','        COP   W4'),
+    ('port dequeue empties',v,'        BC    F p_dm_more\n        ST    W15 2 S8 DP 8\n','        BC    F p_dm_more\n'),
+    ('port entry freed',v,'        STX   W8 4 S8 AP W13\n        RET','        RET'),
+    ('port wake busy',v,'        TZ    W8\n        BC    F p_w_busy','        TZ    W8\n        BC    T p_w_busy'),
+    ('port wake count',v,'        LD    W8 2 S11 DP 6\n','        LD    W8 2 S11 DP 4\n'),
+    ('port wake code',v,'        ST    W8 2 S11 DP 2\n',''),
+    ('port wake address',v,'        LIT   W9 2\n        PHYSI','        LIT   W9 4\n        PHYSI'),
+    ('port context message',v,'        ST    W8 4 S0 AP 13             ; the Interprocess','        ST    W8 4 S0 AP 12             ; the Interprocess'),
+    ('port sender released',v,'        ST    W8 4 S9 AP 5\n        ST    W8 2 S8 DP 0','        ST    W8 2 S8 DP 0'),
+    ('interconnect register',a,"built_q.ict           <= ict_i;","built_q.ict           <= 1'b0;"),
 ]
 
 def one(job):

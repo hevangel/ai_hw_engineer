@@ -207,7 +207,7 @@ module intel_43202_execute #(
     intel_43202_address #(.OBJECT_ENTRIES(OBJECT_ENTRIES), .TABLE_ENTRIES(TABLE_ENTRIES)) u_address (
         .clk, .rst_n, .op_valid_i(adr_valid), .op_ready_o(adr_ready), .op_i(adr_op), .reg_i(adr_reg),
         .operand_i(adr_operand), .part_i(adr_part), .length_i(adr_length), .mode_i(adr_mode), .half_i(adr_half),
-        .change_i(ext_q[0]), .test_i(adr_test), .type_i(ext_q[14:10]), .base_i(1'b0), .ict_i(step[Resolve] && ext_q[8]),
+        .change_i(ext_q[0]), .test_i(adr_test), .type_i(ext_q[14:10]), .base_i(1'b0), .ict_i((step[Resolve] && ext_q[8]) || (step[Object] && word_q[15:8] == 8'hAB)),
         .selector_i(adr_selector), .disp_i(adr_disp), .ad_i(adr_ad), .data_i(adr_data),
         .done_o(adr_done), .data_o(adr_result), .fault_o(adr_fault), .fault_code_o(adr_code),
         .fault_selector_o(adr_fault_selector), .fault_disp_o(adr_fault_disp),
@@ -245,7 +245,7 @@ module intel_43202_execute #(
             8'hA6:               object_op = 4'd14;          // MOVS
             8'hA7:               object_op = 4'd9;           // CLR
             8'hF0:               object_op = 4'd8;           // FLUSH
-            8'hAA:               object_op = 4'd10;          // PHYS
+            8'hAA, 8'hAB:        object_op = 4'd10;          // PHYS, PHYSI
             default:             object_op = 4'd11;          // LVL, LVLB, DLEN
         endcase
     end
@@ -338,7 +338,7 @@ module intel_43202_execute #(
                 adr_selector = word_q[8] || word_q[10] ? 16'd0 : w_q[word_q[3:0]][15:0];     // of SEL
                 adr_disp     = word_q[15:8] == 8'hA6 ? {12'd0, word_q[3:0]} : 16'd0;
                 adr_mode     = word_q[1:0];
-                if (word_q[15:8] == 8'hAA) begin                             // 8 bytes at W[s]
+                if (word_q[15:9] == 7'b1010101) begin                        // 8 bytes at W[s]
                     adr_reg  = word_q[7:4];
                     adr_disp = 16'd7;
                 end
@@ -586,7 +586,7 @@ module intel_43202_execute #(
                     16'b1010_0111_????_0000,                         // CLR
                     16'b1010_1000_????_????,                         // LVLB
                     16'b1010_1001_????_????,                         // DLEN
-                    16'b1010_1010_????_????: begin                   // PHYS
+                    16'b1010_101?_????_????: begin                   // PHYS, PHYSI
                         todo_q[Object] <= 1'b1;
                         state_q        <= StRun;
                     end

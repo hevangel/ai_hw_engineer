@@ -55,6 +55,7 @@ OBJECT = {
     "NORMAL_CARRIER": (10, 0x1300, 12, 64, 8), "OTHER": (11, 0x1880, 64, 64, 0),
 }
 PROCESSOR = 0x400
+CAPACITY = 4                                          # message queue entries of a port
 CONTEXT, DATA, CODE, PROCESS, OTHER = (OBJECT[n][1] for n in ("CONTEXT", "DATA", "CODE", "PROCESS", "OTHER"))
 DATA_SLOT, OTHER_SLOT = 14, 15                        # of the context's access part, environment 0
 DATA_SELECTOR, OTHER_SELECTOR = DATA_SLOT << 2, OTHER_SLOT << 2
@@ -65,7 +66,7 @@ TABLE = 3                                             # directory index of the o
 # Objects for the operators on objects, contexts and domains, in a table of their own. Its first
 # entry is the header that the process names as its object table header [p.9-14].
 SYSTEM_TABLE, SYSTEM = 14, 0x4800                     # directory index and address
-SYSTEM_ENTRIES, STACK_END = 48, 45                    # entries 34 to 45 are free for the stack SRO
+SYSTEM_ENTRIES, STACK_END = 64, 45                    # entries 34 to 45 are free for the stack SRO
 HEAP_TABLE, HEAP_AT, HEAP_ENTRIES = 13, 0x6D00, 16     # the object table of the heap SROs
 STACK_BLOCK = 0x6400, 0x6B00                           # free storage of the process
 HEAP_BLOCKS = (0x7000, 0x7100, 0), (0x7100, 0x7C00, 2), (0x7C00, 0x8000, 1)     # the second one is dirty
@@ -81,6 +82,10 @@ SYSTEM_OBJECT = {
     "LOCAL1": (32, 0x6C40, 32, 16, 0), "LOCAL2": (33, 0x5DD0, 32, 16, 0), "PSO": (21, 0x5E00, 48, 0, 10),
     "SRO": (26, 0x5E80, 4, 12, 9), "HEAP": (27, 0x5EA0, 80, 0, 10), "SCO": (28, 0x5F00, 4, 0, 11),
     "SRO0": (29, 0x5F40, 4, 12, 9),
+    # Ports, the carriers that wait at them and the communication object of another processor
+    "PORT": (46, 0x6E20, 48, 24, 7), "PORT2": (47, 0x6E70, 48, 24, 7), "W0": (48, 0x6EC8, 12, 36, 8),
+    "W1": (49, 0x6F00, 12, 36, 8), "W2": (50, 0x6F38, 12, 36, 8), "W3": (51, 0x6F70, 12, 36, 8),
+    "PCO2": (52, 0x6F80, 10, 0, 16),
     "SRO1": (30, 0x5F80, 4, 12, 9),                 # its claim is no storage claim object
     "SUB1": (22, 0x6000, 512, 0, 3), "SUB2": (23, 0x6200, 512, 0, 3),
 }
@@ -177,6 +182,55 @@ class Image:
         for offset, value, size in ((2, 1, 2), (4, 1, 2), (16, STACK_BLOCK[0], 4), (20, STACK_BLOCK[1], 4), (24, 1, 4)):
             self.put(pso + offset, value, size)
         self.add_heap()
+
+    def add_ports(self, rng):
+        """Two ports with random queues. W0 and W1 are process carriers that wait at PORT and are
+        forwarded to PORT2; W2 and W3 are processor carriers that wait there."""
+        for k, name in enumerate(("W0", "W1", "W2", "W3")):
+            at = SYSTEM_OBJECT[name][1]
+            processor = k >= 2
+            self.put(at + 2, 0 if processor else 1, 2)
+            self.slot(at, 8, self.ad("PCO2"))
+            if not processor:                          # what Forward Carrier takes
+                self.slot(at, 2, rng.choice([0, self.ad("PORT2"), self.ad("PORT2")]))
+                self.slot(at, 4, self.ad(rng.choice(["DATA", "OTHER", "GLOBALS", "TDO1"])))
+                self.put(at + 8, rng.randrange(4) << 16, 4)
+        for name, waiting, senders in (("PORT", ["W0", "W1"], True), ("PORT2", ["W2", "W3"], False)):
+            self.fill_port(rng, SYSTEM_OBJECT[name][1], self.ad(name), [(SYSTEM_OBJECT[w][1], self.ad(w)) for w in waiting],
+                           senders, lambda: self.ad(rng.choice(["DATA", "OTHER", "GLOBALS", "TDO1", "TYPED2"])))
+        other = SYSTEM_OBJECT["PCO2"][1]
+        self.put(other, rng.choice([0, 0, 0, 0x0201]), 2)          # perhaps locked
+        self.put(other + 4, rng.choice([0, 0, 1]), 2)              # perhaps busy
+        for offset, value in ((6, 1), (8, 2)):                     # one response; processor 2
+            self.put(other + offset, value, 2)
+
+    def fill_port(self, rng, fence, port, carriers, senders, message):
+        """A FIFO or priority port. carriers: (fence, AD) of those that may wait there. senders: may
+        they be blocked senders? message(): the AD of a message."""
+        capacity = rng.randrange(1, CAPACITY + 1)
+        count = rng.choice([0, rng.randrange(capacity + 1), capacity])
+        offsets = rng.sample([16 + 8 * k for k in range(CAPACITY)], capacity)
+        queued, free = offsets[:count], offsets[count:]
+        for offset, value in ((0, 0), (2, rng.choice([0, 1])), (4, free[0] if free else 0), (6, queued[0] if queued else 0),
+                              (8, queued[-1] if queued else 0)):
+            self.put(fence + offset, value, 2)
+        for chain in (queued, free):
+            for k, at in enumerate(chain):
+                self.put(fence + at, chain[k + 1] if k + 1 < len(chain) else 0, 2)
+        for at, priority in zip(queued, sorted((rng.randrange(4) for _ in queued), reverse=True)):
+            self.put(fence + at + 2, priority << 16, 4)
+            self.slot(fence, at // 8, message())
+        used = carriers[:rng.choice([0, 1, 1, len(carriers)])] if count == 0 or count == capacity and senders else []
+        for k, (at, _) in enumerate(used):
+            self.slot(at, 0, used[k + 1][1] if k + 1 < len(used) else 0)
+            self.slot(at, 1, port)
+            self.put(at, 0x101, 2)                     # locked while it waits
+            if count:                                  # a blocked sender
+                self.put(at + 2, 1 | 8, 2)
+                self.slot(at, 5, message())
+                self.put(at + 4, rng.randrange(4) << 16, 4)
+        self.slot(fence, 0, used[0][1] if used else 0)
+        self.slot(fence, 1, used[-1][1] if used else 0)
 
     def add_heap(self):
         """Two storage resource objects, one with a claim and level 1, one global without a claim.

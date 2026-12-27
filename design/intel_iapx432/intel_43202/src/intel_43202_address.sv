@@ -605,7 +605,7 @@ module intel_43202_address #(
                         state_q        <= StDone;
                     end
                     OpBase: begin
-                        built_q.ict           <= 1'b0;
+                        built_q.ict           <= ict_i;
                         built_q.allocated     <= 1'b1;
                         built_q.refined       <= 1'b0;
                         built_q.usable        <= 1'b1;

@@ -25,6 +25,7 @@ import gdp_core as core
 import gdp_create
 import gdp_handwritten as hand
 import gdp_image as img
+import gdp_port
 import gdp_storage
 import gen_address_vectors as av
 
@@ -37,7 +38,8 @@ EVENTS = {"spill", "pop from the register", "forward", "backward", "not taken", 
           "change by another processor", "bus error in an operator on objects", "object lock taken",
           "object lock refused", "long block", "region beyond one move",
           "object created from the stack", "object created from a heap", "refinement created from the stack",
-          "refinement created from a heap", "refinement of a refinement", "block too small", "large object"} | {
+          "refinement created from a heap", "refinement of a refinement", "block too small", "large object", "queued", "receiver waiting",
+          "sender blocked", "sender released", "forwarded", "wake-up", "port empty", "port full"} | {
               f"fault {c:04x}" for c in (0, 1, 2, 3, 0x20, 0x400, 0x600, 0x3880, 0x7880, 0x2080, 0x60E0, 0x20C0, 0x5F,
                                          core.DOMAIN_INDEX, 0x8043)}
 
@@ -57,7 +59,8 @@ OWN_FAULTS = {
     "INSPECT_OBJ": {0x0205, 0x60E0, 0x6080}, "ADJ_SP": {0x3880, 0x7880}, "CALL": CALLS, "CALL_THRU_DOMAIN": CALLS,
     "RET": RETURNS, "RET_FAULT": {0x0004},
     "LOCK_OBJ": {0x0206}, "UNLOCK_OBJ": {0x0206, 0x0209}, "MOV_TO_ICT": {0x0205, 0x0206},
-    "MOV_FM_ICT": {0x0205, 0x0206}, "BLK_MOV": {0x0001, 0x20C0, 0x60E0}, "SET_PRCS_MODE": {0x0206, 0x0208},
+    "MOV_FM_ICT": {0x0205, 0x0206}, "BLK_MOV": {0x0001, 0x20C0, 0x60E0}, "COND_SEND": {0x0204, 0x0206, 0x020A},
+    "COND_RECEIVE": {0x0206, 0x020A}, "SET_PRCS_MODE": {0x0206, 0x0208},
     **{name: {0x7880} for name in sorted(gdp_storage.ATOMIC)},
     "CREATE_OBJ": ALLOCATION | SEGMENTS, "CREATE_TYPED_OBJ": ALLOCATION | SEGMENTS | {0x0206, 0x0204, 0x804E},
     "CREATE_RFN": ALLOCATION | {0x0205, 0x0046, 0x0209, 0x020A, 0x0204},
@@ -85,6 +88,7 @@ class Writer:
         starts. errors: it may get a bus error. fail_at, intrude: a bus error, a change by another processor
         at this access of the first instruction. bad_at: address of a byte whose fetch gives a bus error."""
         rng = self.rng
+        written = self.text.tell(), self.binary.tell(), self.steps
         self.binary.write(bytes(image.ram).ljust(IMAGE, b"\0"))
         u = programs.make_unit(bytearray(image.ram), image.code, image.context, data_entries=self.caches[0],
                                table_entries=self.caches[1])
@@ -125,6 +129,13 @@ class Writer:
                 ins = {"name": ins["name"], "fault": adr.BUS_ERROR, "length": ins["length"]}
             try:
                 c.step(ins)
+            except gdp_port.Unmodelled:                # the processor would go on for ever, or stops
+                self.text.seek(written[0])
+                self.text.truncate()
+                self.binary.seek(written[1])
+                self.binary.truncate()
+                self.steps = written[2]
+                return
             except adr.Fault as f:
                 stopped = f
             if any(bytes(u.memory.ram[b:b + len(x)]) != x for b, x in first.items()):
@@ -235,6 +246,11 @@ class Writer:
             halves = [k for k, a in enumerate(log, 1) if a[2] == 1 and not a[1] and a[4] != 1]
             if ins["name"] == "AMPLIFY_RIGHTS":
                 run(snap, intrude={halves[-1]: rng.getrandbits(32)})
+            if ins["name"] in gdp_port.NAMES:          # the port, or a later one, is locked by another processor
+                ports = [k for k in halves if log[k - 1][3] in [img.SYSTEM_OBJECT[n][1] for n in ("PORT", "PORT2")]]
+                for k in ports:
+                    for tries in (2, 33):
+                        run(snap, intrude={k: rng.getrandbits(14) << 2 | 1, k + 2 * tries: 0})
             if ins["name"] == "LOCK_OBJ":
                 for tries in (1, 2, 32, 33):           # another one holds this lock for so many tries
                     run(snap, intrude={halves[-1]: rng.getrandbits(14) << 2 | rng.randrange(1, 4), halves[-1] + 2 * tries: 0})

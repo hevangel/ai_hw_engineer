@@ -1147,6 +1147,11 @@ the manual while its top element is in the register; the tests leave it out.
 - **B72 — Port Time in priority ports.** ASSUMPTION: only deadline and delay
   ports have deadline information, so only they write Port Time. AdaPX writes
   it for priority ports too. **Open.**
+- **B73 — Limits of the port operators so far.** Deadline and delay ports stop
+  the processor until the clock of stage 10 exists. Carriers that forward one
+  another in a circle are followed without end. A fault after the first port
+  has been changed (for example a locked second port) does not undo that
+  change. **Open.**
 - **D4 — Negate and absolute value. Corrected.** Section 6.2 used to say
   that they do not check their operand, against the fault table of this same
   specification. The comparison with AdaPX exposed it.

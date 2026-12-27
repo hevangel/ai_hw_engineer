@@ -23,6 +23,7 @@ import gdp_address as adr                              # noqa: E402
 import gdp_create                                      # noqa: E402
 import gdp_core as core                                # noqa: E402
 import gdp_image as img                                # noqa: E402
+import gdp_port                                        # noqa: E402
 import gdp_space as space                              # noqa: E402
 import gdp_storage                                     # noqa: E402
 
@@ -67,6 +68,11 @@ def comparable(ram, current):
     for base, room in CONTEXTS:
         sp = int.from_bytes(r[base + 2:base + 4], "little") if base <= current else 0
         r[base + sp:base + room] = bytes(max(room - sp, 0))
+    for name, (_, fence, _, _, kind) in {**img.OBJECT, **img.SYSTEM_OBJECT}.items():
+        if kind == 8:
+            r[fence - 8:fence - 4] = bytes(4)          # current port of a carrier, B70
+        if kind == 7:
+            r[fence + 10:fence + 12] = bytes(2)        # port time, B72
     return bytes(r)
 
 
@@ -153,7 +159,7 @@ def compare_area(c, ins, ours, theirs, kinds):
     if code == 0x0020 and mine[5] != other[5]:
         kinds["0020: AdaPX has no memory destination"] += 1
         mine[5] = other[5]
-    if ins["name"] == "SET_PRCS_MODE" and code in (0x0200, 0x0206, 0x0208):
+    if ins["name"] in ("SET_PRCS_MODE", *gdp_port.NAMES) and code in (0x0200, 0x0204, 0x0206, 0x0208):
         mine[10:] = other[10:]                         # AdaPX names no selector
     data = code < 4
     if code in (core.DOMAIN_INDEX, 0x0020, 0x0400, 0x7880, 0x3880) or code & 0x8040 == 0x8040:
@@ -212,6 +218,9 @@ def run_program(p, lib, kinds, names, errors, limit):
                     break
         except adr.Fault as f:
             fault, events = f, c.events
+        except gdp_port.Unmodelled:
+            kinds["queue that does not end, or a deadline port: not modelled"] += 1
+            break
         code = c.fault.code if c.fault else None
         ram = c.unit.memory.ram
         if any(ram[b:b + len(x)] != x for b, x in first.items()):
@@ -265,6 +274,16 @@ def run_program(p, lib, kinds, names, errors, limit):
         if ins["name"] == "SET_PRCS_MODE" and (code, theirs) in ((0x0057, 0x005F), (0x0208, 0x0201)):
             kinds["SET_PRCS_MODE with another object: AdaPX has its own test"] += 1    # B63, B66
             break
+        if ins["name"] in gdp_port.NAMES and code != theirs and theirs in (0x005F, 0x0201):
+            kinds["port operator with a malformed object: AdaPX checks its sizes first"] += 1
+            break
+        if ins["name"] in gdp_create.NAMES and code == 0x60E0 and theirs in gdp_create.REPAIRABLE:
+            kinds["destination without write rights: AdaPX looks for storage first"] += 1        # B65
+            break
+        if ins["name"] == "ADJ_SP" and code == 0x7880 and code == theirs and comparable(flushed(c), c.unit.s[0].data) \
+                != comparable(other.ram, c.unit.s[0].data):
+            kinds["7880: AdaPX leaves out the pops"] += 1                     # B35
+            break
         if code != theirs:
             if code is None or code != 0x0020 or theirs not in (0x3880, 0x7880):
                 if (code, theirs) not in mc_known and (ins["name"], theirs) != ("AMPLIFY_RIGHTS", 0x57):
@@ -276,6 +295,9 @@ def run_program(p, lib, kinds, names, errors, limit):
             kinds["stop"] += 1
             break
         if status:
+            if ins["name"] in gdp_port.NAMES:
+                kinds["port operator with a malformed object: AdaPX checks its sizes first"] += 1
+                break
             if ins["name"] == "AMPLIFY_RIGHTS" and (c.unit.s[8].access_length < 4 or c.unit.s[8].refined):
                 kinds["type control refined or without an access part: not for AdaPX"] += 1  # B49
                 break
@@ -305,6 +327,10 @@ def run_program(p, lib, kinds, names, errors, limit):
             for x in c.unit.log:
                 if x[1] and x[4] == 4:
                     other.ram[x[3]:x[3] + 4] = ours[x[3]:x[3] + 4]
+        if ins["name"] in gdp_port.NAMES and code is not None and events & {"forwarded", "receiver waiting",
+                                                                             "sender released"}:
+            kinds["fault of a port operator after it has stored: AdaPX stores nothing then"] += 1
+            break
         if code is not None:
             wrong = compare_area(c, ins, ours, other.ram, kinds)
             if wrong is None:
@@ -321,9 +347,12 @@ def run_program(p, lib, kinds, names, errors, limit):
                 kinds["allocation fault area after a fault that no resources repair"] += 1
                 other.ram[a:a + 8] = ours[a:a + 8]
         current = c.unit.s[0].data
+        if code is None and not traced and any(x[1] and img.PROCESS + 48 <= x[3] < img.PROCESS + 96 for x in c.unit.log):
+            kinds["operand written into the running process object"] += 1     # not defined [p.6-3]
+            break
         a, b = comparable(ours, current), comparable(other.ram, current)
         if a != b:
-            errors.append(f"{where}: {events} memory {[hex(k) for k in range(len(a)) if a[k] != b[k]][:6]}")
+            errors.append(f"{where}: {events} memory {[(hex(k), a[k], b[k]) for k in range(len(a)) if a[k] != b[k]][:6]}")
             break
         if ins["name"] in core.OBJECT and not traced:
             names[ins["name"] + " agrees"] += 1

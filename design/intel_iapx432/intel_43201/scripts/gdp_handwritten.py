@@ -880,6 +880,101 @@ def process_mode():
     return image, start, out, end, answers
 
 
-CONTEXTS = [process_mode, creation, locks_and_moves, recursion, type_manager, refined_domain, raised, traced_calls, local_objects, own_environments]
+def ports(mode="wake"):
+    """CONDITIONAL SEND and CONDITIONAL RECEIVE: a full port, a blocked sender whose carrier is forwarded
+    to a second port, and the faults of the two operators. At the second port a receiver is woken, or the
+    sender waits again behind another one, or its message goes between two of other priorities, and a later one behind one of its own."""
+    full = mode == "full"
+    a, h = Assembler(), Assembler()
+    port, port2, weak, message = 16 << 2, 17 << 2, 18 << 2, 19 << 2
+    a.put(0x40, [port, message, port2, weak], 2)
+    sel, msg, sel2, no_right = at(0x40), at(0x42), at(0x44), at(0x46)
+    # The faults first: a RECEIVE puts its message where the handler expects the process
+    a("COND_SEND", no_right, msg, at(0x388))           # 0206
+    a("COND_RECEIVE", no_right, at(0x388))             # 0206
+    a("COND_SEND", sel, msg, at(0x380))                # full: refused
+    a("COND_RECEIVE", sel, at(0x381))                  # the blocked sender gets the room and is forwarded
+    a("COND_RECEIVE", sel, at(0x382))
+    a("COND_RECEIVE", sel, at(0x383))                  # the message of the sender
+    a("COND_RECEIVE", sel, at(0x384))                  # empty
+    a("COND_SEND", sel, msg, at(0x385))
+    a("COND_SEND", sel2, msg, at(0x386))
+    a("COND_SEND", sel2, msg, at(0x387))
+    h("MOV_SO", area(66), element(0x3D0, 26))
+    h("INC_SO", EVENTS, EVENTS)
+    h("BR_ISEG_WO_TRACE", area(48))
+    faults = [0x0206, 0x0206]
+    image, start, out, end, answers = finish(a, [
+        *[(img.DATA + 0x380 + k, 1, v) for k, v in enumerate((0, 1, 1, 0, 0, 1, int(mode != "full"), int(mode == "wake")))],
+        (img.DATA + 26, 2, len(faults)), *[(img.DATA + 0x3D0 + 2 * k, 2, code) for k, code in enumerate(faults)]])
+    system(image)
+    h.attach(image, out, FAULT, 0, CLOSED)
+    place = {name: img.SYSTEM_OBJECT[name][1] for name in ("PORT", "PORT2", "W0", "W1", "W2", "PCO2")}
+
+    def queue(name, capacity, waiting):
+        fence = place[name]
+        offsets = [16 + 8 * k for k in range(capacity)]
+        image.put(fence + 2, 0, 2)
+        image.put(fence + 4, offsets[0] if offsets else 0, 2)
+        for k, offset in enumerate(offsets):
+            image.put(fence + offset, offsets[k + 1] if k + 1 < capacity else 0, 2)
+        image.slot(fence, 0, waiting)
+        image.slot(fence, 1, waiting)
+    queue("PORT", 1, image.ad("W0"))
+    fence = place["PORT"]                              # one message queued, no free entry
+    for offset, value in ((4, 0), (6, 16), (8, 16)):
+        image.put(fence + offset, value, 2)
+    image.slot(fence, 2, image.ad("TDO1"))
+    sender = place["W0"]                               # it waits to send, and goes on to PORT2
+    for offset, value in ((0, 0x101), (2, 1 | 8)):
+        image.put(sender + offset, value, 2)
+    for index, value in ((1, image.ad("PORT")), (2, image.ad("PORT2")), (4, image.ad("GLOBALS")),
+                         (5, image.ad("OTHER"))):
+        image.slot(sender, index, value)
+    queue("PORT2", {"wake": 2, "full": 1, "priority": 4}[mode], image.ad("W2") if mode == "wake" else 0)
+    fence = place["PORT2"]
+    if full:                                           # one message, no free entry, and a sender waits
+        for offset, value in ((4, 0), (6, 16), (8, 16)):
+            image.put(fence + offset, value, 2)
+        image.slot(fence, 2, image.ad("TDO1"))
+        other = image.ad("W1")
+        image.slot(fence, 0, other)
+        image.slot(fence, 1, other)
+    if mode == "priority":                             # priorities 3 and 0 are queued, 2 arrives, then 0
+        for offset, value in ((2, 1), (4, 32), (6, 16), (8, 24), (16, 24), (24, 0), (32, 40), (40, 0)):
+            image.put(fence + offset, value, 2)
+        for offset, priority in ((16, 3), (24, 0)):
+            image.put(fence + offset + 2, priority << 16, 4)
+            image.slot(fence, offset // 8, image.ad("TDO1"))
+        image.put(place["W0"] + 8, 2 << 16, 4)
+    for offset, value in ((0, 0x101), (2, 0)):         # a processor that waits for a message
+        image.put(place["W2"] + offset, value, 2)
+    image.slot(place["W2"], 1, image.ad("PORT2"))
+    image.slot(place["W2"], 8, image.ad("PCO2"))
+    for offset, value in ((6, 1), (8, 2)):
+        image.put(place["PCO2"] + offset, value, 2)
+    for slot, value in ((16, image.ad("PORT", img.RIGHTS & ~(3 << 18))), (17, image.ad("PORT2", img.RIGHTS & ~(3 << 18))),
+                        (18, image.ad("PORT", img.RIGHTS & ~6)), (19, image.ad("DATA"))):
+        image.slot(img.CONTEXT, slot, value)
+    pair = place["PORT2"]
+    answers += {
+        "wake": [(place["W2"] - 4 * 7, 4, image.ad("GLOBALS")), (place["PCO2"] + 4, 2, 1)],
+        # the sender is behind the other one at the second port
+        "full": [(pair - 4, 4, image.ad("W1")), (pair - 8, 4, image.ad("W0")),
+                 (place["W1"] - 4, 4, image.ad("W0")), (sender - 4 * 6, 4, image.ad("GLOBALS") | 1 << 16)],
+        # the queue: priority 3, then 2 in the free entry at 32, then 1
+        "priority": [(pair + 16, 2, 32), (pair + 32, 2, 24), (pair + 24, 2, 40), (pair + 8, 2, 40), (pair + 34, 4, 2 << 16)]}[mode]
+    return image, start, out, end, answers
+
+
+def ports_full():
+    return ports("full")
+
+
+def ports_priority():
+    return ports("priority")
+
+
+CONTEXTS = [ports, ports_full, ports_priority, process_mode, creation, locks_and_moves, recursion, type_manager, refined_domain, raised, traced_calls, local_objects, own_environments]
 ALL = [total, sort, fibonacci, divisor, expression, checksum, remainder, statistics, saturate, full_trace, flow_trace,
        *CONTEXTS]

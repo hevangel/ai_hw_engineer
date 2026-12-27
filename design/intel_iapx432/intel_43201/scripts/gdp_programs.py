@@ -24,6 +24,7 @@ import gdp_core as core                                # noqa: E402
 import gdp_encoder as enc                              # noqa: E402
 import gdp_image as img                                # noqa: E402
 import gdp_model as model                              # noqa: E402
+import gdp_port                                        # noqa: E402
 import gdp_process                                     # noqa: E402
 import gdp_storage                                     # noqa: E402
 import gdp_space as space                              # noqa: E402
@@ -120,6 +121,7 @@ def single_steps(rng, names, first=(), wanted=3):
             p.grow(60)
             yield p.replay(), p.instructions, [(x.base, x.size) for x in p.codes.values()]
     for c, instructions, codes in sources():
+        written = [bytes(c.unit.memory.ram[b:b + n]) for b, n in codes]
         for _ in range(80):
             ins = instructions.get((c.unit.s[6].data, c.ip))
             if ins is None:
@@ -127,12 +129,13 @@ def single_steps(rng, names, first=(), wanted=3):
             traced = c.trace_next
             domain = c.unit.memory.get(c.unit.s[0].access - 16, 4)
             # a program that has overwritten its defining domain cannot be started again
-            usable = domain & 1 and domain >> 20 in (img.TABLE, img.SYSTEM_TABLE)
+            usable = domain & 1 and domain >> 20 in (img.TABLE, img.SYSTEM_TABLE) and \
+                all(c.unit.memory.ram[b:b + n] == x for (b, n), x in zip(codes, written))     # and no changed code
             before = Snapshot(c) if ins["name"] in names and not traced and usable else None
             c.unit.log = []
             try:
                 c.step(ins)
-            except adr.Fault:
+            except (adr.Fault, gdp_port.Unmodelled):
                 break
             if before is None or c.fault and ins["name"] != "RET_FAULT" or c.events & {"trace event 2", "trace event 3"}:
                 continue
@@ -203,13 +206,19 @@ class Program:
         status = rng.choice([0, 0, 1, 2]) << 12 | rng.choice([0, 0, 1, 2, 3]) << 14
         i.put(img.CONTEXT, status if not wishes else SHORT if trap else UP, 2)
         i.add_system()
+        i.add_ports(rng)
         for k in range(24, 32):                        # the program sees the new objects in its context
             if rng.randrange(3):
                 i.slot(img.CONTEXT, k, self.system_ad())
+        ports = [i.ad(name, img.RIGHTS & ~(3 << 18)) for name in ("PORT", "PORT2")]     # type rights only
+        for k, value in enumerate(ports):
+            i.slot(img.CONTEXT, 16 + k, value)
         for name in ("OTHER", "GLOBALS", "TYPED1"):    # objects that serve as an environment
             index, fence, _, access, _ = {**img.OBJECT, **img.SYSTEM_OBJECT}[name]
             for k in range(access // 4):
                 i.slot(fence, k, rng.choice([0, self.system_ad(), self.case.space.any_ad()]))
+            for k, value in enumerate(ports):
+                i.slot(fence, 2 + k, value)
         self.every_context = rng.randrange(3) > 0      # the routines work in all contexts
         self.make_domain(rng.randrange(4) > 0 if handlers is None else handlers, trap)
         i.live = bytearray(i.ram)
@@ -289,7 +298,7 @@ class Program:
             if self.place in self.instructions:        # known before a trace event: it decides the code
                 try:
                     c.step(self.instructions.get(self.place))
-                except adr.Fault:
+                except (adr.Fault, gdp_port.Unmodelled):
                     break
                 executed += 1
                 if not self.sound():
@@ -345,6 +354,8 @@ class Program:
             last = self.place == end and not c.trace_next
             try:
                 c.step(self.instructions.get(self.place))
+            except gdp_port.Unmodelled:
+                return "unsound", count
             except adr.Fault:
                 return "stopped", count + 1
             count += 1
@@ -487,6 +498,10 @@ class Program:
             good = [x for x, c in codes.items() if c >= OTHER] or [2]
             index = rng.choice(good) if rng.randrange(10) else rng.choice([rng.randrange(20), 0x3FFF, 32])
             return domain | (index << 2 | rng.randrange(4)) << 16
+        if name in gdp_port.NAMES:
+            if k == 0:
+                return self.pick(7)
+            return self.pick(*range(17))
         if name == "SET_PRCS_MODE":
             if k == 0:
                 return self.pick(5)
@@ -832,7 +847,7 @@ class Program:
                 break
             try:
                 c.step(ins)
-            except adr.Fault:
+            except (adr.Fault, gdp_port.Unmodelled):
                 break
             if c.fault and not traced and c.fault.code in names:
                 seen.add((ins["name"], names[c.fault.code]))
