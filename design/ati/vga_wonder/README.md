@@ -2,7 +2,7 @@
 
 Member issue: [#518](https://github.com/hevangel/ai_hw_engineer/issues/518), under the [ATI family](../README.md).
 
-**Status: first RTL stage.** The ATI registers, EEPROM pins and BIOS run around the IBM VGA core, with VGA and 132-column frames checked. ATI's 256-colour and high-resolution modes are not in the RTL.
+**Status: 18800 RTL complete against the recovered specification, with [stated gaps](spec/spec.md#6-gaps).** It has not been compared with a real card and no ATI DOS or Windows software has been run on it. The VGAWonder+ (28800) is a separate card.
 
 ## What it is
 
@@ -36,7 +36,7 @@ It was ATI's first Super VGA-compatible card (DOS Days), following the [EGA Wond
 
 ## Reproduce
 
-`sh scripts/run_all.sh` runs everything (Verilator, Yosys, SymbiYosys, Python with `unicorn==2.1.4`). Individual steps:
+`sh scripts/run_all.sh` runs everything (Verilator, Yosys, SymbiYosys, Python with `unicorn==2.1.4` and `capstone`). Individual steps:
 
 ```sh
 python3 scripts/get_inputs.py work

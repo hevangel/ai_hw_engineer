@@ -1,6 +1,6 @@
 # Specification: ATI VGA Wonder
 
-Status: **draft. Enough to plan the design; several register meanings and all pixel-level behaviour are unverified.**
+Status: **18800 implemented in RTL. Many register meanings come from secondary sources, and nothing has been compared with a real card (sections 6 and 7).**
 
 ## 1. Identification
 
@@ -17,7 +17,7 @@ The 28800 (VGAWonder+) named in issue #518 is a later chip and is out of scope h
 Conflicts in the sources:
 
 - **Bus width.** DOS Days calls this an 8-bit card; the manual says it configures itself for 8 or 16 bits.
-- **Bus mouse.** The manual lists a Microsoft bus mouse interface as included (optional in the feature list); DOS Days says the first version had none. It is deferred until a board is identified.
+- **Bus mouse.** The manual lists a Microsoft bus mouse interface as included (optional in the feature list); DOS Days says the first version had none. The RTL includes it, behind the `mouse_en_i` strap (section 5.5).
 
 ## 2. Modes (manual Appendix B)
 
@@ -67,31 +67,68 @@ Sweep of all 256 values of the word 04h high byte (other words 0), setting mode 
 
 The checks use 04h = 1600h (VGA). The bit fields inside the byte are not decoded; the manual's VSETUP names the choices but not the storage.
 
-## 5. Base VGA
+## 5. RTL
 
-The plan is to reuse [design/ibm_vga](../../../ibm_vga/README.md) for the VGA register set and DAC, on the assumption that the 18800 is register compatible (the manual claims "100%").
-
-## 5.1 RTL, first stage
+### 5.1 Structure
 
 | File | Content |
 | --- | --- |
-| `src/ati18800_regs.sv` | 1CEh/1CFh, indices A0h-BFh, 93C46 pins, memory strap, page field |
+| `src/ati_vga_wonder.sv` | card top; snoops the CRTC, CGA and Hercules registers the other blocks need |
+| `src/ati18800_regs.sv` | 1CEh/1CFh, indices A0h-BFh, 93C46 pins, memory strap |
+| `src/ati_vga_scan.sv` | display address and pixel unpacking for ATI and emulation graphics |
+| `src/ati_vga_plane_ram.sv` | one 128 KB map (four give 512 KB) |
+| `src/ati_vga_mouse.sv` | bus mouse |
 | `src/ati_vga_rom.sv` | 32 KB ATI BIOS |
-| `src/ati_vga_wonder.sv` | card top: the above around [design/ibm_vga](../../../ibm_vga/README.md), unmodified |
 
-Lint is clean for the ATI files. Formal (`formal/ati18800_regs.sby`, k-induction and 3 covers) passes. Card synthesis with memories black-boxed: 28557 cells, no latches. `scripts/check_frames.py` runs the BIOS on the RTL and pixel-compares 720x400 text, 640x480x16 and 132x44 text (9/9). Forcing B7h bit 3 to 1 in the RTL fails 2 checks, so the EEPROM path is exercised.
+The VGA register set, CRTC, sequencer, attribute controller and DAC are [design/ibm_vga](../../../ibm_vga/README.md), assumed register compatible (the manual claims "100%"). The card builds it with `ATI_VGA_EXT`, which adds the banked window, 17-bit map addresses, interlace, 16-dot characters, the B4h write protects, an external dot clock and the scan unit's hooks. Without the define the core preprocesses to the same text as before. `scripts/check_core_compat.sh` runs the core's directed and random lockstep tests with the define set and the new inputs at 0.
 
-In 132-column text the RTL takes its dot clock from whichever oscillator enable Misc Output selects, so frame geometry is checked but not the ATI clock frequency.
+A 256 KB card (`mem_512k_i` = 0) wraps each map at 64 KB.
+
+### 5.2 Scan modes
+
+| Mode | Selected by | Format | Pixel path |
+| --- | --- | --- | --- |
+| 61h-63h | B0h 256-colour bits, B6h bit 4 = 0 | packed 8 bpp | attribute palette per nibble, then DAC |
+| 65h | same, B6h bit 4 = 1 | packed 4 bpp, high nibble first | attribute palette |
+| 67h | B6h bit 3 | 2 bpp, 16 pixels per byte position, maps 2/3 first | attribute palette |
+| CGA | B4h bit 0, 3D8h bit 1 | 640x200 or 320x200, doubled to 400 lines | attribute palette |
+| Hercules | B4h bit 1, 3B8h bit 1, 3BFh bit 0 | 720x348, pages selected by 3B8h bit 7 | attribute palette |
+
+Other modes use the VGA core's own display path. In packed modes the processor sees one 64 KB page of B2h bits 3-1 at A0000h.
+
+### 5.3 Clock selection
+
+The clock generator is outside the card. `clk_sel_o` = {BEh bit 4, B2h bit 6, Misc Output bits 3-2}, `clk_div_o` = B8h bits 7-6 (divide by 1 to 4), and the generator returns `dot_ce_i`. Frequencies are vgadoc's 18800 table; the values the checked modes select are:
+
+| Select (low three bits) | MHz |
+| --- | --- |
+| 0, 5 | 50.175 |
+| 1 | 56.644 |
+| 3, 4 | 44.900 |
+| 7 | 36.000 |
+
+With these, the ROM's CRTC values give 36 MHz / 56.4 Hz for 800x600 (VESA 56 Hz) and 44.9 MHz / 35.52 kHz for 1024x768 interlaced (IBM 8514), which supports the table. 640x480 runs from 50.175/2 = 25.09 MHz, 0.3% below IBM's 25.175.
+
+In the 600-line modes CRTC 17h bit 2 doubles the vertical timing and the card displays 602 lines (86Box does the same). Interlace (B2h bit 0) alternates fields and reports them on `field_o`; no half-line sync offset is generated.
+
+### 5.4 CGA and Hercules
+
+B4h bit 0 or bit 1 turns emulation on. The VGA CRTC timing registers are then write protected, so software can program a 6845 as it would on the original card without disturbing the VGA timing. Hercules programs read vertical sync in 3BAh bit 7.
+
+### 5.5 Bus mouse
+
+Ports 23Ch-23Fh (238h-23Bh with `mouse_sec_i`): quadrature inputs, X/Y counters read as nibbles with a hold bit, buttons, IRQ strap, interrupt enable and a 30 Hz interrupt.
 
 ## 6. Gaps
 
-1. **EEPROM bit fields** are not decoded (section 4). Word 02h is read but its effect was not isolated.
-2. **Not in the RTL:** 512 KB memory and the page register, packed 256-colour and 1024x768 scan-out (modes 61h-67h), ATI clock select and CRTC 17h bit 2 (mode 54h), B4h write protect, CGA and Hercules emulation, bus mouse, 16-bit data.
-3. Monitor detection is modelled only as the DAC sense comparator.
-4. Timing of ATI modes (clock select, interlace) is not checked.
-5. Hercules/CGA emulation and the bus mouse have not been traced.
-6. No ATI DOS software has been run; the available driver disks are from 1992-94 and target later chips, apart from small utilities.
-7. No primary 18800 datasheet has been found.
+1. No primary 18800 datasheet has been found.
+2. **Not modelled:** the 16-bit bus path (the RTL is an 8-bit slot), the clock generator, the TTL connector's output and the half-line sync offset.
+3. No ATI DOS or Windows software has been run on the RTL.
+4. No independent full-card model exists. ATI behaviour is checked against images and values derived from the assumptions below.
+5. EEPROM bit fields are not decoded (section 4). The effect of word 02h was not isolated.
+6. Monitor detection is modelled only as the DAC sense comparator.
+7. CGA and Hercules behaviour and the mouse registers are not confirmed by the manual or the ROM. CGA text modes are not checked.
+8. The horizontal and vertical rates are computed from the clock outputs and CRTC values; sync periods are not measured.
 
 ## 7. Assumption ledger
 
@@ -103,3 +140,11 @@ In 132-column text the RTL takes its dot clock from whichever oscillator enable 
 | A4 | The 18800 is register compatible with IBM VGA | manual claim |
 | A5 | 1CEh/1CFh decode on A15-A0 | the ROM's base word; the card's decode is not documented |
 | A6 | The ROM dump is in CPU order | it starts 55h AAh |
+| A7 | B0h bit 4 doubles the display start and offset | 512 KB layout the ROM's offset values need |
+| A8 | B4h write-protect groups: bit 2 CRTC 09h; bit 3 10h, 12h, 15h, 16h; bit 4 0Ah, 0Bh; bit 5 08h, 14h; bit 6 00h-07h; bit 7 cancels CRTC 11h bit 7 | vgadoc |
+| A9 | CRTC 17h bit 2 halves the vertical timing clock only; the row scan advances every line | needed for full-height 800x600 |
+| A10 | Interlace: vertical registers count frame lines and a field takes every second one | mode 65h/67h CRTC values |
+| A11 | Packed 4 bpp shows the high nibble first | not documented |
+| A12 | CGA and Hercules memory layout and 3D8h/3D9h/3B8h/3BFh behaviour | the original adapters' conventions; 86Box |
+| A13 | Emulation mode write-protects the VGA timing registers | needed for programs that write 6845 values |
+| A14 | Bus mouse register behaviour and 30 Hz rate | vgadoc (18820) |

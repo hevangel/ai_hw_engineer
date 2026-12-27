@@ -37,6 +37,9 @@ module vga_sequencer (
     output logic        w8,            // Clocking Mode bit 0
     output logic [39:0] dbg_regs,
     output logic [2:0]  idx
+`ifdef ATI_VGA_EXT
+    , input logic       ext_wide16     // 16-dot characters
+`endif
 );
     logic [7:0] regs [0:4];
     logic [3:0] dotcnt;
@@ -107,7 +110,12 @@ module vga_sequencer (
                     char_w <= regs[1][0] ? 4'd8 : 4'd9;
                     dotcnt <= 4'd1;
                 end else begin
+`ifdef ATI_VGA_EXT
+                    if (ext_wide16) dotcnt <= dotcnt + 4'd1;
+                    else dotcnt <= (dotcnt + 4'd1 >= char_w) ? 4'd0 : dotcnt + 4'd1;
+`else
                     dotcnt <= (dotcnt + 4'd1 >= char_w) ? 4'd0 : dotcnt + 4'd1;
+`endif
                 end
             end
         end

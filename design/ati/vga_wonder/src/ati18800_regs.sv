@@ -6,7 +6,8 @@
 // Modelled behaviour: indices A0h-BFh are read/write storage; B3h drives the
 // 93C46 pins (bit 3 CS, bit 1 SK, bit 0 DI, ASSUMPTION A1); B7h bit 3 reads
 // the EEPROM DO pin; BBh bit 5 reads the memory-size strap; B2h bits 4-1 are
-// the 64 KB page (manual App. B). Other indices read FFh.
+// the 64 KB page (manual App. B; 512 KB needs three bits). Other indices read
+// FFh.
 module ati18800_regs (
     input  logic       clk,
     input  logic       rst_n,          // synchronous, active low
@@ -22,7 +23,12 @@ module ati18800_regs (
     output logic       ee_sk,
     output logic       ee_di,
     input  logic       ee_do,
-    output logic [3:0] page
+    output logic [7:0] r_b0,           // 256-colour enables, 512K addressing, start 17:16
+    output logic [7:0] r_b2,           // bit 0 interlace, bits 3-1 page, bit 6 clock select
+    output logic [7:0] r_b4,           // emulation enables and write protects
+    output logic [7:0] r_b6,           // bits 4-3 16-dot characters
+    output logic [7:0] r_b8,           // bits 7-6 clock divide
+    output logic [7:0] r_be            // bit 4 clock select
 );
     logic [7:0] index;
     logic [7:0] regs [32];             // A0h-BFh
@@ -56,7 +62,12 @@ module ati18800_regs (
     assign ee_cs = regs[5'h13][3];     // B3h
     assign ee_sk = regs[5'h13][1];
     assign ee_di = regs[5'h13][0];
-    assign page  = regs[5'h12][4:1];   // B2h
+    assign r_b0 = regs[5'h10];
+    assign r_b2 = regs[5'h12];
+    assign r_b4 = regs[5'h14];
+    assign r_b6 = regs[5'h16];
+    assign r_b8 = regs[5'h18];
+    assign r_be = regs[5'h1E];
 
 `ifdef FORMAL
     logic f_past_valid;
@@ -68,7 +79,7 @@ module ati18800_regs (
     always_ff @(posedge clk) if (f_past_valid && $past(rst_n) && rst_n) begin
         // EEPROM pins and page change only on a data-port write
         if (!$past(io_wr && sel_data)) begin
-            assert ($stable(ee_cs) && $stable(ee_sk) && $stable(ee_di) && $stable(page));
+            assert ($stable(ee_cs) && $stable(ee_sk) && $stable(ee_di) && $stable(r_b2) && $stable(r_b4));
         end
     end
     always_comb if (f_past_valid && rst_n) begin
@@ -77,7 +88,7 @@ module ati18800_regs (
         if (bus_dout_en && sel_data && index == 8'hBB) assert (bus_dout[5] == mem_512k);
         if (bus_dout_en && sel_data && !in_range) assert (bus_dout == 8'hFF);
         cover (ee_cs && ee_sk && ee_di);
-        cover (page == 4'hF);
+        cover (r_b2[3:1] == 3'h7);
         cover (bus_dout_en && index == 8'hB7 && bus_dout[3]);
     end
 `endif

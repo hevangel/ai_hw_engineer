@@ -25,7 +25,9 @@ def load(path):
                             ("run", [ctypes.c_long], None), ("ee_pins", [], ci),
                             ("ee_do", [ci], None), ("polarity", [ci, ci], None),
                             ("frames", [], ctypes.c_longlong), ("frame_lines", [], ci),
-                            ("frame_line", [ci, ctypes.POINTER(ctypes.c_uint32), ci], ci)):
+                            ("frame_line", [ci, ctypes.POINTER(ctypes.c_uint32), ci], ci),
+                            ("mouse", [ci] * 5, None), ("mouse_irqs", [ci], ci), ("clock", [], ci),
+                            ("weave", [], None), ("field", [], ci)):
         fn = getattr(lib, "vgaw_" + name)
         fn.argtypes = [vp] + args
         fn.restype = res
@@ -33,7 +35,8 @@ def load(path):
 
 
 def routed(p):
-    return p in (0x1CE, 0x1CF, 0x46E8, 0x102) or 0x3B0 <= p <= 0x3DF
+    return (p in (0x1CE, 0x1CF, 0x46E8, 0x102) or 0x3B0 <= p <= 0x3DF
+            or 0x238 <= p <= 0x23F)
 
 
 class RtlCard(t.Card):
@@ -78,13 +81,15 @@ class RtlCard(t.Card):
         return v
 
     def frame(self):
-        """Run until two more vertical retraces; return the last frame."""
+        """Run five more vertical retraces (two settled fields); return the frame."""
         misc = self.port.get(0x3C2, 0)
         self.lib.vgaw_polarity(self.h, misc >> 6 & 1, misc >> 7 & 1)
         f0, budget = self.lib.vgaw_frames(self.h), 8_000_000
-        while self.lib.vgaw_frames(self.h) < f0 + 3 and budget > 0:
+        while self.lib.vgaw_frames(self.h) < f0 + 5 and budget > 0:
             self.lib.vgaw_run(self.h, 50000)
             budget -= 50000
+        if self.ati.get(0xB2, 0) & 1:                    # interlaced: two fields
+            self.lib.vgaw_weave(self.h)
         buf = (ctypes.c_uint32 * 2048)()
         out = []
         for i in range(self.lib.vgaw_frame_lines(self.h)):

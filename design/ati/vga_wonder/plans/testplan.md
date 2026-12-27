@@ -1,7 +1,11 @@
 # Test plan: ATI VGA Wonder
 
-Current: `scripts/check_modes.py` (ROM mode sets against manual Appendix B).
+| Script | Checks |
+| --- | --- |
+| `scripts/check_modes.py` | ROM mode sets against manual Appendix B |
+| `scripts/check_frames.py` | BIOS on the RTL card, pixel comparison of text, planar, packed, interlaced, CGA and Hercules frames against images rebuilt from what the CPU wrote |
+| `scripts/check_timing.py` | clock outputs and CRTC values against VGA, VESA and 8514 rates |
+| `scripts/check_mouse.py` | bus mouse counters, buttons, interrupt and addresses |
+| `scripts/check_core_compat.sh` | the IBM VGA core's lockstep tests with `ATI_VGA_EXT` |
 
-`scripts/check_frames.py`: BIOS on the RTL card, pixel comparison of 720x400 text, 640x480x16 and 132x44 text.
-
-Still planned: register read/write and reset; EEPROM protocol; frame comparison for each mode against an image rebuilt from the ROM font and the manual's memory formats; comparison of ATI register behaviour with 86Box; DOS software.
+Not covered: ATI DOS and Windows software, comparison of ATI register behaviour with 86Box, B4h write-protect groups one by one, CGA text modes.
