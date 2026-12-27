@@ -251,7 +251,6 @@ module p6_fpx
         if (killed[s2.tag]) begin s3.v <= 0; m4.v <= 0; end
         if (killed[m4.tag]) m5.v <= 0;
         if (killed[m5.tag]) m6.v <= 0;
-        if (killed[tag]) s1.v <= 0;
         if (!rst_n) begin s1.v <= 0; s2.v <= 0; s3.v <= 0; m4.v <= 0; m5.v <= 0; m6.v <= 0; end
     end
 
@@ -330,7 +329,7 @@ module p6_fpx
             I_WAIT: if (give) is <= I_IDLE;
             default: is <= I_IDLE;
         endcase
-        if (!rst_n || (is != I_IDLE && killed[itag]) || (is == I_IDLE && killed[tag])) is <= I_IDLE;
+        if (!rst_n || (is != I_IDLE && killed[itag])) is <= I_IDLE;    // `v` is never a cancelled one
     end
 
 

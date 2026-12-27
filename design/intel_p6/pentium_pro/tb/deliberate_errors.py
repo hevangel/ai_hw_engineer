@@ -13,7 +13,7 @@ from pathlib import Path
 P = Path(__file__).resolve().parent.parent
 VB = "verilator --binary -j 1 -O3 --timing -Wno-fatal -Wno-lint -Wno-style --timescale 1ns/1ps "
 ENGINE = "src/p6_pkg.sv src/p6_rat.sv src/p6_rob.sv src/p6_rs.sv src/p6_ooo.sv tb/tb_ooo.sv"
-# Tests: B tb_mob; F tb_fetch; O tb_ooo, then the core; S tb_ooo with five station entries; C the core; M tb_mmu; P programs with paging; E programs with exceptions; R real-mode segment programs.  File, old text, new text, meaning
+# Tests: B tb_mob; F tb_fetch; O tb_ooo, then the core; S tb_ooo with five station entries; C the core; M tb_mmu; P programs with paging; E programs with exceptions; R real-mode segment programs; X x87 programs; T tb_fpx.  File, old text, new text, meaning
 ERRORS = [
     ('F', 'p6_fetch', '(!v2 || go3);', "1'b1;", 'chunk overwritten in IFU1'),
     ('F', 'p6_fetch', 'v1 && !go2 ? la1 : pc', 'pc', 'predictor answers for the next chunk while waiting'),
@@ -108,6 +108,18 @@ ERRORS = [
     ('R', 'p6_sys', '(sop == SY_IRET ? osize : rimm)', 'rimm', 'real-mode IRET leaves the flags word'),
     ('R', 'p6_sys', 'if (cpl <= iopl) ifl <= t0[9];', '', 'POPF leaves IF'),
     ('R', 'p6_sys', 'reg_we = 1; reg_d = spv(osize); fl_we = 1;', 'reg_d = spv(osize); fl_we = 1;', 'POPF keeps SP'),
+    ('X', 'p6_front', 'dgo <= 0; df <= go_df; fps <= go_fps; end', 'dgo <= 0; df <= go_df; end', 'x87 stack not restored after a misprediction'),
+    ('X', 'p6_front', '.df_n(dfs[2]), .fps(fps0),', '.df_n(dfs[2]), .fps(fps),', 'second decoder sees the old stack'),
+    ('X', 'p6_pkg', 'n.map[s.top] = s.map[o]; n.map[o] = s.map[s.top];', '', 'FXCH does not exchange'),
+    ('X', 'p6_xlat', 'rev = x.rg[2] && (x.rg[0] != to_i);', 'rev = x.rg[2] && x.rg[0];', 'FSUBR and FDIVR reversed for ST(i)'),
+    ('X', 'p6_port0', "if (fop == FX_ILD) fa = {16'b0, {32{e.a[31]}}, e.a[31:0]};", '', 'FILD not sign extended'),
+    ('X', 'p6_port0', 'if (e.v && fp) go = fready && !mbusy && !dbusy;', 'if (e.v && fp) go = !mbusy && !dbusy;', 'x87 operation leaves before the unit takes it'),
+    ('X', 'p6_port0', 'if (e.v && mul) go = !fbusy;', 'if (e.v && mul) go = 1;', 'integer multiply meets an x87 result'),
+    ('X', 'p6_rob', 'if (rt_u[i].op[4:0] == FX_COM || rt_u[i].op[4:0] == FX_UCOM) s[2:0] = rob[rt_tag[i]].fx[2:0];', 's[2:0] = rob[rt_tag[i]].fx[2:0];', 'condition codes lost by the next operation'),
+    ('X', 'p6_sys', "else if (sop == 0 && sf == SX_FLDCW) fcw <= (t0[15:0] & 16'h1f3f) | 16'h0040;", 'else if (sop == 0 && sf == SX_FLDCW) ;', 'FLDCW ignored'),
+    ('X', 'p6_core', "if (fsw_init) begin fps.top <= 0; fps.empty <= 8'hff; end", '', 'FNINIT leaves the stack'),
+    ('T', 'p6_fpx', '(is != I_IDLE && killed[itag])', "1'b0", 'cancelled divide goes on'),
+    ('T', 'p6_fpx', 'if (killed[s2.tag]) begin s3.v <= 0; m4.v <= 0; end', '', 'cancelled operation leaves the second stage'),
     ("C", "p6_core", "module p6_core", "module p6_core", "CONTROL, nothing changed"),
 ]
 
@@ -173,6 +185,14 @@ def one(i):
             r = "DOES NOT BUILD"
         elif sh("JOBS=1 bash tb/test_real.sh work/core/lockstep 16").returncode:
             r = "caught by test_real"
+    if unit == "T":
+        r = block("--top-module tb_fpx --Mdir work/fpx src/p6_pkg.sv ../../intel_pentium/p5/src/p5_fpu_pkg.sv src/p6_fpx.sv tb/tb_fpx.sv",
+                  "mkdir -p work; gcc -O1 -w -o work/v{0} tb/fp_vectors.c && work/v{0} 100000 > work/fp.txt && timeout 100 work/fpx/Vtb_fpx +seed={0}", 2)
+    if unit == "X":
+        if sh("JOBS=2 bash scripts/build_core.sh core").returncode:
+            r = "DOES NOT BUILD"
+        elif sh("JOBS=1 bash tb/test_fp.sh work/core/lockstep 24").returncode:
+            r = "caught by test_fp"
     if unit in "CO" and r is None:
         r = core()
     shutil.rmtree(d, ignore_errors=True)
@@ -180,6 +200,10 @@ def one(i):
 
 
 jobs = int(sys.argv[1]) if len(sys.argv) > 1 else 2
+# The x87 arithmetic of the Pentium, where the copies find it
+(P / "work").mkdir(exist_ok=True)
+if not (P / "work" / "intel_pentium").exists():
+    (P / "work" / "intel_pentium").symlink_to(P.parents[1] / "intel_pentium")
 with ThreadPoolExecutor(jobs) as e:
     for r in e.map(one, [int(v) for v in sys.argv[2:]] or range(len(ERRORS))):
         print(r, flush=True)

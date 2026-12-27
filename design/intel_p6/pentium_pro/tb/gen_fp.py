@@ -177,6 +177,10 @@ for _ in range(rng.randrange(20, 60)):
         top = len(code)
         balanced(rng.randrange(1, 6))
         emit(0x4d, 0x0f, 0x85, struct.pack("<i", top - len(code) - 7))    # DEC EBP; JNZ top
+    elif k == 2 and rng.random() < .4:            # FNINIT with values on the stack
+        emit(rng.choice([b"\xdb\xe3", b"\xdb\xe2"]))
+        if code[-1] == 0xe3:
+            depth = 0
     else:
         step()
 emit(0xdf, 0xe0, 0xf4)                            # FNSTSW AX; HLT
