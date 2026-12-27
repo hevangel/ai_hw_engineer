@@ -274,6 +274,7 @@ module sst1_card (
     assign config_tex = trex1[18] || init3[6];
     sst1_fbi fbi (
         .clk, .rst_n(rst_n && !clear_engine), .wr_valid(fbi_load),
+        .wr_targets({selected_tmu,selected_fbi}),
         .wr_ready(fbi_ready), .wr_error(fbi_error), .wr_addr(reg_addr),
         .wr_data(data), .busy(engine_busy), .rd_data(fbi_data),
         .pixel_valid, .pixel_ready, .pixel_x(x), .pixel_y(y),

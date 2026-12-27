@@ -104,6 +104,24 @@ int main() {
     b.sample({0}, {0}, 0xff000000);
     d.w = one; d.s = d.t = 0;
 
+    // Compare all normalized reciprocal intervals with a weighted
+    // rational sum. W ranges from 1 to just under 2 in 16.32.
+    b.wr(0x300,replace_mode | 0x301);
+    d.s=238*one; d.t=199*one;
+    for (unsigned i=0;i<512;++i) {
+        unsigned f=(i*149+13)%256;
+        d.w=one+(uint64_t(i)<<23)+(uint64_t(f)<<15);
+        uint64_t low=(1ULL<<31)/(512+i), high=(1ULL<<31)/(513+i);
+        uint64_t inv=(low*(256-f)+high*f)>>15;
+        unsigned x=238*inv/32768, y=199*inv/32768;
+        b.sample({y*256+x},{0xab},0xffababab);
+    }
+    // The reference reciprocal places this sample just above 237.75.
+    b.wr(0x300,replace_mode | 0x307);
+    d.s=0x26a145e2; d.t=0xcc236a2; d.w=0x29986a;
+    constexpr unsigned a=78*256+237;
+    b.sample({a,a+1,a+256,a+257},{0,255,0,255},0xff3f3f3f);
+    d.s=d.t=0;
     // A 20-fraction-bit squared footprint rounds down to zero at 2^-22.
     // With W=2^-15, the next larger case reaches LOD 5 exactly.
     b.wr(0x300, replace_mode | 0x301);

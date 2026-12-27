@@ -56,7 +56,11 @@ Offsets are bytes in the normal FBI register bank. A write transfers one
 * ASSUMPTION: Use signed 16.32 internal S/T/W, wrap at destination width,
   truncate floats toward zero, and apply subpixel correction per draw
   without changing the stored start values. Exceptional inputs and exact
-  silicon rounding are unqualified. One shared W plane feeds both chips.
+  silicon rounding are unqualified. Separate W start values and gradients feed
+  depth/fog and texture projection. The decoded wr_targets mask uses
+  bit 0 for FBI and bit 1 for the TMU. Zero broadcasts. S and T only
+  respond to the TMU. See [per-chip W writes](https://github.com/libretro/dosbox-pure/blob/e39497e7c2a32c67c26e6598dd14f6d58c384bfd/src/hardware/voodoo.cpp#L6912-L6948)
+  and the [vendor chip selectors](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/sst1/incsrc/sst.h#L1078-L1083).
 * ASSUMPTION: The counters count covered candidates and accepted writes
   at this interface. Fill contributes to output only. Physical timing of
   counter updates and rejected/clipped samples may differ from the ASIC.

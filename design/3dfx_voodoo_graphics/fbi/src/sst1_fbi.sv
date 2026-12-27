@@ -3,6 +3,7 @@
 module sst1_fbi (
     input  logic clk, rst_n,
     input  logic wr_valid,
+    input  logic [1:0] wr_targets,
     output logic wr_ready, wr_error,
     input  logic [9:0] wr_addr,
     input  logic [31:0] wr_data,
@@ -136,7 +137,7 @@ module sst1_fbi (
         end
     end
     sst1_iter attributes (
-        .clk, .rst_n, .load(write && setup_write), .index(wr_addr[6:2]),
+        .clk, .rst_n, .targets(wr_targets), .load(write && setup_write), .index(wr_addr[6:2]),
         .data(converted), .start(draw && tri_cmd), .xmin, .ymin, .ax, .ay,
         .advance(active && triangle && step), .row_end, .adjust(path[26]),
         .preparing, .rgba(iter), .z, .w_depth, .s, .t, .w, .dsdx, .dtdx, .dsdy, .dtdy

@@ -29,3 +29,14 @@ squared footprint. A zero footprint selects the minimum level.
 The fractional log uses linear interpolation between 128 intervals.
 Rounding a normalized W to the lower endpoint before taking the log
 can incorrectly promote a sample just below an integer LOD boundary.
+
+## Perspective precision
+
+Adopt the normalized reciprocal precision of the
+[software SST-1 reference](https://github.com/libretro/dosbox-pure/blob/e39497e7c2a32c67c26e6598dd14f6d58c384bfd/src/hardware/voodoo.cpp#L1102-L1170)
+as an approximation pending captures from silicon. For nonzero W keep
+the leading one, nine interval bits and eight interpolation bits.
+Adjacent reciprocal entries have 22 fractional bits. Interpolate, truncate
+and retain at most 15 fractional bits in the denormalized reciprocal.
+Use one multiplier for S and T. Negative W either negates the projection
+or selects the origin when clamping is enabled. W zero samples the origin.

@@ -1,4 +1,4 @@
-// Divide both S and T by the same W using two shift/subtract lanes.
+// Normalize W during footprint calculation, then project S and T in turn.
 // A shared square unit computes the footprint during the first four cycles.
 module sst1_coords (
     input logic clk, rst_n, start, perspective, clamp_w,
@@ -160,7 +160,7 @@ module sst1_coords (
         end
     endfunction
 
-    logic [5:0] count;
+    logic [2:0] count;
     logic [67:0] sum_x, sum_y, square;
     logic [51:0] footprint;
     logic signed [33:0] reduced;
@@ -201,7 +201,7 @@ module sst1_coords (
                     default: ;
                 endcase
                 count <= count + 1'b1;
-                if (count == (perspective ? 55 : 3)) begin
+                if (count == (perspective ? 5 : 3)) begin
                     done <= 1;
                     running <= 0;
                 end
@@ -209,37 +209,57 @@ module sst1_coords (
         end
     end
 
-    for (genvar i = 0; i < 2; i++) begin : axis
-        logic signed [47:0] coord;
-        logic [55:0] quotient;
-        logic [47:0] remnant;
-        logic [48:0] trial;
-        logic [31:0] absolute;
-        logic signed [31:0] answer;
-        assign coord = i == 0 ? s : t;
-        assign trial = {remnant,quotient[55]};
-        always_ff @(posedge clk) begin
-            if (start) begin
-                quotient <= {magnitude(coord),8'b0};
-                remnant <= 0;
-            end else if (running && perspective) begin
-                if (trial >= 49'(magnitude(w))) begin
-                    remnant <= 48'(trial - 49'(magnitude(w)));
-                    quotient <= {quotient[54:0],1'b1};
-                end else begin
-                    remnant <= trial[47:0];
-                    quotient <= {quotient[54:0],1'b0};
+    // Each entry is floor(2^22 / (1 + i/512)). These divisions are
+    // constants. The two reads include the endpoint of the final interval.
+    wire [22:0] reciprocal [0:512];
+    for (genvar i=0; i<=512; i++) begin : table_entries
+        assign reciprocal[i] = 23'(32'h80000000 / (512+i));
+    end
+
+    logic [47:0] mag;
+    logic [5:0] leading, exponent;
+    logic [16:0] fraction_w;
+    logic [8:0] interval;
+    logic [7:0] weight;
+    logic [22:0] lo, hi, interp, scale;
+    logic [30:0] weighted;
+    logic [5:0] discard;
+    always_comb begin
+        mag = magnitude(w);
+        leading = 0;
+        for (int n=0;n<48;n++)
+            if (mag[n]) leading = 6'(n);
+        fraction_w = 17'(({mag,17'b0} >> leading));
+        weighted = (31'(lo)-31'(hi))*weight + 31'd255;
+        interp = lo - 23'(weighted >> 8);
+        discard = exponent > 25 ? exponent - 25 : 0;
+    end
+
+    logic signed [47:0] component;
+    logic signed [71:0] product;
+    logic signed [31:0] projected;
+    assign component = count == 4 ? s : t;
+    assign product = component * $signed({1'b0,scale});
+    assign projected = (w == 0 || (w < 0 && clamp_w)) ? 0 :
+                       32'((w < 0 ? -product : product) >>> (exponent + 6'd14));
+    always_ff @(posedge clk) begin
+        if (start) begin
+            exponent <= leading;
+            interval <= fraction_w[16:8];
+            weight <= fraction_w[7:0];
+            u <= w < 0 && clamp_w ? 0 : 32'(s >>> 24);
+            v <= w < 0 && clamp_w ? 0 : 32'(t >>> 24);
+        end else if (running && perspective) begin
+            case (count)
+                0: begin
+                    lo <= reciprocal[{1'b0,interval}];
+                    hi <= reciprocal[{1'b0,interval}+10'd1];
                 end
-            end
-        end
-        assign absolute = perspective ? quotient[31:0] : 32'(magnitude(coord) >> 24);
-        // ASSUMPTION: zero W in perspective mode samples the origin.
-        assign answer = ((w < 0 && clamp_w) || (w == 0 && perspective)) ? 0 :
-                        (coord[47] ^ (perspective && w[47])) ? -absolute : absolute;
-        if (i == 0) begin : horizontal
-            assign u = answer;
-        end else begin : vertical
-            assign v = answer;
+                1: scale <= (interp >> discard) << discard;
+                4: u <= projected;
+                5: v <= projected;
+                default: ;
+            endcase
         end
     end
 endmodule

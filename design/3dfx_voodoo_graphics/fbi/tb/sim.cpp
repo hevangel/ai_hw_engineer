@@ -55,6 +55,7 @@ struct Bench {
         dut.clk = 0; dut.eval();
     }
     void reset() {
+        dut.wr_targets = 0;
         dut.wr_valid = 0;
         dut.rst_n = 0;
         tick();

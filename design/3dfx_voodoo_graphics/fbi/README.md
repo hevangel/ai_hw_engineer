@@ -7,7 +7,7 @@ The [card](../) connects its texture interface to the TMU. Tie off the texture i
 
 [Simulate the RTL](scripts/run_sim.sh) or inspect the [register contract](spec/spec.md).
 The [top module](src/sst1_fbi.sv) accepts one decoded 32-bit write at a
-time. The [walker](src/sst1_walker.sv) advances the [interpolators](src/sst1_iter.sv).
+time. Set wr_targets to zero for broadcast setup or select FBI and TMU with bits 0 and 1. The [walker](src/sst1_walker.sv) advances the [interpolators](src/sst1_iter.sv).
 The [pixel path](src/sst1_pixel.sv) produces masked color and auxiliary
 writes after depth, chroma, alpha, fog, blending and dither. To clear a 640 × 480 surface
 to red, present these hexadecimal byte addresses and data in order.

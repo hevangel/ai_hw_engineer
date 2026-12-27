@@ -1,7 +1,8 @@
-// Eight attribute planes. One shared origin calculation per setup cycle.
+// Nine planes including independent FBI and TMU W. One shared origin calculation per setup cycle.
 module sst1_iter (
     input logic clk, rst_n, load, start, advance, row_end, adjust,
     input logic [4:0] index,
+    input logic [1:0] targets,
     input logic signed [47:0] data,
     input logic [9:0] xmin, ymin,
     input logic signed [15:0] ax, ay,
@@ -12,9 +13,11 @@ module sst1_iter (
     output logic signed [47:0] dsdx, dtdx, dsdy, dtdy
 );
     // RGBA and Z have 12 fractional bits. STW have 32.
-    logic signed [47:0] base [0:7], dx [0:7], dy [0:7];
-    logic signed [47:0] origin [0:7], value [0:7];
-    logic [2:0] plane;
+    logic signed [47:0] base [0:8], dx [0:8], dy [0:8];
+    logic signed [47:0] origin [0:8], value [0:8];
+    logic [3:0] plane;
+    logic signed [47:0] fbi_w;
+    assign fbi_w = value[8];
     logic signed [16:0] ox, oy;
     logic signed [64:0] delta;
     logic signed [47:0] first;
@@ -33,21 +36,24 @@ module sst1_iter (
             preparing <= 1;
             plane <= 0;
         end else if (preparing) begin
-            plane <= plane + 1'b1;
-            if (plane == 7) preparing <= 0;
+            plane <= plane == 8 ? 0 : plane + 1'b1;
+            if (plane == 8) preparing <= 0;
         end
     end
 
-    for (genvar i = 0; i < 8; i++) begin : planes
+    for (genvar i = 0; i < 9; i++) begin : planes
+        localparam logic [2:0] SLOT = i == 8 ? 3'd7 : 3'(i);
+        logic selected;
+        assign selected = targets == 0 || ((i >= 5 && i <= 7) ? targets[1] : targets[0]);
         always_ff @(posedge clk) begin
             if (!rst_n) begin
                 base[i] <= 0;
                 dx[i] <= 0;
                 dy[i] <= 0;
-            end else if (load) begin
-                if (index == 8+i)  base[i] <= data;
-                if (index == 16+i) dx[i] <= data;
-                if (index == 24+i) dy[i] <= data;
+            end else if (load && selected) begin
+                if (index == {2'd1,SLOT})  base[i] <= data;
+                if (index == {2'd2,SLOT}) dx[i] <= data;
+                if (index == {2'd3,SLOT}) dy[i] <= data;
             end
             if (preparing && plane == i) begin
                 origin[i] <= first;
@@ -83,8 +89,8 @@ module sst1_iter (
     always_comb begin
         w_depth = 16'hffff;
         for (int n = 0; n < 16; n++)
-            if (w[16+n])
-                w_depth = {4'(15-n), ~w[4+n +: 12]} + 1'b1;
-        if (|w[47:32]) w_depth = 0;
+            if (fbi_w[16+n])
+                w_depth = {4'(15-n), ~fbi_w[4+n +: 12]} + 1'b1;
+        if (|fbi_w[47:32]) w_depth = 0;
     end
 endmodule
