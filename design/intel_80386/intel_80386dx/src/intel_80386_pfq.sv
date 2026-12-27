@@ -77,7 +77,9 @@ module intel_80386_pfq (
     pf_ok = sv && !c_lock_i && (f_next - q_base) < 30'd4 && f_next[29:10] == q_base[29:10];
     nx_ok = pf_ok && !core_data && infl == 2'd1 && !flush_i && !(fetch_wait && !in_win);
   end
-  assign b_lock_o = c_lock_i;
+  // No prefetch starts inside a locked sequence. One requested just before it
+  // runs first, with LOCK# high (231732-005 sec. 3.5.1).
+  assign b_lock_o = c_lock_i && !b_fetch_o;
   assign nx_valid_o = nx_ok;
   assign nx_addr_o = f_next;
 
@@ -150,7 +152,7 @@ module intel_80386_pfq (
           // Q3: writes into the window and I/O writes flush the queue.
           if (c_we_i && !c_special_i && (c_io_i || w_hits)) n_sv = 1'b0;
         end else if (n_sv && (n_f_next - n_q_base) < 30'd4 && n_f_next[29:10] == n_q_base[29:10]
-                     && !(c_req_i && !c_ack_o && !c_fetch_i)) begin
+                     && !c_lock_i && !(c_req_i && !c_ack_o && !c_fetch_i)) begin
           b_req_o <= 1'b1;
           b_we_o <= 1'b0; b_io_o <= 1'b0; b_fetch_o <= 1'b1; b_inta_o <= 1'b0; b_special_o <= 1'b0;
           b_addr_o <= {n_f_next, 2'b00}; b_size_o <= 3'd4; b_wdata_o <= '0;

@@ -152,7 +152,8 @@ module i486_reference_cache_controller (
                 end
 
                 READ_FIRST: begin
-                    if (flush)
+                    // The first word can take several bus cycles (BS8#, BS16#).
+                    if (flush || snoop_same_line)
                         discard_fill <= 1'b1;
                     if (mem_ready) begin
                         rsp_data <= mem_rdata;
@@ -212,8 +213,10 @@ module i486_reference_cache_controller (
     logic [31:2] previous_addr;
     logic [3:0] previous_be;
     logic [31:0] previous_wdata, previous_rsp_data;
+    logic snooped_in_fill; // the line was invalidated since its first transfer began
     always_ff @(posedge clk) begin
         past_valid <= 1'b1;
+        snooped_in_fill <= state != IDLE && (snooped_in_fill || snoop_same_line);
         previous_reset <= !rst_n;
         previous_mem_stall <= mem_valid && !mem_ready;
         previous_rsp_stall <= rsp_valid && !rsp_ready;
@@ -237,7 +240,7 @@ module i486_reference_cache_controller (
         if (past_valid && rst_n && previous_rsp_stall)
             assert (rsp_valid && rsp_data == previous_rsp_data);
         if (array_fill)
-            assert (allow_fill && !discard_fill && beat == 2'd3);
+            assert (allow_fill && !discard_fill && !snooped_in_fill && beat == 2'd3);
     end
 `endif
 endmodule

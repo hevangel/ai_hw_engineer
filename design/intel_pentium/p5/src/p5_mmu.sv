@@ -34,6 +34,8 @@ module p5_mmu import p5_pkg::*; (
     input  logic [31:0] flush_addr,
     // data access
     input  logic req, req_write, req_user, req_probe, req_lock,
+    input  logic req_desc,                 // access byte: set A or change B, one locked RMW
+    output logic lock_open,
     input  logic [1:0] req_size,           // 0 byte, 1 word, 2 dword, 3 qword (x87)
     input  logic [31:0] req_lin,
     input  logic [63:0] req_data,
@@ -58,6 +60,7 @@ module p5_mmu import p5_pkg::*; (
     output logic [1:0][31:0] pipe_phys,
     output logic miss_data, miss_code,     // a walk starts (performance events)
     // data bus
+    output logic mem_clean,                // write back and invalidate the line, no transfer
     output logic mem_valid, mem_write, mem_word, mem_dword, mem_qword, mem_lock, mem_walk,
     output logic mem_split, mem_pcd, mem_pwt,
     output logic [2:0] mem_split_index,
@@ -103,7 +106,8 @@ module p5_mmu import p5_pkg::*; (
     endfunction
 
     // ---------------- sequencer ----------------
-    typedef enum logic [3:0] {IDLE, PDE, PDE_WR, PTE, PTE_WR, FILL, XFER, SPLIT, DONE, FAULT} state_t;
+    typedef enum logic [3:0] {IDLE, PDE, PDE_WR, PTE, PTE_WR, FILL, XFER, SPLIT, DONE, FAULT,
+                              PDE_RL, PTE_RL, DESC_RD, CLEAN0, CLEAN1} state_t;
     state_t state;
     logic walk_code;                 // the walk serves the fetch unit
     logic [19:0] wvpn;
@@ -178,8 +182,11 @@ module p5_mmu import p5_pkg::*; (
     assign mem_addr = baddr;
     assign mem_out = bdata;
     assign mem_walk = bwalk;
-    assign mem_lock = bvalid && req_lock && !bwalk;
+    logic lwalk;                     // the locked read and write of an A/D update
+    assign mem_lock = bvalid && (bwalk ? lwalk : req_lock || req_desc);
+    assign lock_open = lwalk || (req_desc && (state == DESC_RD || state == XFER));
     assign mem_split = bsplit;
+    assign mem_clean = state == CLEAN0 || state == CLEAN1;
     assign mem_pcd = bpcd;
     assign mem_pwt = bpwt;
     assign mem_split_index = bi[2:0];
@@ -204,6 +211,7 @@ module p5_mmu import p5_pkg::*; (
         miss_data <= !code;
         miss_code <= code;
         bvalid <= 1; bwrite <= 0; bword <= 1; bdword <= 1; bqword <= 0; bwalk <= 1; bsplit <= 0;
+        lwalk <= 0;
         baddr <= {cr3[31:12], vpn[19:10], 2'b00};
         bpcd <= cr3[4]; bpwt <= cr3[3];
         state <= PDE;
@@ -237,7 +245,7 @@ module p5_mmu import p5_pkg::*; (
             phase <= 0;
             bpcd <= 0; bpwt <= 0;
             bi <= 0;
-            walk_code <= 0;
+            walk_code <= 0; lwalk <= 0;
             miss_data <= 0; miss_code <= 0;
             fault_code <= 0;
             fault_lin <= 0;
@@ -257,11 +265,11 @@ module p5_mmu import p5_pkg::*; (
                         // Untranslated: one transfer at the linear address.
                         if (req_probe) state <= DONE;
                         else begin
-                            bvalid <= 1; bwrite <= req_write; bword <= req_size != 0; bdword <= req_size[1];
+                            bvalid <= 1; bwrite <= req_write && !req_desc; bword <= req_size != 0; bdword <= req_size[1];
                             bqword <= req_size == 3;
                             bwalk <= 0; bsplit <= 0; baddr <= req_lin; bdata <= req_data;
                             bpcd <= 0; bpwt <= 0;
-                            state <= XFER;
+                            state <= req_desc ? DESC_RD : XFER;
                         end
                     end else if (need0) begin
                         phase <= 0;
@@ -271,11 +279,11 @@ module p5_mmu import p5_pkg::*; (
                         start_walk(lin_last[31:12], lw1, req_user, 1'b0);
                     end else if (req_probe) state <= DONE;
                     else if (!crossing) begin
-                        bvalid <= 1; bwrite <= req_write; bword <= req_size != 0; bdword <= req_size[1];
+                        bvalid <= 1; bwrite <= req_write && !req_desc; bword <= req_size != 0; bdword <= req_size[1];
                         bqword <= req_size == 3;
                         bwalk <= 0; bsplit <= 0; baddr <= phys(req_lin, dent[0].ppn); bdata <= req_data;
                         bpcd <= dent[0].cd; bpwt <= dent[0].wt;
-                        state <= XFER;
+                        state <= req_desc ? DESC_RD : XFER;
                     end else begin
                         ppn0 <= dent[0].ppn;
                         ppn1 <= dent[1].ppn;
@@ -285,27 +293,29 @@ module p5_mmu import p5_pkg::*; (
                         acc <= 0;
                         bvalid <= 1; bwrite <= req_write; bword <= 0; bdword <= 0; bqword <= 0; bwalk <= 0; bsplit <= 1;
                         baddr <= phys(req_lin, dent[0].ppn); bdata <= {56'b0, req_data[7:0]};
-                        state <= SPLIT;
+                        state <= req_lock && !req_write ? CLEAN0 : SPLIT;
                     end
                 end else if (code_req && code_allow && pg && !cok) begin
                     start_walk(code_vpn, 1'b0, code_user, 1'b1);
                 end
             end
-            PDE: if (mem_ready) begin
+            PDE, PDE_RL: if (mem_ready) begin
+                lwalk <= 0;
                 pde <= mem_in[31:0];
                 if (!mem_in[0]) walk_fault(1'b0);
                 else if (pse && mem_in[7]) begin
                     // 4 MiB page: rights from the PDE alone.
                     if (!rights_ok(mem_in[2], mem_in[1], wuser, wwrite)) walk_fault(1'b1);
                     else if (!mem_in[5] || (wwrite && !mem_in[6])) begin
-                        bvalid <= 1; bwrite <= 1; bdata <= {32'b0, mem_in[31:0] | 32'h20 | (wwrite ? 32'h40 : 32'h0)};
-                        state <= PDE_WR;
+                        // Read again with LOCK#, then write (Intel 241428-003 sec. 6.3.3.2).
+                        lwalk <= 1; bvalid <= 1; bwrite <= state == PDE_RL; bdata <= {32'b0, mem_in[31:0] | 32'h20 | (wwrite ? 32'h40 : 32'h0)};
+                        state <= state == PDE_RL ? PDE_WR : PDE_RL;
                     end else begin
                         fill({mem_in[31:22], wvpn[9:0]}, mem_in[2], mem_in[1], mem_in[6], 1'b1, mem_in[4], mem_in[3]);
                     end
                 end else if (!mem_in[5]) begin
-                    bvalid <= 1; bwrite <= 1; bdata <= {32'b0, mem_in[31:0] | 32'h20};
-                    state <= PDE_WR;
+                    lwalk <= 1; bvalid <= 1; bwrite <= state == PDE_RL; bdata <= {32'b0, mem_in[31:0] | 32'h20};
+                    state <= state == PDE_RL ? PDE_WR : PDE_RL;
                 end else begin
                     bvalid <= 1; bwrite <= 0;
                     baddr <= {mem_in[31:12], wvpn[9:0], 2'b00};
@@ -314,6 +324,7 @@ module p5_mmu import p5_pkg::*; (
                 end
             end
             PDE_WR: if (mem_ready) begin
+                lwalk <= 0;
                 if (pse && pde[7]) begin
                     fill({pde[31:22], wvpn[9:0]}, pde[2], pde[1], pde[6] || wwrite, 1'b1, pde[4], pde[3]);
                 end else begin
@@ -324,23 +335,42 @@ module p5_mmu import p5_pkg::*; (
                     state <= PTE;
                 end
             end
-            PTE: if (mem_ready) begin
+            PTE, PTE_RL: if (mem_ready) begin
+                lwalk <= 0;
                 pte <= mem_in[31:0];
                 if (!mem_in[0]) walk_fault(1'b0);
                 else if (!rights_ok(pde[2] & mem_in[2], pde[1] & mem_in[1], wuser, wwrite)) walk_fault(1'b1);
                 else if (!mem_in[5] || (wwrite && !mem_in[6])) begin
-                    bvalid <= 1; bwrite <= 1; bdata <= {32'b0, mem_in[31:0] | 32'h20 | (wwrite ? 32'h40 : 32'h0)};
-                    state <= PTE_WR;
+                    lwalk <= 1; bvalid <= 1; bwrite <= state == PTE_RL; bdata <= {32'b0, mem_in[31:0] | 32'h20 | (wwrite ? 32'h40 : 32'h0)};
+                    state <= state == PTE_RL ? PTE_WR : PTE_RL;
                 end else begin
                     fill(mem_in[31:12], pde[2] & mem_in[2], pde[1] & mem_in[1], mem_in[6], 1'b0, mem_in[4], mem_in[3]);
                 end
             end
             PTE_WR: if (mem_ready) begin
+                lwalk <= 0;
                 fill(pte[31:12], pde[2] & pte[2], pde[1] & pte[1], pte[6] || wwrite, 1'b0, pte[4], pte[3]);
+            end
+            DESC_RD: if (mem_ready) begin
+                // Only A (code and data) or B (TSS) changes; the other bits are the ones just read.
+                // ASSUMPTION: P and the type are not checked again. If S changed, write back what was read.
+                bwrite <= 1;
+                bdata <= {56'b0, mem_in[4] != req_data[4] ? mem_in[7:0] :
+                                   mem_in[4] ? mem_in[7:0] | 8'h01 : {mem_in[7:2], req_data[1], mem_in[0]}};
+                state <= XFER;
             end
             XFER: if (mem_ready) begin
                 bvalid <= 0;
                 state <= IDLE;
+            end
+            // A locked operand on two pages: both lines leave the cache before the first locked cycle.
+            CLEAN0: if (mem_ready) begin
+                baddr <= {ppn1, 12'b0};
+                state <= CLEAN1;
+            end
+            CLEAN1: if (mem_ready) begin
+                baddr <= phys(req_lin, ppn0);
+                state <= SPLIT;
             end
             SPLIT: if (mem_ready) begin
                 logic [31:0] a;

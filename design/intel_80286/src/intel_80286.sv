@@ -28,6 +28,7 @@ module intel_80286 #(
     output logic [2:0] bus_size_o,
     output logic [15:0] bus_wdata_o,
     output logic [1:0] bus_beat_bytes_o,
+    output logic bus_mid_word_o,
     output logic halted_o, shutdown_o, fault_o,
     output logic [1:0] fault_code_o,
     output logic retire_o,
@@ -1012,6 +1013,7 @@ module intel_80286 #(
     assign bus_beat_bytes_o=(NATIVE_BEATS && !owner_bus_context[0] &&
                              !owner_bus_addr[0] && owner_bus_context[9:7]>=2) ? 2'd2 : 2'd1;
     assign bus_offset_o=owner_bus_context[25:10];
+    assign bus_mid_word_o=state==BUS && memory_index[0];
     intel_80286_ea effective_address(.address_mode_i({modrm[7:6],modrm[2:0]}),.bx_i(gpr[3]),.bp_i(gpr[5]),
         .si_i(gpr[6]),.di_i(gpr[7]),.displacement_i(displacement),.offset_o(ea_offset),
         .stack_o(ea_stack),.displacement_bytes_o(displacement_bytes));

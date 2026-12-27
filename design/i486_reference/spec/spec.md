@@ -27,7 +27,7 @@ Intel 240440-002 §§5.2–5.6, §6.3, §§7.2.3–7.2.4 and §7.2.8 specify cac
 - With CD clear, a normal memory read miss can begin a four-word fill if PCD is clear and the bus reports KEN asserted at the first transfer. Request the critical word first and XOR its word index with 0, 1, 2 and 3 for the Table 7.7 transfer order. Sample KEN again at the final word before installing the line.
 - Read hits use the stored word even with cache fills disabled. Locked reads and non-memory cycles use the bus. A write miss uses the bus without allocation. A write hit updates enabled bytes and also uses the bus unless NW suppresses write-through.
 - Select the lowest invalid way. If all ways are valid, use the three-bit tree in Figure 5.2. Update the tree on hits and completed allocations. Reset and flush clear all tree bits.
-- When NW allows snooping, invalidate any matching line. A same-line snoop concurrent with the first transfer or later prevents installation. The initiating requester still receives the first word. The bus side supplies coherent data when invalidation precedes the first transfer.
+- When NW allows snooping, invalidate any matching line. A same-line snoop while the first word is read, or later, prevents installation. With BS8# or BS16# that word takes several bus cycles (§7.2.8.2). The initiating requester still receives the first word. The bus side supplies coherent data when invalidation precedes the first transfer.
 
 ### Transaction interface assumptions
 
@@ -88,7 +88,8 @@ The i486 page walker rereads a PDE or PTE under LOCK before updating
 its accessed or dirty bits. It checks the new value for presence and
 permissions, uses the new address fields, and merges the update into
 the reread entry. LOCK stays asserted through the acknowledged write.
-See Intel 240440-002 §4.5.5. The model retains conservative TLB
+See Intel 240440-002 §4.5.5. Accessed and Busy bits of descriptors are updated
+the same way (§7.2.6; assumption A25 of the shared core). The model retains conservative TLB
 invalidation on MOV to CR0. Alignment checks cover scalar accesses and x87 operands:
 8 and 10 byte formats need an 8-byte boundary, and save areas that of their words.
 Other composite operands, diagnostic cache/TLB registers and native page-table

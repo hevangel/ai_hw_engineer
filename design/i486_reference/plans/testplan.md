@@ -76,3 +76,9 @@ pulse after an accepted bad byte.
 `scripts/run_privilege.sh` runs one set of protection cases on the 80286, the
 shared 386 core in both profiles, the 80486DX pipeline and the Pentium. See
 [tb/privilege](../tb/privilege/README.md).
+
+## Bus arbitration
+
+`scripts/run_arbitration.sh` runs each CPU against a second bus master and checks
+locked operations, coherency and the update of Accessed, Dirty and Busy bits. See the
+[arbitration cases](../tb/arbitration/README.md).

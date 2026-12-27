@@ -19,6 +19,7 @@ module intel_80486dx_task_switch (
     output logic [7:0] fault_vector,
     output logic [15:0] fault_error,
     output logic valid, write_access,
+    output logic locked,      // a descriptor is read again and then written
     output logic [31:0] address, wdata,
     output logic [2:0] size,
     input  logic ready,
@@ -49,11 +50,17 @@ module intel_80486dx_task_switch (
     logic [1:0] incoming_cpl;
     logic [15:0] selector, descriptor_offset;
     logic [31:0] descriptor_low, descriptor_address, decoded_base, decoded_limit;
-    logic [7:0] old_access, new_access, segment_access;
+    logic [7:0] access_byte;
+    logic access_read;        // access_byte holds the locked read
     logic selector_valid, segment_valid, null_selector, link_valid;
     logic [15:0] tss_error, segment_error;
 
     assign active = state != IDLE;
+    // Intel 240440-002 §7.2.6. The access byte is read again under the lock, so
+    // the write keeps a change that another processor made since the first read.
+    // ASSUMPTION: an entry that is no longer of the expected type is written
+    // back as it was read.
+    assign locked = state == CLEAR_BUSY || state == SET_BUSY || state == SET_ACCESSED;
     assign enter_task = load_cr3 && cr3_ready;
     assign tss_error = {new_tr[15:2], 1'b0, external};
     assign segment_error = {selector[15:2], 1'b0, external};
@@ -115,9 +122,9 @@ module intel_80486dx_task_switch (
             end
             CLEAR_BUSY: begin
                 address = gdt_base + {16'b0, old_task_index, 3'b101};
-                write_access = 1;
+                write_access = access_read;
                 size = 1;
-                wdata = {24'b0, old_access & 8'hfd};
+                wdata = {24'b0, access_byte[4:0] == 5'h0b ? access_byte & 8'hfd : access_byte};
             end
             LINK_WRITE: begin
                 address = new_tss_base;
@@ -127,9 +134,9 @@ module intel_80486dx_task_switch (
             end
             SET_BUSY: begin
                 address = gdt_base + {16'b0, new_tr[15:3], 3'b101};
-                write_access = 1;
+                write_access = access_read;
                 size = 1;
-                wdata = {24'b0, new_access | 8'h02};
+                wdata = {24'b0, access_byte[4:0] == 5'h09 ? access_byte | 8'h02 : access_byte};
             end
             READ_TASK: begin
                 address = new_tss_base + 32'h1c + {25'b0, field, 2'b00};
@@ -139,9 +146,9 @@ module intel_80486dx_task_switch (
             SEGMENT_HIGH: address = descriptor_address + 4;
             SET_ACCESSED: begin
                 address = descriptor_address + 5;
-                write_access = 1;
+                write_access = access_read;
                 size = 1;
-                wdata = {24'b0, segment_access | 8'h01};
+                wdata = {24'b0, access_byte[4] ? access_byte | 8'h01 : access_byte};
             end
             default: valid = 0;
         endcase
@@ -169,9 +176,8 @@ module intel_80486dx_task_switch (
             segment_step <= 0;
             descriptor_low <= 0;
             descriptor_address <= 0;
-            old_access <= 0;
-            new_access <= 0;
-            segment_access <= 0;
+            access_byte <= 0;
+            access_read <= 0;
             new_cr3 <= 0;
             new_ip <= 0;
             new_flags <= 0;
@@ -191,6 +197,7 @@ module intel_80486dx_task_switch (
             new_stack32 <= 0;
         end else begin
             done <= 0;
+            if (!locked) access_read <= 0;
             if (abort) state <= IDLE;
             else if (state == IDLE && start) begin
                 invalid <= 0;
@@ -241,7 +248,11 @@ module intel_80486dx_task_switch (
                     descriptor_address <= (selector[2] ? new_ldt_base : gdt_base) + 32'(descriptor_offset);
                     state <= SEGMENT_LOW;
                 end
+            end else if (locked && !access_read && ready) begin
+                access_byte <= rdata[7:0];
+                access_read <= 1;
             end else if (valid && ready) begin
+                access_read <= 0;
                 case (state)
                     LINK_READ: begin new_tr <= rdata[15:0]; state <= LINK_CHECK; end
                     TSS_LOW: begin descriptor_low <= rdata; state <= TSS_HIGH; end
@@ -256,7 +267,6 @@ module intel_80486dx_task_switch (
                         else begin
                             new_tss_base <= decoded_base;
                             new_tss_limit <= decoded_limit;
-                            new_access <= rdata[15:8];
                             state <= OLD_ACCESS;
                         end
                     end
@@ -266,7 +276,6 @@ module intel_80486dx_task_switch (
                             fail(8'd10, {old_task_index, 2'b00, external});
                         end else if (rdata[4:0] != 5'h0b) fail(8'd10, {old_task_index, 2'b00, external});
                         else begin
-                            old_access <= rdata[7:0];
                             field <= 0;
                             state <= READ_TASK;
                         end
@@ -313,10 +322,8 @@ module intel_80486dx_task_switch (
                             end
                             if (segment_step == 1) new_code32 <= rdata[22];
                             if (segment_step == 2) new_stack32 <= rdata[22];
-                            if (segment_step != 0 && !rdata[8]) begin
-                                segment_access <= rdata[15:8];
-                                state <= SET_ACCESSED;
-                            end else begin
+                            if (segment_step != 0 && !rdata[8]) state <= SET_ACCESSED;
+                            else begin
                                 segment_step <= segment_step + 1;
                                 state <= CHECK_SEGMENT;
                             end

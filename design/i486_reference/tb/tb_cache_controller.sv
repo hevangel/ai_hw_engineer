@@ -224,6 +224,18 @@ module tb_cache_controller;
         transfer(B + 3, 13, 0);
         response(13);
 
+        // So does one before the first word is complete (BS8# and BS16# split it).
+        request(B + 3);
+        invalidate(B[31:4]);
+        transfer(B + 3, 13, 1);
+        transfer(B + 2, 12, 0);
+        transfer(B + 1, 11, 0);
+        transfer(B, 10, 1);
+        response(13);
+        request(B + 3);
+        transfer(B + 3, 13, 0);
+        response(13);
+
         // An unrelated snoop delays installation by one cycle without dropping it.
         request(B);
         transfer(B, 10, 1);

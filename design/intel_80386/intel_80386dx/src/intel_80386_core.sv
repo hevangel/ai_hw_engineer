@@ -206,7 +206,7 @@ module intel_80386_core #(
   logic [2:0]  tlb_lru [0:7];
   logic [1:0]  x_cache_ctl, part0_cache_ctl, part1_cache_ctl;
   typedef enum logic [3:0] {
-    WALK_PDE, WALK_PTE, WALK_CHECK, WALK_386_PTE_UPDATE, WALK_FILL,
+    WALK_PDE, WALK_PTE, WALK_CHECK, WALK_FILL,
     WALK_PDE_REREAD, WALK_PDE_UPDATE, WALK_PDE_DONE,
     WALK_PTE_REREAD, WALK_PTE_UPDATE, WALK_PTE_DONE
   } walk_step_t;
@@ -353,7 +353,14 @@ module intel_80386_core #(
     end else if (mem_part) part_addr = mem_pa0;
   end
   assign req_o = (state == S_MEM) || (state == S_WALK && w_req);
-  assign we_o = (state == S_WALK) ? w_we : mem_we;
+  // A one-byte system write is the access byte of a descriptor. LOCK# covers a
+  // second read and the write, and the write changes only A or B
+  // (231732-005 sec. 3.5.1, 240440-002 sec. 7.2.6).
+  // ASSUMPTION: A25. P and the type are not checked again after the second
+  // read; if S changed, the byte just read is written back.
+  logic desc_upd, desc_read;
+  assign desc_upd = mem_sys && mem_we && mem_size == 3'd1;
+  assign we_o = (state == S_WALK) ? w_we : mem_we && !(desc_upd && !desc_read);
   assign io_o = (state == S_WALK) ? 1'b0 : mem_io;
   assign fetch_o = (state == S_WALK) ? 1'b0 : mem_fetch;
   assign inta_o = (state == S_MEM) && mem_inta;
@@ -369,10 +376,10 @@ module intel_80386_core #(
                        wstep == WALK_PDE_REREAD || wstep == WALK_PDE_UPDATE ||
                        wstep == WALK_PTE_REREAD || wstep == WALK_PTE_UPDATE);
   assign walk_pte_bus = state == S_WALK &&
-                        (wstep == WALK_PTE || wstep == WALK_386_PTE_UPDATE ||
-                         wstep == WALK_PTE_REREAD || wstep == WALK_PTE_UPDATE);
+                        (wstep == WALK_PTE || wstep == WALK_PTE_REREAD ||
+                         wstep == WALK_PTE_UPDATE);
   assign lock_o = locked_exec || walk_locked ||
-                  (state == S_MEM && mem_sys && mem_we && mem_size == 3'd1);
+                  (state == S_MEM && desc_upd);
   assign addr_o = (state == S_WALK) ? w_addr : part_addr;
   assign size_o = (state == S_WALK) ? 3'd4 : part_size;
   assign wdata_o = (state == S_WALK) ? w_wdata : part_wdata;
@@ -948,6 +955,7 @@ module intel_80386_core #(
       mdata_lo <= 32'b0;
       x_lin <= 32'b0; x_pa <= 32'b0; x_second <= 1'b0; w_pde <= 32'b0; w_pte <= 32'b0;
       x_cache_ctl <= '0; part0_cache_ctl <= '0; part1_cache_ctl <= '0;
+      desc_read <= 1'b0;
       wstep <= WALK_PDE; w_req <= 1'b0; w_we <= 1'b0; w_addr <= 32'b0; w_wdata <= 32'b0;
       invalidate_all_tlb();
       chk_seg <= 3'd0; chk_off <= 32'b0;
@@ -1209,7 +1217,7 @@ module intel_80386_core #(
           endcase
         end
 
-        // Intel 240440-002 §4.5.5. On the i486, acquire LOCK before
+        // Intel 240440-002 §4.5.5, 231732-005 §3.5.1. Acquire LOCK before
         // rereading an entry whose A/D bits need updating. Use the value
         // obtained under LOCK for the update and the resulting translation.
         S_WALK: begin
@@ -1238,11 +1246,9 @@ module intel_80386_core #(
             end
             WALK_CHECK: begin
               if (pte_fault) `C_PAGE_FAULT(w_pte[0])
-              else if (I486_PROFILE) wstep <= pte_needs_update ? WALK_PTE_REREAD : WALK_FILL;
-              else if (!w_pde[5]) begin
-                w_addr <= {cr3[31:12], x_lin[31:22], 2'b00}; w_we <= 1'b1;
-                w_wdata <= w_pde | 32'h20; w_req <= 1'b1;
-              end else wstep <= WALK_386_PTE_UPDATE;
+              // The 386 sets A in the PDE only once the PTE is known to be good.
+              else if (!w_pde[5]) wstep <= WALK_PDE_REREAD;
+              else wstep <= pte_needs_update ? WALK_PTE_REREAD : WALK_FILL;
             end
             WALK_PDE_UPDATE: begin
               if (!w_pde[0]) `C_PAGE_FAULT(1'b0)
@@ -1258,8 +1264,8 @@ module intel_80386_core #(
               w_addr <= {w_pde[31:12], x_lin[21:12], 2'b00};
               w_we <= 1'b0; w_req <= 1'b1;
             end
-            WALK_386_PTE_UPDATE, WALK_PTE_UPDATE: begin
-              if (I486_PROFILE && pte_fault) `C_PAGE_FAULT(w_pte[0])
+            WALK_PTE_UPDATE: begin
+              if (pte_fault) `C_PAGE_FAULT(w_pte[0])
               else if (pte_needs_update) begin
                 w_addr <= {w_pde[31:12], x_lin[21:12], 2'b00}; w_we <= 1'b1;
                 w_wdata <= w_pte | 32'h20 | (x_write && !x_unaligned ? 32'h40 : 32'h0); w_req <= 1'b1;
@@ -1289,7 +1295,12 @@ module intel_80386_core #(
               io_seen <= 1'b1; io_read <= !mem_we; io_seen_port <= mem_addr[15:0];
               io_esi <= gpr[6]; io_edi <= gpr[7]; io_ecx <= gpr[1];
             end
-            if (mem_split && !mem_part) begin
+            desc_read <= desc_upd && !desc_read;
+            if (desc_upd && !desc_read) begin
+              if (rdata_i[4] != mem_wdata[4]) mem_wdata[7:0] <= rdata_i[7:0];
+              else if (rdata_i[4]) mem_wdata[7:0] <= rdata_i[7:0] | 8'h01;
+              else mem_wdata[7:0] <= {rdata_i[7:2], mem_wdata[1], rdata_i[0]};
+            end else if (mem_split && !mem_part) begin
               mdata_lo <= rdata_i;
               mem_part <= 1'b1;
             end else begin
