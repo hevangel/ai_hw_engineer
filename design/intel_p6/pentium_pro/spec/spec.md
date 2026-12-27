@@ -210,6 +210,7 @@ The RTL marks each with `ASSUMPTION Pn`.
 | P20 | A read-modify-write of a missing page reports a read (W/R = 0), because its load faults first | Not checked against a processor |
 | P21 | Delivery, IRET and the system instructions are sequenced by `p6_sys` and not by microcode | A design choice; only the clock counts differ |
 | P22 | The interrupt vector is on `intr_vec` in the clock of `inta` | The acknowledge cycles belong to the bus unit, which is missing |
+| P24 | The x87 unit answers every exception as if masked; flags come with each result | Unmasked responses and the deferred #MF are still to do |
 | P23 | A register that is already null gets selector 0 at an outward RET or IRET | V2 does not say. QEMU does so for DS and ES but keeps the RPL bits in FS and GS. Not checked against a processor |
 | P16 | F6 /1 and F7 /1 are TEST like /0, and shift /6 is SHL | Undocumented |
 

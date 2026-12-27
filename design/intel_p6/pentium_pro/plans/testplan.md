@@ -11,6 +11,7 @@
 | Fetch and lengths | Random bytes, prefixes, predicted jumps, cache waits and missing pages (`tb/tb_fetch.sv`) | Sequential model with a one-step decoder, `tb/p6_predec_ref.sv` |
 | Pipeline | Clock in which the first instruction after a restart is in each stage (`tb/test_front.py`) | Twelve consecutive clocks, OPT fig. 2-3 |
 | Decoders | Every opcode, register field and operand form (`tb/tb_decode.sv`) | The first decoder, `tb/p6_flow_ref.sv` |
+| x87 unit | A million operations of 20 kinds at random precision and rounding, started back to back, cancelled at random; stack faults; latencies (`tb/tb_fpx.sv`) | The Intel processor the test runs on (`tb/fp_vectors.c`) |
 | x87 | Recorded processor vectors and random programs | Intel processor, Unicorn |
 | Paging unit | Random tables, controls and requests on three ports, table changes with their flush, directed races (`tb/tb_mmu.sv`) | A page walk written from V3 chapter 3 |
 | Paging in the core | Random programs behind scattered, large and PAE tables, with missing and read-only pages; programs that map pages and use them at once (`tb/test_paging.sh`) | Unicorn: registers, flags, memory, dirty bits, CR2. Supervisor mode only; error codes are checked by `tb_mmu` |

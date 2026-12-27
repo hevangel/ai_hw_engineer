@@ -31,8 +31,10 @@ repository; its own clocks have not changed since, and the comparison was not ru
 
 1. **Rest of step 6**: the CS limit on fetches and jumps and the checks of `p6_sys`'s own accesses; 16-bit gates and IRET
    in protected mode, call gates, task switches, virtual-8086 mode, the debug exception and the MTRRs.
-2. **x87** (rest of step 3): start from the pipelined unit in `design/intel_pentium/p5` with P6 latencies; FCMOV, FCOMI; FXCH only in the alias table.
-   The register numbers from 8 up and 80-bit data paths are already in the engine.
+2. **x87** (rest of step 3): `p6_fpx` holds the arithmetic, compare and conversions with P6 latencies, tested alone.
+   The core does not use it yet. Missing: decoder flows, the register stack in the alias table (registers 16-23, TOP,
+   FXCH as a change of the table), 80-bit loads and stores, control and status word, FCMOV, FCOMI, #NM and #MF,
+   FSAVE and FLDENV, and the transcendentals (`p5_fpu_trans`).
 3. **Step 7, `p6_l2` and `p6_bus`**: private L2, bus in phases, snoops, deferred replies, and coherence of the instruction cache with stores.
    Changed code is not seen by the instruction cache today.
 4. **Step 8**: local APIC (from the Pentium), machine check, performance counters, RDPMC.

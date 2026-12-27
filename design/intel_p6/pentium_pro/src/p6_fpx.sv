@@ -1,0 +1,336 @@
+// x87 execution unit of port 0: arithmetic, compare and format conversion with
+// the latencies of OPT table 2-1. The arithmetic functions are those of the
+// Pentium's unit (design/intel_pentium/p5/src/p5_fpu_pkg.sv), which follow
+// Intel 241430 chapters 6 and 7.
+//
+//   add, subtract, compare, conversions   3 clocks, one can start per clock
+//   multiply                              5 clocks, one every other clock
+//   divide                                17, 36 or 56 clocks by precision
+//   square root                           70 clocks, not pipelined
+//
+// ASSUMPTION P24: all exceptions answer as if masked. The flags come with each
+// result; the status word, and later the deferred #MF, are built from them.
+//
+// Not in the core yet: the decoders do not translate the x87 instructions.
+// Some bits of intermediate records are not used
+/* verilator lint_off UNUSEDSIGNAL */
+module p6_fpx
+    import p5_fpu_pkg::*;
+(
+    input  logic          clk, rst_n,
+    input  logic          v,
+    input  logic [4:0]    op,                    // FX_*
+    input  logic [79:0]   a, b,                  // b: second operand; a holds a memory operand
+    input  logic          ea, eb,                // that stack register is empty
+    input  logic          full,                  // the push finds no room
+    input  logic [1:0]    pc, rc,                // FCW precision (0, 2, 3) and rounding
+    input  logic [5:0]    tag,
+    output logic          ready,                 // takes this operation now
+    output logic          done,
+    output logic [5:0]    done_tag,
+    output logic [79:0]   d,
+    output logic [5:0]    exc,                   // {PE, UE, OE, ZE, DE, IE}
+    output logic          sf,                    // stack fault
+    output logic          c1,                    // rounded up, or stack overflow
+    output logic [2:0]    cc,                    // compare: {C3, C2, C0}
+    input  logic          kill                   // cancel everything in flight
+);
+    // Operations. Compare: a with b. Loads take the memory format in `a`,
+    // stores give it in `d`
+    localparam logic [4:0] FX_ADD = 0, FX_SUB = 1, FX_MUL = 2, FX_DIV = 3, FX_SQRT = 4, FX_RND = 5, FX_COM = 6, FX_UCOM = 7,
+        FX_LD32 = 8, FX_LD64 = 9, FX_ILD = 10, FX_LD80 = 11, FX_ST32 = 12, FX_ST64 = 13, FX_IST16 = 14, FX_IST32 = 15, FX_IST64 = 16,
+        FX_ST80 = 17, FX_CHS = 18, FX_ABS = 19;
+
+    logic [1:0] p;                               // precision as the package counts
+    assign p = pc == 0 ? 2'd0 : pc == 2 ? 2'd1 : 2'd2;
+
+    typedef struct packed {
+        logic [5:0] exc;
+        logic       sf, c1;
+        logic [2:0] cc;
+    } st_t;
+    // What the second stage does
+    typedef enum logic [1:0] {M_DONE, M_SUM, M_MUL} mode_t;
+    typedef struct packed {
+        logic        v;
+        logic [5:0]  tag;
+        mode_t       m;
+        logic        mul;
+        logic [79:0] x, y;                       // factors, or x the finished result
+        align_t      al;
+        logic [1:0]  p, rc;
+        st_t         s;
+    } s1_t;
+    typedef struct packed {
+        logic        v;
+        logic [5:0]  tag;
+        logic        rnd, mul;                   // round u, or x is finished
+        u_t          u;
+        logic [79:0] x;
+        logic [1:0]  p, rc;
+        st_t         s;
+    } s2_t;
+    typedef struct packed {
+        logic        v;
+        logic [5:0]  tag;
+        logic [79:0] d;
+        st_t         s;
+    } res_t;
+    s1_t s1, n1;
+    s2_t s2;
+    res_t s3, m4, m5, m6, dres;                  // m4 to m6: the further clocks of a product
+
+
+    // ------------------------------------------------------------------
+    // Stage 1: stack faults, invalid operands, special results, alignment
+    logic start_div, start_sqrt;
+    function automatic logic den(input logic [79:0] x);
+        return x[78:64] == 0 && x[63:0] != 0;
+    endfunction
+    always_comb begin
+        logic nan, ie, de, ze, bad, two;
+        logic [79:0] y, r, sub_b;
+        logic [63:0] ind;
+        logic [64:0] i64;
+        rmem_t rm;
+        n1 = '0; n1.v = v; n1.tag = tag; n1.mul = op == FX_MUL; n1.p = p; n1.rc = rc; n1.m = M_DONE; n1.x = a; n1.y = b;
+        start_div = 0; start_sqrt = 0;
+        two = op == FX_ADD || op == FX_SUB || op == FX_MUL || op == FX_DIV || op == FX_COM || op == FX_UCOM;
+        y = two ? b : a;
+        nan = is_nan(a) || (two && is_nan(y));
+        bad = bad_enc(a) || (two && bad_enc(y));
+        ie = 0; de = 0; ze = 0; r = X_NAN; sub_b = '0;
+        r = rndint(a, rc); i64 = to_i64(r, RZ); ind = 0;
+        rm = roundmem(a, op == FX_ST64, rc, 1'b1, 1'b1);
+        case (op)
+            FX_ADD, FX_SUB, FX_MUL, FX_DIV, FX_SQRT, FX_RND: begin
+                if (ea || (two && eb)) begin ie = 1; n1.s.sf = 1; n1.x = X_NAN; end
+                else if (bad) begin ie = 1; n1.x = X_NAN; end
+                else if (nan) begin
+                    ie = is_snan(a) || (two && is_snan(y));
+                    n1.x = two && is_nan(a) && is_nan(y) ? pnan(a, y) : is_nan(a) ? pnan(a, a) : pnan(y, y);
+                end else begin
+                    de = den(a) || (two && den(y));
+                    case (op)
+                        FX_ADD, FX_SUB: begin
+                            sub_b = {b[79] ^ (op == FX_SUB), b[78:0]};
+                            if (is_inf(a) && is_inf(sub_b) && a[79] != sub_b[79]) begin ie = 1; n1.x = X_NAN; end
+                            else if (is_inf(a)) n1.x = a;
+                            else if (is_inf(sub_b)) n1.x = sub_b;
+                            else if (is_zero(a) && is_zero(sub_b)) n1.x = {a[79] == sub_b[79] ? a[79] : rc == RD, 79'b0};
+                            else begin n1.m = M_SUM; n1.al = ualign(a, sub_b); end
+                        end
+                        FX_MUL: begin
+                            if ((is_inf(a) && is_zero(b)) || (is_zero(a) && is_inf(b))) begin ie = 1; n1.x = X_NAN; end
+                            else if (is_inf(a) || is_inf(b)) n1.x = {a[79] ^ b[79], X_INF};
+                            else if (is_zero(a) || is_zero(b)) n1.x = {a[79] ^ b[79], 79'b0};
+                            else n1.m = M_MUL;
+                        end
+                        FX_DIV: begin
+                            if ((is_inf(a) && is_inf(b)) || (is_zero(a) && is_zero(b))) begin ie = 1; n1.x = X_NAN; end
+                            else if (is_inf(a)) n1.x = {a[79] ^ b[79], X_INF};
+                            else if (is_zero(b)) begin ze = 1; n1.x = {a[79] ^ b[79], X_INF}; end
+                            else if (is_inf(b) || is_zero(a)) n1.x = {a[79] ^ b[79], 79'b0};
+                            else start_div = v;
+                        end
+                        FX_SQRT: begin
+                            if (is_zero(a) || (is_inf(a) && !a[79])) n1.x = a;
+                            else if (a[79]) begin ie = 1; n1.x = X_NAN; end
+                            else start_sqrt = v;
+                        end
+                        default: begin                                       // FRNDINT
+                            n1.x = r;
+                            n1.s.exc[5] = r != a && !is_inf(a);
+                            n1.s.c1 = r[78:0] > a[78:0];
+                        end
+                    endcase
+                end
+            end
+            FX_COM, FX_UCOM: begin
+                n1.s.cc = 3'b111;
+                if (ea || eb) begin ie = 1; n1.s.sf = 1; end
+                else if (bad) ie = 1;
+                else if (nan) ie = op == FX_COM || is_snan(a) || is_snan(b);
+                else begin
+                    logic [15:0] w;
+                    de = den(a) || den(b);
+                    w = ucmp(a, b);
+                    n1.s.cc = {w[14], w[10], w[8]};
+                end
+            end
+            FX_LD32, FX_LD64, FX_ILD, FX_LD80: begin
+                logic [79:0] val;
+                logic snan_in, den_in;
+                case (op)
+                    FX_LD32: val = from_f32(a[31:0]);
+                    FX_LD64: val = from_f64(a[63:0]);
+                    FX_ILD: val = from_i64(a[63:0]);
+                    default: val = a;
+                endcase
+                snan_in = op == FX_LD32 ? a[30:23] == 8'hff && a[22:0] != 0 && !a[22] : op == FX_LD64 && a[62:52] == 11'h7ff && a[51:0] != 0 && !a[51];
+                den_in = op == FX_LD32 ? a[30:23] == 0 && a[22:0] != 0 : op == FX_LD64 && a[62:52] == 0 && a[51:0] != 0;
+                if (full) begin ie = 1; n1.s.sf = 1; n1.s.c1 = 1; n1.x = X_NAN; end
+                else begin
+                    ie = snan_in; de = den_in;
+                    n1.x = val;
+                    if (snan_in) n1.x[62] = 1;
+                end
+            end
+            FX_CHS, FX_ABS: begin
+                n1.x = {op == FX_ABS ? 1'b0 : !a[79], a[78:0]};
+                if (ea) begin ie = 1; n1.s.sf = 1; n1.x = X_NAN; end
+            end
+            FX_ST80: begin
+                n1.x = a;
+                if (ea) begin ie = 1; n1.s.sf = 1; n1.x = X_NAN; end
+            end
+            FX_ST32, FX_ST64: begin
+                logic dbl;
+                logic [63:0] m;
+                dbl = op == FX_ST64;
+                m = dbl ? 64'hfff8000000000000 : 64'hffc00000;           // the indefinite value
+                if (ea) begin ie = 1; n1.s.sf = 1; end
+                else if (bad_enc(a)) ie = 1;
+                else if (is_nan(a)) begin
+                    ie = is_snan(a);
+                    m = dbl ? {a[79], 12'hfff, a[61:11]} : {32'b0, a[79], 9'h1ff, a[61:40]};
+                end else if (is_inf(a)) m = dbl ? {a[79], 11'h7ff, 52'b0} : {32'b0, a[79], 8'hff, 23'b0};
+                else begin
+                    m = rm.v;
+                    n1.s.exc[5:3] = {rm.pe, rm.ue, rm.oe};
+                    n1.s.c1 = rm.up;
+                end
+                n1.x = {16'b0, m};
+            end
+            default: begin                                                   // FIST, FISTP
+                logic over;
+                over = (op == FX_IST32 && i64[63:31] != 0 && i64[63:31] != 33'h1ffffffff) ||
+                       (op == FX_IST16 && i64[63:15] != 0 && i64[63:15] != 49'h1ffffffffffff);
+                if (ea) begin ie = 1; n1.s.sf = 1; end
+                else if (bad_enc(a) || a[78:64] == 15'h7fff || i64[64] || over) ie = 1;
+                else begin
+                    n1.s.exc[5] = r != a;
+                    n1.s.c1 = r[78:0] > a[78:0];
+                end
+                ind = op == FX_IST32 ? 64'h80000000 : op == FX_IST64 ? 64'h8000000000000000 : 64'h8000;
+                n1.x = {16'b0, ie ? ind : i64[63:0]};
+            end
+        endcase
+        // Invalid and zero-divide come before a denormal operand
+        if (ie || ze) de = 0;
+        n1.s.exc[2:0] = {ze, de, ie};
+        if (start_div || start_sqrt) n1.v = 0;
+    end
+
+    // ------------------------------------------------------------------
+    // Stages 2 and 3
+    r80_t r3, rd;
+    assign r3 = round80(s2.u, s2.p, s2.rc, 1'b1, 1'b1);
+    always_ff @(posedge clk) begin
+        s1 <= n1;
+        s2.v <= s1.v; s2.tag <= s1.tag; s2.mul <= s1.mul; s2.x <= s1.x; s2.p <= s1.p; s2.rc <= s1.rc; s2.s <= s1.s;
+        s2.rnd <= s1.m != M_DONE;
+        s2.u <= s1.m == M_MUL ? umul(s1.x, s1.y) : usum(s1.al, s1.rc);
+        s3.v <= s2.v && !s2.mul; m4.v <= s2.v && s2.mul;
+        begin
+            res_t t;
+            t.v = s2.v; t.tag = s2.tag; t.d = s2.x; t.s = s2.s;
+            if (s2.rnd) begin t.d = r3.v; t.s.exc[5:3] = {r3.pe, r3.ue, r3.oe}; t.s.c1 = r3.up; end
+            s3.tag <= t.tag; s3.d <= t.d; s3.s <= t.s;
+            m4.tag <= t.tag; m4.d <= t.d; m4.s <= t.s;
+        end
+        m5 <= m4; m6 <= m5;
+        if (!rst_n || kill) begin s1.v <= 0; s2.v <= 0; s3.v <= 0; m4.v <= 0; m5.v <= 0; m6.v <= 0; end
+    end
+
+    // ------------------------------------------------------------------
+    // Divide (restoring, two quotient bits per clock) and square root (one bit)
+    typedef enum logic [1:0] {I_IDLE, I_RUN, I_WAIT} it_t;
+    it_t         is;
+    logic        sq;
+    logic [6:0]  left, age;                      // iterations to go; clocks since the start
+    logic [5:0]  itag;
+    logic [1:0]  ip, irc;
+    logic        isign, ide;
+    logic signed [31:0] iexp;
+    logic [64:0] dr, quo;
+    logic [63:0] dvs, feed;
+    logic [127:0] sq_a;
+    logic [65:0] sq_r;
+    logic [64:0] sq_q;
+    u_t          iu;
+    assign rd = round80(iu, ip, irc, 1'b1, 1'b1);
+    logic [6:0]  total;                          // latency of this operation
+    assign total = sq ? 7'd70 : ip == 0 ? 7'd17 : ip == 1 ? 7'd36 : 7'd56;
+    logic give;                                  // the result leaves; the pipeline goes first
+    assign give = is == I_WAIT && age >= total && !s3.v && !m6.v;
+
+    always_ff @(posedge clk) begin
+        age <= age + 7'd1;
+        case (is)
+            I_IDLE: if (start_div || start_sqrt) begin
+                u_t x, y;
+                x = u80(a); y = u80(b);
+                sq <= start_sqrt; itag <= tag; ip <= p; irc <= rc; age <= 7'd1; is <= I_RUN; ide <= den(a) || (start_div && den(b));
+                if (start_div) begin
+                    logic lt;
+                    lt = x.m[127:64] < y.m[127:64];
+                    dr <= {1'b0, lt ? x.m[127:64] : {1'b0, x.m[127:65]}};
+                    feed <= {!lt && x.m[64], 63'b0};
+                    dvs <= y.m[127:64]; quo <= 0;
+                    iexp <= x.e - y.e + (lt ? 32'sh3ffe : 32'sh3fff);
+                    isign <= x.s ^ y.s;
+                    left <= p == 2 ? 7'd33 : p == 1 ? 7'd27 : 7'd13;
+                end else begin
+                    logic [127:0] rad;
+                    rad = {x.m[127:64], 64'b0} >> x.e[0];
+                    iexp <= ((x.e - 32'sh3fff) >>> 1) + 32'sh3fff;
+                    isign <= 0;
+                    sq_a <= rad << 2; sq_r <= {64'b0, rad[127:126]} - 66'd1; sq_q <= 65'd1;
+                    left <= 7'd64;
+                end
+            end
+            I_RUN: begin
+                logic [127:0] q;
+                left <= left - 7'd1;
+                if (!sq) begin
+                    logic [64:0] r2;
+                    logic [1:0] qb;
+                    r2 = {dr[63:0], feed[63]};
+                    qb[1] = r2 >= {1'b0, dvs};
+                    if (qb[1]) r2 = r2 - {1'b0, dvs};
+                    r2 = {r2[63:0], feed[62]};
+                    qb[0] = r2 >= {1'b0, dvs};
+                    if (qb[0]) r2 = r2 - {1'b0, dvs};
+                    dr <= r2; feed <= {feed[61:0], 2'b0}; quo <= {quo[62:0], qb};
+                    q = ip == 0 ? {quo[23:0], qb, 102'b0} : ip == 1 ? {quo[51:0], qb, 74'b0} : {quo[63:0], qb, 62'b0};
+                    q[0] = r2 != 0;
+                end else begin
+                    logic [67:0] r2, t2;
+                    logic qb;
+                    r2 = {sq_r, sq_a[127:126]};
+                    t2 = {1'b0, sq_q, 2'b01};
+                    qb = r2 >= t2;
+                    if (qb) r2 = r2 - t2;
+                    sq_r <= r2[65:0]; sq_q <= {sq_q[63:0], qb}; sq_a <= sq_a << 2;
+                    q = {sq_q[63:0], qb, 62'b0, r2 != 0};
+                end
+                if (left == 1) begin iu <= '{s: isign, e: iexp, m: q}; is <= I_WAIT; end
+            end
+            I_WAIT: if (give) is <= I_IDLE;
+            default: is <= I_IDLE;
+        endcase
+        if (!rst_n || kill) is <= I_IDLE;
+    end
+
+    // ------------------------------------------------------------------
+    // A short operation must not meet a product on the way out
+    assign ready = !(s1.v && s1.mul) || (op != FX_MUL && op != FX_DIV && op != FX_SQRT) ?
+                   ((op != FX_DIV && op != FX_SQRT) || is == I_IDLE) && !(op != FX_MUL && s2.v && s2.mul) : 1'b0;
+    always_comb begin
+        dres = '0; dres.v = give; dres.tag = itag; dres.d = rd.v; dres.s.exc = {rd.pe, rd.ue, rd.oe, 1'b0, ide, 1'b0}; dres.s.c1 = rd.up;
+        done = s3.v || m6.v || give;
+        {done_tag, d, exc, sf, c1, cc} = s3.v ? {s3.tag, s3.d, s3.s} : m6.v ? {m6.tag, m6.d, m6.s} : {dres.tag, dres.d, dres.s};
+    end
+endmodule
+/* verilator lint_on UNUSEDSIGNAL */
