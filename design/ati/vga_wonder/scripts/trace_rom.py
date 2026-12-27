@@ -78,6 +78,8 @@ class Card:
     def out(self, mu, port, size, value, _):
         for i in range(size):
             p, v = port + i, (value >> (8 * i)) & 0xFF
+            if self.absent(p):
+                continue
             if p in INDEXED:
                 self.idx[p] = v
             elif p - 1 in INDEXED:
@@ -100,8 +102,16 @@ class Card:
             else:
                 self.port[p] = v
 
+    def absent(self, p):
+        """VGA decodes 3Bx or 3Dx by Misc Output bit 0; the other range is free.
+        The ROM moves itself away to probe for a second adapter."""
+        colour = self.port.get(0x3C2, 0) & 1
+        return (0x3B0 <= p <= 0x3BF and colour) or (0x3D0 <= p <= 0x3DF and not colour)
+
     def inp(self, mu, port, size, _):
         self.t += 1
+        if self.absent(port):
+            return 0xFF
         if port in (0x3DA, 0x3BA):
             self.ff = 0
             return (0x09 if self.t % 64 < 8 else 0) | (0x01 if self.t % 64 < 16 else 0)

@@ -16,9 +16,6 @@ timing needs registers whose meaning is not established (spec section 6).
 In modes 65h/67h the CRTC holds 64 character clocks and ATI B6h bit 4 or 3 is
 set; the count is doubled for those bits (vgadoc documents it for bit 4; bit 3
 is an assumption, A3).
-
-A line marked OPEN is a known mismatch with the manual: it is counted and
-printed but does not fail the run.
 """
 import os
 import sys
@@ -26,7 +23,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import trace_rom as t  # noqa: E402
 
-COLOUR = "4=1300"                   # word 4: power-up in a colour mode
+COLOUR = "4=0800"                   # word 4: VGA colour, 400 lines (spec section 4)
 MULTISYNC = "8=5000"                # word 8: multisync monitor
 # mode: (character clocks across, needs multisync, needs 512 KB) from App. B
 ATI = {0x54: (100, True, False), 0x61: (80, False, True), 0x62: (80, False, True),
@@ -38,7 +35,7 @@ VGA = {0x03: (80, 400), 0x04: (40, 400), 0x0D: (40, 400), 0x0E: (80, 400),
 
 def main():
     rom = open(sys.argv[1], "rb").read()
-    fails, opened = [], []
+    fails = []
     n = 0
 
     def check(ok, what):
@@ -62,13 +59,8 @@ def main():
     for mode, (cols, lines) in VGA.items():
         why, got, hde, c = run(mode, False)
         v = t.vertical(c)
-        ok = why == "ok" and got == mode and hde == cols and v == lines
-        msg = f"VGA mode {mode:02X}h: {hde} clocks x {v} lines (want {cols} x {lines})"
-        if mode == 0x03 and not ok and v == 350 and hde == cols:
-            print("OPEN " + msg + ": 400-line text not yet selectable (spec 6)")
-            opened.append(mode)
-        else:
-            check(ok, msg)
+        check(why == "ok" and got == mode and hde == cols and v == lines,
+              f"VGA mode {mode:02X}h: {hde} clocks x {v} lines (want {cols} x {lines})")
     for mode in TEXT132:
         why, got, hde, c = run(mode, True)
         check(why == "ok" and hde == 132, f"mode {mode:02X}h: 132 columns (got {hde})")
@@ -85,7 +77,7 @@ def main():
             bb = c.ati.get(0xBB, 0)
             check(bb & 0x20 == bit and bb & 0x0F == mon,
                   f"BBh = {bb:02X}h: {mem} KB, monitor type {mon}")
-    print(f"{'FAIL' if fails else 'PASS'}: {n - len(fails)}/{n} checks against the manual, {len(opened)} open")
+    print(f"{'FAIL' if fails else 'PASS'}: {n - len(fails)}/{n} checks against the manual")
     sys.exit(1 if fails else 0)
 
 

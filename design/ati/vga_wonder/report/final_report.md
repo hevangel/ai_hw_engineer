@@ -2,7 +2,7 @@
 
 Research checkpoint. No RTL, simulation, formal or synthesis has been run.
 
-`scripts/check_modes.py` runs BIOS V3-1.02 on an 8086 emulator against a register-shadow stub: **25 of 25 checks pass and 1 item is open** (mode 3 gives 350 lines, the manual lists 400). A pass shows the ROM's programming agrees with the manual under the stub's assumptions A1-A3; it does not verify any hardware.
+`scripts/check_modes.py` runs BIOS V3-1.02 on an 8086 emulator against a register-shadow stub: **26 of 26 checks pass**. A pass shows the ROM's programming agrees with the manual under the stub's assumptions A1-A3, and the 400-line setting depends on an EEPROM value found by sweep; it does not verify any hardware.
 
 | Issue #518 criterion | State |
 | --- | --- |
