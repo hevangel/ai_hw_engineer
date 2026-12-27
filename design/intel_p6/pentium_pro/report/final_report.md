@@ -76,6 +76,17 @@ The real-mode programs also raise software interrupts, divide errors and invalid
 of them take INTR and NMI. Registers, flags and memory agree with Unicorn; the bench builds the interrupt frame.
 DOS itself has not been run.
 
+## x87
+
+`p6_fpx` agrees with the Intel processor of the test machine on a million operations of 20 kinds, and has the latencies
+of OPT table 2-1. In the core, random programs with loops and data-dependent branches agree with Unicorn in integer
+registers, x87 registers, TOP, tags and memory. Unicorn keeps no exception flags and no C1, so those are checked only at
+block level. It also differs from the processor in two places, which the bench works around: it does not quiet a
+signaling NaN on a load, and it changes the condition codes on FSQRT of a negative number.
+
+Not measured: the longest path through `p6_fpx` and port 0, and clocks of floating-point programs. The arithmetic is
+that of the Pentium's unit in stages that have not been balanced for timing.
+
 ## Pipeline
 
 The core has the twelve stages of the P6 ([specification](../spec/spec.md)). It had nine: the predictor's answer and the cache
