@@ -313,6 +313,7 @@ fetch runs with `LOCK#` low. Both were wrong before.
 | Physical-capture replay | 1,758,690 records pass, 0 fail |
 | Lint, review, LOADALL, x87 trap and protection cases | pass |
 | Linux 1.2.13 boot | pass, 83,083,264 clocks |
+| Yosys synthesis | pass, core 124,172 cells |
 
 A page walk that sets a bit has more bus cycles than before. The lockstep runs with Bochs were
 not repeated. HOLD still waits for both halves of a misaligned transfer. The real 386
