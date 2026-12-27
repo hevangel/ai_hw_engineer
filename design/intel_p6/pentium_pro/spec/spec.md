@@ -133,8 +133,13 @@ Without CR0.PE an exception stops the core with its vector. It does:
 It is a state machine that takes over when the oldest micro-op faults or is a system instruction, not microcode
 (ASSUMPTION P21). Its clock counts do not follow the P6.
 
+Hardware interrupts: INTR with its vector on `intr_vec`, acknowledged on `inta`, taken between instructions while
+IF is set; NMI on its rising edge, blocked until IRET. `p6_ooo` stops retirement at the next instruction boundary,
+also between the iterations of a repeated string instruction, and `p6_sys` delivers from there. STI holds
+interrupts off for one instruction. HLT waits for one.
+
 Not there: segment limits and the loading of data segment registers (and so no nulling of them by IRET), task
-gates and task switches, 16-bit gates, segments and IRET, LDT, virtual-8086 mode, hardware interrupts, the debug
+gates and task switches, 16-bit gates, segments and IRET, LDT, virtual-8086 mode, the debug
 exception of TF, POPF. Where one of these is met the core stops with vector 100h or ignores it.
 
 ## Architecture beyond the Pentium
@@ -184,6 +189,7 @@ The RTL marks each with `ASSUMPTION Pn`.
 | P19 | A PDPTE register is loaded at its first use after CR3 was written | V3 3.8 loads all four with CR3; to change with MOV CR3 |
 | P20 | A read-modify-write of a missing page reports a read (W/R = 0), because its load faults first | Not checked against a processor |
 | P21 | Delivery, IRET and the system instructions are sequenced by `p6_sys` and not by microcode | A design choice; only the clock counts differ |
+| P22 | The interrupt vector is on `intr_vec` in the clock of `inta` | The acknowledge cycles belong to the bus unit, which is missing |
 | P16 | F6 /1 and F7 /1 are TEST like /0, and shift /6 is SHL | Undocumented |
 
 ## Micro-ops of an instruction

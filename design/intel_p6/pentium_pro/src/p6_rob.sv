@@ -26,6 +26,9 @@ module p6_rob
     input  logic [1:0]    fin_fault,
     // Retirement
     input  logic          hold,                  // an interrupt waits for this instruction boundary
+    input  logic          shadow,                // only one instruction retires (after STI)
+    output logic          at_boundary,           // held, and the oldest micro-op starts an instruction
+    input  logic          int_take,              // the interrupt is taken: cancel everything
     output logic [2:0]    rt_v,
     output tag_t [2:0]    rt_tag,
     output uop_t [2:0]    rt_u,
@@ -122,6 +125,7 @@ module p6_rob
             if (7'(i) >= cnt || !rob[t].done) stop = 1;
             // Interrupts are taken between instructions
             if (hold && (i == 0 ? bnd : rt_u[i-1].last)) stop = 1;
+            if (shadow && i != 0 && rt_u[i-1].last) stop = 1;
             // Taken branches retire in the first slot (OPT fig. 2-5)
             if (i != 0 && rob[t].taken) stop = 1;
             if (!stop && nuke && nuke_tag == t) begin
@@ -138,7 +142,11 @@ module p6_rob
                 if (rob[t].bad) begin clear = 1; stop = 1; end
             end
         end
+        if (int_take) clear = 1;
     end
+
+    // In a block of its own: `int_take` may depend on `at_boundary`
+    assign at_boundary = hold && bnd && cnt != 0;
 
     // The oldest mispredicted branch of this clock that is still wanted. Entries
     // younger than an earlier one are gone: `cnt` ends behind it.

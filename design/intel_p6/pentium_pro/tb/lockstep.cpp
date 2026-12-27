@@ -12,7 +12,9 @@
 // An image with CR0.PE (bit 5 of the controls) is one of gen_exc.py. It lists
 // the exceptions it expects. The bench delivers each one itself to the
 // reference, from the tables in memory, after the emulator has raised it too;
-// IRET and the system instructions the emulator executes.
+// IRET and the system instructions the emulator executes. With bit 6 of the
+// controls the bench raises INTR (vectors 20h-27h, 10, 12) and NMI at random once the
+// program has executed STI, and builds the frame where the core took them.
 // -free: no comparison, only clocks. -prof: clocks before the retirement of each
 // instruction, how often it retired and was mispredicted. The image layout is that of gen_int.py.
 #include <cstdio>
@@ -154,6 +156,10 @@ int main(int argc, char **argv) {
     // Unicorn 2.1.4 overwrites CR2 when it starts with paging on: the bench holds it
     uint32_t ref_cr2 = 0;
     struct Ev { uint32_t raised, delivered, err, addr; }; std::vector<Ev> expected; size_t events = 0;
+    const bool irq_image = exc_image && (ctl & 64);
+    bool irq_on = false, intr = false, nmi = false, in_nmi = false, sti_shadow = false; int vec = 0, acked = -1, waited = 0, waited_nmi = 0; size_t ints = 0, nmis = 0;
+    std::mt19937 irng(seed + 7);
+    auto if_set = [&] { uint32_t f = 0; uc_reg_read(uc, UC_X86_REG_EFLAGS, &f); return (f & 0x200) != 0; };
     if (exc_image) { uint32_t cnt; memcpy(&cnt, &mem[0x300000], 4); expected.resize(cnt); memcpy(expected.data(), &mem[0x300004], 16 * cnt); }
     { uint32_t v = 2; uc_reg_write(uc, UC_X86_REG_EFLAGS, &v); v = 0; for (int r : R) uc_reg_write(uc, r, &v); }
 
@@ -180,11 +186,22 @@ int main(int argc, char **argv) {
         }
     };
     auto edge = [&] { t->clk = 1; t->eval(); clk++; };
-    t->rst_n = 0; t->mode32 = mode == 32; t->base = base; t->rst_eip = upc; t->sn_v = 0; t->cr3 = cr3; t->paging = ctl;
+    t->rst_n = 0; t->mode32 = mode == 32; t->base = base; t->rst_eip = upc; t->sn_v = 0; t->cr3 = cr3; t->paging = ctl & 63; t->intr = 0; t->nmi = 0;
     for (int i = 0; i < 3; i++) { tick(); edge(); }
     t->rst_n = 1; clk = 0;
     while (!t->halted && clk < limit && !bad) {
+        if (irq_on) {
+            if (!intr && irng() % 300 == 0) { intr = true; vec = irng() % 6 == 0 ? (irng() % 2 ? 10 : 12) : 0x20 + irng() % 8; waited = 0; }
+            // ... but none at the end, where it would wake the final HLT and go on behind it
+            if (!nmi && !t->nmi && events + 1 < expected.size() && irng() % (in_nmi ? 60 : 2000) == 0) { nmi = true; waited_nmi = 0; }      // also a second one inside the handler
+            // A request that may be taken is taken before long
+            if (intr && !sti_shadow && if_set()) { if (++waited > 3000) { printf("interrupt not taken\n"); bad = true; } }
+            if (nmi && !in_nmi && !sti_shadow) { if (++waited_nmi > 3000) { printf("NMI not taken\n"); bad = true; } }
+        }
+        t->intr = intr; t->nmi = nmi; t->intr_vec = vec;
         tick();
+        const bool ack = t->rst_n && t->inta;
+        if (ack) acked = t->intr_vec;
         // Writes of the system unit
         if (t->rst_n && t->s_we && t->s_r < 8) gpr[t->s_r] = t->s_d;
         if (t->rst_n && t->s_fwe) fl = unpack(t->s_f);
@@ -194,6 +211,9 @@ int main(int argc, char **argv) {
                 if (t->s_eip != upc) { printf("system instruction at %08x, reference %08x\n", t->s_eip, upc); bad = true; }
                 else {
                     uint8_t at[16]; code(base + upc, at);
+                    sti_shadow = false;
+                    if (at[0] == 0xfb && !if_set()) { sti_shadow = true; irq_on = irq_image; }
+                    if (at[0] == 0xcf) in_nmi = false;
                     uc_err e = UC_ERR_OK;
                     if (at[0] == 0x0f && at[1] == 0x20 && (at[2] >> 3 & 7) == 2) {          // MOV r, CR2
                         uc_reg_write(uc, R[at[2] & 7], &ref_cr2); uint32_t nx = upc + 3; uc_reg_write(uc, UC_X86_REG_EIP, &nx);
@@ -203,16 +223,33 @@ int main(int argc, char **argv) {
                     }
                     // IRET sets the accessed bits of the descriptors (V3 3.4.3.1); Unicorn does not
                     if (at[0] == 0xcf) for (int r : {UC_X86_REG_CS, UC_X86_REG_SS}) { uint32_t sel = 0; uc_reg_read(uc, r, &sel); um[translate(um, cr3, ctl, 0x1000 + (sel & ~7) + 5) & (SIZE - 1)] |= 1; }
-                    if (e) { printf("unicorn at %08x: %s\n", upc, uc_strerror(e)); bad = true; }
-                    uc_reg_read(uc, UC_X86_REG_EIP, &upc);
+                    uint32_t now = 0; uc_reg_read(uc, UC_X86_REG_EIP, &now);
+                    // as for a jump below: done, though an error is reported
+                    if (e && now == upc) { printf("unicorn at %08x: %s\n", upc, uc_strerror(e)); bad = true; }
+                    upc = now;
                     // Unicorn keeps RF after IRET and PUSHF then shows it; the processor
                     // clears it after an instruction (V3 2.3)
                     uc_reg_read(uc, UC_X86_REG_EFLAGS, &uf); uf &= ~0x10000u; uc_reg_write(uc, UC_X86_REG_EFLAGS, &uf);
                 }
-            } else if (events >= expected.size()) { printf("unexpected exception %d at %08x\n", t->s_vec, t->s_eip); bad = true; }
+            } else if (t->s_ev == 2 && events >= expected.size()) { printf("unexpected exception %d at %08x\n", t->s_vec, t->s_eip); bad = true; }
             else {
-                Ev x = expected[events++];
-                auto has_err = [](uint32_t n) { return n == 8 || (n >= 10 && n <= 14); };
+                const bool hard = t->s_ev == 3; Ev x{};
+                if (hard) {
+                    uint8_t at[16]; code(base + upc, at);
+                    int i = 0; bool rep = false; while (i < 14 && prefix(at[i])) { rep |= at[i] == 0xf2 || at[i] == 0xf3; i++; }
+                    if (rep && ((at[i] >= 0xa4 && at[i] <= 0xa7) || (at[i] >= 0xaa && at[i] <= 0xaf))) {
+                        // as many iterations as the core has done
+                        uint32_t ecx = 0; uc_reg_read(uc, UC_X86_REG_ECX, &ecx);
+                        for (int k = 0; k < 100000 && ecx != gpr[1] && !bad; k++) { if (uc_emu_start(uc, base + upc, until, 0, 1)) { puts("unicorn: fault in a string instruction"); bad = true; } uc_reg_read(uc, UC_X86_REG_ECX, &ecx); }
+                    }
+                    const bool halted = at[0] == 0xf4 && t->s_eip == upc + 1;
+                    x = {t->s_vec, t->s_vec, 0, halted ? upc + 1 : upc};
+                    if (t->s_vec == 2) { if (!nmi || in_nmi) { puts("NMI that was not asked for, or inside one"); bad = true; } nmi = false; in_nmi = true; nmis++; }
+                    else { if ((int)t->s_vec != acked || !if_set()) { printf("interrupt %d: acknowledged %d, IF %d\n", t->s_vec, acked, if_set()); bad = true; } acked = -1; ints++; }
+                    if (sti_shadow && at[0] != 0xf4) { puts("interrupt in the shadow of STI"); bad = true; }
+                } else x = expected[events++];
+                sti_shadow = false;
+                auto has_err = [&](uint32_t n) { return t->s_ev != 3 && (n == 8 || (n >= 10 && n <= 14)); };
                 if (t->s_vec != x.delivered || t->s_eip != x.addr || (has_err(x.delivered) && t->s_err != x.err)) {
                     printf("event %zu: core delivers %d error %x address %08x, expected %d error %x address %08x\n", events - 1,
                            t->s_vec, t->s_err, t->s_eip, x.delivered, x.err, x.addr); bad = true;
@@ -224,9 +261,12 @@ int main(int argc, char **argv) {
                     // An invalid opcode comes back as an error and not through the hook
                     // A fetch from a page that is not there is checked in the table
                     // itself: Unicorn turns it into a double fault
+                    if (hard) { exc.n = x.raised; exc.eip = x.addr; uc_reg_read(uc, UC_X86_REG_CR2, &exc.cr2); }
+                    else {
                     uint32_t pte = 0; if (ctl & 1) memcpy(&pte, &um[0x201000 + 4 * (upc >> 12 & 1023)], 4);
                     if ((ctl & 1) && !(pte & 1)) { exc.n = 14; exc.eip = exc.cr2 = upc; }
                     else if (uc_emu_start(w, base + upc, until, 0, 0) == UC_ERR_INSN_INVALID && exc.n < 0) { exc.n = 6; uc_reg_read(w, UC_X86_REG_EIP, &exc.eip); }
+                    }
                     if (exc.n != (int)x.raised || (exc.eip != x.addr && !(at[0] == 0xcd && exc.eip == x.addr + 2))) {
                         printf("event %zu: reference raises %d at %08x, expected %d at %08x\n", events - 1, exc.n, exc.eip, x.raised, x.addr); bad = true;
                     } else {                     // deliver it
@@ -241,13 +281,13 @@ int main(int argc, char **argv) {
                         auto push = [&](uint32_t d) { nsp -= 4; for (int j = 0; j < 4; j++) um[pa(nsp + j)] = d >> 8 * j; };
                         accessed(lo >> 16);
                         if (cs & 3) { uint32_t ss0 = rd(tr.base + 8) & 0xffff; nsp = rd(tr.base + 4); accessed(ss0); push(ss); push(esp); }
-                        bool software = intn && x.delivered == x.raised;
+                        bool software = hard || (intn && x.delivered == x.raised);   // neither sets RF
                         push(uf | (!software && x.delivered != 8 ? 0x10000 : 0)); push(cs); push(x.addr); if (has_err(x.delivered)) push(x.err);
                         uc_close(uc); uc = open_emulator(); setup_segments(uc);
                         uc_x86_mmr mm;
                         for (int r : {UC_X86_REG_GDTR, UC_X86_REG_IDTR, UC_X86_REG_TR}) { uc_reg_read(w, r, &mm); uc_reg_write(uc, r, &mm); }
                         for (int r : {UC_X86_REG_CR4, UC_X86_REG_CR3, UC_X86_REG_CR0}) { uc_reg_read(w, r, &v); uc_reg_write(uc, r, &v); }
-                        if (x.delivered == 14 || x.raised == 14) ref_cr2 = cr2;
+                        if (!hard && (x.delivered == 14 || x.raised == 14)) ref_cr2 = cr2;
                         for (int r : R) { uc_reg_read(w, r, &v); uc_reg_write(uc, r, &v); }
                         uc_reg_write(uc, UC_X86_REG_ESP, &nsp);
                         uf &= ~(0x100u | 0x4000 | 0x10000 | 0x20000); if (!(hi & 0x100)) uf &= ~0x200u;
@@ -309,14 +349,15 @@ int main(int argc, char **argv) {
                 uc_reg_read(uc, UC_X86_REG_EIP, &upc);
             } while (rep && upc == pc0);
             if (lk >= 0) put(0xf0);
-            n++; newins = true; if (bad) break;
+            n++; newins = true; sti_shadow = false; if (bad) break;
             uc_reg_read(uc, UC_X86_REG_EFLAGS, &uf);
             if ((uf ^ fl) & ARITH & ~un) { printf("flags: core %03x reference %03x undefined %03x\n", fl, uf & ARITH, un); bad = true; }
             if (un) { v = (uf & ~un) | (fl & un); uc_reg_write(uc, UC_X86_REG_EFLAGS, &v); }
             for (int j = 0; j < 8; j++) { uc_reg_read(uc, R[j], &v); if (v != gpr[j]) { printf("%s: core %08x reference %08x\n", RN[j], gpr[j], v); bad = true; } }
         }
-        if (clk - last > 3000) { printf("nothing retired for 3000 clocks\n"); bad = true; }
+        if (clk - last > 3000 && !(irq_on && if_set())) { printf("nothing retired for 3000 clocks\n"); bad = true; }
         edge();
+        if (ack) intr = false;
     }
     if (!free_ && events != expected.size()) { printf("%zu of %zu expected exceptions; halted %d vector %x at %08x\n", events, expected.size(), t->halted, t->vector, t->vector_eip); bad = true; }
     uint64_t c1 = clk;
@@ -369,6 +410,7 @@ int main(int argc, char **argv) {
         for (int i = 0; i < 12; i++) printf(" %d", (int)(reinterpret_cast<uint8_t *>(&t->t_stage)[12 * k + i]));
         printf("\n");
     }
+    if (irq_image) printf("interrupts: %zu taken, %zu NMI\n", ints, nmis);
     if (faulted) printf("page fault: cr2 %08x error %x at %08x\n", t->cr2, t->pf_err, t->vector_eip);
     printf("PASS %s: %lu instructions, %lu micro-ops, %lu clocks, %.2f per clock, %lu branches, %lu mispredicted, %lu+%lu misses\n", image, (unsigned long)n, (unsigned long)uops, (unsigned long)c1,
            double(n) / c1, (unsigned long)brs, (unsigned long)bads, (unsigned long)miss, (unsigned long)imiss);

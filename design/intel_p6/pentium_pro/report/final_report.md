@@ -54,6 +54,14 @@ after IRET; it does not set the accessed bit on IRET.
 Not covered by a test: double fault from page faults, shutdown, the checks of IRET and of the TSS stack on bad
 selectors, LTR of a wrong descriptor type, CR0 and CR4 reserved bits.
 
+## Interrupts
+
+The bench raises INTR with ten vectors and NMI at random clocks and builds the interrupt frame in the reference where
+the core took the interrupt: between instructions, and between the iterations of REP MOVS and STOS, to which it
+steps the reference. It checks that IF was set, that nothing came in the shadow of STI or inside an NMI handler and
+that a request is served within 3,000 clocks. About 3,000 interrupts and 500 NMIs are taken in the 200 programs with interrupts of a regression run.
+The clocks from a request to the handler were not measured.
+
 ## Pipeline
 
 The core has the twelve stages of the P6 ([specification](../spec/spec.md)). It had nine: the predictor's answer and the cache

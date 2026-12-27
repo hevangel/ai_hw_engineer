@@ -17,6 +17,9 @@ module tb_ooo;
     logic [2:0] rt_v; tag_t [2:0] rt_tag; uop_t [2:0] rt_u; tag_t restart_tag, head;
     logic [4:0] lb_room = 16, sb_room = 12; tag_t tail, nuke_tag = 0; logic nuke = 0, refetch;
     logic empty;
+    logic shadow = 0, at_boundary, int_take;
+    bit taking = 0; int unsigned taken_ints = 0;
+    assign int_take = at_boundary && taking;
     // The system unit's way into the register file is idle here
     logic sy_we = 0, sy_fwe = 0; lreg_t sy_r = 0; logic [31:0] sy_d = 0, sy_esp, sy_t0; logic [5:0] sy_f = 0, sy_af;
     p6_ooo #(.ROB_N(ROB_N), .RS_N(RS_N), .INORDER(INORDER)) dut (.*);
@@ -130,6 +133,8 @@ module tb_ooo;
             if (!w) begin if (bad_of.exists(p)) w = 1; p++; end
         end else break;
         hold = mode == 0 && $urandom_range(15) == 0;
+        shadow = mode == 0 && $urandom_range(15) == 0;
+        taking = $urandom_range(3) == 0;
     end
     function automatic void fail(input string s);
         $display("FAIL seed %0d clock %0d: %s", seed, clocks, s); $fatal(1);
@@ -143,6 +148,13 @@ module tb_ooo;
         end
         if (hold && boundary && rt_v != 0) fail("retired across a held instruction boundary");
         for (int i = 1; i < 3; i++) if (hold && rt_v[i] && rt_u[i-1].last) fail("retired across a held boundary inside a group");
+        for (int i = 1; i < 3; i++) if (shadow && rt_v[i] && rt_u[i-1].last) fail("two instructions retired in the shadow");
+        // An interrupt: nothing retires, and the program goes on where it was
+        if (int_take) begin
+            if (rt_v != 0 || !hold || !boundary || dut.u_rob.cnt == 0) fail("interrupt taken at a wrong place");
+            if (!rt_u[0].eip[31] && rt_u[0].eip != done_n) fail($sformatf("interrupt before %0h, expected %0h", rt_u[0].eip, done_n));
+            taken_ints++;
+        end
         // Cancelled micro-ops must not take a port
         if (restart) cut <= 1; else if (clear) cut <= 0;
         for (int p = 0; p < 5; p++) if (iss[p].v && age(iss[p].tag) >= 32'(dut.u_rob.cnt)) fail("cancelled micro-op issued");
@@ -173,6 +185,7 @@ module tb_ooo;
             // The handler repairs the cause; the micro-op runs again
             prog[done_n].fault = 0;
         end
+        if (int_take) begin onwrong = 0; pc = done_n; end
         if (fault || flush) begin onwrong = 0; pc = done_n; flushes <= flushes + 32'(flush); end
         if (chk) begin
             #0.1;

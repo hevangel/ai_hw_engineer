@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A 32-bit protected-mode program that raises exceptions and handles them.
 
-usage: gen_exc.py SEED OUTPUT [paging]
+usage: gen_exc.py SEED OUTPUT [paging] [irq]
 Cases in random order, with arithmetic between them, first at privilege level 0
 and then at level 3. The handlers return with IRETD; a page fault on a page that
 is not present maps it and returns to the same instruction. The expected
@@ -18,6 +18,7 @@ import keystone
 
 seed, out = int(sys.argv[1]), sys.argv[2]
 paging = "paging" in sys.argv
+irq = "irq" in sys.argv                           # lockstep.cpp raises INTR and NMI at random
 rng = random.Random(seed)
 ks = keystone.Ks(keystone.KS_ARCH_X86, keystone.KS_MODE_32)
 
@@ -130,6 +131,11 @@ back()
 code[prot - 4:prot] = struct.pack("<i", len(code) - prot)
 emit(f"pop eax; add esp, 4; mov eax, dword ptr [{RESUME}]; mov dword ptr [esp], eax")
 back()
+# Hardware interrupts: vectors 20h to 27h, two that are exceptions with an error code
+# elsewhere (10, 12), and NMI
+for v in [2, 10, 12] + list(range(0x20, 0x28)):
+    common[v] = handler(False)
+    back()
 # End of the program, reached from level 3
 common[0x33] = here()
 emit("hlt")
@@ -137,7 +143,7 @@ handlers = code
 code, ORG = main, 0x10000
 
 for v, h in common.items():
-    gate(v, h, dpl=3 if v in (3, 0x31, 0x33) else 0, trap=v in (0x32,) or (v == 0x31 and rng.random() < .5))
+    gate(v, h, dpl=3 if v in (3, 0x31, 0x33) else 0, trap=v in (0x32, 0x27) or (v == 0x31 and rng.random() < .5))
 gate(0x35, common[0x30], present=False)
 for v in range(NVEC, 256):                        # good gates behind the limit
     gate(v, common[0x30], dpl=3)
@@ -237,6 +243,16 @@ def case(kind, user):
             emit(f"mov dword ptr [{pte}], {target << 12 | 0x67}")
             emit(f"invlpg [{a}]" if rng.random() < .7 else "mov eax, cr3; mov cr3, eax")
             emit(f"add ebx, dword ptr [{a}]; rol ebx, 7")
+    elif kind == "string":                        # interruptible between its iterations
+        emit(f"cld; mov esi, {DATA}; mov edi, {DATA + 0x800}; mov ecx, {rng.randrange(1, 80)}")
+        raw(rng.choice([b"\xf3\xa5", b"\xf3\xab", b"\xf3\xa4"]))
+    elif kind == "wait" and irq and not user:     # HLT until an interrupt; STI holds them off for one instruction
+        emit(rng.choice(["sti; hlt", "cli; nop; nop; sti; hlt", "cli; nop; sti; nop; cli; nop; sti"]))
+    elif kind == "masked" and irq and not user:
+        emit("cli")
+        for _ in range(rng.randrange(3, 12)):
+            noise()
+        emit(rng.choice(["sti", "sti; cli; sti", "sti; nop"]))
     elif kind == "pf" and paging and absent:
         n = absent.pop()
         a = n << 12 | rng.randrange(0, 4000) & ~3
@@ -277,12 +293,15 @@ def case(kind, user):
 
 
 KINDS = ["div", "ud", "int3", "int", "int0", "limit", "np", "cli", "cr", "ltr", "df", "pf", "pf", "pf", "prot", "fetch",
-         "accessed", "iret", "remap", "remap"]
+         "accessed", "iret", "remap", "remap",
+         "string", "string", "wait", "masked"]
 
 # main, at 10800h
 emit(f"mov esp, {STACK0}")
 emit("xor eax, eax; xor ebx, ebx; xor ecx, ecx; xor edx, edx; xor esi, esi; xor edi, edi; xor ebp, ebp")
 raw(dtr(2, PSEUDO)); raw(dtr(3, PSEUDO + 8)); emit(f"mov ax, {TSEL}; ltr ax; xor eax, eax")
+if irq:
+    emit("sti")
 for _ in range(rng.randrange(8, 20)):
     case(rng.choice(KINDS), False)
 # Down to level 3
@@ -302,7 +321,7 @@ for base in (DATA, 0x73000, 0x74000):
     for i in range(base, base + 0x200):
         mem[i] = rng.getrandbits(8)
 
-ctl = 32
+ctl = 32 | (64 if irq else 0)
 cr3 = 0
 if paging:
     ctl |= 1 | 2

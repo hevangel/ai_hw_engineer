@@ -20,7 +20,7 @@ in the [implementation plan](implementation_plan.md), all measurements are in th
 | 3 Execution | Integer part done. **x87 is missing** |
 | 4 Memory order buffer, data cache | Done, inside `p6_mob`; snoop port tested at block level |
 | 5 Fetch, decoders, microcode, core | Done for integer instructions, in twelve stages |
-| 6 `p6_mmu`, `p6_sys` | Paging, and delivery of exceptions and software interrupts in 32-bit protected mode with IRETD, MOV CR, LGDT, LIDT, LTR, INVLPG, CLI, STI. MTRRs, segmentation and task switches are missing |
+| 6 `p6_mmu`, `p6_sys` | Paging, and delivery of exceptions, software and hardware interrupts in 32-bit protected mode with IRETD, MOV CR, LGDT, LIDT, LTR, INVLPG, CLI, STI. MTRRs, segmentation and task switches are missing |
 
 The core runs 16- and 32-bit integer programs in lockstep with Unicorn, also with paging. Last full run: lint, block tests,
 360 random programs, 210 programs with paging, 200 with exceptions, front-end clocks, ten C programs in six variants and synthesis of thirteen
@@ -29,9 +29,8 @@ repository; its own clocks have not changed since, and the comparison was not ru
 
 ## Remaining, in the suggested order
 
-1. **Rest of step 6**: hardware interrupts first (`hold` and `boundary` of `p6_ooo`, through the delivery of `p6_sys`);
-   then segment registers with their limits (MOV and POP to them, far transfers, nulling by IRET), POPF, 16-bit gates and
-   IRET for DOS, task switches, virtual-8086 mode and the MTRRs. Real mode interrupts are needed for a PC to boot.
+1. **Rest of step 6**: segment registers with their limits (MOV and POP to them, far transfers, nulling by IRET);
+   then POPF, 16-bit gates and IRET and real-mode interrupts for DOS, task switches, virtual-8086 mode and the MTRRs.
 2. **x87** (rest of step 3): start from the pipelined unit in `design/intel_pentium/p5` with P6 latencies; FCMOV, FCOMI; FXCH only in the alias table.
    The register numbers from 8 up and 80-bit data paths are already in the engine.
 3. **Step 7, `p6_l2` and `p6_bus`**: private L2, bus in phases, snoops, deferred replies, and coherence of the instruction cache with stores.

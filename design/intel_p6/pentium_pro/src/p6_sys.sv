@@ -8,14 +8,30 @@
 // through the MMU and the data cache, changes the state at the end and says
 // where fetching goes on. Nothing is changed if a check fails.
 //
+// Hardware interrupts: INTR with its vector, taken between instructions while
+// IF is set, and NMI. `hold` makes retirement stop at the next instruction
+// boundary, and `take` says it has. HLT waits here for one.
+// ASSUMPTION P22: the vector is on `intr_vec` in the clock of `inta`; the
+// bus cycles of the acknowledge come with the bus unit.
+//
 // Not there: task gates and task switches, 16-bit gates and stacks, LDT,
-// virtual-8086 mode, hardware interrupts. These stop the core.
+// virtual-8086 mode. These stop the core.
 module p6_sys
     import p6_pkg::*;
 (
     input  logic          clk, rst_n,
     input  sys_t          rst_sys,               // state after reset
     output sys_t          sys,
+    // Interrupts
+    input  logic          intr,
+    input  logic [7:0]    intr_vec,
+    input  logic          nmi,
+    output logic          inta,
+    output logic          hold,                  // stop at the next instruction boundary
+    input  logic          take,                  // ... it has; `eip` is the instruction not started
+    input  logic          retired,               // an instruction has retired
+    output logic          shadow,                // one instruction runs before interrupts count again
+    output logic          halted_if0,            // HLT with interrupts off: only NMI wakes it
     // The oldest micro-op
     input  logic          fault,
     input  logic [9:0]    code,                  // vector, V_SOFT | vector, V_SYS | {field, SY_*}
@@ -60,7 +76,7 @@ module p6_sys
     output logic [31:0]   cr2,
     output logic [3:0]    pf_err,
     // For the test bench: a system instruction has ended (1), an exception or
-    // interrupt has been delivered (2)
+    // software interrupt has been delivered (2), a hardware interrupt (3)
     output logic [1:0]    ev,
     output logic [7:0]    ev_vec,
     output logic [31:0]   ev_err, ev_eip
@@ -69,7 +85,7 @@ module p6_sys
         IDLE, DRAIN, START, MT, MA,
         GATE, GATEC, CSC, TSSR, TSSC, SSC, ACC1, ACC2, PUSH, COMMIT,
         POPC, RCS, ROUT, RSS, RACC1, RACC2, RET,
-        DTR, TRD, DONE, SHUT
+        DTR, TRD, DONE, SHUT, HALT
     } st_t;
     st_t st, ret;
 
@@ -107,7 +123,7 @@ module p6_sys
 
     // The event being delivered
     logic [7:0]  vec;
-    logic        swi, dlv;                      // INT n; a delivery is under way
+    logic        swi, dlv, hw;                      // INT n; a delivery is under way
     logic [31:0] err;
     function automatic logic has_err(input logic [7:0] v);
         return v == 8 || (v >= 10 && v <= 14) || v == 17;
@@ -115,6 +131,19 @@ module p6_sys
     function automatic logic contributory(input logic [7:0] v);
         return v == 0 || (v >= 10 && v <= 13);
     endfunction
+
+    // ------------------------------------------------------------------
+    // NMI is taken on its edge, and then not again until an IRET
+    logic nmi_q, nmi_pend, nmi_blk, sti_shadow;
+    logic nmi_req, intr_req;
+    assign nmi_req = nmi_pend && !nmi_blk;
+    assign intr_req = intr && ifl;
+    assign hold = cr0[0] && st == IDLE && !sti_shadow && (intr_req || nmi_req);
+    assign shadow = sti_shadow;
+    logic accept;                                // the interrupt is taken in this clock
+    assign accept = (st == IDLE && take) || (st == HALT && (intr_req || nmi_req));
+    assign inta = accept && !nmi_req;
+    assign halted_if0 = st == HALT && !ifl;
 
     // ------------------------------------------------------------------
     // One access of up to eight bytes, in pieces of one quadword each
@@ -162,7 +191,7 @@ module p6_sys
     endfunction
     /* verilator lint_on UNUSEDSIGNAL */
     logic ext;                                   // the fault comes while delivering an exception
-    assign ext = dlv && !swi;
+    assign ext = dlv && !swi;                    // also set for a hardware interrupt
 
     // Frame to push, deepest first: SS, ESP, EFLAGS, CS, EIP, error code
     logic [2:0]  pi;                             // next of them
@@ -177,7 +206,7 @@ module p6_sys
     always_comb case (pi)
         0: pword = {16'b0, ss_sel};
         1: pword = esp;
-        2: begin pword = eflags; if (!swi && vec != 8) pword[16] = 1; end   // RF for faults
+        2: begin pword = eflags; if (!swi && !hw && vec != 8) pword[16] = 1; end   // RF for faults
         3: pword = {16'b0, cs_sel};
         4: pword = swi ? rnext : reip;
         default: pword = err;
@@ -213,34 +242,44 @@ module p6_sys
         // An exception found here: of a system instruction, or during a delivery
         `define RAISE(v, e) \
             begin \
-                if (dlv && !swi && vec == 8) begin st <= SHUT; stop_vector <= 8; end \
+                if (dlv && !swi && !hw && vec == 8) begin st <= SHUT; stop_vector <= 8; end \
                 else begin \
-                    if (dlv && !swi && ((contributory(vec) && contributory(v)) || (vec == 14 && (contributory(v) || (v) == 8'd14)))) \
+                    if (dlv && !swi && !hw && ((contributory(vec) && contributory(v)) || (vec == 14 && (contributory(v) || (v) == 8'd14)))) \
                         begin vec <= 8; err <= 0; end \
                     else begin vec <= v; err <= e; end \
-                    swi <= 0; dlv <= 1; st <= GATE; \
+                    swi <= 0; hw <= 0; dlv <= 1; st <= GATE; \
                 end \
             end
+        nmi_q <= nmi;
+        if (nmi && !nmi_q) nmi_pend <= 1;
+        if (retired) sti_shadow <= 0;
         ev <= 0; forget <= 0; tlb_flush <= 0; tlb_flush_all <= 0; tlb_inv <= 0;
         case (st)
-            IDLE: if (fault && cr0[0]) begin
+            IDLE: if (take) begin
+                reip <= eip; dlv <= 1; swi <= 0; hw <= 1; st <= DRAIN; sti_shadow <= 0;
+                if (nmi_req) begin vec <= 8'd2; nmi_pend <= 0; nmi_blk <= 1; end
+                else vec <= intr_vec;
+                err <= 0; rcode <= 10'h3ff;
+            end else if (fault && cr0[0]) begin
+                sti_shadow <= 0; hw <= 0;
                 rcode <= code; reip <= eip; rnext <= next; rdst <= dst; dlv <= 0; swi <= 0; st <= DRAIN;
                 if (code == {2'b0, 8'd14}) begin cr2 <= f_cr2; pf_err <= f_err; end
             end
             DRAIN: if (sb_empty) begin st <= START; forget <= 1; end
-            START: case (rcode[9:8])
+            START: if (hw) st <= GATE;
+                   else case (rcode[9:8])
                 2'b00: begin                     // an exception
                     vec <= rcode[7:0]; dlv <= 1; st <= GATE;
                     err <= rcode[7:0] == 14 ? {28'b0, pf_err} : 32'd0;
                 end
                 2'b11: begin vec <= rcode[7:0]; swi <= 1; dlv <= 1; err <= 0; st <= GATE; end
-                2'b10: if (cpl != 0) `RAISE(8'd13, 32'd0) else begin st <= SHUT; stop_vector <= 32'h200; end   // HLT
+                2'b10: if (cpl != 0) `RAISE(8'd13, 32'd0) else st <= HALT;
                 default: begin                   // system instructions
                     st <= DONE; go_la <= base[1] + rnext; ev <= 1; ev_eip <= reip;
                     if (sop == 0) begin st <= SHUT; stop_vector <= 32'h100; ev <= 0; end
                     else if (sop inside {SY_CLI, SY_STI}) begin
                         if (cpl > iopl) begin ev <= 0; `RAISE(8'd13, 32'd0) end
-                        else ifl <= sop == SY_STI;
+                        else begin ifl <= sop == SY_STI; if (sop == SY_STI && !ifl) sti_shadow <= 1; end
                     end else if (sop != SY_IRET && cpl != 0) begin ev <= 0; `RAISE(8'd13, 32'd0) end
                     else case (sop)
                         SY_IRET: begin
@@ -269,6 +308,12 @@ module p6_sys
                     endcase
                 end
             endcase
+
+            HALT: if (intr_req || nmi_req) begin
+                reip <= rnext; dlv <= 1; swi <= 0; hw <= 1; err <= 0; st <= GATE;
+                if (nmi_req) begin vec <= 8'd2; nmi_pend <= 0; nmi_blk <= 1; end
+                else vec <= intr_vec;
+            end
 
             // --------------------------------------------------------------
             // Memory
@@ -327,7 +372,7 @@ module p6_sys
             end
             // The accessed bits of the descriptors
             ACC1: begin
-                pi <= inner ? 3'd0 : 3'd2; perr <= !swi && has_err(vec);
+                pi <= inner ? 3'd0 : 3'd2; perr <= !swi && !hw && has_err(vec);
                 if (!inner) nesp <= esp;
                 if (!csd[40]) `ACCESS(gsel + 32'd5, 4'd1, 1'b1, {56'b0, csd[47:41], 1'b1}, 1'b1, ACC2)
                 else st <= ACC2;
@@ -345,7 +390,7 @@ module p6_sys
                 tf <= 0; eflh[0] <= 0; eflh[2] <= 0; eflh[3] <= 0;        // NT, RF, VM
                 if (!gate[40]) ifl <= 0;          // an interrupt gate
                 go_la <= dbase(csd) + neip; st <= DONE; dlv <= 0;
-                ev <= 2; ev_vec <= vec; ev_err <= err; ev_eip <= swi ? rnext : reip;
+                ev <= hw ? 2'd3 : 2'd2; ev_vec <= vec; ev_err <= err; ev_eip <= swi ? rnext : reip;
             end
 
             // --------------------------------------------------------------
@@ -392,6 +437,7 @@ module p6_sys
             RET: begin
                 cs_sel <= nsel; base[1] <= dbase(csd); cs32 <= 1; cpl <= ncpl;
                 if (outer) begin ss_sel <= nss; base[2] <= dbase(ssd); ss32 <= 1; end
+                nmi_blk <= 0;
                 // What the level before the return may change
                 tf <= nfl[8]; eflh[0] <= nfl[14]; eflh[2] <= 0; eflh[4] <= nfl[18]; eflh[7] <= nfl[21];
                 if (cpl <= iopl) ifl <= nfl[9];
@@ -419,7 +465,7 @@ module p6_sys
             default: ;
         endcase
         if (!rst_n) begin
-            st <= IDLE; dlv <= 0; swi <= 0; cr2 <= 0; pf_err <= 0;
+            st <= IDLE; dlv <= 0; swi <= 0; hw <= 0; nmi_q <= 0; nmi_pend <= 0; nmi_blk <= 0; sti_shadow <= 0; cr2 <= 0; pf_err <= 0;
             cr0 <= 32'h10 | {31'b0, rst_sys.pe} | {rst_sys.pg, 14'b0, rst_sys.wp, 16'b0};
             cr4 <= {24'b0, rst_sys.pge, 1'b0, rst_sys.pae, rst_sys.pse, 4'b0};
             cr3 <= rst_sys.cr3; base <= rst_sys.base; cs32 <= rst_sys.cs32; ss32 <= rst_sys.ss32;

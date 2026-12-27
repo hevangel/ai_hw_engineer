@@ -15,6 +15,7 @@
 | Paging unit | Random tables, controls and requests on three ports, table changes with their flush, directed races (`tb/tb_mmu.sv`) | A page walk written from V3 chapter 3 |
 | Paging in the core | Random programs behind scattered, large and PAE tables, with missing and read-only pages; programs that map pages and use them at once (`tb/test_paging.sh`) | Unicorn: registers, flags, memory, dirty bits, CR2. Supervisor mode only; error codes are checked by `tb_mmu` |
 | Exceptions | Random order of faults, software interrupts, gate and privilege errors, demand paging, self-remapping and IRET, at levels 0 and 3, flat and paged (`tb/test_exc.sh`) | Vectors and error codes worked out in `tb/gen_exc.py` from V3 chapter 5; Unicorn raises each exception and runs the handlers and IRET; the bench builds the stack frame |
+| Hardware interrupts | The exception programs with INTR and NMI at random clocks, STI shadow, HLT, interrupted string instructions (`tb/test_exc.sh`); random take and shadow in `tb/tb_ooo.sv` | The bench builds the frame from V3 chapter 5; Unicorn runs the handlers |
 | System | Directed programs and the shared protection cases | V3 |
 | New instructions, PAE, MTRR, machine check | Directed programs | V2, V3 |
 | Bus | Protocol monitor, random wait, snoop, retry and defer | V1 chapters 3 to 5 |

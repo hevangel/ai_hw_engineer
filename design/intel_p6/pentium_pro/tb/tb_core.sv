@@ -5,6 +5,9 @@ module tb_core
     input  logic          clk, rst_n,
     input  logic          mode32,
     input  logic [31:0]   base, rst_eip,
+    input  logic          intr, nmi,
+    input  logic [7:0]    intr_vec,
+    output logic          inta,
     input  logic [31:0]   cr3,
     input  logic [5:0]    paging,                // user, PGE, PAE, PSE, WP, PG
     output logic [31:0]   cr2,
