@@ -13,16 +13,36 @@ BIOS and VGA BIOS.
 No change to either chip was needed. The faults met while bringing it up were
 in the testbench.
 
+## Set-up firmware
+
+`scripts/run_setup.sh` passed on 2026-12-27.
+
+| Rows populated (MB) | Clocks | DRAM accesses, errors | PCI bursts held | Invalidations | L2 SRAM writes |
+|---|---|---|---|---|---|
+| 8, 2 | 24,200,000 | 194,044, 0 | 2 | 64 | 91,564 |
+| 2, 0, 32, 8, 2 | 27,000,000 | 242,210, 0 | 2 | 64 | 126,380 |
+
+With the processor's EADS# input cut, the run fails at the DMA write step
+(code 80), so that step does detect a stale L1.
+
+Found while writing it: with the latency timer at 32 clocks no burst to ISA
+memory survives, because the 82378IB takes about 100 clocks a dword and the
+82424TX then ends the burst. That is the PCI rule working; the firmware sets
+240 clocks. The 82378IB ends each transaction after one dword, so no burst
+ever carries two.
+
 ## What this shows, and what it does not
 
 The processor bus, the 82424TX's routing of memory and I/O, its DRAM
 controller, the PCI link to the 82378IB, that chip's BIOS decode, ISA cycles
 and timers ran firmware written by others.
 
-- Only reset settings: one 2 MB DRAM row, no L2 cache, no posting, no
-  shadowing, no DMA. The BIOS programs neither bridge. It does write
-  configuration mechanism #1 (CF8h-CFFh), which this chip set does not have,
+- Under the BIOS, only reset settings: the BIOS programs neither bridge. It does
+  write configuration mechanism #1 (CF8h-CFFh), which this chip set does not have,
   and finds no PCI devices.
+- The set-up firmware was written here, from the same specifications as the
+  chips, several of whose registers are reconstructed. It shows the parts work
+  together, not that they match Intel's.
 - The processor is this repository's transaction reference model, not the
   [pipelined 486](../../../design/intel_80486dx/) and not hardware.
 - The keyboard controller, CMOS clock and VGA are models with only the

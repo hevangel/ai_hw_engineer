@@ -40,7 +40,12 @@ module saturn_486 (
     output logic             dirty_o,
     input  wire logic        dirty_i,
     output logic             dwe_n,
+    // ISA DMA
+    input  wire logic [7:0]  dreq,
+    output logic [7:0]       dack_n,
+    output logic             tc,
     // for the testbench to watch
+    output logic             pci_frame_n, pci_irdy_n, pci_trdy_n, snoop_n,
     output logic             halted, shutdown, retire,
     output logic [31:0]      eip, cs_base
 );
@@ -74,6 +79,10 @@ module saturn_486 (
         .pcd_o(), .pwt_o(), .d_o(d_cpu), .dp_o(), .dp_oe(), .pchk_n(),
         .d_oe(), .retire, .halted, .shutdown, .debug_state);
 
+    assign pci_frame_n = frame_n;
+    assign pci_irdy_n = irdy_n;
+    assign pci_trdy_n = trdy_n;
+    assign snoop_n = eads_n;
     assign eip = debug_state[32*8 +: 32];
     assign cs_base = debug_state[32*17 +: 32];
 
@@ -120,10 +129,10 @@ module saturn_486 (
         .cpureq_n(req_n), .gnt0_n(), .gnt1_n(), .cpugnt_n(gnt_n), .siognt_n(),
         .sysclk(), .bale(), .aen, .sa, .sbhe_n, .memr_n, .memw_n, .smemr_n(),
         .smemw_n(), .ior_n, .iow_n, .sd_o, .sd_oe(), .sd_i, .memcs16_n(1'b1),
-        .iocs16_n(1'b1), .iochrdy(1'b1), .zerows_n(1'b1), .refresh_n, .tc(),
+        .iocs16_n(1'b1), .iochrdy(1'b1), .zerows_n(1'b1), .refresh_n, .tc,
         .bios_cs, .cs_rtc(), .cs_kbc(), .cs_ide(), .cs_fdc(), .cs_com_a(),
         .cs_com_b(), .cs_lpt(), .cs_port92(), .cs_cfg_page(), .cs_cfg_ram(),
         .rstdrv(), .pit_clk, .irq, .irq8_n, .ferr_irq13(1'b0), .ignne_n,
         .intr, .nmi, .iochk_n(1'b1), .spkr(), .alt_a20, .alt_rst_n,
-        .dreq('0), .dack_n());
+        .dreq, .dack_n);
 endmodule

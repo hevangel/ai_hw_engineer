@@ -12,6 +12,7 @@ against the chip set designs in this repository.
 | PCI to ISA bridge, arbiter, 8259, 8254, 8237 | [82378IB](../../../design/intel_420tx/intel_82378ib/) | RTL |
 | DRAM (page mode), L2 SRAMs | the 82424TX testbench models | testbench |
 | BIOS ROM, VGA ROM and text memory, VGA registers, CMOS clock, keyboard controller | behavioural | testbench |
+| A test device on DMA channel 2 | behavioural | testbench |
 
 One clock drives the processor, the bridge and PCI. The 82378IB sits at
 IDSEL AD18 (device 2). The 82424TX's reset requests and port 92h restart the
@@ -31,15 +32,32 @@ Not stored here. Both images are from Bochs commit
 | System BIOS (64 KB, LGPL) | `bochs/bios/BIOS-bochs-legacy` | `ea664bfc414327ee0eff5b62484804774ccf95ddebf87c1e982d3d63aceeef62` |
 | VGA BIOS (32 KB, LGPL) | `bochs/bios/VGABIOS-lgpl/VGABIOS-lgpl-latest.bin` | `157ee2e631c429114e48a8051c029ee79f1dc5adae59dd18178a6c6673c7cf37` |
 
+## Set-up firmware
+
+[`fw/setup.s`](../fw/setup.s) is a 64 KB ROM of our own that runs from reset in
+place of a BIOS. In order it: finds the two bridges with configuration
+mechanism #2; sizes the five DRAM rows; shadows its own segment into DRAM;
+enables the write-back L2 cache, the L1, all posting and PCI bursts, and
+MEMCS#; tests memory; writes a burst to the VGA window; counts timer
+interrupts; runs DMA into a cached buffer and back out of dirty lines; then
+flushes, turns the L2 off and reads again. It reports on port 402h and halts.
+
+The DMA test device: a write to port E0h raises DREQ2; it supplies bytes
+i ^ 5Ch for a transfer to memory and sums bytes taken from memory, readable at
+E1h.
+
 ## Acceptance
 
 The self test runs from the reset vector to the boot attempt: the VGA BIOS is
 installed, the system BIOS banner is in text memory, the debug port reports
 "No bootable device", and the DRAM model saw no timing violation.
 
+The set-up firmware reports "SETUP PASS" and the right DRAM size for two row
+populations, and the testbench itself sees PCI bursts, processor
+invalidations, L2 SRAM writes and the DMA bytes.
+
 ## Not modelled
 
-A disk, a floppy drive, interrupts from ISA devices, a real VGA, L1 snooping by
-DMA (no DMA is started). This BIOS has no PCI support and programs nothing in
-either bridge, so the chip set runs with its reset settings: one DRAM row of
-2 MB, no L2 cache, no posting, no shadowing. There is no web interface.
+A disk, a floppy drive, interrupts from ISA devices other than the timer, a
+real VGA, SMM. The Bochs BIOS has no PCI support and programs neither bridge,
+so under it the chip set keeps its reset settings. There is no web interface.
