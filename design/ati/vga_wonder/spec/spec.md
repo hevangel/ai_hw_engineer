@@ -55,29 +55,43 @@ The ROM's handling of 1CEh matches the EGA Wonder 800+ style (spec 5.2 of [ega_w
 
 Sweep of all 256 values of the word 04h high byte (other words 0), setting mode 3 and then 12h:
 
-| High byte | Mode 3 | Then mode 12h |
+| High byte | Mode 3 text | Then mode 12h |
 | --- | --- | --- |
-| 06h-08h, 16h, 1Ah, 1Ch-1Fh, 50h upwards (185 values) | colour, 400 lines | accepted |
-| 20h-2Fh | colour, 400 lines | refused |
-| 10h-12h, 17h, 18h | colour, 200 lines | accepted |
-| 04h, 05h, 09h, 0Ch-0Fh, 13h, 19h | colour, 350 lines | accepted |
-| 00h-02h, 0Ah, 0Bh, 14h, 15h, 1Bh | mode 7 | accepted |
-| 30h-4Fh | mode 7 | refused |
+| 16h, 1Ah, 1Ch, 1Dh, 1Eh and most values from 50h up (182 values) | VGA 720x400 (9x16) | accepted |
+| 20h-2Fh | 640x400 (8x16) | refused |
+| 06h-08h | 640x400 (8x8 double-scanned, CGA style) | accepted |
+| 04h, 05h, 09h, 0Ch, 0Dh and others (33 values) | 350 lines (8x14, EGA) | accepted |
+| 10h-12h, 17h, 18h | 200 lines (CGA) | accepted |
+| 00h-02h, 0Ah, 0Bh, 14h, 15h, 1Bh, 03h | mode 7 | accepted |
+| 40h-4Fh and related | mode 7 | refused |
 
-The checks use 04h = 0800h. The bit fields inside the byte are not decoded; the manual's VSETUP names the choices (VGA, EGA, CGA, monochrome) but not the storage.
+The checks use 04h = 1600h (VGA). The bit fields inside the byte are not decoded; the manual's VSETUP names the choices but not the storage.
 
 ## 5. Base VGA
 
 The plan is to reuse [design/ibm_vga](../../../ibm_vga/README.md) for the VGA register set and DAC, on the assumption that the 18800 is register compatible (the manual claims "100%").
 
+## 5.1 RTL, first stage
+
+| File | Content |
+| --- | --- |
+| `src/ati18800_regs.sv` | 1CEh/1CFh, indices A0h-BFh, 93C46 pins, memory strap, page field |
+| `src/ati_vga_rom.sv` | 32 KB ATI BIOS |
+| `src/ati_vga_wonder.sv` | card top: the above around [design/ibm_vga](../../../ibm_vga/README.md), unmodified |
+
+Lint is clean for the ATI files. Formal (`formal/ati18800_regs.sby`, k-induction and 3 covers) passes. Card synthesis with memories black-boxed: 28557 cells, no latches. `scripts/check_frames.py` runs the BIOS on the RTL and pixel-compares 720x400 text, 640x480x16 and 132x44 text (9/9). Forcing B7h bit 3 to 1 in the RTL fails 2 checks, so the EEPROM path is exercised.
+
+In 132-column text the RTL takes its dot clock from whichever oscillator enable Misc Output selects, so frame geometry is checked but not the ATI clock frequency.
+
 ## 6. Gaps
 
 1. **EEPROM bit fields** are not decoded (section 4). Word 02h is read but its effect was not isolated.
-2. Monitor detection is modelled only as the DAC sense comparator.
-3. Timing of ATI modes (clock select, interlace) is not checked.
-4. Bank switching, packed-pixel memory layout, Hercules/CGA emulation and the bus mouse have not been traced.
-5. No ATI DOS software has been run; the available driver disks are from 1992-94 and target later chips, apart from small utilities.
-6. No primary 18800 datasheet has been found.
+2. **Not in the RTL:** 512 KB memory and the page register, packed 256-colour and 1024x768 scan-out (modes 61h-67h), ATI clock select and CRTC 17h bit 2 (mode 54h), B4h write protect, CGA and Hercules emulation, bus mouse, 16-bit data.
+3. Monitor detection is modelled only as the DAC sense comparator.
+4. Timing of ATI modes (clock select, interlace) is not checked.
+5. Hercules/CGA emulation and the bus mouse have not been traced.
+6. No ATI DOS software has been run; the available driver disks are from 1992-94 and target later chips, apart from small utilities.
+7. No primary 18800 datasheet has been found.
 
 ## 7. Assumption ledger
 
@@ -87,3 +101,5 @@ The plan is to reuse [design/ibm_vga](../../../ibm_vga/README.md) for the VGA re
 | A2 | 3C2h bit 4 reads 1 when DAC entry 0 outputs are below the IBM VGA sense threshold | design/ibm_vga V21 |
 | A3 | B6h bit 4 or 3 doubles the horizontal timing | vgadoc (bit 4); bit 3 inferred from mode 67h |
 | A4 | The 18800 is register compatible with IBM VGA | manual claim |
+| A5 | 1CEh/1CFh decode on A15-A0 | the ROM's base word; the card's decode is not documented |
+| A6 | The ROM dump is in CPU order | it starts 55h AAh |

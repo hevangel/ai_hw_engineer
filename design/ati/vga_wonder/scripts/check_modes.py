@@ -23,7 +23,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import trace_rom as t  # noqa: E402
 
-COLOUR = "4=0800"                   # word 4: VGA colour, 400 lines (spec section 4)
+COLOUR = "4=1600"                   # word 4: VGA colour, 400 lines (spec section 4)
 MULTISYNC = "8=5000"                # word 8: multisync monitor
 # mode: (character clocks across, needs multisync, needs 512 KB) from App. B
 ATI = {0x54: (100, True, False), 0x61: (80, False, True), 0x62: (80, False, True),
@@ -61,6 +61,12 @@ def main():
         v = t.vertical(c)
         check(why == "ok" and got == mode and hde == cols and v == lines,
               f"VGA mode {mode:02X}h: {hde} clocks x {v} lines (want {cols} x {lines})")
+    why, got, hde, c = run(0x03, False)
+    cell_w = 8 if c.reg.get((0x3C4, 1), 0) & 1 else 9
+    cell_h = (c.reg.get((0x3D4, 9), 0) & 0x1F) + 1
+    dbl = c.reg.get((0x3D4, 9), 0) >> 7
+    check((cell_w, cell_h, dbl) == (9, 16, 0),
+          f"VGA mode 03h text cell {cell_w}x{cell_h}, double scan {dbl} (720x400, manual App. B '3+')")
     for mode in TEXT132:
         why, got, hde, c = run(mode, True)
         check(why == "ok" and hde == 132, f"mode {mode:02X}h: 132 columns (got {hde})")

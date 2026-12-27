@@ -154,15 +154,16 @@ class Card:
         mu.reg_write(UC_X86_REG_CS, vec >> 16)
         mu.reg_write(UC_X86_REG_IP, vec & 0xFFFF)
 
-    def call(self, code):
+    def call(self, code, seg=0, off=0x7D00):
         mu = self.mu
-        mu.mem_write(0x7D00, code + b"\xf4")
-        for r, v in ((UC_X86_REG_CS, 0), (UC_X86_REG_SS, 0), (UC_X86_REG_SP, 0x7000),
+        mu.mem_write((seg << 4) + off, code + b"\xf4")
+        for r, v in ((UC_X86_REG_CS, seg), (UC_X86_REG_SS, 0), (UC_X86_REG_SP, 0x7000),
                      (UC_X86_REG_DS, 0x40), (UC_X86_REG_ES, 0)):
             mu.reg_write(r, v)
-        end = 0x7D00 + len(code)
+        start = (seg << 4) + off
+        end = start + len(code)
         try:
-            mu.emu_start(0x7D00, end, count=20_000_000)
+            mu.emu_start(start, end, count=20_000_000)
         except UcError as e:
             return f"cpu error {e}"
         at = (mu.reg_read(UC_X86_REG_CS) << 4) + mu.reg_read(UC_X86_REG_IP)

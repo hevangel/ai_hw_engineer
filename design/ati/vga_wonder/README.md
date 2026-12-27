@@ -2,7 +2,7 @@
 
 Member issue: [#518](https://github.com/hevangel/ai_hw_engineer/issues/518), under the [ATI family](../README.md).
 
-**Status: research and register recovery only. No RTL exists and no hardware behaviour is verified.**
+**Status: first RTL stage.** The ATI registers, EEPROM pins and BIOS run around the IBM VGA core, with VGA and 132-column frames checked. ATI's 256-colour and high-resolution modes are not in the RTL.
 
 ## What it is
 
@@ -36,7 +36,7 @@ It was ATI's first Super VGA-compatible card (DOS Days), following the [EGA Wond
 
 ## Reproduce
 
-Needs Python with `unicorn==2.1.4`.
+`sh scripts/run_all.sh` runs everything (Verilator, Yosys, SymbiYosys, Python with `unicorn==2.1.4`). Individual steps:
 
 ```sh
 python3 scripts/get_inputs.py work
