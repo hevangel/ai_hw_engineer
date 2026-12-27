@@ -35,7 +35,7 @@ This revision implements milestones **M1 (real-address mode)**, **M2 (protected 
 | `fetch_o` | out | 1 | Code fetch |
 | `inta_o` | out | 1 | Interrupt-acknowledge transaction: the read data's low byte is the vector |
 | `special_o` | out | 1 | Halt (byte address 2) or shutdown (byte address 0) special cycle |
-| `lock_o` | out | 1 | Hold `LOCK#` across locked RMW, XCHG mem, descriptor updates, and page-table updates |
+| `lock_o` | out | 1 | Hold `LOCK#` across the read and write of locked RMW, XCHG mem, descriptor updates, and page-table updates |
 | `addr_o` | out | 32 | Physical byte address (after paging) |
 | `size_o` | out | 3 | 1, 2, 3 or 4 bytes; any alignment. A paged access that crosses a page is two requests |
 | `wdata_o` | out | 32 | Write data, byte 0 in bits 7:0 |
@@ -198,6 +198,7 @@ These are behaviours that the PRM does not state and that the captures do not se
 | A21 | Shutdown: a fault during #DF delivery runs one shutdown special cycle (byte address 0: BE3#-BE0# = 1110 on the DX, A1 = 0 with BLE# on the SX, M/IO# = 1, D/C# = 0, W/R# = 1), then the core waits in shutdown until an unmasked NMI or RESET (HRM 3.1.8) | Datasheet 231630 table 5-2 and HRM 3.1.8. Checked by `tb/tb_loadall.cpp` (core port) and `tb/tb_review.cpp` (DX pins: BE0# shutdown cycle and NMI wake-up) |
 | A22 | On the 386 SX, coprocessor cycles (I/O at 800000F8h-800000FFh) drive A23 high, so the 80387SX sees them at 8000F8h-8000FFh (NPS2 = A23); other I/O cycles drive A23 from address bit 23 | Intel386 SX coprocessor interface; checked by the SX pin-level runs with the 80387SX profile decoding the pins (`design/intel_80387/intel_80387sx`) |
 | A23 | WAIT and ESC waits on BUSY# are interruptible by an enabled INTR or unmasked NMI, leaving EIP at the WAIT/ESC instruction. Once the opcode has been written to the coprocessor, waits for PEREQ are not: the coprocessor may already have popped its stack and keeps BUSY# low until the operand is transferred. If BUSY# has been active and goes inactive without PEREQ, the instruction has no operand to store and ends | 8086-family WAIT semantics and PC/AT IRQ 13 BUSY#-latch recovery; checked by `tb/tb_review.cpp` (not directly stated in the 1986 386 PRM). The PEREQ part follows from Quake 1.06, which stopped at an FSTP while it was interruptible ([failure note](../../../../failure_notes/2026-12-22-i386-x87-store-interrupt-deadlock.md)); checked by `tb/directed.s` of the [Am5x86](../../../amd_am5x86/amd_am5x86/README.md) |
+| A25 | An update of an Accessed or Busy bit reads the access byte again with LOCK# and changes only that bit. P and the type are not checked again. If S has changed, the byte just read is written back | HRM 3.5.1 requires the lock but does not describe a second check |
 | A15 | Hidden segment caches: a null selector load (MOV/POP/LxS) sets base 0, limit 0, attribute 10h; leaving V86 mode clears only the valid bit; clearing CR0.PE makes the CS cache a present read/write data segment | Not architecturally visible; matches the trace oracle's representation, which the bench compares field by field |
 
 ### 3.5 Capture-fixture properties

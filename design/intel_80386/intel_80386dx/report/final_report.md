@@ -302,6 +302,23 @@ available. See the failure notes on the
 [x87 family](../../../../failure_notes/2026-12-23-x87-intel-table-and-exception-gaps.md)
 and on [protection](../../../../failure_notes/2026-12-23-protection-audit.md).
 
+## Bus arbitration (2026-12-27, issue #623)
+
+Updates of Accessed, Dirty and Busy bits are now one locked read and write. No code
+fetch runs with `LOCK#` low. Both were wrong before.
+
+| Check | Result |
+| --- | --- |
+| `../../i486_reference/scripts/run_arbitration.sh 386dx 386sx dlc slc` | 22 of 22 runs pass. Before: 853 descriptor and 1372 page-table updates undone in 1500 loops on the DX |
+| Physical-capture replay | 1,758,690 records pass, 0 fail |
+| Lint, review, LOADALL, x87 trap and protection cases | pass |
+| Linux 1.2.13 boot | pass, 83,083,264 clocks |
+
+A page walk that sets a bit has more bus cycles than before. The lockstep runs with Bochs were
+not repeated. HOLD still waits for both halves of a misaligned transfer. The real 386
+allows it in between (231732-005 sec. 3.6). See the
+[failure note](../../../../failure_notes/2026-12-27-x86-second-bus-master.md).
+
 ## Limits
 
 - **Function only.** No clock-for-clock timing, no bus-cycle equivalence with a physical part, and no electrical behaviour. The bus units are checked functionally at their pins (lanes, byte enables, splitting, BS16#, wait states, INTA and halt cycles).
