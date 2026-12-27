@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IBM PC 5150 · Tutorial</title>
+<style>
+body {margin:0 auto; padding:5vh 6vw; max-width:42rem; background:#faf8f1; color:#172c34; font:1.12rem/1.6 system-ui}
+h1 {font: bold clamp(2rem,5vw,3rem)/1.12 Georgia}
+header,h2 {font:bold 1rem monospace; color:#00685e; letter-spacing:.05em; text-transform:uppercase}
+h2 {margin-top:2rem}
+section {margin:2rem 0; padding:1.4rem; border-left:4px solid #007568; background:#e2efe9}
+section h2 {margin:0}
+summary {cursor:pointer; font-weight:bold; color:#005951}
+</style>
+<header>Computer architecture · IBM PC 5150</header>
+<main>
+<h1>Why pair a 16-bit CPU with an 8-bit bus?</h1>
+<h2>What changed</h2>
+<p>The 8088 runs 16-bit x86 code while using inexpensive byte-wide peripherals and memory. Expansion boards made the same base machine useful in different roles.</p>
+<h2>How it works</h2>
+<p>The bus interface fetches bytes into a four-byte instruction queue while the execution unit works. A word load needs two byte transfers and competes with instruction fetch. A taken jump discards queued sequential bytes.</p>
+<section>
+<h2>Try it on paper or at the panel</h2>
+<p>Capture CPU bus activity during startup. For a 16-bit read starting at physical address 0x500, predict the addresses and byte order for 0x1234.</p>
+<details><summary>Check your reasoning</summary>
+<p>The CPU reads 0x34 at 0x500 and 0x12 at 0x501. Little-endian order describes placement. Bus width determines the transfer count.</p></details>
+</section>
+</main>
+<a href="./" onclick="if (history.length === 1) window.close()">Return to the front panel</a>
+</html>

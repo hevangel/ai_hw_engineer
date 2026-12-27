@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DEC PDP-8 · Tutorial</title>
+<style>
+body {margin:0 auto; padding:5vh 6vw; max-width:42rem; background:#faf8f1; color:#172c34; font:1.12rem/1.6 system-ui}
+h1 {font: bold clamp(2rem,5vw,3rem)/1.12 Georgia}
+header,h2 {font:bold 1rem monospace; color:#00685e; letter-spacing:.05em; text-transform:uppercase}
+h2 {margin-top:2rem}
+section {margin:2rem 0; padding:1.4rem; border-left:4px solid #007568; background:#e2efe9}
+section h2 {margin:0}
+summary {cursor:pointer; font-weight:bold; color:#005951}
+</style>
+<header>Computer architecture · DEC PDP-8</header>
+<main>
+<h1>How does a short instruction reach all of core?</h1>
+<h2>What changed</h2>
+<p>The PDP-8 squeezed an opcode and addressing controls into a 12-bit word. This reconstruction uses three four-bit Am2901 slices under Am2910 microcode.</p>
+<h2>How it works</h2>
+<p>A memory reference has a seven-bit offset, a page bit and an indirect bit. The page bit selects page zero or the instruction page. Indirection reads a full address from the selected word.</p>
+<section>
+<h2>Try it on paper or at the panel</h2>
+<p>Using octal, place a pointer 4567 at 0245. For an instruction at 0230 with current-page offset 0045, predict the direct and indirect operand addresses.</p>
+<details><summary>Check your reasoning</summary>
+<p>The page starts at 0200. Direct addressing selects 0245. Indirection spends another memory access to reach 4567. The cost buys reach without a longer instruction.</p></details>
+</section>
+</main>
+<a href="./" onclick="if (history.length === 1) window.close()">Return to the front panel</a>
+</html>

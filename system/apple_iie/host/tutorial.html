@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Apple IIe · Tutorial</title>
+<style>
+body {margin:0 auto; padding:5vh 6vw; max-width:42rem; background:#faf8f1; color:#172c34; font:1.12rem/1.6 system-ui}
+h1 {font: bold clamp(2rem,5vw,3rem)/1.12 Georgia}
+header,h2 {font:bold 1rem monospace; color:#00685e; letter-spacing:.05em; text-transform:uppercase}
+h2 {margin-top:2rem}
+section {margin:2rem 0; padding:1.4rem; border-left:4px solid #007568; background:#e2efe9}
+section h2 {margin:0}
+summary {cursor:pointer; font-weight:bold; color:#005951}
+</style>
+<header>Computer architecture · Apple IIe</header>
+<main>
+<h1>How can a 16-bit address reach 128 KiB?</h1>
+<h2>What changed</h2>
+<p>The IIe kept old 6502 software working while supporting auxiliary RAM and an 80-column display. A program still issues only 16 address bits.</p>
+<h2>How it works</h2>
+<p>The memory management unit decodes soft switches in the I/O page. With 80STORE off, RAMRD and RAMWRT independently steer ordinary accesses at $2000 to main or auxiliary RAM. In 80-column text the display interleaves characters from both banks.</p>
+<section>
+<h2>Try it on paper or at the panel</h2>
+<p>Trace a store of 7 to $2000 with auxiliary writes enabled and main reads selected. Main RAM held 3. Predict two loads, before and after selecting auxiliary reads.</p>
+<details><summary>Check your reasoning</summary>
+<p>The first returns 3 and the next 7. The load instruction stays the same. The bank selection is hidden machine state an emulator must save.</p></details>
+</section>
+</main>
+<a href="./" onclick="if (history.length === 1) window.close()">Return to the front panel</a>
+</html>

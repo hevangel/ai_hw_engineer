@@ -53,6 +53,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path=urllib.parse.urlsplit(self.path).path
         try:
+            if path=='/tutorial.html':return self.reply(200,(ROOT/'host/tutorial.html').read_bytes(),'text/html; charset=utf-8')
             if path=='/':self.reply(200,(ROOT/'host/index.html').read_bytes(),'text/html; charset=utf-8')
             elif path=='/state':
                 p=WORK/'state.json';state=json.loads(p.read_text()) if p.exists() else {'cycles':0,'frames':0,'pc':0,'fault':0}

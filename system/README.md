@@ -26,6 +26,23 @@ and a host bridge for external storage, media and user input.
 | Super Nintendo Entertainment System (NTSC/PAL) | 1990 | Ricoh 5A22 (65C816) CPU, 5C77/5C78 PPUs, Sony S-SMP (SPC700) and S-DSP, 128 KiB work RAM, 64 KiB VRAM and audio RAM, LoROM/HiROM cartridges, two pads | [snes/](snes/) |
 | IBM System/360 Model 30 (2030F functional RTL system) | 1965 | Shared S/360 CPU + Channel Subsystem (140 ops), 64 KiB core storage, 2030 control panel, 2540 reader/punch, 1403 printer, 1052 console, 2400 tape, 2311 disk | [ibm_s360_model30/](ibm_s360_model30/) |
 
+Each web front panel includes a **Tutorial** link. Open it alongside the
+machine for an architecture lesson, an exercise and a worked answer.
+
+## Configurable x86 labs
+
+These two functional systems use QEMU and SeaBIOS. They share a
+[hardware catalog and diagnostic floppy](./_socket_pc/) and have no RTL
+waveform. Dates below identify the CPU family debut, including systems that
+use a later socket.
+
+| CPU family | First year | Board profile | System |
+|---|---|---|---|
+| 486 | 1989 | Socket 3, ISA, 16 MiB | [Generic 486](generic_486/) |
+| Pentium | 1993 | Socket 7, ISA and PCI, 32 MiB | [Generic Pentium](generic_pentium/) |
+
+## Historical references
+
 The requested Atari 2600 reconstruction is tracked in the
 [MOS series ledger](../plans/mos_historical_series.md); the Commodore 64,
 Nintendo NES and Super Nintendo are implemented (the C64 overview is below).

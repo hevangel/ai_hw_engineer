@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IBM PS/2 Model 30 · Tutorial</title>
+<style>
+body {margin:0 auto; padding:5vh 6vw; max-width:42rem; background:#faf8f1; color:#172c34; font:1.12rem/1.6 system-ui}
+h1 {font: bold clamp(2rem,5vw,3rem)/1.12 Georgia}
+header,h2 {font:bold 1rem monospace; color:#00685e; letter-spacing:.05em; text-transform:uppercase}
+h2 {margin-top:2rem}
+section {margin:2rem 0; padding:1.4rem; border-left:4px solid #007568; background:#e2efe9}
+section h2 {margin:0}
+summary {cursor:pointer; font-weight:bold; color:#005951}
+</style>
+<header>Computer architecture · IBM PS/2 Model 30</header>
+<main>
+<h1>How does integration change the data path?</h1>
+<h2>What changed</h2>
+<p>This entry PS/2 kept an 8-bit expansion interface but paired an 8086 with onboard MCGA graphics and a disk controller. The processor has a 16-bit path to planar memory.</p>
+<h2>How it works</h2>
+<p>Two byte lanes share the memory bus. Address bit A0 and the active-low high-byte enable select the lanes. An aligned word uses both. An odd word crosses a boundary and needs two cycles.</p>
+<section>
+<h2>Try it on paper or at the panel</h2>
+<p>Power on and select CPU bus and DMA for a capture. Compare a word at 0x200 with one at 0x201. Which lane supplies the low byte in the second case?</p>
+<details><summary>Check your reasoning</summary>
+<p>The odd address uses the upper lane first, then the lower lane of the next word. Little-endian order still puts the least significant byte at the smaller address.</p></details>
+</section>
+</main>
+<a href="./" onclick="if (history.length === 1) window.close()">Return to the front panel</a>
+</html>
