@@ -46,6 +46,7 @@ and a host bridge for external storage, media and user input.
 | IBM System/360 Model 91 (2091 Tomasulo OOO functional RTL system) | 1967 | Shared S/360 CPU + Tomasulo out-of-order FP unit (`ibm_s360_tomasulo_fp`), 128 KiB sim core, 3 channels, 2702/2741 | [ibm_s360_model91/](ibm_s360_model91/) |
 | IBM System/360 Model 95 (2095 NASA Goddard functional RTL system) | 1968 | Shared S/360 CPU + Tomasulo out-of-order FP unit (`ibm_s360_tomasulo_fp`), 128 KiB sim core, 3 channels, 2702/2741 | [ibm_s360_model95/](ibm_s360_model95/) |
 | IBM System/360 Model 195 (2195 flagship functional RTL system) | 1971 | Shared S/360 CPU + High-Speed Buffer Storage (`ibm_s360_cache`) + Tomasulo OOO FP (`ibm_s360_tomasulo_fp`), 128 KiB sim core, 3 channels, 2702/2741 | [ibm_s360_model195/](ibm_s360_model195/) |
+| Intel486 on the 420TX PCI chipset (test board; the Bochs BIOS completes its self test) | 1992 | 486 reference model, 82424TX, 82378IB | [saturn_486/](saturn_486/) |
 
 The requested Atari 2600 reconstruction is tracked in the
 [MOS series ledger](../plans/mos_historical_series.md); the Commodore 64,
