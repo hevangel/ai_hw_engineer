@@ -55,9 +55,32 @@ class Panel:
             state["length"] = int(state["acc"], 16) >> 33
         for row in state["trace"]:
             self.history.append(row)
+            sample = int(row[1], 16)
+            if self.config["fmt"] == "listing" and sample & 64:
+                self.paper += self.config["charset"][sample & 63]
+                if sample & 128:
+                    self.paper = self.paper.rstrip(" ") + "\n"
+            if self.config["fmt"] == "writer" and sample & 64:
+                # Codes used by the Lincoln Writer example, not ASCII.
+                code = sample & 63
+                self.paper += {
+                    19: "D",
+                    20: "E",
+                    23: "H",
+                    27: "L",
+                    30: "O",
+                    33: "R",
+                    38: "W",
+                    46: ",",
+                    48: "\n",
+                    56: " ",
+                }.get(code, "?")
             if "deck" in self.config and int(row[1], 16) >> 80:
                 self.cards.append([row[1][1:11], row[1][11:21]])
                 self.cards = self.cards[-200:]
+            if self.config["fmt"] == "vector" and sample & (1 << 18):
+                self.points.append([(sample >> 9) & 511, sample & 511])
+                self.points = self.points[-2048:]
             if self.config["fmt"] == "scope":
                 sample = int(row[1], 16)
                 if sample >> 32:
@@ -82,6 +105,9 @@ class Panel:
             self.runner.set_running(False)
         if not self.runner.running:
             state["memory"] = sim.command("WINDOW")["trace"]
+            watch = self.config["watch"]
+            if watch >= len(state["memory"]):
+                state["watched"] = sim.command(f"GET {watch}")["word"]
 
     def control(self, body):
         c = self.config
@@ -112,6 +138,23 @@ class Panel:
             return commands
         if action == "DECK" and "deck" in c:
             return ["RESET"] + [f"PUT {a} {v}" for a, v in c["deck"].items()]
+        if action == "PEN" and c["fmt"] == "vector":
+            x = int_field(body, "x", 0, 511)
+            y = int_field(body, "y", 0, 511)
+            return [f"PUT 126 {(x<<9)|y:x}", "PUT 127 1"]
+        if action == "CARDS" and c["fmt"] == "listing":
+            records = body.get("records")
+            if not isinstance(records, list) or len(records) != 3:
+                raise ValueError("Enter three card rows")
+            commands = self.control({"action": "RESET"})
+            for i, record in enumerate(records):
+                if not isinstance(record, str) or len(record) > 80:
+                    raise ValueError("A card holds 80 characters")
+                for j, ch in enumerate(record.ljust(80)):
+                    if ch not in c["charset"]:
+                        raise ValueError(f"Unknown card character {ch}")
+                    commands.append(f"PUT {100+i*1000+j} {c['charset'].index(ch):x}")
+            return commands
         if action == "STEP":
             return "RUN 1"
         if action == "PUT":

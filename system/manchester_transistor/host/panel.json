@@ -1,0 +1,29 @@
+{
+  "id": "manchester_transistor",
+  "title": "Manchester Transistor Computer",
+  "year": "1953",
+  "source": "https://www.curation.cs.manchester.ac.uk/computer50/www.computer50.org/kgill/transistor/trans.html",
+  "summary": "44-bit words on a 64-position magnetic drum",
+  "instrument": "Drum track",
+  "task": "Catch the next order",
+  "why": "A 1953 experiment tested whether transistors could replace unreliable valves. The drum doubled as working storage. An order specified where to go next so that another rotation could sometimes be avoided.",
+  "lesson": "One step turns the drum by one slot. Follow the load at 0, addition at 9 and store at 17. The sum of 23 and 19 lands in slot 24.",
+  "experiment": "Reset and put 1F at 8. Run again. The new first operand is 31 so the sum becomes 50.",
+  "limits": "Prototype geometry. Four 11-bit syllables hold a teaching function, operand, next address and spare bits. Parallel load, add, subtract, store and stop only. No historical opcode or serial timing claim.",
+  "issue": 515,
+  "link": "https://github.com/hevangel/ai_engineer/issues/515",
+  "width": 44,
+  "depth": 64,
+  "image": {
+    "0": "202004800",
+    "9": "404008800",
+    "17": "80600c800",
+    "8": "17",
+    "16": "13"
+  },
+  "watch": 24,
+  "expected": "2a",
+  "end": 25,
+  "fmt": "track",
+  "start": 0
+}

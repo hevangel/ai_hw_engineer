@@ -23,16 +23,28 @@ put("guide", c.lesson);
 put("scope", c.limits);
 put(
   "kind",
-  [504, 505, 509].includes(c.issue)
-    ? c.issue === 509
-      ? "Adapted historical listing"
-      : "Historical listing"
-    : "Practice program",
+  c.issue === 520
+    ? "IBM manual · Figure 94"
+    : c.issue === 517
+      ? "MIT input routine"
+      : c.issue === 519
+        ? "One-card program"
+        : c.issue === 518
+          ? "Simulator example"
+          : c.issue === 516
+            ? "Serial arithmetic study"
+            : c.issue === 522
+              ? "Paging study"
+              : [504, 505, 509].includes(c.issue)
+                ? c.issue === 509
+                  ? "Adapted historical listing"
+                  : "Historical listing"
+                : "Practice program",
 );
 $("reference").href = c.listing || c.source;
 $("issue").href = c.link;
 $("address").max = Math.min(127, c.depth - 1);
-$("address").value = c.watch;
+$("address").value = c.watch > 127 ? c.start : c.watch;
 $("watch").firstChild.data = "Line " + c.watch;
 for (const tab of ["console", "tutorial"]) {
   $(tab + "Tab").onclick = () => {
@@ -87,6 +99,33 @@ if (c.tape) {
   $("source").value = c.tape.join(" ");
   $("mount").onclick = () => request("MOUNT", { source: $("source").value });
 }
+if (c.cards) {
+  $("hopper").hidden = false;
+  $("records").value = c.cards.join("\n");
+  put("cardCode", c.card);
+  $("loadCards").onclick = () =>
+    request("CARDS", { records: $("records").value.toUpperCase().split("\n") });
+}
+if (["listing", "writer"].includes(c.fmt)) {
+  $("paper").hidden = false;
+  $("paper").querySelector("summary").textContent = "Full printed output";
+  $("watch").firstChild.data = "Lines";
+}
+if (c.fmt === "vector") {
+  $("face").style.cursor = "crosshair";
+  $("face").onclick = (e) => {
+    const rect = $("face").getBoundingClientRect();
+    const x = Math.round(
+      (((e.clientX - rect.left) * 640) / rect.width - 192) / 0.87,
+    );
+    const y = Math.round(
+      (147 - ((e.clientY - rect.top) * 295) / rect.height) / 0.87,
+    );
+    if (x * x + y * y > 143 * 143) return;
+    const encode = (v) => (v < 0 ? v + 511 : v);
+    request("PEN", { x: encode(x), y: encode(y) });
+  };
+}
 function render(s) {
   if (c.tape) {
     put("frames", s.frames + " / " + s.length);
@@ -125,7 +164,7 @@ function render(s) {
           : c.lesson,
       );
     }
-    let answer = format(memory[watch]);
+    let answer = format(s.watched ?? memory[watch]);
     if (c.id === "zuse_z3") {
       const raw = Number(number(memory[c.watch]));
       const exponent = (raw >> 14) & 127;
@@ -138,6 +177,10 @@ function render(s) {
                 2 ** (exponent >= 64 ? exponent - 128 : exponent)
               ).toPrecision(5),
             );
+    }
+    if (["listing", "writer"].includes(c.fmt)) {
+      put("roll", s.paper || "Awaiting output");
+      answer = s.paper.split("\n").length - 1;
     }
     put("answer", answer);
     $("memory").replaceChildren(
@@ -184,6 +227,7 @@ async function request(action, fields = {}) {
     if (c.tape && action === "RESET") $("source").value = c.tape.join(" ");
     if (c.deck && ["RESET", "DECK"].includes(action))
       $("address").value = action === "DECK" ? 28 : c.watch;
+    if (c.cards && action === "RESET") $("records").value = c.cards.join("\n");
     render(s);
   } catch (e) {
     put("error", e.message);
@@ -284,6 +328,25 @@ function tube(s) {
       box(192 - span, 147 + 30 * j, 2 * span, 1, "#265140");
       box(192 + 30 * j, 147 - span, 1, span * 2, "#265140");
     }
+    if (c.fmt === "vector") {
+      const coord = (v) => (v > 255 ? v - 511 : v);
+      for (const [x, y] of s.points)
+        dot(192 + 0.87 * coord(x), 147 - 0.87 * coord(y), 1.9, "#adffad", 7);
+      if (memory[127] === "1") {
+        const pen = Number(number(memory[126]));
+        const x = 192 + 0.87 * coord(pen >> 9),
+          y = 147 - 0.87 * coord(pen & 511);
+        box(x - 7, y, 15, 1, "#ffbc67");
+        box(x, y - 7, 1, 15, "#ffbc67");
+      }
+      label("POINTS DRAWN", 476, 72);
+      label(s.points.length, 476, 127, 36, "#adffad");
+      label("LIGHT PEN", 476, 184);
+      const hit = !!(number(s.acc) & (1n << 19n));
+      lamp(476, 211, hit);
+      label(hit ? "HIT" : memory[127] === "1" ? "ARMED" : "IDLE", 476, 248);
+      return;
+    }
     const signed = (w) => (w > 32767 ? w - 65535 : w);
     for (const [x, y] of s.points) {
       dot(192 + signed(x) / 390, 147 - signed(y) / 390, 1.1, "#afffb2", 3);
@@ -301,6 +364,135 @@ function draw(s) {
       box(x - 4, y, 8, 1, "#2a342e");
     }
   switch (c.fmt) {
+    case "listing": {
+      box(37, 0, 566, 295, "#fbf7e8");
+      for (let y = 4; y < 295; y += 56) box(37, y, 566, 28, "#dce9d6");
+      for (let y = 12; y < 295; y += 22)
+        for (const x of [49, 591]) dot(x, y, 5, "#24332f");
+      label("1403    /    CARD LISTING", 320, 48, 16, "#58765e");
+      const lines = s.paper.trimEnd().split("\n").slice(-6);
+      lines.forEach((line, i) => {
+        g.font = "20px monospace";
+        g.fillStyle = "#24332f";
+        g.textAlign = "left";
+        g.fillText(line, 88, 109 + i * 28, 463);
+      });
+      break;
+    }
+    case "writer":
+      box(85, 0, 470, 244, "#f5ecd2");
+      for (const x of [116, 524]) box(x, 0, 1, 244, "#bd937a");
+      s.paper
+        .trimEnd()
+        .split("\n")
+        .slice(-8)
+        .forEach((line, i) => label(line, 320, 27 + i * 27, 19, "#36312b"));
+      box(58, 233, 524, 14, "#0a0e0d");
+      const index1 = Number((number(s.acc) >> 7n) & 0x3ffffn);
+      label(
+        "X1  " +
+          (index1 > 131071 ? index1 - 262143 : index1) +
+          "     /     SEQUENCE  66     /     " +
+          (number(s.acc) >> 25n ? "CONNECTED" : "DISCONNECTED"),
+        320,
+        275,
+      );
+      break;
+    case "serial":
+      bank("CIRCULATING SUM", s.acc, 42, 16);
+      label("CARRY", 116, 162);
+      lamp(116, 194, !!(number(s.acc) & 65536n), 14);
+      for (let j = 0; j < 3; j++) {
+        const x = 264 + 129 * j;
+        label("INPUT 0" + (j + 1), x, 160);
+        label(format(memory[10 + j]), x, 209, 32, "#ffca7a");
+        box(x - 47, 239, 94, 5, "#405448");
+        box(
+          x - 47,
+          239,
+          94 * Math.min(1, Math.max(0, (s.cycles - 16 * j) / 16)),
+          5,
+          "#e3c790",
+        );
+      }
+      break;
+    case "track": {
+      const slot = Number(number(s.acc) >> 44n) & 63;
+      dot(158, 147, 125, "#929988");
+      dot(158, 147, 119, "#37423f");
+      dot(158, 147, 84, "#14221f");
+      for (let i = 0; i < 64; i++) {
+        const t = ((i - slot) * Math.PI) / 32;
+        dot(
+          158 + 101 * Math.sin(t),
+          147 - 101 * Math.cos(t),
+          4,
+          i === slot ? "#ffc251" : memory[i] !== "0" ? "#aee8bf" : "#14231e",
+        );
+      }
+      label("SLOT", 158, 127);
+      label(slot, 158, 175, 34);
+      label("DRUM ACCUMULATOR", 453, 85);
+      label(
+        (number(s.acc) & ((1n << 44n) - 1n)).toString(),
+        453,
+        148,
+        42,
+        "#ffca7a",
+      );
+      label(number(s.acc) >> 50n ? "WAIT FOR DATA" : "ORDER FETCH", 453, 215);
+      break;
+    }
+    case "paging": {
+      const bus = number(s.acc) >> 48n;
+      label("DRUM PAGES", 161, 43);
+      label("CORE FRAMES", 477, 43);
+      for (let i = 0; i < 4; i++) {
+        box(69, 61 + 44 * i, 185, 33, "#45504b");
+        label("PAGE   0" + i, 161, 83 + i * 44);
+      }
+      for (let i = 0; i < 2; i++) {
+        const valid = bus & (16n << BigInt(i));
+        const page = Number(bus >> BigInt(i * 2)) & 3;
+        box(383, 61 + i * 82, 187, 70, "#334e45");
+        label("FRAME " + i, 477, 85 + i * 82);
+        label(
+          valid ? "PAGE " + page : "EMPTY",
+          477,
+          115 + i * 82,
+          20,
+          "#adffad",
+        );
+        if (valid) {
+          g.beginPath();
+          g.moveTo(254, 77 + page * 44);
+          g.lineTo(383, 95 + i * 82);
+          g.lineWidth = 2;
+          g.strokeStyle = "#adffad";
+          g.stroke();
+        }
+      }
+      label(
+        "TRANSFERS   " +
+          (bus >> 16n) +
+          "     /     WORD   " +
+          ((bus >> 6n) & 511n),
+        320,
+        268,
+        16,
+      );
+      break;
+    }
+    case "paired":
+      bank("B1    /    INDEX", (number(s.acc) >> 48n).toString(16), 38, 15);
+      bank("A    /    48 BITS", s.acc, 127, 48);
+      label("UPPER ORDER", 168, 221);
+      label("LOWER ORDER", 472, 221);
+      [...bits(memory[s.pc >> 1] || "0", 48)].forEach((b, j) =>
+        lamp(37 + j * 11 + (j >= 24 ? 42 : 0), 249, b === "1", 3),
+      );
+      break;
+    case "vector":
     case "tube":
     case "scope":
       tube(s);

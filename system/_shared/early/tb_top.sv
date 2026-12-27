@@ -1,6 +1,6 @@
 module tb_top;
     logic clk, rst_n, step, deposit;
-    logic [14:0] address;
+    logic [15:0] address;
     logic [95:0] data, observed, display;
     logic [15:0] pc;
     logic halted, fault;
@@ -33,7 +33,7 @@ module tb_top;
                     deposit = 1;
                     data = 0;
                     for (i=0; i<`DEPTH; i=i+1) begin
-                        address = i[14:0];
+                        address = i[15:0];
                         tick();
                     end
                     deposit = 0;
@@ -50,7 +50,7 @@ module tb_top;
                 end
                 "WINDOW": begin
                     for (i=0; i<128 && i<`DEPTH; i=i+1) begin
-                        address = i[14:0];
+                        address = i[15:0];
                         #1;
                         if (i != 0) $write(",");
                         $write("\"%0h\"",observed);

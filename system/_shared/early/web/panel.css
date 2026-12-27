@@ -348,3 +348,18 @@ footer {
     grid-column: 1/-1;
   }
 }
+
+#hopper {
+  margin-top: 25px;
+}
+#records {
+  display: block;
+  width: 100%;
+  font: 16px/1.5 monospace;
+  background: #fffaf0;
+  padding: 10px;
+  margin: 10px 0;
+}
+#cardCode {
+  overflow-wrap: anywhere;
+}

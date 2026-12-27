@@ -1,6 +1,6 @@
 # Operating the early computer studies
 
-Start with [Manchester Baby](../../manchester_baby/), [EDSAC](../../edsac/), [Whirlwind](../../whirlwind_i/) or [IBM 650](../../ibm_650/). Each uses a historical listing or a documented adaptation. The other panels use original teaching exercises. The [system index](../../README.md#early-computers-under-development) links all fifteen.
+Start with [Manchester Baby](../../manchester_baby/), [EDSAC](../../edsac/), [Whirlwind](../../whirlwind_i/) or [IBM 650](../../ibm_650/). Each uses a historical listing or a documented adaptation. The [TX-0](../../tx_0/) boots a manual routine and the [IBM 7090](../../ibm_7090/) runs a manual loop. The [IBM 1401](../../ibm_1401/) lists editable cards and the [TX-2](../../tx_2/) prints a simulator example. Other studies use teaching exercises. The [system index](../../README.md#early-computers-under-development) links all 23.
 
 ## Run locally
 
@@ -14,7 +14,7 @@ Open [the local panel](http://127.0.0.1:8080/) and choose Tutorial. One process 
 
 ## Where the state lives
 
-Each system has its own `src/system_top.sv`. Compile one at a time with this directory on the include path. [ports.svh](ports.svh) declares a maintenance bus wide enough for Harvard’s 23 decimal digits. [tb_top.sv](tb_top.sv) translates commands to clock edges. RESET clears the store with deposits and pulses reset. The host then deposits the machine’s hexadecimal image. PUT writes one word and WINDOW samples up to the first 128 locations. The program and register updates run in RTL. Display persistence, paper decoding and the last 16 trace samples live in [panel.py](panel.py).
+Each system has its own `src/system_top.sv`. Compile one at a time with this directory on the include path. [ports.svh](ports.svh) declares a maintenance bus wide enough for Harvard’s 23 decimal digits. [tb_top.sv](tb_top.sv) translates commands to clock edges. RESET clears the store with deposits and pulses reset. The host then deposits the machine’s hexadecimal image. PUT writes one word and WINDOW samples up to the first 128 locations. GET reads an individual location beyond that window. The program and register updates run in RTL. Display persistence, paper decoding and the last 16 trace samples live in [panel.py](panel.py).
 
 The [shared host](../sim_host.py) handles pacing and HTTP controls. Each RUN batch returns the order number before each edge, then the display bus and stop bit after it. The trace is an instruction or transport trace, without FST export. Timing uses logical steps. Reset and maintenance cycles are excluded. The panels show selected instruments, with modern controls and a shared memory inspector. They do not reproduce cabinet dimensions or physical switch layouts.
 

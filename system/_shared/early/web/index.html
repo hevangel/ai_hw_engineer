@@ -58,6 +58,22 @@
           </form>
         </aside>
       </div>
+      <details id="hopper" hidden>
+        <summary>1402 card reader · three input records</summary>
+        <p>
+          Use three lines of up to 80 characters. Loading the hopper resets the
+          machine. Press Run to list the records in order.
+        </p>
+        <textarea
+          rows="3"
+          id="records"
+          aria-label="Three input cards"
+          spellcheck="false"
+        ></textarea>
+        <button id="loadCards">Load hopper</button>
+        <p>Program card · Van Snyder</p>
+        <code id="cardCode"></code>
+      </details>
       <details id="pairs" hidden>
         <summary>
           Order editor · AC <span id="ac"></span> · MQ <span id="mq"></span>

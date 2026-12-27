@@ -12,6 +12,14 @@ from panel import Panel, HERE
 
 # Independent expected results after each tutorial edit, in raw memory units.
 EXPERIMENTS = {
+    "manchester_transistor": ({8: 31}, 50),
+    "tradic": ({10: 15}, 29),
+    "tx_0": ({11: 0x1008}, 97),
+    "tx_2": ({66: 0xA07FFFC}, 0xA07FFFC),
+    "ibm_1401": ({100: 0x33}, 83),
+    "ibm_7090": ({100: 0x1FC008003}, 897),
+    "cdc_1604": ({10: 32}, 47),
+    "ferranti_atlas": ({10: 16}, 39),
     "zuse_z3": ({9: 0}, 0x5000),
     "colossus": ({6: 32}, 6),
     "harvard_mark_i": ({65: 0x200}, 0x575),
@@ -62,7 +70,39 @@ def execute(panel, inputs, expected):
         and not s["fault"]
         and s["pc"] == (expected if c["id"] == "colossus" else c["end"])
     ), s["history"]
-    assert int(s["memory"][c["watch"]], 16) == expected, s["history"]
+    assert (
+        int(s["watched"] if "watched" in s else s["memory"][c["watch"]], 16) == expected
+    ), s["history"]
+    if c["id"] == "ibm_1401":
+        first = "CLPHA" if inputs else "ALPHA"
+        assert s["paper"] == first + "    00125\nBETA     00375\nTOTAL    00500\n"
+        assert s["cycles"] == 1127
+    if c["id"] == "tx_2":
+        assert s["paper"] == "HELLO, WORLD\n" * (4 if inputs else 16)
+        assert int(s["acc"], 16) >> 25 == 0
+    if c["id"] == "tx_0":
+        assert [int(v, 16) for v in s["memory"][:7]] == [
+            0o740000,
+            0o200012,
+            0o622000,
+            0o200013,
+            0o400002,
+            12,
+            0o630000,
+        ]
+        step = 8 if inputs else 4
+        assert s["points"] == [[416 + i, i] for i in range(0, 96, step)]
+    if c["id"] == "ferranti_atlas":
+        assert int(s["acc"], 16) >> 64 == 2 and s["cycles"] == 1030
+    if c["id"] == "ibm_7090":
+        path = [100, 101] + [102, 103] * (3 if inputs else 300) + [104, 105]
+        assert s["cycles"] == len(path)
+        assert [r[0] for r in s["history"]] == path[-16:]
+        assert int(s["watched"], 16) == sum(range(298 if inputs else 1, 301))
+    if c["id"] == "tradic":
+        assert s["cycles"] == 48
+    if c["id"] == "manchester_transistor":
+        assert s["cycles"] == 26
     if c["id"] == "ibm_650":
         assert s["cycles"] == (72 if inputs else 122)
     if c["id"] == "edsac":
@@ -83,7 +123,14 @@ def execute(panel, inputs, expected):
             coefficient = [32767, 16384, 8192][i % 6 // 2]
             value = ((coefficient * abs(x)) // 32768) * abs(x) // 32768
             assert vy == (value if i % 2 == 0 else 65535 - value)
-    print(c["id"], inputs, s["cycles"], s["pc"], s["memory"][c["watch"]], flush=True)
+    print(
+        c["id"],
+        inputs,
+        s["cycles"],
+        s["pc"],
+        s["watched"] if "watched" in s else s["memory"][c["watch"]],
+        flush=True,
+    )
 
 
 def verify(root, long_test):
@@ -91,6 +138,10 @@ def verify(root, long_test):
     try:
         execute(p, {}, int(p.config["expected"], 16))
         execute(p, *EXPERIMENTS[root.name])
+        if root.name == "tx_0":
+            p.runner.act(p.control({"action": "RESET"}))
+            s = p.runner.act(["PUT 89 0", "RUN 256"])
+            assert s["halted"] and s["pc"] == 0o177772 and not s["points"]
         if root.name == "ibm_650":
             for constant in [4, 5]:
                 p.runner.act(p.control({"action": "DECK"}))
@@ -149,12 +200,16 @@ def capture(root, browser):
         wait(
             "#answer",
             (
-                "3"
-                if c["id"] == "zuse_z3"
+                "16"
+                if c["id"] == "tx_2"
                 else (
-                    c["expected"]
-                    if c["fmt"] in ("decimal", "patch", "drum")
-                    else str(int(c["expected"], 16))
+                    "3"
+                    if c["id"] in ("zuse_z3", "ibm_1401")
+                    else (
+                        c["expected"]
+                        if c["fmt"] in ("decimal", "patch", "drum")
+                        else str(int(c["expected"], 16))
+                    )
                 )
             ),
         )
@@ -204,6 +259,35 @@ def capture(root, browser):
             wait("#mq", "1")
             wait("#ac", "12")
             wait("#answer", "12")
+            page.click("#reset")
+            wait("#count", "0")
+        if c["id"] == "ibm_1401":
+            page.click("#hopper summary")
+            page.fill("#records", "NORTH\nSOUTH\nWEST")
+            page.click("#loadCards")
+            page.wait_for_function(
+                "document.querySelectorAll('#memory button')[100].textContent==='100 · 25'"
+            )
+            page.click("#run")
+            wait("#status", "Stopped")
+            wait("#roll", "NORTH\nSOUTH\nWEST\n")
+            page.click("#reset")
+            wait("#count", "0")
+        if c["id"] == "tx_0":
+            rect = page.locator("#face").bounding_box()
+            page.mouse.click(
+                rect["x"] + rect["width"] * 151 / 640,
+                rect["y"] + rect["height"] * 105 / 295,
+            )
+            page.wait_for_function(
+                "document.querySelectorAll('#memory button')[127].textContent==='127 · 1'"
+            )
+            page.click("#run")
+            wait("#status", "Stopped")
+            state = page.request.get(
+                url.replace("localhost", "127.0.0.1") + "api/state"
+            ).json()
+            assert int(state["acc"], 16) >> 19 == 1
             page.click("#reset")
             wait("#count", "0")
         page.fill("#address", "0")

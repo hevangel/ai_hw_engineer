@@ -1,0 +1,27 @@
+{
+  "id": "tradic",
+  "title": "Bell Labs TRADIC",
+  "year": "1954",
+  "source": "https://www.computerhistory.org/siliconengine/transistorized-computers-emerge/",
+  "summary": "Transistor logic for low-power computation",
+  "instrument": "Pulse distributor",
+  "task": "Follow a serial carry",
+  "why": "Airborne equipment had strict power and weight limits. Bell Labs built the experimental TRADIC for the US Air Force. The 1954 prototype preceded the lighter airborne version.",
+  "lesson": "The demonstration sums three sample readings one bit at a time. Step through the carry pulses and run to store 7 + 5 + 9 at 13. The low bit travels first.",
+  "experiment": "Put F at line 10 to change the first reading to 15. The new sum is 29.",
+  "limits": "Illustrative 16-bit serial adder with a fixed control sequence, three input registers and an output latch. Register size, wiring and sample data are teaching choices. No original instruction decoder or flight equipment.",
+  "issue": 516,
+  "link": "https://github.com/hevangel/ai_engineer/issues/516",
+  "width": 16,
+  "depth": 16,
+  "image": {
+    "10": "7",
+    "11": "5",
+    "12": "9"
+  },
+  "watch": 13,
+  "expected": "15",
+  "end": 48,
+  "fmt": "serial",
+  "start": 0
+}
