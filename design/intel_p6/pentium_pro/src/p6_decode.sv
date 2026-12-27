@@ -8,6 +8,8 @@ module p6_decode
     input  insn_t        x,
     input  sys_t         sys,
     input  logic         df, df_n,               // direction flag before and after the instruction
+    input  fps_t         fps,                    // x87 stack before it
+    output fps_t         fps_n,                  // ... and after it
     /* verilator lint_off UNUSEDSIGNAL */
     input  logic         go_on,
     input  line_t        line,
@@ -28,7 +30,9 @@ module p6_decode
     uw_t [N-1:0] t;
     logic [9:0]  flt;
     logic [31:0] ip, nip, tgt, off, ret, it0, it1, ent;
-    p6_xlat u_xlat (.x, .sys, .l(first), .flt, .br, .direct, .bt);
+    logic [4:0]  fx; fpa_t fa; logic [31:0] fc;
+    p6_xlat u_xlat (.x, .sys, .l(first), .flt, .br, .direct, .bt, .fx, .fa, .fc);
+    assign fps_n = N == 1 ? fps : fp_step(fps, fa, x.rm);
     assign one = first < L_ALU_M1;
     assign l = N == 1 ? line_t'({2'b0, first[5:0]}) : go_on ? line : first;
     p6_urom #(.N(N)) u_rom (.l, .w(t), .n, .seq, .next(rnext));
@@ -78,7 +82,7 @@ module p6_decode
 
     uop_t [N-1:0] f;
     for (genvar i = 0; i < N; i++) begin : g_slot
-        p6_fill #(.SIMPLE(N == 1)) u_fill (.t(t[i]), .x, .sys, .df, .nip, .tgt, .off, .ret, .it0, .it1, .ent, .flt, .u(f[i]));
+        p6_fill #(.SIMPLE(N == 1)) u_fill (.t(t[i]), .x, .sys, .df, .nip, .tgt, .off, .ret, .it0, .it1, .ent, .flt, .fps, .fx, .fa(N == 1 ? FA_NONE : fa), .fc, .u(f[i]));
         always_comb begin
             u[i] = f[i];
             u[i].eip = ip; u[i].next = nip; u[i].rsp = x.rsp; u[i].df = df_n; u[i].bt = bt;

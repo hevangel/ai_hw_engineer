@@ -9,6 +9,9 @@ module p6_xlat
     output line_t      l,
     output logic [9:0] flt,                      // vector for L_FAULT
     output logic       br, direct,               // a branch; its target is known now
+    output logic [4:0] fx,                       // x87: the operation of the arithmetic lines
+    output fpa_t       fa,                       // ... and what happens to the stack
+    output logic [31:0] fc,                      // ... a constant, as a single
     output btype_t     bt
 );
     localparam logic [9:0] V_NOTYET = V_SYS;
@@ -20,6 +23,7 @@ module p6_xlat
     always_comb begin
         m = x.mem; w8 = !x.op[0]; rep = x.rep != 0; z = x.imm[4:0] == 0;
         l = L_FAULT; flt = 6; br = 0; direct = 0; bt = BT_COND;
+        fx = FX_ADD; fa = FA_NONE; fc = 0;
         f = x.op[7] ? x.rg : x.op[5:3];          // operation of an ALU opcode
         two = f == 2 || f == 3;                  // needs the carry: ADC, SBB, also RCL, RCR
         if (x.pf) flt = 14;
@@ -113,6 +117,84 @@ module p6_xlat
                 7: ;
                 default: if (m) begin l = L_FARLD; flt = sy(1, x.rg == 3 ? SY_CALLF : SY_JMPF); end
             endcase
+            // x87 (V2). Not yet: 80-bit memory operands, integer operands of
+            // the arithmetic, transcendentals, environment
+            8'hd8, 8'hdc: begin
+                logic rev, to_i;
+                to_i = !x.mem && x.op[2];
+                // FSUBR and FDIVR; with the destination ST(i) the encodings are exchanged
+                rev = x.rg[2] && (x.rg[0] != to_i);
+                case (x.rg)
+                    0: fx = FX_ADD;
+                    1: fx = FX_MUL;
+                    2, 3: fx = FX_COM;
+                    4, 5: fx = FX_SUB;
+                    default: fx = FX_DIV;
+                endcase
+                if (x.rg == 2 || x.rg == 3) begin
+                    l = x.mem ? (x.op[2] ? L_FCM64 : L_FCM32) : L_FCM;
+                    if (x.rg == 3) fa = FA_POP;
+                end else if (x.mem) l = x.op[2] ? (rev ? L_FAM64R : L_FAM64) : rev ? L_FAM32R : L_FAM32;
+                else l = to_i ? (rev ? L_FARIR : L_FARI) : rev ? L_FARR : L_FAR;
+            end
+            8'hde: if (x.mem) flt = V_NOTYET;
+                else if (x.rg == 3 && x.rm == 1) begin l = L_FCM; fx = FX_COM; fa = FA_POP2; end     // FCOMPP
+                else if (x.rg != 2 && x.rg != 3) begin
+                    fx = x.rg == 0 ? FX_ADD : x.rg == 1 ? FX_MUL : x.rg[2:1] == 2 ? FX_SUB : FX_DIV;
+                    l = x.rg[2] && !x.rg[0] ? L_FARIR : L_FARI; fa = FA_POP;
+                end
+            8'hda: if (!x.mem && x.rg == 5 && x.rm == 1) begin l = L_FCM; fx = FX_UCOM; fa = FA_POP2; end else flt = V_NOTYET;
+            8'hd9: if (x.mem) case (x.rg)
+                    0: begin l = L_FLD32; fa = FA_PUSH; end
+                    2: l = L_FST32;
+                    3: begin l = L_FST32; fa = FA_POP; end
+                    5: begin l = L_SYSM; flt = sy(SX_FLDCW, 0); end
+                    7: l = L_FSTCW;
+                    default: flt = V_NOTYET;
+                endcase else case (x.rg)
+                    0: begin l = L_FLDR; fa = FA_PUSH; end
+                    1: begin l = L_FNOP; fa = FA_XCH; end
+                    default: case ({x.rg, x.rm})
+                        6'o20: l = L_FNOP;
+                        6'o40: begin l = L_FUN; fx = FX_CHS; end
+                        6'o41: begin l = L_FUN; fx = FX_ABS; end
+                        6'o50: begin l = L_FLDC; fa = FA_PUSH; fc = 32'h3f800000; end                // FLD1
+                        6'o56: begin l = L_FLDC; fa = FA_PUSH; end                                   // FLDZ
+                        6'o72: begin l = L_FUN; fx = FX_SQRT; end
+                        6'o74: begin l = L_FUN; fx = FX_RND; end
+                        default: flt = V_NOTYET;
+                    endcase
+                endcase
+            8'hdd: if (x.mem) case (x.rg)
+                    0: begin l = L_FLD64; fa = FA_PUSH; end
+                    2: l = L_FST64;
+                    3: begin l = L_FST64; fa = FA_POP; end
+                    default: flt = V_NOTYET;
+                endcase else case (x.rg)
+                    2: l = L_FSTR;
+                    3: begin l = L_FSTR; fa = FA_POP; end
+                    4: begin l = L_FCM; fx = FX_UCOM; end
+                    5: begin l = L_FCM; fx = FX_UCOM; fa = FA_POP; end
+                    default: flt = V_NOTYET;
+                endcase
+            8'hdb: if (x.mem) case (x.rg)
+                    0: begin l = L_FILD32; fa = FA_PUSH; end
+                    2: l = L_FIST32;
+                    3: begin l = L_FIST32; fa = FA_POP; end
+                    default: flt = V_NOTYET;
+                endcase else if (x.rg == 4 && x.rm == 2) begin l = L_SYS; flt = sy(SX_FNCLEX, 0); end
+                else if (x.rg == 4 && x.rm == 3) begin l = L_SYS; flt = sy(SX_FNINIT, 0); end
+                else flt = V_NOTYET;
+            8'hdf: if (x.mem) case (x.rg)
+                    0: begin l = L_FILD16; fa = FA_PUSH; end
+                    2: l = L_FIST16;
+                    3: begin l = L_FIST16; fa = FA_POP; end
+                    5: begin l = L_FILD64; fa = FA_PUSH; end
+                    7: begin l = L_FIST64; fa = FA_POP; end
+                    default: flt = V_NOTYET;
+                endcase else if (x.rg == 4 && x.rm == 0) begin l = L_SYS; flt = sy(SX_FSTSW, 0); end
+                else flt = V_NOTYET;
+            8'h9b: l = L_FNOP;                   // FWAIT: there are no unmasked exceptions yet
             8'hd6, 8'hf1: ;
             default: flt = V_NOTYET;
         endcase else case (x.op) inside

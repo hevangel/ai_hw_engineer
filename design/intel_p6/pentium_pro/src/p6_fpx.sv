@@ -11,11 +11,10 @@
 // ASSUMPTION P24: all exceptions answer as if masked. The flags come with each
 // result; the status word, and later the deferred #MF, are built from them.
 //
-// Not in the core yet: the decoders do not translate the x87 instructions.
 // Some bits of intermediate records are not used
 /* verilator lint_off UNUSEDSIGNAL */
 module p6_fpx
-    import p5_fpu_pkg::*;
+    import p5_fpu_pkg::*, p6_pkg::*;
 (
     input  logic          clk, rst_n,
     input  logic          v,
@@ -33,14 +32,11 @@ module p6_fpx
     output logic          sf,                    // stack fault
     output logic          c1,                    // rounded up, or stack overflow
     output logic [2:0]    cc,                    // compare: {C3, C2, C0}
-    input  logic          kill                   // cancel everything in flight
+    input  logic [63:0]   killed,                // by tag: cancelled
+    output logic          busy
 );
-    // Operations. Compare: a with b. Loads take the memory format in `a`,
-    // stores give it in `d`
-    localparam logic [4:0] FX_ADD = 0, FX_SUB = 1, FX_MUL = 2, FX_DIV = 3, FX_SQRT = 4, FX_RND = 5, FX_COM = 6, FX_UCOM = 7,
-        FX_LD32 = 8, FX_LD64 = 9, FX_ILD = 10, FX_LD80 = 11, FX_ST32 = 12, FX_ST64 = 13, FX_IST16 = 14, FX_IST32 = 15, FX_IST64 = 16,
-        FX_ST80 = 17, FX_CHS = 18, FX_ABS = 19;
-
+    // Operations (p6_pkg). Compare: a with b. Loads take the memory format in
+    // `a`, stores give it in `d`
     logic [1:0] p;                               // precision as the package counts
     assign p = pc == 0 ? 2'd0 : pc == 2 ? 2'd1 : 2'd2;
 
@@ -81,6 +77,17 @@ module p6_fpx
     res_t s3, m4, m5, m6, dres;                  // m4 to m6: the further clocks of a product
 
 
+    typedef enum logic [1:0] {I_IDLE, I_RUN, I_WAIT} it_t;
+    it_t         is;                             // divider and square root
+    // ------------------------------------------------------------------
+    // A short operation must not meet a product on the way out
+    assign ready = !(s1.v && s1.mul) || (op != FX_MUL && op != FX_DIV && op != FX_SQRT) ?
+                   ((op != FX_DIV && op != FX_SQRT) || is == I_IDLE) && !(op != FX_MUL && s2.v && s2.mul) : 1'b0;
+    logic go;                                    // an operation starts
+    assign go = v && ready;
+
+    assign busy = s1.v || s2.v || s3.v || m4.v || m5.v || m6.v || is != I_IDLE;
+
     // ------------------------------------------------------------------
     // Stage 1: stack faults, invalid operands, special results, alignment
     logic start_div, start_sqrt;
@@ -93,7 +100,7 @@ module p6_fpx
         logic [63:0] ind;
         logic [64:0] i64;
         rmem_t rm;
-        n1 = '0; n1.v = v; n1.tag = tag; n1.mul = op == FX_MUL; n1.p = p; n1.rc = rc; n1.m = M_DONE; n1.x = a; n1.y = b;
+        n1 = '0; n1.v = go; n1.tag = tag; n1.mul = op == FX_MUL; n1.p = p; n1.rc = rc; n1.m = M_DONE; n1.x = a; n1.y = b;
         start_div = 0; start_sqrt = 0;
         two = op == FX_ADD || op == FX_SUB || op == FX_MUL || op == FX_DIV || op == FX_COM || op == FX_UCOM;
         y = two ? b : a;
@@ -131,12 +138,12 @@ module p6_fpx
                             else if (is_inf(a)) n1.x = {a[79] ^ b[79], X_INF};
                             else if (is_zero(b)) begin ze = 1; n1.x = {a[79] ^ b[79], X_INF}; end
                             else if (is_inf(b) || is_zero(a)) n1.x = {a[79] ^ b[79], 79'b0};
-                            else start_div = v;
+                            else start_div = go;
                         end
                         FX_SQRT: begin
                             if (is_zero(a) || (is_inf(a) && !a[79])) n1.x = a;
                             else if (a[79]) begin ie = 1; n1.x = X_NAN; end
-                            else start_sqrt = v;
+                            else start_sqrt = go;
                         end
                         default: begin                                       // FRNDINT
                             n1.x = r;
@@ -240,13 +247,16 @@ module p6_fpx
             m4.tag <= t.tag; m4.d <= t.d; m4.s <= t.s;
         end
         m5 <= m4; m6 <= m5;
-        if (!rst_n || kill) begin s1.v <= 0; s2.v <= 0; s3.v <= 0; m4.v <= 0; m5.v <= 0; m6.v <= 0; end
+        if (killed[s1.tag]) s2.v <= 0;
+        if (killed[s2.tag]) begin s3.v <= 0; m4.v <= 0; end
+        if (killed[m4.tag]) m5.v <= 0;
+        if (killed[m5.tag]) m6.v <= 0;
+        if (killed[tag]) s1.v <= 0;
+        if (!rst_n) begin s1.v <= 0; s2.v <= 0; s3.v <= 0; m4.v <= 0; m5.v <= 0; m6.v <= 0; end
     end
 
     // ------------------------------------------------------------------
     // Divide (restoring, two quotient bits per clock) and square root (one bit)
-    typedef enum logic [1:0] {I_IDLE, I_RUN, I_WAIT} it_t;
-    it_t         is;
     logic        sq;
     logic [6:0]  left, age;                      // iterations to go; clocks since the start
     logic [5:0]  itag;
@@ -320,13 +330,10 @@ module p6_fpx
             I_WAIT: if (give) is <= I_IDLE;
             default: is <= I_IDLE;
         endcase
-        if (!rst_n || kill) is <= I_IDLE;
+        if (!rst_n || (is != I_IDLE && killed[itag]) || (is == I_IDLE && killed[tag])) is <= I_IDLE;
     end
 
-    // ------------------------------------------------------------------
-    // A short operation must not meet a product on the way out
-    assign ready = !(s1.v && s1.mul) || (op != FX_MUL && op != FX_DIV && op != FX_SQRT) ?
-                   ((op != FX_DIV && op != FX_SQRT) || is == I_IDLE) && !(op != FX_MUL && s2.v && s2.mul) : 1'b0;
+
     always_comb begin
         dres = '0; dres.v = give; dres.tag = itag; dres.d = rd.v; dres.s.exc = {rd.pe, rd.ue, rd.oe, 1'b0, ide, 1'b0}; dres.s.c1 = rd.up;
         done = s3.v || m6.v || give;

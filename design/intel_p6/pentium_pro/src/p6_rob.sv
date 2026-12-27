@@ -51,12 +51,17 @@ module p6_rob
     input  logic          sy_fwe,
     input  logic [5:0]    sy_f,
     output logic [31:0]   sy_esp, sy_t0, sy_t1,
-    output logic [5:0]    sy_af
+    output logic [5:0]    sy_af,
+    // x87 status of the retired micro-ops
+    input  logic          fsw_clex,              // FNCLEX
+    input  logic          fsw_init,              // FNINIT
+    output logic [10:0]   fsw                    // {PE UE OE ZE DE IE, SF, C1, C3 C2 C0}
 );
     typedef struct packed {
         logic          done, fault, bad, taken;
         logic [DW-1:0] d;
         logic [5:0]    f;
+        logic [10:0]   fx;
     } ent_t;
     ent_t rob [ROB_N];
     uop_t rou [ROB_N];
@@ -168,7 +173,7 @@ module p6_rob
             if (q[i].port == P_NONE) begin rob[add(tail, 7'(i))].done <= 1; rob[add(tail, 7'(i))].fault <= q[i].fault; end
         end
         for (int k = 0; k < 3; k++) if (w[k].v)
-            rob[w[k].tag] <= '{done: 1'b1, fault: w[k].fault, bad: w[k].bad, taken: w[k].taken, d: w[k].d, f: w[k].f};
+            rob[w[k].tag] <= '{done: 1'b1, fault: w[k].fault, bad: w[k].bad, taken: w[k].taken, d: w[k].d, f: w[k].f, fx: w[k].fx};
         for (int k = 0; k < 2; k++) if (w_fin[k]) begin rob[w_ftag[k]].done <= 1; rob[w_ftag[k]].fault <= w_fault[k]; end
         for (int i = 0; i < 3; i++) if (rt_v[i]) begin
             if (rt_u[i].d.v) begin
@@ -186,6 +191,18 @@ module p6_rob
         end
         if (sy_we) begin rrf[sy_r][15:0] <= sy_d[15:0]; if (!sy_w16) rrf[sy_r][31:16] <= sy_d[31:16]; end
         if (sy_fwe) af <= sy_f;
+        begin
+            logic [10:0] s;
+            s = fsw;
+            for (int i = 0; i < 3; i++) if (rt_v[i] && rt_u[i].op[6:5] == 2'b11 && rt_u[i].port == P_0) begin
+                s[10:4] = s[10:4] | rob[rt_tag[i]].fx[10:4];
+                s[3] = rob[rt_tag[i]].fx[3];
+                if (rt_u[i].op[4:0] == FX_COM || rt_u[i].op[4:0] == FX_UCOM) s[2:0] = rob[rt_tag[i]].fx[2:0];
+            end
+            if (fsw_clex) s[10:4] = 0;
+            if (fsw_init) s = 0;
+            fsw <= rst_n ? s : 11'b0;
+        end
         c = cnt;
         if (restart) begin c = age(restart_tag) + 7'd1; end
         else c = c + 7'(al_n);

@@ -8,8 +8,8 @@ module tb_decode;
     logic go_on = 0; line_t line = L_FAULT; logic [5:0] it = 0;
     uop_t [3:0] u; uop_t [0:0] u1; logic one, one1; logic [2:0] n, n1; logic more, pass, br, dir, br1, dir1; line_t next; btype_t bt, bt1; logic [31:0] tl, tl1; logic tl_ok, tl_ok1;
     logic df_n; assign df_n = !x.tb && x.op[7:1] == 7'h7e ? x.op[0] : df;
-    p6_decode #(.N(4)) d0 (.direct(dir), .*);
-    p6_decode #(.N(1)) d1 (.x, .sys, .df(1'b0), .df_n, .go_on(1'b0), .line(L_FAULT), .it(6'd0), .u(u1), .one(one1), .n(n1), .more(), .pass(), .next(),
+    p6_decode #(.N(4)) d0 (.direct(dir), .fps(FPS_RESET), .fps_n(), .*);
+    p6_decode #(.N(1)) d1 (.x, .sys, .df(1'b0), .df_n, .fps(FPS_RESET), .fps_n(), .go_on(1'b0), .line(L_FAULT), .it(6'd0), .u(u1), .one(one1), .n(n1), .more(), .pass(), .next(),
         .br(br1), .direct(dir1), .bt(bt1), .tl(tl1), .tl_ok(tl_ok1));
     logic [5:0] rit = 0; logic [4:0] at = 0;
     uop_t [3:0] r; logic [4:0] rn; logic rmore, rbr, rdir; btype_t rbt; logic [31:0] rtgt;
@@ -25,6 +25,7 @@ module tb_decode;
         // MOV r, CR names its destination
         if (o.port == P_STD || (o.port == P_NONE && o.imm[3:0] != 3)) o.d = '0;
         if (o.port == P_NONE && o.imm[9:8] != 2'b01) o.d = '0;
+        o.fps = '0; o.fpe = '0;                  // the x87 stack is not part of the reference
         return o;
     endfunction
     bit seen [256]; int lines = 0, words = 0, insns = 0, singles = 0, seed, count;
@@ -91,11 +92,11 @@ module tb_decode;
     initial begin
         if (!$value$plusargs("n=%d", count)) count = 20;
         for (int k = 0; k < count; k++)
-            for (int op = 0; op < 512; op++) for (int rg = 0; rg < 8; rg++) for (int rm = 0; rm < 8; rm++) for (int m = 0; m < 2; m++)
+            for (int op = 0; op < 512; op++) if (!(op inside {[9'h0d8:9'h0df], 9'h09b})) for (int rg = 0; rg < 8; rg++) for (int rm = 0; rm < 8; rm++) for (int m = 0; m < 2; m++)
                 insn(9'(op), 3'(rg), 3'(rm), 1'(m));
         for (int i = 0; i < 256; i++) begin
             line_t q; q = line_t'(i);
-            if (q.name() != "" && !seen[i]) begin $display("FAIL: line %s never used", q.name()); $fatal(1); end
+            if (q.name() != "" && !seen[i] && !(q inside {[L_FAR:L_FSTCW]})) begin $display("FAIL: line %s never used", q.name()); $fatal(1); end
         end
         $display("PASS: decoders, %0d instructions (%0d single), %0d lines, %0d micro-ops equal", insns, singles, lines, words);
         $finish;

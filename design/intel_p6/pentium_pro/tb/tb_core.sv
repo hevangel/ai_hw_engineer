@@ -36,13 +36,17 @@ module tb_core
     output logic [2:0][5:0]   t_f,
     output logic [2:0][31:0]  t_d, t_eip,
     output logic              t_df,
+    // x87 registers in stack-slot order, TOP and the empty slots
+    output logic [7:0][79:0]  t_st,
+    output logic [2:0]        t_top,
+    output logic [7:0]        t_empty,
     // Clocks from a restart of fetching to each stage, for its first instruction; the fastest one.
     // [0]: misprediction found in stage 10, [1]: unknown branch found in stage 7
     output logic [1:0][11:0][7:0] t_stage
 );
     sys_t rst_sys;
     always_comb begin
-        rst_sys = '0; rst_sys.cs32 = mode32; rst_sys.ss32 = mode32; rst_sys.efl = 32'h2;
+        rst_sys = '0; rst_sys.cs32 = mode32; rst_sys.ss32 = mode32; rst_sys.efl = 32'h2; rst_sys.fcw = 16'h037f;
         {rst_sys.pe, rst_sys.pge, rst_sys.pae, rst_sys.pse, rst_sys.wp, rst_sys.pg} = paging; rst_sys.cr3 = cr3;
         for (int i = 0; i < 6; i++) rst_sys.base[i] = base;
         for (int i = 0; i < 6; i++) begin rst_sys.limit[i] = mode32 ? 32'hffffffff : 32'hffff; rst_sys.attr[i] = {mode32, 3'b011}; end
@@ -58,6 +62,8 @@ module tb_core
         .sn_pa(sn_pa[35:5]), .rs_shared(1'b0));
     assign rq_pa[2:0] = 0; assign ev_pa[4:0] = 0; assign irq_pa[2:0] = 0;
     assign sb_empty = dut.u_mob.sb_empty; assign t_df = dut.df;
+    assign t_top = dut.fps.top, t_empty = dut.fps.empty;
+    always_comb for (int i = 0; i < 8; i++) t_st[i] = dut.u_ooo.u_rob.rrf[{2'b10, dut.fps.map[i]}];
     assign s_ev = dut.sev, s_vec = dut.sev_vec, s_err = dut.sev_err, s_eip = dut.sev_eip;
     assign s_w16 = dut.sw16;
     assign s_we = dut.swe, s_r = dut.sreg_r, s_d = dut.sreg_d, s_fwe = dut.sfl, s_f = dut.sfl_d, s_df = dut.sdf;

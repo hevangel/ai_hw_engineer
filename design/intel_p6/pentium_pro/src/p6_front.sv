@@ -13,6 +13,7 @@ module p6_front
     // Restart by the core
     input  logic          go,
     input  logic          go_df,
+    input  fps_t          go_fps,
     // Restart by a decoder: a branch that the predictor did not know, in stage RAT (OPT fig. 2-4)
     output logic          dgo,
     output logic [31:0]   dgo_la,
@@ -27,6 +28,7 @@ module p6_front
     insn_t iq [IQ], iqn [IQ]; logic [2:0] in_, inn;
     uop_t  uq [UQ], uqn [UQ]; logic [2:0] un, unn;
     logic  df;
+    fps_t  fps, fps0;                            // x87 stack; after the instruction of D0
 
     // Decoders. D0 is the microcode sequencer too: an instruction of more than
     // one line stays in place 0 until its last line has gone out
@@ -40,12 +42,12 @@ module p6_front
         assign dfs[g+1] = !iq[g].tb && !iq[g].pf && iq[g].op[7:1] == 7'h7e ? iq[g].op[0] : dfs[g];
     end
     /* verilator lint_off PINCONNECTEMPTY */
-    p6_decode #(.N(4)) d0 (.x(iq[0]), .sys, .df(dfs[0]), .df_n(dfs[1]), .go_on(ms_v), .line(ms_l), .it(ms_it), .u(u0), .one(), .n(n0), .more, .pass, .next,
+    p6_decode #(.N(4)) d0 (.x(iq[0]), .sys, .df(dfs[0]), .df_n(dfs[1]), .fps, .fps_n(fps0), .go_on(ms_v), .line(ms_l), .it(ms_it), .u(u0), .one(), .n(n0), .more, .pass, .next,
         .br(br[0]), .direct(dir[0]), .bt(bt[0]), .tl(tl[0]), .tl_ok(tl_ok[0]));
     // Only string instructions and PUSHF look at the flag before them
-    p6_decode #(.N(1)) d1 (.x(iq[1]), .sys, .df(1'b0), .df_n(dfs[2]), .go_on(1'b0), .line(L_FAULT), .it(6'd0), .u(u1), .one(one[1]), .n(), .more(), .pass(), .next(),
+    p6_decode #(.N(1)) d1 (.x(iq[1]), .sys, .df(1'b0), .df_n(dfs[2]), .fps(fps0), .fps_n(), .go_on(1'b0), .line(L_FAULT), .it(6'd0), .u(u1), .one(one[1]), .n(), .more(), .pass(), .next(),
         .br(br[1]), .direct(dir[1]), .bt(bt[1]), .tl(tl[1]), .tl_ok(tl_ok[1]));
-    p6_decode #(.N(1)) d2 (.x(iq[2]), .sys, .df(1'b0), .df_n(dfs[3]), .go_on(1'b0), .line(L_FAULT), .it(6'd0), .u(u2), .one(one[2]), .n(), .more(), .pass(), .next(),
+    p6_decode #(.N(1)) d2 (.x(iq[2]), .sys, .df(1'b0), .df_n(dfs[3]), .fps(fps0), .fps_n(), .go_on(1'b0), .line(L_FAULT), .it(6'd0), .u(u2), .one(one[2]), .n(), .more(), .pass(), .next(),
         .br(br[2]), .direct(dir[2]), .bt(bt[2]), .tl(tl[2]), .tl_ok(tl_ok[2]));
     /* verilator lint_on PINCONNECTEMPTY */
 
@@ -119,12 +121,13 @@ module p6_front
         uq <= uqn; un <= unn; iq <= iqn; in_ <= inn;
         dgo <= rd; dgo_la <= rd_la; dgo_rsp <= rd_rsp;
         df <= dfs[eat];                          // it goes along with every micro-op
+        if (ok[0] && !more) fps <= fps0;
         if (ok[0]) begin
             ms_v <= more; ms_l <= next;
             // The level of ENTER needs five bits; a repeated instruction needs none
             ms_it <= !more ? 6'd0 : ms_it + 6'(pass);
         end
-        if (go) begin un <= 0; in_ <= 0; ms_v <= 0; ms_it <= 0; dgo <= 0; df <= go_df; end
-        if (!rst_n) begin un <= 0; in_ <= 0; ms_v <= 0; ms_it <= 0; dgo <= 0; df <= 0; end
+        if (go) begin un <= 0; in_ <= 0; ms_v <= 0; ms_it <= 0; dgo <= 0; df <= go_df; fps <= go_fps; end
+        if (!rst_n) begin un <= 0; in_ <= 0; ms_v <= 0; ms_it <= 0; dgo <= 0; df <= 0; fps <= FPS_RESET; end
     end
 endmodule

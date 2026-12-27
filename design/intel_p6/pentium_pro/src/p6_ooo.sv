@@ -35,7 +35,10 @@ module p6_ooo
     input  logic          sy_fwe,
     input  logic [5:0]    sy_f,
     output logic [31:0]   sy_esp, sy_t0, sy_t1,
-    output logic [5:0]    sy_af
+    output logic [5:0]    sy_af,
+    input  logic          fsw_clex,
+    input  logic          fsw_init,
+    output logic [10:0]   fsw
 );
     logic [6:0] room;
     logic [2:0] s_v, s_ain, s_bin, s_fin, s_ash, s_bsh, s_ar, s_br, s_fr;

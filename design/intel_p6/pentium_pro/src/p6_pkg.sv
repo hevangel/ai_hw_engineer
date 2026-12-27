@@ -29,6 +29,34 @@ package p6_pkg;
         logic        hi;                         // AH, CH, DH, BH
     } opnd_t;
 
+    // The x87 register stack as the decoder sees it: TOP, the register that
+    // holds each slot (FXCH only exchanges these) and the empty slots
+    typedef struct packed {
+        logic [2:0]      top;
+        logic [7:0][2:0] map;
+        logic [7:0]      empty;
+    } fps_t;
+    localparam fps_t FPS_RESET = '{top: 3'd0, map: {3'd7, 3'd6, 3'd5, 3'd4, 3'd3, 3'd2, 3'd1, 3'd0}, empty: 8'hff};
+    typedef enum logic [2:0] {FA_NONE, FA_PUSH, FA_POP, FA_POP2, FA_XCH} fpa_t;
+    function automatic fps_t fp_step(input fps_t s, input fpa_t a, input logic [2:0] i);
+        fps_t n;
+        logic [2:0] o;
+        n = s; o = s.top + i;
+        case (a)
+            FA_PUSH: begin n.top = s.top - 3'd1; n.empty[n.top] = 0; end
+            FA_POP: begin n.empty[s.top] = 1; n.top = s.top + 3'd1; end
+            FA_POP2: begin n.empty[s.top] = 1; n.empty[3'(s.top + 3'd1)] = 1; n.top = s.top + 3'd2; end
+            FA_XCH: begin n.map[s.top] = s.map[o]; n.map[o] = s.map[s.top]; n.empty[s.top] = s.empty[o]; n.empty[o] = s.empty[s.top]; end
+            default: ;
+        endcase
+        return n;
+    endfunction
+    // Operations of p6_fpx; on port 0 they are X_FP plus this number
+    localparam logic [4:0] FX_ADD = 0, FX_SUB = 1, FX_MUL = 2, FX_DIV = 3, FX_SQRT = 4, FX_RND = 5, FX_COM = 6, FX_UCOM = 7,
+        FX_LD32 = 8, FX_LD64 = 9, FX_ILD = 10, FX_LD80 = 11, FX_ST32 = 12, FX_ST64 = 13, FX_IST16 = 14, FX_IST32 = 15, FX_IST64 = 16,
+        FX_ST80 = 17, FX_CHS = 18, FX_ABS = 19, FX_ILD64 = 20;
+    localparam logic [6:0] X_FP = 7'd96;
+
     typedef struct packed {
         port_t       port;
         logic [6:0]  op;
@@ -48,6 +76,8 @@ package p6_pkg;
         logic        ptaken;                     // predicted taken
         rsp_t        rsp;                        // return stack after this instruction
         logic        df;                         // direction flag after this instruction
+        fps_t        fps;                        // x87 stack after it
+        logic [2:0]  fpe;                        // {the push finds no room, b empty, a empty}
         logic [31:0] eip, next;                  // of this and the following instruction
     } uop_t;
 
@@ -68,6 +98,7 @@ package p6_pkg;
         logic [DW-1:0] d;
         logic [5:0]    f;
         logic          fault;
+        logic [10:0]   fx;                       // x87: {PE UE OE ZE DE IE, stack fault, C1, C3 C2 C0}
         logic          bad;                      // mispredicted branch
         logic          taken;
     } wb_t;
@@ -135,7 +166,7 @@ package p6_pkg;
     localparam logic [9:0] V_SYS = 10'h100, V_HLT = 10'h200, V_SOFT = 10'h300;   // V_SYS alone: not implemented yet
     localparam logic [3:0] SY_IRET = 1, SY_MOVTCR = 2, SY_MOVFCR = 3, SY_LGDT = 4, SY_LIDT = 5, SY_INVLPG = 6, SY_LTR = 7, SY_CLI = 8, SY_STI = 9;
     // With the operation 0 and a field: more of them
-    localparam logic [2:0] SX_POPF = 1;
+    localparam logic [2:0] SX_POPF = 1, SX_FSTSW = 2, SX_FLDCW = 3, SX_FNINIT = 4, SX_FNCLEX = 5;
     // Segment loads and far transfers. The operand is in T0, a selector also in
     // T1; `d.sz` of the micro-op is the operand size
     localparam logic [3:0] SY_MOVSR = 10, SY_POPSR = 11, SY_LSEG = 12, SY_JMPF = 13, SY_CALLF = 14, SY_RETF = 15;
@@ -148,6 +179,7 @@ package p6_pkg;
         logic [5:0][15:0] sel;                   // ... their selectors
         logic [5:0][31:0] limit;                 // ... the last offset, or for expand-down the last one below
         logic [5:0][3:0]  attr;                  // ... {B, expand-down, writable, readable}
+        logic [15:0]      fcw;                   // x87 control word
         logic             pe, pg, wp;            // CR0
         logic             pse, pae, pge;         // CR4
         logic             user;                  // CPL 3

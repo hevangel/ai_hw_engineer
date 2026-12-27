@@ -12,7 +12,10 @@ module p6_port0
     output wb_t  wb,
     input  tag_t head,
     input  logic restart, clear,
-    input  tag_t restart_tag
+    input  tag_t restart_tag,
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic [15:0] fcw                      // rounding and precision
+    /* verilator lint_on UNUSEDSIGNAL */
 );
     localparam int ML = 4;                       // multiply
     function automatic logic [6:0] age(input tag_t t);
@@ -26,15 +29,34 @@ module p6_port0
     logic [DW-1:0] ad; logic [5:0] af;
     p6_alu u_alu (.op(e.u.op), .sz(e.u.d.sz), .a(e.a), .b(e.b), .f(e.f), .imm(e.u.imm), .d(ad), .fo(af));
 
-    logic mul, div, go;
+    logic dbusy, ddone, dtake, dflt; logic [63:0] dq; tag_t dtag; logic [1:0] dsz;
+    logic mul, div, go, fp;
+    assign fp = e.u.op[6:5] == 2'b11;
+    // Multiplier: operands extended to 33 bits, three registers
+    typedef struct packed {logic v; tag_t tag; logic [1:0] sz; logic s; logic [63:0] p;} mul_t;
+    mul_t m [1:ML-1];
+    // x87. The multipliers and dividers of integers and the x87 unit are not in
+    // use at the same time, so their results never meet on the bus
+    logic [4:0] fop;
+    logic [79:0] fa, fd;
+    logic fready, fdone, fbusy, fsf, fc1, mbusy;
+    logic [5:0] ftag, fexc; logic [2:0] fcc;
+    logic [63:0] killed;
+    always_comb begin
+        fop = e.u.op[4:0]; fa = e.u.bimm ? {48'b0, e.u.imm} : e.a;
+        if (fop == FX_ILD) fa = {16'b0, {32{e.a[31]}}, e.a[31:0]};
+        if (fop == FX_ILD64) fop = FX_ILD;
+        for (int t = 0; t < 64; t++) killed[t] = dead(tag_t'(t));
+    end
+    assign mbusy = m[1].v || m[2].v || m[3].v;
+    p6_fpx u_fpx (.clk, .rst_n, .v(e.v && fp && !mbusy && !dbusy && !dead(e.tag)), .op(fop), .a(fa), .b(e.b),
+        .ea(e.u.fpe[0]), .eb(e.u.fpe[1]), .full(e.u.fpe[2]), .pc(fcw[9:8]), .rc(fcw[11:10]), .tag(e.tag), .ready(fready),
+        .done(fdone), .done_tag(ftag), .d(fd), .exc(fexc), .sf(fsf), .c1(fc1), .cc(fcc), .killed, .busy(fbusy));
     logic [1:0] ms;                              // size of the factors
     assign mul = e.u.op inside {X_MUL, X_IMUL, X_MUL8, X_IMUL8};
     assign ms = e.u.op == X_MUL8 || e.u.op == X_IMUL8 ? 2'd0 : e.u.d.sz;
     assign div = e.u.op == X_DIV || e.u.op == X_IDIV;
 
-    // Multiplier: operands extended to 33 bits, three registers
-    typedef struct packed {logic v; tag_t tag; logic [1:0] sz; logic s; logic [63:0] p;} mul_t;
-    mul_t m [1:ML-1];
     logic [32:0] ma, mb;
     /* verilator lint_off UNUSEDSIGNAL */
     logic [65:0] mp;                             // bits 65-64 repeat the sign
@@ -50,7 +72,6 @@ module p6_port0
         mp = $signed(ma) * $signed(mb);
     end
 
-    logic dbusy, ddone, dtake, dflt; logic [63:0] dq; tag_t dtag; logic [1:0] dsz;
     p6_div u_div (.clk, .rst_n, .go(go && div && !dead(e.tag)), .sgn(e.u.op == X_IDIV), .kill(dbusy && dead(dtag)), .sz(e.u.d.sz),
         .a(e.a[63:0]), .b(e.b[31:0]), .busy(dbusy), .done(ddone), .take(dtake), .q(dq), .fault(dflt));
 
@@ -58,7 +79,9 @@ module p6_port0
     always_comb begin
         logic [63:0] p; logic wide;
         wb = '0; dtake = 0; go = 0; p = m[ML-1].p; wide = 0;
-        if (m[ML-1].v) begin
+        if (fdone) begin
+            wb.v = 1; wb.tag = ftag; wb.d = fd; wb.fx = {fexc, fsf, fc1, fcc};
+        end else if (m[ML-1].v) begin
             wb.v = 1; wb.tag = m[ML-1].tag;
             // The product does not fit the size of the operands
             case (m[ML-1].sz)
@@ -71,11 +94,12 @@ module p6_port0
         end else if (ddone) begin
             dtake = 1; wb.v = 1; wb.tag = dtag; wb.fault = dflt;
             wb.d = dsz == 0 ? DW'(dq[15:0]) : dsz == 1 ? DW'(dq[31:0]) : DW'(dq);
-        end else if (e.v && !mul && !div) begin
+        end else if (e.v && !mul && !div && !fp) begin
             go = 1; wb.v = 1; wb.tag = e.tag; wb.d = ad; wb.f = af;
         end
-        if (e.v && mul) go = 1;
-        if (e.v && div) go = !dbusy;
+        if (e.v && mul) go = !fbusy;
+        if (e.v && div) go = !dbusy && !fbusy;
+        if (e.v && fp) go = fready && !mbusy && !dbusy;
     end
     assign ready = !e.v || go;
 

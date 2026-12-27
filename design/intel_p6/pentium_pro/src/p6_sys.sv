@@ -82,6 +82,12 @@ module p6_sys
     output logic [31:0]   stop_vector, stop_eip,
     output logic [31:0]   cr2,
     output logic [3:0]    pf_err,
+    // x87
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic [10:0]   fsw,
+    /* verilator lint_on UNUSEDSIGNAL */
+    input  logic [2:0]    ftop,
+    output logic          fsw_clex, fsw_init,
     // For the test bench: a system instruction has ended (1), an exception or
     // software interrupt has been delivered (2), a hardware interrupt (3)
     output logic [1:0]    ev,
@@ -98,6 +104,7 @@ module p6_sys
     st_t st, ret;
 
     logic [31:0] cr0, cr4;
+    logic [15:0] fcw;
     logic [31:0] gdt_base, idt_base, tr_base;
     logic [15:0] gdt_limit, idt_limit;
     logic [31:0] tr_limit;
@@ -117,7 +124,7 @@ module p6_sys
     always_comb begin
         sys.cs32 = cs32; sys.ss32 = ss32;
         sys.efl = 32'h2; sys.efl[31:14] = eflh; sys.efl[13:12] = iopl; sys.efl[9] = ifl; sys.efl[8] = tf;
-        sys.base = base; sys.sel = sel; sys.limit = slim; sys.attr = sattr;
+        sys.fcw = fcw; sys.base = base; sys.sel = sel; sys.limit = slim; sys.attr = sattr;
         sys.pe = cr0[0]; sys.pg = cr0[31]; sys.wp = cr0[16];
         sys.pse = cr4[4]; sys.pae = cr4[5]; sys.pge = cr4[7];
         sys.user = cpl == 3; sys.cr3 = cr3;
@@ -261,6 +268,15 @@ module p6_sys
         reg_we = 0; reg_w16 = 0; reg_r = 5'd4; reg_d = nesp; fl_we = 0;
         fl = {nfl[11], nfl[7], nfl[6], nfl[4], nfl[2], nfl[0]}; df_d = nfl[10];
         if (done_int || done_ret || st == RDONE) reg_we = 1;
+        fsw_clex = 0; fsw_init = 0;
+        if (st == START && !hw && rcode[9:8] == 2'b01 && sop == 0) begin
+            if (sf == SX_FSTSW) begin                // ES and B stay 0: everything is masked
+                reg_we = 1; reg_w16 = 1; reg_r = 5'd0;
+                reg_d = {16'b0, 1'b0, fsw[2], ftop, fsw[1], fsw[3], fsw[0], 1'b0, fsw[4], fsw[10:5]};
+            end
+            fsw_clex = sf == SX_FNCLEX;
+            fsw_init = sf == SX_FNINIT;
+        end
         if (done_ret && sop == SY_IRET && !hw) fl_we = 1;
         if (st == SEGC && sop == 0) begin
             reg_we = 1; reg_d = spv(osize); fl_we = 1;
@@ -320,6 +336,9 @@ module p6_sys
                 default: begin                   // system instructions
                     st <= DONE; go_la <= base[1] + rnext; ev <= 1; ev_eip <= reip;
                     if (sop == 0 && sf == SX_POPF) begin st <= SEGC; ev <= 0; end
+                    else if (sop == 0 && sf == SX_FLDCW) fcw <= (t0[15:0] & 16'h1f3f) | 16'h0040;
+                    else if (sop == 0 && sf == SX_FNINIT) fcw <= 16'h037f;
+                    else if (sop == 0 && (sf == SX_FSTSW || sf == SX_FNCLEX)) ;
                     else if (sop == 0) begin st <= SHUT; stop_vector <= 32'h100; ev <= 0; end
                     else if (sop inside {SY_CLI, SY_STI}) begin
                         if (cpl > iopl) begin ev <= 0; `RAISE(8'd13, 32'd0) end
@@ -606,7 +625,7 @@ module p6_sys
             default: ;
         endcase
         if (!rst_n) begin
-            st <= IDLE; dlv <= 0; swi <= 0; hw <= 0; nmi_q <= 0; nmi_pend <= 0; nmi_blk <= 0; sti_shadow <= 0; cr2 <= 0; pf_err <= 0;
+            fcw <= rst_sys.fcw; st <= IDLE; dlv <= 0; swi <= 0; hw <= 0; nmi_q <= 0; nmi_pend <= 0; nmi_blk <= 0; sti_shadow <= 0; cr2 <= 0; pf_err <= 0;
             cr0 <= 32'h10 | {31'b0, rst_sys.pe} | {rst_sys.pg, 14'b0, rst_sys.wp, 16'b0};
             cr4 <= {24'b0, rst_sys.pge, 1'b0, rst_sys.pae, rst_sys.pse, 4'b0};
             cr3 <= rst_sys.cr3; base <= rst_sys.base; cs32 <= rst_sys.cs32; ss32 <= rst_sys.ss32;

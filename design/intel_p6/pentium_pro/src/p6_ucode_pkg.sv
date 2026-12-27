@@ -11,20 +11,21 @@ package p6_ucode_pkg;
         T0 = 8, T1 = 9, T2 = 10, T3 = 11, T4 = 12, T5 = 13,
         NO = 16, RM, RG, RO,                     // ModRM fields; bits 2-0 of the opcode
         AH, BASE, IDX,
-        GI                                       // register RG, or the immediate in opcodes 80-83, F6 and F7
+        GI,                                      // register RG, or the immediate in opcodes 80-83, F6 and F7
+        ST0, STI, STN, FT0, FT1                  // x87: top of stack, ST(rm), the slot a push fills, temporaries
     } rs_t;
     // Sizes: fixed, or W by opcode bit 0, V word or dword, S stack, A address, B = opcode bit 0 of MOVZX
     typedef enum logic [3:0] {Z0, Z1, Z2, Z3, ZW, ZV, ZS, ZA, ZB} zs_t;
     typedef struct packed {rs_t r; zs_t z;} os_t;
     // What is added to the operation code
     typedef enum logic [3:0] {
-        O_, O_ALU, O_INC, O_SH, O_CC, O_BT, O_SC, O_V, O_RG0, O_OP0, O_OP3, O_REP
+        O_, O_ALU, O_INC, O_SH, O_CC, O_BT, O_SC, O_V, O_RG0, O_OP0, O_OP3, O_REP, O_FX
     } ox_t;
     typedef enum logic [4:0] {
         N_K, N_KV,                               // constant, also times the operand size
         N_IM, N_SH, N_CC, N_FLT, N_DISP, N_TGT, N_IND, N_NIP, N_SEL,
         // From here on only in lines of more than one micro-op
-        N_STEP, N_EFL, N_OFF, N_RET, N_BT, N_FFFF, N_IT, N_IT1, N_ENT, N_SELO, N_DISPS, N_SELI
+        N_STEP, N_EFL, N_OFF, N_RET, N_BT, N_FFFF, N_IT, N_IT1, N_ENT, N_SELO, N_DISPS, N_SELI, N_FCW, N_FC
     } ns_t;
     typedef enum logic [2:0] {F_0, F_C, F_O, F_A, F_CC, F_SH} fs_t;   // F_0 to F_A are the flag groups themselves
     typedef enum logic [2:0] {M_, M_EA, M_SS, M_ES, M_X} ms_t;        // the operand; [a] in SS, ES, the instruction's segment
@@ -71,6 +72,10 @@ package p6_ucode_pkg;
         L_CMOV, L_CMOV_M, L_SET_M, L_BT32, L_BT16, L_BTR, L_BTW, L_BT32W, L_BT16W, L_BTI_M, L_BTIW_M,
         L_SHLDI, L_SHLDC, L_SHLDZ, L_SHRDI, L_SHRDC, L_SHRDZ, L_SHLDI_M, L_SHLDC_M, L_SHLDZ_M, L_SHRDI_M, L_SHRDC_M, L_SHRDZ_M,
         L_CX, L_CXA, L_CX2, L_CXA2, L_CX_M, L_CX_M2, L_BSF, L_BSF_M, L_XADD, L_XADD_M, L_XADD_M2, L_CX8, L_CX8B, L_CX8C, L_CX8D,
-        L_SYSR, L_SYSA, L_SYSM, L_MOVSEG_M, L_PUSHSR, L_POPSYS, L_POPF, L_FARLD, L_FARIMM, L_RETF
+        L_SYSR, L_SYSA, L_SYSM, L_MOVSEG_M, L_PUSHSR, L_POPSYS, L_POPF, L_FARLD, L_FARIMM, L_RETF,
+        // x87: register arithmetic (to ST0 or to ST(i), R: operands exchanged), with memory, compare, loads, stores
+        L_FAR, L_FARR, L_FARI, L_FARIR, L_FAM32, L_FAM32R, L_FAM64, L_FAM64R, L_FCM, L_FCM32, L_FCM64,
+        L_FLD32, L_FLD64, L_FILD16, L_FILD32, L_FILD64, L_FLDR, L_FLDC, L_FST32, L_FST64, L_FIST16, L_FIST32, L_FIST64,
+        L_FSTR, L_FUN, L_FNOP, L_FSTCW
     } line_t;
 endpackage

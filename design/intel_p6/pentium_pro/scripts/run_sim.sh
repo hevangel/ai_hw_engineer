@@ -15,9 +15,9 @@ for v in "mob" "mob_mshr1 -GMSHR=1" "mob_nofwd -GFORWARD=0"; do
 done
 # The x87 unit against vectors from the processor this runs on
 gcc -O1 -w -o work/fp_vectors tb/fp_vectors.c
-verilator $opt --top-module tb_fpx --Mdir work/fpx ../../intel_pentium/p5/src/p5_fpu_pkg.sv src/p6_fpx.sv tb/tb_fpx.sv > work/build_fpx.log 2>&1
+verilator $opt --top-module tb_fpx --Mdir work/fpx src/p6_pkg.sv ../../intel_pentium/p5/src/p5_fpu_pkg.sv src/p6_fpx.sv tb/tb_fpx.sv > work/build_fpx.log 2>&1
 gcc -O1 -no-pie -mno-red-zone -w -o work/alu_vectors tb/alu_vectors.c
-verilator $opt --top-module tb_exec --Mdir work/exec src/p6_pkg.sv src/p6_alu.sv src/p6_div.sv src/p6_port0.sv src/p6_port1.sv tb/tb_exec.sv > work/build_exec.log 2>&1 & pids="$pids $!"
+verilator $opt --top-module tb_exec --Mdir work/exec src/p6_pkg.sv src/p6_alu.sv src/p6_div.sv ../../intel_pentium/p5/src/p5_fpu_pkg.sv src/p6_fpx.sv src/p6_port0.sv src/p6_port1.sv tb/tb_exec.sv > work/build_exec.log 2>&1 & pids="$pids $!"
 verilator $opt --top-module tb_ooo --Mdir work/ooo_inorder -GINORDER=1 $engine tb/tb_ooo.sv > work/build_ooo_inorder.log 2>&1 & pids="$pids $!"
 # A reservation station of five entries, which is full most of the time
 verilator $opt --top-module tb_ooo --Mdir work/ooo_small -GRS_N=5 $engine tb/tb_ooo.sv > work/build_ooo_small.log 2>&1 & pids="$pids $!"

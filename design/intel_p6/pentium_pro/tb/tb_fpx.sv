@@ -4,9 +4,11 @@
 // latencies of the specification.
 module tb_fpx;
     logic clk = 0, rst_n = 0; always #0.5 clk = !clk;
-    logic v = 0, ea = 0, eb = 0, full = 0, kill = 0, ready, done, sf, c1;
+    logic v = 0, ea = 0, eb = 0, full = 0, kill = 0, ready, done, sf, c1, busy_;
+    logic [63:0] killed;
+    assign killed = {64{kill}};
     logic [4:0] op = 0; logic [79:0] a = 0, b = 0, d; logic [1:0] pc = 3, rc = 0; logic [5:0] tag = 0, done_tag, exc; logic [2:0] cc;
-    p6_fpx dut (.*);
+    p6_fpx dut (.*, .busy(busy_));
     typedef struct {int op; int cw; logic [79:0] a, b, d; int f, c1, cc; bit ea, eb, full; int at;} vec_t;
     bit directed = 0; vec_t cur, pend [64]; bit busy [64]; int fd, now = 0, n = 0, checked = 0, cancelled = 0, seed; int count [20];
     int counts_kind [3];
@@ -80,7 +82,6 @@ module tb_fpx;
                 drive(cur, next);
                 #0.1;
                 if (ready) begin pend[next] = cur; pend[next].at = now; busy[next] = 1; next = (next + 1) % 64; n++; have = get(); end
-                else v = 0;
             end
             for (int t = 0; t < 64; t++) if (busy[t] && now - pend[t].at > 200) begin $display("FAIL: no result of operation %0d", pend[t].op); $fatal(1); end
             @(posedge clk); #0.2;

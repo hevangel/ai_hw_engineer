@@ -151,6 +151,21 @@ null, read-only and execute-only. A violation raises #GP(0), or #SS(0) through S
 address addition and replaces the translation. Not checked: the fetch and jump targets against the CS limit, and
 the accesses of `p6_sys` itself (delivery, IRET, far transfers and its memory operands).
 
+## x87
+
+In the core: loads of 32 and 64 bit reals and 16, 32 and 64 bit integers, stores of the same (integer stores also
+popping), FLD and FST of registers, FXCH, FLD1, FLDZ, add, subtract, multiply and divide in all register forms and with
+real memory operands, FCHS, FABS, FSQRT, FRNDINT, FCOM, FCOMP, FCOMPP, FUCOM, FUCOMP, FUCOMPP, FNSTSW AX, FLDCW, FNSTCW,
+FNINIT, FNCLEX. All run through port 0 and `p6_fpx`.
+
+The decoders keep the register stack (TOP, the register behind each slot, the empty slots) as they keep the direction
+flag, and every micro-op carries it, so a misprediction or fault restores it. FXCH only changes that table. The
+registers are numbers 16 to 23 of the engine. The status flags are gathered at retirement.
+
+Not there: 80 bit memory operands, arithmetic with integer memory operands, BCD, transcendentals, FCMOV, FCOMI,
+FSTSW to memory, FNSTENV, FLDENV, FNSAVE, FRSTOR, unmasked exceptions, #NM and #MF, CR0.EM and TS. The core stops on
+the missing instructions.
+
 ## Real mode and POPF
 
 With CR0.PE clear and a 16-bit code segment, interrupts and exceptions go through the vector table (IDTR, at reset

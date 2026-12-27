@@ -65,6 +65,8 @@ module p6_core
     // Restart of the front end
     logic go, dgo, boot; logic [31:0] go_la, dgo_la; rsp_t go_rsp, dgo_rsp;
     logic nuke, refetch, restart, clear, fault, flush;
+    fps_t go_fps, fps;                           // x87 stack of the retired instructions
+    logic fsw_clex, fsw_init; logic [10:0] fsw;
     logic go_df, df;                             // direction flag of the retired instructions
 
     // Translation and the walker's way into the data cache
@@ -92,7 +94,7 @@ module p6_core
         .rs_v(irs_v), .rs_chunk(irs_chunk), .rs_d(irs_d), .inv(sn_v && sn_inv), .inv_pa(sn_pa));
 
     uop_t [2:0] q; logic [1:0] q_n, q_pop;
-    p6_front #(.DECODERS(DECODERS)) u_front (.clk, .rst_n, .sys, .x, .x_n, .x_room, .go(go || fault || at_boundary || stopped || sbusy), .go_df, .dgo, .dgo_la, .dgo_rsp,
+    p6_front #(.DECODERS(DECODERS)) u_front (.clk, .rst_n, .sys, .x, .x_n, .x_room, .go(go || fault || at_boundary || stopped || sbusy), .go_df, .go_fps, .dgo, .dgo_la, .dgo_rsp,
         .q, .q_n, .q_pop, .empty(front_empty));
 
     // Engine
@@ -101,8 +103,8 @@ module p6_core
     logic [2:0] rt_v; tag_t [2:0] rt_tag; uop_t [2:0] rt_u;
     p6_ooo #(.ROB_N(ROB_N), .RS_N(RS_N), .INORDER(INORDER)) u_ooo (.clk, .rst_n, .q, .q_n, .q_pop, .lb_room, .sb_room, .tail, .ready, .iss, .wb,
         .fin_v, .fin_tag, .fin_fault, .hold, .shadow, .at_boundary, .int_take(at_boundary), .rt_v, .rt_tag, .rt_u, .nuke, .nuke_tag, .refetch, .boundary(), .restart, .clear, .fault, .flush, .restart_tag, .head, .empty,
-        .sy_we(swe), .sy_w16(sw16), .sy_t1(st1), .sy_r(sreg_r), .sy_d(sreg_d), .sy_fwe(sfl), .sy_f(sfl_d), .sy_esp(sesp), .sy_t0(st0), .sy_af(saf));
-    p6_port0 #(.ROB_N(ROB_N)) u_p0 (.clk, .rst_n, .ready(ready[0]), .iss(iss[0]), .wb(wb[0]), .head, .restart, .clear, .restart_tag);
+        .fsw_clex, .fsw_init, .fsw, .sy_we(swe), .sy_w16(sw16), .sy_t1(st1), .sy_r(sreg_r), .sy_d(sreg_d), .sy_fwe(sfl), .sy_f(sfl_d), .sy_esp(sesp), .sy_t0(st0), .sy_af(saf));
+    p6_port0 #(.ROB_N(ROB_N)) u_p0 (.clk, .rst_n, .ready(ready[0]), .iss(iss[0]), .wb(wb[0]), .head, .restart, .clear, .restart_tag, .fcw(sys.fcw));
     p6_port1 u_p1 (.clk, .rst_n, .ready(ready[1]), .iss(iss[1]), .wb(wb[1]), .target(jtgt), .br(jv), .bu(ju));
 
     // Address units: two registers, a scale, an offset and the segment base
@@ -186,7 +188,7 @@ module p6_core
     logic kind_sy;                               // p6_sys takes it
     assign kind_sy = fault && (sys.pe || !sys.cs32 || (code[9:8] == 2'b01 && code[6:0] != 0));
     p6_sys u_sys (.clk, .rst_n, .rst_sys, .sys, .intr, .intr_vec, .nmi, .inta, .hold, .take(at_boundary), .retired, .shadow, .halted_if0, .fault, .code, .f_err(ferr), .f_cr2(fcr2), .eip(rt_u[0].eip), .next(rt_u[0].next), .dst(rt_u[0].d.r), .osz(rt_u[0].d.sz), .t1(st1), .reg_w16(sw16),
-        .sb_empty, .df, .esp(sesp), .t0(st0), .af(saf), .reg_we(swe), .reg_r(sreg_r), .reg_d(sreg_d), .fl_we(sfl), .fl(sfl_d), .df_d(sdf),
+        .sb_empty, .fsw, .ftop(fps.top), .fsw_clex, .fsw_init, .df, .esp(sesp), .t0(st0), .af(saf), .reg_we(swe), .reg_r(sreg_r), .reg_d(sreg_d), .fl_we(sfl), .fl(sfl_d), .df_d(sdf),
         .busy(sbusy), .m_v(sm_v), .m_wr(sm_wr), .m_sup(sm_sup), .m_la(sm_la), .m_hit(sm_wr ? mm_hit[1] : mm_hit[0]),
         .m_fault(sm_wr ? mm_fault[1] : mm_fault[0]), .m_pa(sm_wr ? t_pa[1] : t_pa[0]), .m_cr2(d_cr2), .m_err(d_err), .forget(sabort),
         .tlb_flush(sflush), .tlb_flush_all(sflush_all), .tlb_inv(sinv), .inv_la(sinv_la),
@@ -201,11 +203,15 @@ module p6_core
         go_la = sgo ? sgo_la : sys.base[1] + (boot ? rst_eip : refetch ? rt_u[0].eip : jtgt);
         go_rsp = boot || sgo ? '0 : refetch ? rt_u[0].rsp : ju.rsp;
         go_df = restart && !refetch ? ju.df : df;
+        go_fps = restart && !refetch ? ju.fps : fps;
     end
     always_ff @(posedge clk) begin
         boot <= 0;
         for (int i = 0; i < 3; i++) if (rt_v[i]) df <= rt_u[i].df;
         if (sfl) df <= sdf;
+        for (int i = 0; i < 3; i++) if (rt_v[i] && rt_u[i].last) fps <= rt_u[i].fps;
+        if (fsw_init) begin fps.top <= 0; fps.empty <= 8'hff; end
+        if (!rst_n) fps <= FPS_RESET;
         // Without protected mode every exception stops the core
         if (fault && !kind_sy) begin
             stopped <= 1; stop_eip <= rt_u[0].eip;

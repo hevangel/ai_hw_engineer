@@ -6,7 +6,8 @@ cd "$(dirname "$0")/.."
 mkdir -p work
 cat > work/synth_one.sh <<'S'
 top=$1; box=
-[ "$top" != p6_fpx ] || box=../../intel_pentium/p5/src/p5_fpu_pkg.sv
+[ "$top" != p6_fpx ] && [ "$top" != p6_port0 ] || box=../../intel_pentium/p5/src/p5_fpu_pkg.sv
+[ "$top" != p6_core ] || box=../../intel_pentium/p5/src/p5_fpu_pkg.sv
 [ "$top" != p6_core ] || for m in p6_sys p6_mmu p6_bpu p6_fetch p6_icache p6_front p6_ooo p6_port0 p6_port1 p6_mob; do box="$box --blackboxed-module $m"; done
 ${YOSYS:-yosys} -Q -p "read_slang --threads 1 --top $top $box -y src src/p6_pkg.sv src/$top.sv; hierarchy -check -top $top;
     proc; opt_expr; opt_clean; check -assert; select -assert-none t:\$dlatch t:\$adlatch t:\$dlatchsr;

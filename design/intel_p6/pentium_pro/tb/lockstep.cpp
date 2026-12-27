@@ -132,6 +132,8 @@ int main(int argc, char **argv) {
     };
     uc_engine *uc = open_emulator();
     if (exc_image) setup_segments(uc);
+    const bool fp_image = ctl & 128;
+    if (fp_image) { uint32_t v = 0x37f; uc_reg_write(uc, UC_X86_REG_FPCW, &v); v = 0; uc_reg_write(uc, UC_X86_REG_FPSW, &v); v = 0xffff; uc_reg_write(uc, UC_X86_REG_FPTAG, &v); }
     const int SR[4] = {UC_X86_REG_DS, UC_X86_REG_ES, UC_X86_REG_FS, UC_X86_REG_GS};
     auto copy_data_segments = [&](uc_engine *from, uc_engine *to) {
         for (int r : SR) { uint32_t v = 0; uc_reg_read(from, r, &v); if (uc_reg_write(to, r, &v)) { printf("cannot copy a segment register %x\n", v); exit(2); } }
@@ -176,6 +178,24 @@ int main(int argc, char **argv) {
     // Instruction bytes at a linear address
     auto code = [&](uint32_t la, uint8_t *o) { for (int j = 0; j < 16; j++) o[j] = um[translate(um, cr3, ctl, la + j) & (SIZE - 1)]; };
     Vtb_core *t = new Vtb_core;
+    // The x87 registers, when nothing is between the core's retirement and its register file
+    auto check_fp = [&]() {
+        uint32_t sw = 0, tag = 0; uc_reg_read(uc, UC_X86_REG_FPSW, &sw); uc_reg_read(uc, UC_X86_REG_FPTAG, &tag);
+        if ((sw >> 11 & 7) != t->t_top) { printf("x87 TOP: core %d reference %d\n", t->t_top, sw >> 11 & 7); return false; }
+        for (int i = 0; i < 8; i++) {
+            bool empty = (tag >> 2 * i & 3) == 3;
+            if (empty != (bool)(t->t_empty >> i & 1)) { printf("x87 register %d: core empty %d reference %d\n", i, t->t_empty >> i & 1, empty); return false; }
+            if (empty) continue;
+            uint8_t r[10] = {}; uc_reg_read(uc, UC_X86_REG_FP0 + i, r);
+            const uint32_t *w = &t->t_st[(80 * i) / 32];
+            uint8_t c[10]; for (int b = 0; b < 10; b++) { int bit = 80 * i + 8 * b; c[b] = t->t_st[bit / 32] >> (bit % 32); }
+            (void)w;
+            if (memcmp(r, c, 10)) {
+                printf("x87 register %d: core ", i); for (int b = 9; b >= 0; b--) printf("%02x", c[b]); printf(" reference "); for (int b = 9; b >= 0; b--) printf("%02x", r[b]); printf("\n"); return false;
+            }
+        }
+        return true;
+    };
     struct Rq { int id; uint64_t pa; uint64_t due; }; std::deque<Rq> dq, iq; Rq dc{}, ic{}; int db = 0, ib = 0, ops = 0;
     uint64_t clk = 0, n = 0, uops = 0, last = 0, miss = 0, imiss = 0, bads = 0, brs = 0;
     struct Pr { uint64_t clk, n, bad; }; std::map<uint32_t, Pr> pr;
@@ -233,6 +253,8 @@ int main(int argc, char **argv) {
                     } else {
                         if (at[0] == 0x0f && at[1] == 0x22 && (at[2] >> 3 & 7) == 2) uc_reg_read(uc, R[at[2] & 7], &ref_cr2);
                         e = uc_emu_start(uc, base + upc, until, 0, 1);
+                        // FNSTSW AX: Unicorn keeps neither the exception flags nor C1
+                        if (at[0] == 0xdf && at[1] == 0xe0) { uint32_t a = 0; uc_reg_read(uc, UC_X86_REG_EAX, &a); a = (a & ~0xffffu) | (a & 0x7d00) | (gpr[0] & 0x82ff); uc_reg_write(uc, UC_X86_REG_EAX, &a); }
                     }
                     // IRET sets the accessed bits of the descriptors (V3 3.4.3.1); Unicorn does not
                     if (exc_image) if (at[0] == 0xcf || at[0] == 0xea || at[0] == 0x9a || at[0] == 0xca || at[0] == 0xcb || (at[0] == 0xff && ((at[1] >> 3 & 7) == 3 || (at[1] >> 3 & 7) == 5)))
@@ -341,6 +363,7 @@ int main(int argc, char **argv) {
                 }
                 }
             }
+            if (!bad && fp_image && !check_fp()) bad = true;
             if (!bad) {
                 newins = true; n++;
                 if (verbose) printf("%7lu system work, on at %08x\n", (unsigned long)clk, upc);
@@ -385,6 +408,10 @@ int main(int argc, char **argv) {
             if (!((o | 1) == 0xf7 && (p[i + 1] >> 3 & 7) == 3)) lk = -1;
             uint64_t la = base + pc0; auto put = [&](uint8_t b) { uc_mem_write(uc, translate(um, cr3, ctl, la + lk), &b, 1); uc_ctl_remove_cache(uc, la, la + 16); };
             if (lk >= 0) put(0xf2);                 // no meaning for NEG, unlike a segment prefix
+            // C0, C2 and C3 are undefined after FSQRT (V2); Unicorn changes them
+            // for a negative operand
+            const bool fsqrt = fp_image && o == 0xd9 && p[i + 1] == 0xfa; uint32_t sw0 = 0;
+            if (fsqrt) uc_reg_read(uc, UC_X86_REG_FPSW, &sw0);
             do {
                 uc_err e = uc_emu_start(uc, base + upc, until, 0, 1);
                 // A jump into a missing page has been done when Unicorn reports the
@@ -393,6 +420,7 @@ int main(int argc, char **argv) {
                 uc_reg_read(uc, UC_X86_REG_EIP, &upc);
             } while (rep && upc == pc0);
             if (lk >= 0) put(0xf0);
+            if (fsqrt) { uint32_t sw = 0; uc_reg_read(uc, UC_X86_REG_FPSW, &sw); sw = (sw & ~0x4500u) | (sw0 & 0x4500); uc_reg_write(uc, UC_X86_REG_FPSW, &sw); }
             n++; newins = true; sti_shadow = false; if (bad) break;
             uc_reg_read(uc, UC_X86_REG_EFLAGS, &uf);
             if ((uf ^ fl) & ARITH & ~un) { printf("flags: core %03x reference %03x undefined %03x\n", fl, uf & ARITH, un); bad = true; }
@@ -404,6 +432,7 @@ int main(int argc, char **argv) {
         if (ack) intr = false;
     }
     if (!free_ && events != expected.size()) { printf("%zu of %zu expected exceptions; halted %d vector %x at %08x\n", events, expected.size(), t->halted, t->vector, t->vector_eip); bad = true; }
+    if (!bad && !free_ && fp_image) { tick(); edge(); tick(); if (!check_fp()) bad = true; }
     uint64_t c1 = clk;
     t->clk = 0; t->eval();
     if (!bad && !free_ && (ctl & 1) && t->halted && t->vector == 14) {

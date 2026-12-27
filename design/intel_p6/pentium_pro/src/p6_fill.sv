@@ -11,6 +11,12 @@ module p6_fill
     input  logic [31:0] nip, tgt, off, ret, it0, it1, ent,   // shared sums, see p6_decode
     /* verilator lint_on UNUSEDSIGNAL */
     input  logic [9:0]  flt,
+    input  fps_t        fps,                     // x87 stack before the instruction
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic [4:0]  fx,
+    /* verilator lint_on UNUSEDSIGNAL */
+    input  fpa_t        fa,
+    input  logic [31:0] fc,
     output uop_t        u
 );
     logic [1:0] w, v, sw, aw;                    // operand size of this opcode, word or dword, of the stack, of addresses
@@ -51,9 +57,20 @@ module p6_fill
             BASE: r = x.base;
             IDX: r = x.idx;
             NO: r.r = 0;
+            ST0, STI, STN: begin r.v = 1; r.r = {2'b10, fps.map[slot(o.r)]}; r.sz = 0; r.hi = 0; end
+            FT0, FT1: begin r.v = 1; r.r = o.r == FT0 ? 5'd24 : 5'd25; r.sz = 0; r.hi = 0; end
             default: ;
         endcase
         return r;
+    endfunction
+    // FLD ST(i) names its source in the r/m field
+    function automatic logic [2:0] slot(input rs_t r);
+        if (r == STN) return fps.top - 3'd1;
+        if (r == STI || (r == ST0 && x.op == 8'hd9 && !x.mem && x.rg == 0)) return fps.top + x.rm;
+        return fps.top;
+    endfunction
+    function automatic logic empty_(input rs_t r);
+        return r inside {ST0, STI} && fps.empty[slot(r)];
     endfunction
 
     logic [31:0] k;
@@ -88,6 +105,7 @@ module p6_fill
             O_OP0: u.op[0] = x.op[0];
             O_OP3: u.op[0] = x.op[3];
             O_REP: u.op[0] = x.rep[0];
+            O_FX: u.op = X_FP + {2'b0, fx};
             default: ;
         endcase
         // Address
@@ -108,8 +126,12 @@ module p6_fill
             N_DISP: u.imm = x.disp;
             N_TGT: u.imm = tgt;
             N_IND: u.imm = x.hit ? x.tgt - sys.base[1] : nip;
+            N_FCW: u.imm = {16'b0, sys.fcw};
+            N_FC: u.imm = fc;
             default: u.imm = k;
         endcase
+        u.fps = fp_step(fps, fa, x.rm);
+        u.fpe = {t.d.r == STN && !fps.empty[slot(STN)], empty_(t.b.r), empty_(t.a.r)};
         if (t.b.r == GI && gi) u.imm = x.imm;
         if (!SIMPLE) case (t.n)
             N_KV: u.imm = v == 2 ? k << 2 : k << 1;

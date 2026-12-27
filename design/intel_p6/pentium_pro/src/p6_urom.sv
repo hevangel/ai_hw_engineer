@@ -73,6 +73,17 @@ module p6_urom
         t = A(P_0, X_LEA, O_SC, d, '{BASE, Z0}, '{IDX, Z0}); t.n = N_DISP;
         return t;
     endfunction
+    // x87: the operation that the instruction names, and a fixed conversion
+    function automatic uw_t FP(input os_t d, a, b);
+        uw_t t;
+        t = A(P_0, X_ADD, O_FX, d, a, b);
+        return t;
+    endfunction
+    function automatic uw_t CV(input logic [4:0] fx, input os_t d, a);
+        uw_t t;
+        t = A(P_0, X_ADD, O_, d, a, '{NO, Z0}); t.op = X_FP + {2'b0, fx};
+        return t;
+    endfunction
     // Frequent operands and micro-ops
     localparam os_t NO0 = '{NO, Z0}, NO2 = '{NO, Z2}, NOW = '{NO, ZW}, NOV = '{NO, ZV};
     localparam os_t RMW = '{RM, ZW}, RMV = '{RM, ZV}, RGW = '{RG, ZW}, RGV = '{RG, ZV}, ROV = '{RO, ZV}, AXW = '{EAX, ZW}, AXV = '{EAX, ZV}, DXV = '{EDX, ZV};
@@ -309,6 +320,35 @@ module p6_urom
             L_FARLD: begin c = 2; t = W(EA(P_LD, T0V, ZV), EA(P_LD, '{T1, Z1}, Z1, N_DISPS), A(P_NONE, X_ADD, O_, RGV, NO0, NO0)); t[2].n = N_FLT; end
             L_FARIMM: begin c = 2; t = W(I(P_01, X_MOV, O_, T0V, NO0, N_IM), I(P_01, X_MOV, O_, '{T1, Z2}, NO0, N_SELI), A(P_NONE, X_ADD, O_, NOV, NO0, NO0)); t[2].n = N_FLT; end
             L_RETF: begin c = 1; t = W(I(P_01, X_MOV, O_, '{T0, Z2}, NO0, N_IM), A(P_NONE, X_ADD, O_, NOV, NO0, NO0)); t[1].n = N_FLT; end
+            L_FAR: t = W(FP('{ST0, Z0}, '{ST0, Z0}, '{STI, Z0}));
+            L_FARR: t = W(FP('{ST0, Z0}, '{STI, Z0}, '{ST0, Z0}));
+            L_FARI: t = W(FP('{STI, Z0}, '{STI, Z0}, '{ST0, Z0}));
+            L_FARIR: t = W(FP('{STI, Z0}, '{ST0, Z0}, '{STI, Z0}));
+            L_FCM: t = W(FP(NO0, '{ST0, Z0}, '{STI, Z0}));
+            L_FAM32, L_FAM32R, L_FAM64, L_FAM64R: begin
+                c = 2;
+                t = W(EA(P_LD, '{FT0, l == L_FAM32 || l == L_FAM32R ? Z2 : Z3}, l == L_FAM32 || l == L_FAM32R ? Z2 : Z3),
+                      CV(l == L_FAM32 || l == L_FAM32R ? FX_LD32 : FX_LD64, '{FT1, Z0}, '{FT0, Z0}),
+                      l == L_FAM32 || l == L_FAM64 ? FP('{ST0, Z0}, '{ST0, Z0}, '{FT1, Z0}) : FP('{ST0, Z0}, '{FT1, Z0}, '{ST0, Z0}));
+            end
+            L_FCM32: begin c = 2; t = W(EA(P_LD, '{FT0, Z2}, Z2), CV(FX_LD32, '{FT1, Z0}, '{FT0, Z0}), FP(NO0, '{ST0, Z0}, '{FT1, Z0})); end
+            L_FCM64: begin c = 2; t = W(EA(P_LD, '{FT0, Z3}, Z3), CV(FX_LD64, '{FT1, Z0}, '{FT0, Z0}), FP(NO0, '{ST0, Z0}, '{FT1, Z0})); end
+            L_FLD32: begin c = 1; t = W(EA(P_LD, '{FT0, Z2}, Z2), CV(FX_LD32, '{STN, Z0}, '{FT0, Z0})); end
+            L_FLD64: begin c = 1; t = W(EA(P_LD, '{FT0, Z3}, Z3), CV(FX_LD64, '{STN, Z0}, '{FT0, Z0})); end
+            L_FILD16: begin c = 1; t = W(SXD(EA(P_LD, '{FT0, Z1}, Z1)), CV(FX_ILD, '{STN, Z0}, '{FT0, Z0})); end
+            L_FILD32: begin c = 1; t = W(EA(P_LD, '{FT0, Z2}, Z2), CV(FX_ILD, '{STN, Z0}, '{FT0, Z0})); end
+            L_FILD64: begin c = 1; t = W(EA(P_LD, '{FT0, Z3}, Z3), CV(FX_ILD64, '{STN, Z0}, '{FT0, Z0})); end
+            L_FLDR: t = W(CV(FX_ST80, '{STN, Z0}, '{ST0, Z0}));         // the source is ST(i), see p6_fill
+            L_FLDC: begin t = W(CV(FX_LD32, '{STN, Z0}, NO0)); t[0].bimm = 1; t[0].n = N_FC; end
+            L_FST32: begin c = 2; t = W(CV(FX_ST32, '{FT0, Z0}, '{ST0, Z0}), EA(P_STA, NO0, Z2), SD('{FT0, Z0})); end
+            L_FST64: begin c = 2; t = W(CV(FX_ST64, '{FT0, Z0}, '{ST0, Z0}), EA(P_STA, NO0, Z3), SD('{FT0, Z0})); end
+            L_FIST16: begin c = 2; t = W(CV(FX_IST16, '{FT0, Z0}, '{ST0, Z0}), EA(P_STA, NO0, Z1), SD('{FT0, Z0})); end
+            L_FIST32: begin c = 2; t = W(CV(FX_IST32, '{FT0, Z0}, '{ST0, Z0}), EA(P_STA, NO0, Z2), SD('{FT0, Z0})); end
+            L_FIST64: begin c = 2; t = W(CV(FX_IST64, '{FT0, Z0}, '{ST0, Z0}), EA(P_STA, NO0, Z3), SD('{FT0, Z0})); end
+            L_FSTR: t = W(CV(FX_ST80, '{STI, Z0}, '{ST0, Z0}));
+            L_FUN: t = W(FP('{ST0, Z0}, '{ST0, Z0}, NO0));
+            L_FNOP: t = W(MOV(NO2, NO0));
+            L_FSTCW: begin c = 1; t = W(EA(P_STA, NO0, Z1), SI(N_FCW)); end
             default: ;
         endcase
     end
