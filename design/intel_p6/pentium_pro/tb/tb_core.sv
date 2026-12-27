@@ -45,6 +45,8 @@ module tb_core
         rst_sys = '0; rst_sys.cs32 = mode32; rst_sys.ss32 = mode32; rst_sys.efl = 32'h2;
         {rst_sys.pe, rst_sys.pge, rst_sys.pae, rst_sys.pse, rst_sys.wp, rst_sys.pg} = paging; rst_sys.cr3 = cr3;
         for (int i = 0; i < 6; i++) rst_sys.base[i] = base;
+        for (int i = 0; i < 6; i++) begin rst_sys.limit[i] = mode32 ? 32'hffffffff : 32'hffff; rst_sys.attr[i] = {mode32, 3'b011}; end
+        if (paging[5]) rst_sys.attr[1] = 4'b1001;       // a code segment is not written
         // Selectors as lockstep.cpp has them in the reference: ES CS SS DS FS GS
         if (paging[5]) rst_sys.sel = {16'h0, 16'h0, 16'h23, 16'h10, 16'h08, 16'h23};
         else if (!mode32) rst_sys.sel = {base[19:4] + 16'h40, base[19:4] + 16'h30, base[19:4], base[19:4] + 16'h20, base[19:4], base[19:4] + 16'h10};

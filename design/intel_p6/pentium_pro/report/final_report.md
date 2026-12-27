@@ -65,8 +65,8 @@ The clocks from a request to the handler were not measured.
 ## Segment registers
 
 Loads, stores, stack changes and far transfers agree with Unicorn in 300 real-mode programs and in the protected-mode
-cases of the exception programs, which also load bad descriptors and return to level 3. The segment base is applied;
-limits, read and write rights and null selectors are not checked at an access. Unicorn does not set the accessed bit
+cases of the exception programs, which also load bad descriptors and return to level 3. Every load and store is checked against
+limit and rights; Unicorn checks neither, so those faults are listed by the test from Volume 3. Unicorn does not set the accessed bit
 on IRET or far transfers, so the bench does. On an outward
 return it keeps the RPL bits of a null FS or GS but not of DS or ES; the core gives selector 0 to all four (ASSUMPTION P23).
 

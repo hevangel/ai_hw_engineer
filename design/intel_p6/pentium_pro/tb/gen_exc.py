@@ -66,7 +66,7 @@ def desc(base, limit, access, flags):
     return struct.pack("<HHBBBB", limit & 0xffff, base & 0xffff, base >> 16 & 0xff, access, limit >> 16 & 0xf | flags << 4, base >> 24)
 
 
-GDT_N = 16
+GDT_N = 20
 mem[GDT:GDT + 8 * GDT_N] = (bytes(8) + desc(0, 0xfffff, 0x9a, 0xc) + desc(0, 0xfffff, 0x92, 0xc) + desc(0, 0xfffff, 0xfa, 0xc)
                             + desc(0, 0xfffff, 0xf3, 0xc) + desc(TSS, 0x67, 0x89, 0)
                             + desc(0x1000, 0xfffff, 0xf2, 0xc)     # 30h: data, level 3, based
@@ -78,7 +78,11 @@ mem[GDT:GDT + 8 * GDT_N] = (bytes(8) + desc(0, 0xfffff, 0x9a, 0xc) + desc(0, 0xf
                             + desc(0, 0xfffff, 0x9e, 0xc)          # 60h: code, conforming
                             + desc(0, 0xfffff, 0xfa, 0xc)          # 68h: code, level 3
                             + desc(0, 0xfffff, 0x92, 0xc)          # 70h: data, level 0, a second stack
-                            + desc(0, 0xfffff, 0xf2, 0xc))         # 78h: data, level 3, a second stack
+                            + desc(0, 0xfffff, 0xf2, 0xc)          # 78h: data, level 3, a second stack
+                            + desc(0x40000, 0x13ff, 0xf2, 0x4)     # 80h: data, level 3, 5 Kbytes
+                            + desc(0x40000, 0x0fff, 0xf6, 0x4)     # 88h: data, level 3, expand-down: from 1000h
+                            + desc(0x40000, 0xfffff, 0xf0, 0xc)    # 90h: data, level 3, read only
+                            + desc(0, 0x5ffff, 0xf2, 0x4))         # 98h: data, level 3, a stack up to 5FFFFh
 struct.pack_into("<IH", mem, TSS + 4, STACK0, DATA0)
 struct.pack_into("<HI", mem, PSEUDO, 8 * GDT_N - 1, GDT)
 struct.pack_into("<HI", mem, PSEUDO + 8, NVEC * 8 - 1, IDT)
@@ -275,14 +279,17 @@ def case(kind, user):
     elif kind == "sreg":                          # loads and stores of the data segment registers
         seg = rng.choice(["es", "fs", "gs", "ds"])
         sels = [0x23, 0x33, 0x43, 0x7b] + ([] if user else [0x30, 0x38, 0x10, 0x70, 0x58, 0x60])
+        readonly = (0x58, 0x60)                   # code segments
         if seg != "ds":
             sels += [0, 3]
+        else:                                     # the handlers write through DS
+            sels = [s for s in sels if s not in readonly]
         s = rng.choice(sels)
         load(seg, s, user)
         emit(f"mov eax, {seg}; add ebx, eax; push {seg}; pop eax; add ebx, eax; mov word ptr [{DATA + 0x100 + 2 * rng.randrange(16)}], {seg}")
         if s not in (0, 3):
             a = DATA - 0x4000 + 4 * rng.randrange(64)     # through the new base
-            emit(f"add ebx, dword ptr {seg}:[{a}]; mov dword ptr {seg}:[{a + 0x200}], ebx")
+            emit(f"add ebx, dword ptr {seg}:[{a}]" + ("" if s in readonly else f"; mov dword ptr {seg}:[{a + 0x200}], ebx"))
         emit(f"mov ax, {0x23 if seg != 'fs' else rng.choice([0x23, 0x33])}; mov {seg}, ax")
     elif kind == "lxs":                           # LDS and its siblings
         op, seg = rng.choice([(b"\xc4", "es"), (b"\x0f\xb4", "fs"), (b"\x0f\xb5", "gs"), (b"\xc5", "ds"), (b"\x0f\xb2", "ss")])
@@ -362,6 +369,47 @@ def case(kind, user):
             raw(b"\xff\x1d" + struct.pack("<I", ptr))   # CALL FAR [ptr]
         if not n:
             emit("add esp, 4")
+    elif kind == "lim":                           # outside the segment: 100h marks what Unicorn does not check
+        seg = rng.choice(["es", "fs", "gs"])
+        rpl = 3 if user else 0
+
+        def fault(vector, text):
+            p = resume()
+            expect(0x100, vector, 0, emit(text) if isinstance(text, str) else raw(text))
+            p(here())
+        what = rng.choice(["small", "down", "ro", "null", "cs", "rep", "ss"])
+        if what == "small":
+            load(seg, 0x80 | rpl, user)
+            emit(f"add ebx, dword ptr {seg}:[0x13fc]; mov byte ptr {seg}:[0x13ff], bl")
+            fault(13, rng.choice([f"add ebx, dword ptr {seg}:[0x13fd]", f"mov byte ptr {seg}:[0x1400], bl",
+                                  f"mov word ptr {seg}:[0x13ff], bx", f"add dword ptr {seg}:[0x2000], ebx"]))
+        elif what == "down":
+            load(seg, 0x88 | rpl, user)
+            emit(f"add ebx, dword ptr {seg}:[0x1000]")
+            fault(13, rng.choice([f"mov al, byte ptr {seg}:[0x0fff]", f"mov dword ptr {seg}:[0x0ffe], ebx", f"push dword ptr {seg}:[0x10]"]))
+        elif what == "ro":
+            load(seg, 0x90 | rpl, user)
+            emit(f"add ebx, dword ptr {seg}:[0x100]")
+            fault(13, rng.choice([f"mov dword ptr {seg}:[0x100], ebx", f"add dword ptr {seg}:[0x104], ebx", f"pop dword ptr {seg}:[0x108]"]))
+        elif what == "null":
+            load(seg, 0, user)
+            fault(13, rng.choice([f"mov eax, dword ptr {seg}:[{DATA}]", f"mov dword ptr {seg}:[{DATA}], eax"]))
+        elif what == "cs":
+            fault(13, f"mov dword ptr cs:[{DATA}], eax")
+        elif what == "rep":                       # a string instruction that runs out of its segment
+            load("es", 0x80 | rpl, user)
+            emit(f"cld; mov edi, {0x1400 - 4 * rng.randrange(1, 9)}; mov ecx, 16; xor eax, ebx")
+            fault(13, b"\xf3\xab")
+            emit("mov ax, 0x23; mov es, ax")
+        elif what == "ss" and user:
+            emit("mov eax, 0x9b; mov ss, ax")
+            emit("push ebx; pop eax; add ebx, dword ptr ss:[0x5fffc]")
+            fault(12, rng.choice(["mov eax, dword ptr ss:[0x60000]", "mov dword ptr ss:[0x5fffd], eax", "mov eax, dword ptr [esp + 0x20000]"]))
+            emit("mov ax, 0x23; mov ss, ax")
+        if seg != "es":
+            emit(f"mov ax, 0x23; mov {seg}, ax")
+        else:
+            emit("mov ax, 0x23; mov es, ax")
     elif kind == "pf" and paging and absent:
         n = absent.pop()
         a = n << 12 | rng.randrange(0, 4000) & ~3
@@ -404,7 +452,7 @@ def case(kind, user):
 KINDS = ["div", "ud", "int3", "int", "int0", "limit", "np", "cli", "cr", "ltr", "df", "pf", "pf", "pf", "prot", "fetch",
          "accessed", "iret", "remap", "remap",
          "string", "string", "wait", "masked",
-         "sreg", "sreg", "sreg", "lxs", "lxs", "stack", "badseg", "badseg", "far", "far"]
+         "sreg", "sreg", "sreg", "lim", "lim", "lim", "lxs", "lxs", "stack", "badseg", "badseg", "far", "far"]
 
 # main, at 10800h
 emit(f"mov esp, {STACK0}")
@@ -412,6 +460,8 @@ emit("xor eax, eax; xor ebx, ebx; xor ecx, ecx; xor edx, edx; xor esi, esi; xor 
 raw(dtr(2, PSEUDO)); raw(dtr(3, PSEUDO + 8)); emit(f"mov ax, {TSEL}; ltr ax; xor eax, eax")
 if irq:
     emit("sti")
+# In every program: an execute-only segment cannot be loaded for data
+p = resume(); emit("mov eax, 0x50"); expect(13, 13, 0x50, emit("mov es, ax")); p(here())
 for _ in range(rng.randrange(8, 20)):
     case(rng.choice(KINDS), False)
 # Down to level 3

@@ -102,6 +102,8 @@ module p6_sys
     logic [5:0][15:0] sel;
     logic [5:0][1:0]  sdpl;                      // of the descriptor in each
     logic [5:0]       sconf;                     // ... conforming code: kept by an outward return
+    logic [5:0][31:0] slim;
+    logic [5:0][3:0]  sattr;                     // {B, expand-down, writable, readable}
     logic [1:0]  cpl;
     logic        cs32, ss32;
     logic [17:0] eflh;                           // EFLAGS 31-14, 13-12 (IOPL), 9-8 (IF, TF)
@@ -113,7 +115,7 @@ module p6_sys
     always_comb begin
         sys.cs32 = cs32; sys.ss32 = ss32;
         sys.efl = 32'h2; sys.efl[31:14] = eflh; sys.efl[13:12] = iopl; sys.efl[9] = ifl; sys.efl[8] = tf;
-        sys.base = base; sys.sel = sel;
+        sys.base = base; sys.sel = sel; sys.limit = slim; sys.attr = sattr;
         sys.pe = cr0[0]; sys.pg = cr0[31]; sys.wp = cr0[16];
         sys.pse = cr4[4]; sys.pae = cr4[5]; sys.pge = cr4[7];
         sys.user = cpl == 3; sys.cr3 = cr3;
@@ -206,6 +208,12 @@ module p6_sys
     /* verilator lint_off UNUSEDSIGNAL */
     function automatic logic [31:0] dbase(input logic [63:0] d);
         return {d[63:56], d[39:16]};
+    endfunction
+    function automatic logic [31:0] dlim(input logic [63:0] d);
+        return d[55] ? {d[51:48], d[15:0], 12'hfff} : {12'b0, d[51:48], d[15:0]};
+    endfunction
+    function automatic logic [3:0] dattr(input logic [63:0] d);
+        return d[43] ? {d[54], 2'b00, d[41]} : {d[54], d[42], d[41], 1'b1};
     endfunction
     function automatic logic in_gdt(input logic [15:0] s);
         return {s[15:3], 3'b111} <= gdt_limit;
@@ -417,7 +425,8 @@ module p6_sys
                   end
             COMMIT: begin
                 sel[1] <= {nsel[15:2], ncpl}; base[1] <= dbase(csd); cs32 <= 1; cpl <= ncpl; sdpl[1] <= csd[46:45]; sconf[1] <= csd[42];
-                if (inner) begin sel[2] <= nss; base[2] <= dbase(ssd); ss32 <= 1; sdpl[2] <= ncpl; end
+                slim[1] <= dlim(csd); sattr[1] <= dattr(csd);
+                if (inner) begin slim[2] <= dlim(ssd); sattr[2] <= dattr(ssd); sel[2] <= nss; base[2] <= dbase(ssd); ss32 <= 1; sdpl[2] <= ncpl; end
                 tf <= 0; eflh[0] <= 0; eflh[2] <= 0; eflh[3] <= 0;        // NT, RF, VM
                 if (!gate[40]) ifl <= 0;          // an interrupt gate
                 go_la <= dbase(csd) + neip; st <= DONE; dlv <= 0;
@@ -472,13 +481,13 @@ module p6_sys
                    else st <= RET;
             RET: begin
                 sel[1] <= nsel; base[1] <= cr0[0] ? dbase(csd) : {12'b0, nsel, 4'b0}; cpl <= ncpl;
-                if (cr0[0]) begin cs32 <= csd[54]; sdpl[1] <= csd[46:45]; sconf[1] <= csd[42]; end
+                if (cr0[0]) begin cs32 <= csd[54]; sdpl[1] <= csd[46:45]; sconf[1] <= csd[42]; slim[1] <= dlim(csd); sattr[1] <= dattr(csd); end
                 if (outer) begin
-                    sel[2] <= nss; base[2] <= dbase(ssd); ss32 <= ssd[54]; sdpl[2] <= ncpl;
+                    sel[2] <= nss; base[2] <= dbase(ssd); ss32 <= ssd[54]; sdpl[2] <= ncpl; slim[2] <= dlim(ssd); sattr[2] <= dattr(ssd);
                     // Data segments that the outer level may not use become null, with
                     // selector 0 (V2, IRET and RET). ASSUMPTION P23: a register that is
                     // already null counts as data of DPL 0 and gets selector 0 too
-                    for (int s = 0; s < 6; s++) if (s != 1 && s != 2 && !sconf[s] && sdpl[s] < ncpl) begin sel[s] <= 0; base[s] <= 0; sdpl[s] <= 0; end
+                    for (int s = 0; s < 6; s++) if (s != 1 && s != 2 && !sconf[s] && sdpl[s] < ncpl) begin sel[s] <= 0; base[s] <= 0; sdpl[s] <= 0; slim[s] <= 0; sattr[s] <= 0; end
                 end
                 if (sop == SY_IRET) begin
                     nmi_blk <= 0;
@@ -510,9 +519,10 @@ module p6_sys
             SEGC: begin
                 sel[tgt] <= nsel;
                 if (!cr0[0]) base[tgt] <= {12'b0, nsel, 4'b0};
-                else if (nsel[15:2] == 0) begin base[tgt] <= 0; sdpl[tgt] <= 0; sconf[tgt] <= 0; end
+                else if (nsel[15:2] == 0) begin base[tgt] <= 0; sdpl[tgt] <= 0; sconf[tgt] <= 0; slim[tgt] <= 0; sattr[tgt] <= 0; end
                 else begin
                     base[tgt] <= dbase(csd); sdpl[tgt] <= csd[46:45]; sconf[tgt] <= csd[43] && csd[42];
+                    slim[tgt] <= dlim(csd); sattr[tgt] <= dattr(csd);
                     if (tgt == 2) ss32 <= csd[54];
                 end
                 if (tgt == 2) sti_shadow <= 1;     // as after STI
@@ -540,7 +550,7 @@ module p6_sys
                               wide ? {16'b0, sel[1], rnext} : {32'b0, sel[1], rnext[15:0]}, cpl != 3, FARC)
                   end else st <= FARC;
             FARC: begin
-                if (cr0[0]) begin sel[1] <= {nsel[15:2], cpl}; base[1] <= dbase(csd); cs32 <= csd[54]; sdpl[1] <= csd[46:45]; sconf[1] <= csd[42]; end
+                if (cr0[0]) begin sel[1] <= {nsel[15:2], cpl}; base[1] <= dbase(csd); cs32 <= csd[54]; sdpl[1] <= csd[46:45]; sconf[1] <= csd[42]; slim[1] <= dlim(csd); sattr[1] <= dattr(csd); end
                 else begin sel[1] <= nsel; base[1] <= {12'b0, nsel, 4'b0}; end
                 go_la <= (cr0[0] ? dbase(csd) : {12'b0, nsel, 4'b0}) + neip; st <= DONE; ev <= 1; ev_eip <= reip;
             end
@@ -571,7 +581,7 @@ module p6_sys
             cr3 <= rst_sys.cr3; base <= rst_sys.base; cs32 <= rst_sys.cs32; ss32 <= rst_sys.ss32;
             eflh <= rst_sys.efl[31:14]; iopl <= rst_sys.efl[13:12]; ifl <= rst_sys.efl[9]; tf <= rst_sys.efl[8];
             cpl <= rst_sys.user ? 2'd3 : 2'd0;
-            sel <= rst_sys.sel; sconf <= '0;
+            sel <= rst_sys.sel; sconf <= '0; slim <= rst_sys.limit; sattr <= rst_sys.attr;
             for (int s = 0; s < 6; s++) sdpl[s] <= rst_sys.sel[s][1:0];
             gdt_base <= 0; idt_base <= 0; tr_base <= 0; gdt_limit <= 0; idt_limit <= 0; tr_limit <= 0;
         end

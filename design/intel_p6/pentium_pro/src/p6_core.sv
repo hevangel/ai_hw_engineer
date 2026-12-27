@@ -108,13 +108,32 @@ module p6_core
     // Address units: two registers, a scale, an offset and the segment base
     iss_t e2, e3, e4;
     /* verilator lint_off UNUSEDSIGNAL */
-    function automatic logic [31:0] agu(input iss_t i);
-    /* verilator lint_on UNUSEDSIGNAL */
+    function automatic logic [31:0] offset(input iss_t i);
         logic [31:0] ea;
         ea = i.a[31:0] + (i.b[31:0] << i.u.sc) + i.u.imm;
         if (i.u.a16) ea[31:16] = 0;
-        return sys.base[i.u.seg] + ea;
+        return ea;
     endfunction
+    function automatic logic [31:0] agu(input iss_t i);
+        return sys.base[i.u.seg] + offset(i);
+    endfunction
+    // Limit and access rights of the segment (V3 4.5). A null segment has none
+    function automatic logic violates(input iss_t i, input logic wr);
+    /* verilator lint_on UNUSEDSIGNAL */
+        logic [31:0] o, last, l;
+        logic [3:0]  a;
+        o = offset(i); last = o + (32'd1 << i.u.op[1:0]) - 32'd1;
+        a = sys.attr[i.u.seg]; l = sys.limit[i.u.seg];
+        if (wr ? !a[1] : !a[0]) return 1;
+        if (a[2]) return o <= l || last < o || (!a[3] && last[31:16] != 0);
+        return o > l || last > l;
+    endfunction
+    logic [ROB_N-1:0] seg_bad;                   // of the memory micro-op with that tag
+    always_ff @(posedge clk) begin
+        if (e2.v) seg_bad[e2.tag] <= violates(e2, 0);
+        if (e3.v) seg_bad[e3.tag] <= violates(e3, 1);
+        if (!rst_n) seg_bad <= '0;
+    end
     always_ff @(posedge clk) begin
         e2 <= iss[2]; e3 <= iss[3]; e4 <= iss[4];
         if (!rst_n) begin e2.v <= 0; e3.v <= 0; e4.v <= 0; end
@@ -124,7 +143,7 @@ module p6_core
     p6_mob #(.ROB_N(ROB_N), .MSHR(MSHR), .FORWARD(FORWARD)) u_mob (.clk, .rst_n, .al_u(q), .al_n(q_pop), .tail, .lb_room, .sb_room,
         .ld_ready(ready[2]), .sta_ready(ready[3]), .ld_v(e2.v), .ld_tag(e2.tag), .ld_la(agu(e2)), .sta_v(e3.v), .sta_tag(e3.tag), .sta_la(agu(e3)),
         .std_v(e4.v), .std_tag(e4.tag), .std_d(e4.b[63:0]), .t_v, .t_la, .t_hit, .t_fault,
-        .t_pa, .t_wake, .t_old, .w_v(cw_v), .w_pa(cw_pa), .w_hi, .w_set(cw_set), .w_exp, .w_ack(cw_ack), .w_d,
+        .t_pa, .t_wake, .seg_bad, .t_old, .w_v(cw_v), .w_pa(cw_pa), .w_hi, .w_set(cw_set), .w_exp, .w_ack(cw_ack), .w_d,
         .w_wr(cw_wr), .w_be(sc_be), .w_wd(sc_wd), .ld_wb(wb[2]), .sta_fin(fin_v[0]), .std_fin(fin_v[1]), .sta_fault(fin_fault[0]),
         .sta_ftag(fin_tag[0]), .std_ftag(fin_tag[1]), .rt_v, .rt_tag, .head, .restart, .clear, .restart_tag, .nuke, .nuke_tag, .sb_empty,
         .rq_v, .rq_id, .rq_pa, .rq_own, .rq_ready, .rs_v, .rs_id, .rs_chunk, .rs_d, .rs_shared, .ev_v, .ev_pa, .ev_d, .ev_ready,
@@ -157,7 +176,8 @@ module p6_core
     // What the oldest micro-op reports: an exception of its port, or the
     // request that came from the decoder
     always_comb begin
-        code = rt_u[0].port == P_NONE ? rt_u[0].imm[9:0] : rt_u[0].port == P_0 ? 10'd0 : 10'd14;
+        code = rt_u[0].port == P_NONE ? rt_u[0].imm[9:0] : rt_u[0].port == P_0 ? 10'd0 :
+               !seg_bad[rt_tag[0]] ? 10'd14 : rt_u[0].seg == 3'd2 ? 10'd12 : 10'd13;
         fcr2 = rt_u[0].port == P_NONE ? i_cr2 : d_cr2;
         ferr = rt_u[0].port == P_NONE ? i_err : d_err;
     end

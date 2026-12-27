@@ -96,6 +96,12 @@ ERRORS = [
     ('R', 'p6_sys', "nesp <= spv(32'd0 - osize - osize);", 'nesp <= esp;', 'far CALL keeps ESP'),
     ('R', 'p6_sys', 'if (!cr0[0]) begin nesp <= spv(osize + osize + rimm); st <= RET; end', 'if (!cr0[0]) begin nesp <= spv(osize + osize); st <= RET; end', 'RETF drops no arguments'),
     ('R', 'p6_sys', "return base[2] + (ss32 ? a : {16'b0, a[15:0]});", 'return base[2] + a;', '16-bit stack not wrapped'),
+    ('E', 'p6_core', 'if (wr ? !a[1] : !a[0]) return 1;', 'if (!a[0]) return 1;', 'write to a read-only segment'),
+    ('E', 'p6_core', 'if (a[2]) return', 'if (0) return', 'expand-down taken as expand-up'),
+    ('E', 'p6_core', 'return o > l || last > l;', 'return o > l;', 'limit checked for the first byte only'),
+    ('E', 'p6_core', "rt_u[0].seg == 3'd2 ? 10'd12 : 10'd13", "10'd13", '#GP where #SS belongs'),
+    ('E', 'p6_mob', 'assign xflt = t_fault | sbad;', 'assign xflt = t_fault;', 'violation lets the access through'),
+    ('E', 'p6_sys', 'sconf[tgt] <= 0; slim[tgt] <= 0; sattr[tgt] <= 0; end', 'sconf[tgt] <= 0; end', 'a null load keeps limit and rights'),
     ("C", "p6_core", "module p6_core", "module p6_core", "CONTROL, nothing changed"),
 ]
 

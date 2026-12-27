@@ -144,6 +144,8 @@ package p6_pkg;
         logic [31:0]      efl;                   // only the bits outside the renamed flags
         logic [5:0][31:0] base;                  // ES CS SS DS FS GS
         logic [5:0][15:0] sel;                   // ... their selectors
+        logic [5:0][31:0] limit;                 // ... the last offset, or for expand-down the last one below
+        logic [5:0][3:0]  attr;                  // ... {B, expand-down, writable, readable}
         logic             pe, pg, wp;            // CR0
         logic             pse, pae, pge;         // CR4
         logic             user;                  // CPL 3

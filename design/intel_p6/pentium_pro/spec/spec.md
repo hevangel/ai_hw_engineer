@@ -146,7 +146,12 @@ selectors. MOV to and POP of a segment register, LDS, LES, LSS, LFS, LGS, far JM
 accessed bit and keep its base; an outward RET or IRET makes the data segments null that the outer level may not
 use. MOV SS and POP SS hold interrupts off for one instruction. Call gates, task gates and the LDT are missing.
 
-Not there: segment limit and access checks (a load through a null or read-only segment does not fault), task
+Every load and store address is checked against the limit and the rights of its segment: expand-up and expand-down,
+null, read-only and execute-only. A violation raises #GP(0), or #SS(0) through SS. The check is made beside the
+address addition and replaces the translation. Not checked: the fetch and jump targets against the CS limit, and
+the accesses of `p6_sys` itself (delivery, IRET, far transfers and its memory operands).
+
+Not there: the CS limit, task
 gates, call gates and task switches, 16-bit gates and IRET, LDT, virtual-8086 mode, the debug
 exception of TF, POPF. Where one of these is met the core stops with vector 100h or ignores it.
 

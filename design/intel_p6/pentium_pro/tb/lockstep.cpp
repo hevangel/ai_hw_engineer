@@ -124,7 +124,7 @@ int main(int argc, char **argv) {
     // exception into a double fault
     const uint64_t until = exc_image ? 0x1ff180 : 0xffffffff;
     auto setup_segments = [&](uc_engine *u) {
-        uc_x86_mmr g{0, 0x1000, 0x7f, 0}, i{0, 0x1800, 0x1ff, 0};
+        uc_x86_mmr g{0, 0x1000, 0x9f, 0}, i{0, 0x1800, 0x1ff, 0};
         uint32_t cr0 = 0x11 | (ctl & 1 ? 0x80000000u : 0) | (ctl & 2 ? 0x10000 : 0), v;
         if (uc_reg_write(u, UC_X86_REG_CR0, &cr0) || uc_reg_write(u, UC_X86_REG_GDTR, &g) || uc_reg_write(u, UC_X86_REG_IDTR, &i)) exit(2);
         const int seg[4] = {UC_X86_REG_CS, UC_X86_REG_SS, UC_X86_REG_DS, UC_X86_REG_ES}; const uint32_t sel[4] = {0x08, 0x10, 0x23, 0x23};
@@ -253,7 +253,10 @@ int main(int argc, char **argv) {
             } else if (t->s_ev == 2 && events >= expected.size()) { printf("unexpected exception %d at %08x\n", t->s_vec, t->s_eip); bad = true; }
             else {
                 const bool hard = t->s_ev == 3; Ev x{};
-                if (hard) {
+                // Unicorn checks no segment limit and no access right: such a fault (100h)
+                // is taken from the list alone
+                const bool unchecked = !hard && events < expected.size() && expected[events].raised == 0x100;
+                if (hard || unchecked) {
                     uint8_t at[16]; code(base + upc, at);
                     int i = 0; bool rep = false; while (i < 14 && prefix(at[i])) { rep |= at[i] == 0xf2 || at[i] == 0xf3; i++; }
                     if (rep && ((at[i] >= 0xa4 && at[i] <= 0xa7) || (at[i] >= 0xaa && at[i] <= 0xaf))) {
@@ -261,12 +264,15 @@ int main(int argc, char **argv) {
                         uint32_t ecx = 0; uc_reg_read(uc, UC_X86_REG_ECX, &ecx);
                         for (int k = 0; k < 100000 && ecx != gpr[1] && !bad; k++) { if (uc_emu_start(uc, base + upc, until, 0, 1)) { puts("unicorn: fault in a string instruction"); bad = true; } uc_reg_read(uc, UC_X86_REG_ECX, &ecx); }
                     }
+                    if (hard) {
                     const bool halted = at[0] == 0xf4 && t->s_eip == upc + 1;
                     x = {t->s_vec, t->s_vec, 0, halted ? upc + 1 : upc};
                     if (t->s_vec == 2) { if (!nmi || in_nmi) { puts("NMI that was not asked for, or inside one"); bad = true; } nmi = false; in_nmi = true; nmis++; }
                     else { if ((int)t->s_vec != acked || !if_set()) { printf("interrupt %d: acknowledged %d, IF %d\n", t->s_vec, acked, if_set()); bad = true; } acked = -1; ints++; }
                     if (sti_shadow && at[0] != 0xf4) { puts("interrupt in the shadow of STI"); bad = true; }
-                } else x = expected[events++];
+                    }
+                }
+                if (!hard) x = expected[events++];
                 sti_shadow = false;
                 auto has_err = [&](uint32_t n) { return t->s_ev != 3 && (n == 8 || (n >= 10 && n <= 14)); };
                 if (t->s_vec != x.delivered || t->s_eip != x.addr || (has_err(x.delivered) && t->s_err != x.err)) {
@@ -280,7 +286,7 @@ int main(int argc, char **argv) {
                     // An invalid opcode comes back as an error and not through the hook
                     // A fetch from a page that is not there is checked in the table
                     // itself: Unicorn turns it into a double fault
-                    if (hard) { exc.n = x.raised; exc.eip = x.addr; uc_reg_read(uc, UC_X86_REG_CR2, &exc.cr2); }
+                    if (hard || unchecked) { exc.n = x.raised; exc.eip = x.addr; uc_reg_read(uc, UC_X86_REG_CR2, &exc.cr2); }
                     else {
                     uint32_t pte = 0; if (ctl & 1) memcpy(&pte, &um[0x201000 + 4 * (upc >> 12 & 1023)], 4);
                     if ((ctl & 1) && !(pte & 1)) { exc.n = 14; exc.eip = exc.cr2 = upc; }

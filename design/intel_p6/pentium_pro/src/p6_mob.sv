@@ -36,6 +36,7 @@ module p6_mob
     input  logic [1:0]    t_hit, t_fault,
     input  logic [1:0][35:12] t_pa,
     input  logic          t_wake,                // the translation buffer has changed
+    input  logic [ROB_N-1:0] seg_bad,            // by tag: outside its segment, so a fault without translation
     output logic [1:0]    t_old,                 // the requester is the oldest, and no retired store is waiting
     // Page table entries for the walker, see p6_mmu
     input  logic          w_v,
@@ -209,11 +210,17 @@ module p6_mob
     logic fromcache;
     assign l2v = m2v && lb[m2i].v && lb[m2i].why == W_PIPE;
     assign across = 6'(lb[m2i].la[4:0]) + 6'(bytes(lb[m2i].sz)) > 6'd32;
-    assign t_v = {s2ok, l2v}; assign t_la = {s2la, m2la};
+    assign t_la = {s2la, m2la};
+    // A segment violation stands for a translation that says no
+    logic [1:0] sbad, xhit, xflt;
+    assign sbad = {seg_bad[sb[s2i].tag], seg_bad[lb[m2i].tag]};
+    assign t_v = {s2ok, l2v} & ~sbad;
+    assign xhit = t_hit | sbad;
+    assign xflt = t_fault | sbad;
     assign pa = {t_pa[0], m2la[11:3]};
     // A store address that is in its own M2 is already visible
     function automatic logic known(input idx_t e);
-        return sb[e].av || (s2ok && s2i == e && t_hit[1] && !t_fault[1]);
+        return sb[e].av || (s2ok && s2i == e && xhit[1] && !xflt[1]);
     endfunction
     function automatic logic [31:0] sla(input idx_t e);
         return sb[e].av || s2part ? sb[e].la : s2la;
@@ -260,8 +267,8 @@ module p6_mob
                 end
             end
         end
-        if (l2v && !t_hit[0]) why = W_TLB;
-        else if (l2v && t_fault[0]) why = W_DONE;
+        if (l2v && !xhit[0]) why = W_TLB;
+        else if (l2v && xflt[0]) why = W_DONE;
         else if (!seen) begin
             if (hit) fromcache = 1;
             else begin
@@ -411,10 +418,10 @@ module p6_mob
         // nothing new is allocated before the clear.
         m3v <= 0;
         if (l2v) begin
-            m3tag <= lb[m2i].tag; m3sz <= lb[m2i].sz; m3sx <= lb[m2i].sx; m3d <= raw; m3f <= t_hit[0] && t_fault[0];
+            m3tag <= lb[m2i].tag; m3sz <= lb[m2i].sz; m3sx <= lb[m2i].sx; m3d <= raw; m3f <= xhit[0] && xflt[0];
             lb[m2i].why <= why; lb[m2i].sb <= wsb; lb[m2i].sbc <= wsbc; lb[m2i].sba <= wsba; lb[m2i].fb <= wfb;
             if (why == W_DONE) begin
-                if (across && !lb[m2i].part && !t_fault[0]) begin
+                if (across && !lb[m2i].part && !xflt[0]) begin
                     lb[m2i].part <= 1; lb[m2i].low <= raw; lb[m2i].why <= W_GO; lb[m2i].pa0 <= pa[35:5];
                 end else begin
                     m3v <= !clear;
@@ -447,16 +454,16 @@ module p6_mob
         if (s1v && !q1v) sb[s1i].asked <= 1;
         s2v <= s1v; s2i <= s1i; s2la <= s1la;
         for (int e = 0; e < SB_N; e++) if (sb[e].tlb && t_wake) begin sb[e].tlb <= 0; sb[e].go <= 1; end
-        sta_fin <= 0; sta_ftag <= sb[s2i].tag; sta_fault <= t_fault[1];
+        sta_fin <= 0; sta_ftag <= sb[s2i].tag; sta_fault <= xflt[1];
         if (s2ok) begin
             if (!s2part) begin sb[s2i].la <= s2la; sb[s2i].split <= s2first; end
-            if (!t_hit[1]) sb[s2i].tlb <= 1;
+            if (!xhit[1]) sb[s2i].tlb <= 1;
             else begin
                 if (s2part) sb[s2i].pa1 <= {t_pa[1], s2la[11:5]}; else sb[s2i].pa0 <= {t_pa[1], s2la[11:5]};
-                if (s2first && !t_fault[1]) begin sb[s2i].part <= 1; sb[s2i].go <= 1; end
+                if (s2first && !xflt[1]) begin sb[s2i].part <= 1; sb[s2i].go <= 1; end
                 else begin
                     sta_fin <= !clear;
-                    sb[s2i].av <= !t_fault[1];
+                    sb[s2i].av <= !xflt[1];
                 end
             end
         end
