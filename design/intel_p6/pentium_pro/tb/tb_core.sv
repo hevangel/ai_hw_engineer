@@ -9,6 +9,13 @@ module tb_core
     input  logic [5:0]    paging,                // user, PGE, PAE, PSE, WP, PG
     output logic [31:0]   cr2,
     output logic [3:0]    pf_err,
+    // What p6_sys did
+    output logic [1:0]        s_ev,
+    output logic [7:0]        s_vec,
+    output logic [31:0]       s_err, s_eip, s_d,
+    output logic              s_we, s_fwe, s_df,
+    output logic [4:0]        s_r,
+    output logic [5:0]        s_f,
     output logic          halted,
     output logic [31:0]   vector, vector_eip,
     output logic          rq_v, rq_own, ev_v, sn_hitm, irq_v, sb_empty,
@@ -30,19 +37,21 @@ module tb_core
     // [0]: misprediction found in stage 10, [1]: unknown branch found in stage 7
     output logic [1:0][11:0][7:0] t_stage
 );
-    sys_t sys;
+    sys_t rst_sys;
     always_comb begin
-        sys = '0; sys.cs32 = mode32; sys.ss32 = mode32; sys.efl = 32'h2;
-        {sys.user, sys.pge, sys.pae, sys.pse, sys.wp, sys.pg} = paging; sys.cr3 = cr3;
-        for (int i = 0; i < 6; i++) sys.base[i] = base;
+        rst_sys = '0; rst_sys.cs32 = mode32; rst_sys.ss32 = mode32; rst_sys.efl = 32'h2;
+        {rst_sys.pe, rst_sys.pge, rst_sys.pae, rst_sys.pse, rst_sys.wp, rst_sys.pg} = paging; rst_sys.cr3 = cr3;
+        for (int i = 0; i < 6; i++) rst_sys.base[i] = base;
         // Different segments in 16-bit programs, as lockstep.cpp sets them
-        if (!mode32) begin sys.base[0] = base + 32'h100; sys.base[2] = base + 32'h200; sys.base[4] = base + 32'h300; sys.base[5] = base + 32'h400; end
+        if (!mode32) begin rst_sys.base[0] = base + 32'h100; rst_sys.base[2] = base + 32'h200; rst_sys.base[4] = base + 32'h300; rst_sys.base[5] = base + 32'h400; end
     end
     logic sn_hit;
     p6_core #(.BP(BP), .DECODERS(DECODERS), .INORDER(INORDER), .MSHR(MSHR), .FORWARD(FORWARD)) dut (.*, .rq_pa(rq_pa[35:3]), .ev_pa(ev_pa[35:5]), .irq_pa(irq_pa[35:3]),
         .sn_pa(sn_pa[35:5]), .rs_shared(1'b0));
     assign rq_pa[2:0] = 0; assign ev_pa[4:0] = 0; assign irq_pa[2:0] = 0;
     assign sb_empty = dut.u_mob.sb_empty; assign t_df = dut.df;
+    assign s_ev = dut.sev, s_vec = dut.sev_vec, s_err = dut.sev_err, s_eip = dut.sev_eip;
+    assign s_we = dut.swe, s_r = dut.sreg_r, s_d = dut.sreg_d, s_fwe = dut.sfl, s_f = dut.sfl_d, s_df = dut.sdf;
     // Events of the stages; from stage 8 on those of the micro-op that was followed there
     logic [11:0] ev; tag_t ft; logic [3:0] fp; logic [7:0] fn; logic fk, fa; logic [11:0][7:0] tm;
     always_comb begin

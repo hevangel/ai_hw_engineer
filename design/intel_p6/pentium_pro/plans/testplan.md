@@ -14,6 +14,7 @@
 | x87 | Recorded processor vectors and random programs | Intel processor, Unicorn |
 | Paging unit | Random tables, controls and requests on three ports, table changes with their flush, directed races (`tb/tb_mmu.sv`) | A page walk written from V3 chapter 3 |
 | Paging in the core | Random programs behind scattered, large and PAE tables, with missing and read-only pages; programs that map pages and use them at once (`tb/test_paging.sh`) | Unicorn: registers, flags, memory, dirty bits, CR2. Supervisor mode only; error codes are checked by `tb_mmu` |
+| Exceptions | Random order of faults, software interrupts, gate and privilege errors, demand paging, self-remapping and IRET, at levels 0 and 3, flat and paged (`tb/test_exc.sh`) | Vectors and error codes worked out in `tb/gen_exc.py` from V3 chapter 5; Unicorn raises each exception and runs the handlers and IRET; the bench builds the stack frame |
 | System | Directed programs and the shared protection cases | V3 |
 | New instructions, PAE, MTRR, machine check | Directed programs | V2, V3 |
 | Bus | Protocol monitor, random wait, snoop, retry and defer | V1 chapters 3 to 5 |

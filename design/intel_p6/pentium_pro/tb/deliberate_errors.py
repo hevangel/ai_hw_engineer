@@ -13,7 +13,7 @@ from pathlib import Path
 P = Path(__file__).resolve().parent.parent
 VB = "verilator --binary -j 1 -O3 --timing -Wno-fatal -Wno-lint -Wno-style --timescale 1ns/1ps "
 ENGINE = "src/p6_pkg.sv src/p6_rat.sv src/p6_rob.sv src/p6_rs.sv src/p6_ooo.sv tb/tb_ooo.sv"
-# Tests: B tb_mob; F tb_fetch; O tb_ooo, then the core; S tb_ooo with five station entries; C the core; M tb_mmu; P programs with paging.  File, old text, new text, meaning
+# Tests: B tb_mob; F tb_fetch; O tb_ooo, then the core; S tb_ooo with five station entries; C the core; M tb_mmu; P programs with paging; E programs with exceptions.  File, old text, new text, meaning
 ERRORS = [
     ('F', 'p6_fetch', '(!v2 || go3);', "1'b1;", 'chunk overwritten in IFU1'),
     ('F', 'p6_fetch', 'v1 && !go2 ? la1 : pc', 'pc', 'predictor answers for the next chunk while waiting'),
@@ -57,8 +57,25 @@ ERRORS = [
     ('P', 'p6_mob', "t_old[0] = lb[m2i].tag == head && !senior_any;", "t_old[0] = lb[m2i].tag == head;", 'walk ahead of a retired store, load'),
     ('B', 'p6_mob', "!fgo && !(cgo && chit) &&", "!fgo &&", 'walker writes in the clock of a commit'),
     ('P', 'p6_mob', "if (sb[e].v && sb[e].go && !(q1v && q1i == e))", "if (sb[e].v && sb[e].go && !(q1v && q1i == e) && !qv)", 'youngest waiting store dispatched first'),
-    ('P', 'p6_core', ".i_old(empty && front_empty && fetch_empty && sb_empty)", ".i_old(empty)", 'fetch fault ahead of older instructions'),
-    ('P', 'p6_core', "cr2 <= rt_u[0].port == P_NONE ? i_cr2 : d_cr2;", "cr2 <= d_cr2;", 'CR2 of a fetch fault'),
+    ('P', 'p6_core', ".i_old(!sbusy && empty && front_empty && fetch_empty && sb_empty)", ".i_old(!sbusy && empty)", 'fetch fault ahead of older instructions'),
+    ('P', 'p6_core', "fcr2 = rt_u[0].port == P_NONE ? i_cr2 : d_cr2;", "fcr2 = d_cr2;", 'CR2 of a fetch fault'),
+    ('E', 'p6_sys', 'return v == 8 || (v >= 10 && v <= 14) || v == 17;', 'return v == 8 || (v >= 10 && v <= 13) || v == 17;', 'no error code for a page fault'),
+    ('E', 'p6_sys', 'if (!swi && vec != 8) pword[16] = 1;', 'pword[16] = 0;', 'RF not set for faults'),
+    ('E', 'p6_sys', '4: pword = swi ? rnext : reip;', '4: pword = reip;', 'INT n returns to itself'),
+    ('E', 'p6_sys', 'else if (swi && mrd[46:45] < cpl)', 'else if (swi && mrd[46:45] < cpl && 0)', 'gate DPL not checked'),
+    ('E', 'p6_sys', "else if (!mrd[47]) `RAISE(8'd11, {21'b0", "else if (0) `RAISE(8'd11, {21'b0", 'gate presence not checked'),
+    ('E', 'p6_sys', "if ({8'b0, vec, 3'b111} > {3'b0, idt_limit})", 'if (0)', 'IDT limit not checked'),
+    ('E', 'p6_sys', 'begin vec <= 8; err <= 0; end', 'begin vec <= v; err <= e; end', 'no double fault'),
+    ('E', 'p6_sys', 'if (!gate[40]) ifl <= 0;', 'ifl <= 0;', 'trap gate clears IF'),
+    ('E', 'p6_sys', 'inner <= 1; st <= TSSR;', 'inner <= 0; st <= ACC1;', 'no stack switch'),
+    ('E', 'p6_sys', 'if (!csd[40]) `ACCESS', 'if (0) `ACCESS', 'accessed bit not set on delivery'),
+    ('E', 'p6_sys', 'if (cpl <= iopl) ifl <= nfl[9];', 'ifl <= nfl[9];', 'IRET changes IF at level 3'),
+    ('E', 'p6_sys', 'fl_we = 1;\n', 'fl_we = 0;\n', 'IRET leaves the flags'),
+    ('E', 'p6_sys', 'if (outer) begin ss_sel <= nss; base[2]', 'if (0) begin ss_sel <= nss; base[2]', 'IRET keeps the stack segment'),
+    ('E', 'p6_sys', 'if (cpl > iopl) begin', 'if (0) begin', 'CLI allowed at level 3'),
+    ('E', 'p6_sys', 'end else if (sop != SY_IRET && cpl != 0) begin', 'end else if (0) begin', 'privileged instructions not checked'),
+    ('E', 'p6_sys', 'tlb_inv <= 1;', 'tlb_inv <= 0;', 'INVLPG does nothing'),
+    ('E', 'p6_sys', 'DRAIN: if (sb_empty)', 'DRAIN: if (1)', 'stores not drained first'),
     ("C", "p6_core", "module p6_core", "module p6_core", "CONTROL, nothing changed"),
 ]
 
@@ -114,6 +131,11 @@ def one(i):
             r = "DOES NOT BUILD"
         elif sh("JOBS=1 bash tb/test_paging.sh work/core/lockstep 8").returncode:
             r = "caught by test_paging"
+    if unit == "E":
+        if sh("JOBS=2 bash scripts/build_core.sh core").returncode:
+            r = "DOES NOT BUILD"
+        elif sh("JOBS=1 bash tb/test_exc.sh work/core/lockstep 8").returncode:
+            r = "caught by test_exc"
     if unit in "CO" and r is None:
         r = core()
     shutil.rmtree(d, ignore_errors=True)

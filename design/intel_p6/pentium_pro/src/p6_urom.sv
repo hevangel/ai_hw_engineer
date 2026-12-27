@@ -156,6 +156,8 @@ module p6_urom
             L_SX8: t = W(A(P_01, X_SX8, O_, RGV, NO0, '{RM, Z0}));
             L_SX16: t = W(A(P_01, X_SX16, O_, RGV, NO0, '{RM, Z1}));
             L_BSWAP: t = W(A(P_01, X_BSWAP, O_, '{RO, Z2}, '{RO, Z2}, NO0));
+            L_SYS: begin t = W(A(P_NONE, X_ADD, O_, NO0, NO0, NO0)); t[0].n = N_FLT; end
+            L_SYSD: begin t = W(A(P_NONE, X_ADD, O_, '{RM, Z2}, NO0, NO0)); t[0].n = N_FLT; end
             default: begin t = W(A(P_NONE, X_ADD, O_, NO0, NO0, NO0)); t[0].n = N_FLT; end   // L_FAULT
         endcase
         if (N > 1 && l >= L_ALU_M1) case (l)
@@ -294,6 +296,10 @@ module p6_urom
             L_CX8C: begin c = 3; seq = S_NEXT; next = L_CX8D;
                 t = W(SEL('{T4, Z3}, '{T5, Z3}, '{T4, Z3}, N_K, 4), SD('{T4, Z3}), CC(P_01, T52, '{EAX, Z2}, F_O), SEL('{EAX, Z2}, T52, '{T0, Z2}, N_K, 5)); end
             L_CX8D: begin c = 1; t = W(CC(P_01, T52, '{EDX, Z2}, F_O), SEL('{EDX, Z2}, T52, T12, N_K, 5)); end
+            // System instructions: the operand into T0, then the micro-op that p6_sys takes
+            L_SYSR: begin c = 1; t = W(MOV('{T0, Z2}, '{RM, Z2}), A(P_NONE, X_ADD, O_, NO0, NO0, NO0)); t[1].n = N_FLT; end
+            L_SYSA: begin c = 1; t = W(LEA('{T0, Z2}), A(P_NONE, X_ADD, O_, NO0, NO0, NO0)); t[1].n = N_FLT; end
+            L_SYSM: begin c = 1; t = W(EA(P_LD, '{T0, Z1}, Z1), A(P_NONE, X_ADD, O_, NO0, NO0, NO0)); t[1].n = N_FLT; end
             default: ;
         endcase
     end

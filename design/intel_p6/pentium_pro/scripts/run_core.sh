@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # The core against the Unicorn emulator, instruction by instruction: random
 # programs of tb/gen_p6.py and the C programs of tb/bench; micro-op counts
-# and clocks (tb/test_front.py); programs with paging (tb/test_paging.sh); every opcode against the reference decoder (tb/tb_decode.sv). Then the C programs with single features off.
+# and clocks (tb/test_front.py); programs with paging (tb/test_paging.sh) and with exceptions (tb/test_exc.sh); every opcode against the reference decoder (tb/tb_decode.sv). Then the C programs with single features off.
 #   PROGRAMS  random programs per operand size and memory model (default 60)
 #   PAGED     programs of each kind with paging (default 30)
+#   EXC       programs with exceptions, flat and with paging (default 100 each)
 # Needs python with unicorn 2.1.4 and keystone 0.9.2, and gcc -m32.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -21,6 +22,7 @@ python tb/gen_p6.py $s 1500 $m $f.bin && timeout 120 work/$v/lockstep "$@" $f.bi
 S
 python tb/test_front.py work/core/lockstep work/front > work/front.log & front=$!
 bash tb/test_paging.sh work/core/lockstep ${PAGED:-30} > work/paging.log 2>&1 & paging=$!
+bash tb/test_exc.sh work/core/lockstep ${EXC:-100} > work/exc.log 2>&1 & exc=$!
 n=${PROGRAMS:-60}
 {
     for m in 16 32; do
@@ -32,6 +34,8 @@ xargs -P "${JOBS:-3}" -L1 sh work/one.sh < work/jobs.txt
 echo "PASS: $(wc -l < work/jobs.txt) random programs in lockstep"
 wait $paging || { cat work/paging.log; exit 1; }
 grep "PASS" work/paging.log
+wait $exc || { cat work/exc.log; exit 1; }
+grep "PASS" work/exc.log
 wait $front || { grep "FAIL" work/front.log; exit 1; }
 grep "clocks\|PASS\|mispred" work/front.log
 names=$(python tb/bench/images.py work/bench)

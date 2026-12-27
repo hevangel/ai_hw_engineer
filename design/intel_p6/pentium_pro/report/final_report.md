@@ -1,8 +1,8 @@
 # Report: Pentium Pro
 
 **State: in progress.** The core runs 16- and 32-bit integer programs: fetch, decoders, microcode sequencer,
-out-of-order engine and data cache together, with paging. x87, segment loads, exceptions, the L2 cache and the bus are
-missing. An instruction that needs them stops the core and reports it.
+out-of-order engine and data cache together, with paging and exception delivery in 32-bit protected mode. x87, segment
+loads, hardware interrupts, task switches, the L2 cache and the bus are missing. An instruction that needs them stops the core and reports it.
 
 | Block | Tests |
 |---|---|
@@ -11,6 +11,7 @@ missing. An instruction that needs them stops the core and reports it.
 | Rename, reorder buffer, reservation station (`p6_ooo`) | 12 random runs of 300,000 micro-ops against a sequential model, three of them with a reservation station of five entries |
 | Memory order buffer and data cache (`p6_mob`) | 18 random runs of 200,000 micro-ops, half of them with a second processor that writes the same lines |
 | Paging unit (`p6_mmu`, `p6_tlb`) | 9 random runs of about 120,000 translations and 33,000 faults against a page walk written from V3, and directed races |
+| Exceptions and system instructions (`p6_sys`) | 200 programs with faults, software interrupts and demand paging at levels 0 and 3, against the vectors and error codes of V3 and against Unicorn |
 | Integer units (`p6_port0`, `p6_port1`) | 1,000,000 vectors taken from a real x86 processor |
 | Core (`p6_core`) | 360 random programs with every integer instruction the decoders know, and ten C programs, compared with Unicorn after every instruction: registers, flags, next address; memory at the end |
 | Paging in the core | 180 random programs behind 4 KB, 4 MB, PAE and 2 MB tables, 40 of them ending in a page fault, and 30 programs that map pages and use them at once, against Unicorn |
@@ -34,9 +35,24 @@ stepping instance see that page.
 Found while testing: a waiting younger store could keep the oldest store from ever being dispatched for its
 translation (a hang), and a reserved bit in a page directory entry gave an error code with P = 0.
 
-Longest path: `p6_mmu` 26 gates, `p6_tlb` 21. `p6_mob` went from 96 to 121 gates with the walker's port. The longest
+Longest path: `p6_mmu` 26 gates, `p6_tlb` 21. `p6_mob` went from 96 to 121 gates with the walker's port (113 after the exception work, which added writes to that port; `p6_sys` has 34). The longest
 path still runs through the store search and commit logic, and it returns to 96 when the port is taken out, but the
 reason for the difference is not understood.
+
+## Exceptions
+
+Unicorn does not deliver exceptions through the IDT. `tb/gen_exc.py` lists the vectors and error codes that V3 asks
+for, the bench checks that Unicorn raises each exception at the same instruction, builds the stack frame itself
+and lets Unicorn run the handler and IRET. So the frame and the error codes are checked against the reading of V3
+in the test, which has the same author as the RTL, and not against a third party.
+
+Unicorn 2.1.4 quirks that the bench works around: an invalid opcode is returned as an error without the hook;
+with paging it touches the `until` address, which turns the next fault into a double fault, and overwrites CR2;
+a fetch from a missing page comes back as a double fault, so the bench checks those in the page table; it keeps RF
+after IRET; it does not set the accessed bit on IRET.
+
+Not covered by a test: double fault from page faults, shutdown, the checks of IRET and of the TSS stack on bad
+selectors, LTR of a wrong descriptor type, CR0 and CR4 reserved bits.
 
 ## Pipeline
 
@@ -161,7 +177,7 @@ Both are corrected and tested.
 ## Known limits
 
 - No formal proofs yet.
-- `p6_mob` has the longest path measured inside a unit, 121 gates. Neither it nor the paths between units have been worked on.
+- `p6_mob` has the longest path measured inside a unit, 113 gates. Neither it nor the paths between units have been worked on.
 - Code that was changed in the data cache is not seen by the instruction cache. This comes with the L2 cache and the bus (step 7).
 - Unicorn 2.1.4 computes wrong SF and PF for a locked NEG and rejects F6 /1; the bench runs the first without its prefix,
   and the second is not tested.

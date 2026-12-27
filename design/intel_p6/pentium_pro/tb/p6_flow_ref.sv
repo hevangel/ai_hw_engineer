@@ -31,7 +31,10 @@ module p6_flow_ref
 );
     localparam logic [4:0] EAX = 0, ECX = 1, EDX = 2, EBX = 3, ESP = 4, EBP = 5, ESI = 6, EDI = 7;
     // Vectors in imm[7:0] of a faulting micro-op
-    localparam logic [31:0] V_NOTYET = 32'h100, V_HLT = 32'h200;
+    localparam logic [31:0] V_NOTYET = 32'h100, V_HLT = 32'h200, V_SOFT = 32'h300;
+    function automatic logic [31:0] sy(input logic [2:0] f, input logic [3:0] op);
+        return V_NOTYET | {25'b0, f, op};
+    endfunction
 
     localparam int SW = N > 1 ? $clog2(N) : 1;
     logic [4:0]  k;
@@ -257,8 +260,11 @@ module p6_flow_ref
             8'hc9: begin                         // LEAVE
                 put(RA(P_LD, T(0, v), v, R(EBP, sw), 0, 3'd2)); put(I(P_01, X_ADD, R(ESP, sw), R(EBP, sw), bytes(v), sw, 0, 0)); put(MOV(R(EBP, v), T(0, v)));
             end
-            8'hcc: put(F(3));
-            8'hcd: put(F({24'b0, im[7:0]}));
+            8'hcc: put(F(V_SOFT | 3));
+            8'hcd: put(F(V_SOFT | {24'b0, im[7:0]}));
+            8'hcf: if (x.os) put(F(sy(0, 1))); else put(F(V_NOTYET));    // IRETD
+            8'hfa: put(F(sy(0, 8)));                                     // CLI
+            8'hfb: put(F(sy(0, 9)));                                     // STI
             8'hd4: begin                         // AAM
                 put(I(P_0, X_DIV, T(0, 0), R(EAX, 0), im, 0, 0, 0)); put(I(P_0, X_ROL, R(EAX, 1), T(0, 1), 8, 1, 0, 0));
                 put(A(P_01, X_OR, no, R(EAX, 0), no, 0, FA, 0));
@@ -319,6 +325,16 @@ module p6_flow_ref
         endcase else case (x.op) inside
             8'h08, 8'h09: put(A(P_01, X_MOV, no, no, no, 2, 0, 0));  // INVD, WBINVD
             8'h0b: put(F(6));
+            8'h00: if (x.rg != 3) put(F(V_NOTYET)); else begin           // LTR
+                if (m) put(EA(P_LD, T(0, 1), 1)); else put(MOV(T(0, 2), X(x.rm, 2)));
+                put(F(sy(0, 7)));
+            end
+            8'h01: if (m && x.os && x.as && x.rg inside {3'd2, 3'd3, 3'd7}) begin   // LGDT, LIDT, INVLPG
+                t = A(P_0, X_LEA, T(0, 2), x.base, x.idx, 2, 0, 0); t.op = 7'(X_LEA) | {5'b0, x.sc}; t.imm = x.disp; put(t);
+                put(F(sy(x.seg, x.rg == 2 ? 4 : x.rg == 3 ? 5 : 6)));
+            end else put(F(V_NOTYET));
+            8'h20: if (m) put(F(6)); else begin t = F(sy(x.rg, 3)); t.d = X(x.rm, 2); put(t); end   // MOV r, CR
+            8'h22: if (m) put(F(6)); else begin put(MOV(T(0, 2), X(x.rm, 2))); put(F(sy(x.rg, 2))); end
             [8'h18:8'h1f]: put(A(P_01, X_MOV, no, no, no, 2, 0, 0)); // reserved NOPs, also the long NOP 1F
             [8'h40:8'h4f]: begin
                 src(v);

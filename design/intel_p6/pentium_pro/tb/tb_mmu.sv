@@ -8,6 +8,7 @@ module tb_mmu
 ;
     logic clk = 0, rst_n = 0; always #5 clk = !clk;
     sys_t sys = '0;
+    logic forget = 0, sup = 0;
     logic flush = 0, flush_all = 0, inv = 0, drop = 0; logic [31:0] inv_la = 0;
     logic i_v = 0, i_old = 0, i_hit, i_fault; logic [31:0] i_la = 0; logic [35:12] i_pa;
     logic [1:0] d_v = 0, d_old = 0, d_hit, d_fault; logic [1:0][31:0] d_la = 0; logic [1:0][35:12] d_pa;

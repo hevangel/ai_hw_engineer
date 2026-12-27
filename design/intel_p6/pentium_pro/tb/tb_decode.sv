@@ -22,7 +22,9 @@ module tb_decode;
         if (!o.a.v) o.a = '0;
         if (!o.b.v) o.b = '0;
         if (!o.d.v) begin o.d = '0; if (o.port == P_0 || o.port == P_1 || o.port == P_01) o.d.sz = i.d.sz; end
-        if (o.port == P_NONE || o.port == P_STD) o.d = '0;
+        // MOV r, CR names its destination
+        if (o.port == P_STD || (o.port == P_NONE && o.imm[3:0] != 3)) o.d = '0;
+        if (o.port == P_NONE && o.imm[9:8] != 2'b01) o.d = '0;
         return o;
     endfunction
     bit seen [256]; int lines = 0, words = 0, insns = 0, singles = 0, seed, count;

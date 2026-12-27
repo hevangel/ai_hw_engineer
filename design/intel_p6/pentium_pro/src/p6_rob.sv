@@ -39,7 +39,15 @@ module p6_rob
     output tag_t          restart_tag,
     output logic          clear,
     output logic          fault,                 // the oldest micro-op has an exception
-    output logic          flush                  // the last retired micro-op restarts fetching
+    output logic          flush,                 // the last retired micro-op restarts fetching
+    // The system unit, while the buffer is empty
+    input  logic          sy_we,
+    input  lreg_t         sy_r,
+    input  logic [31:0]   sy_d,
+    input  logic          sy_fwe,
+    input  logic [5:0]    sy_f,
+    output logic [31:0]   sy_esp, sy_t0,
+    output logic [5:0]    sy_af
 );
     typedef struct packed {
         logic          done, fault, bad, taken;
@@ -61,6 +69,7 @@ module p6_rob
         return t >= head ? {1'b0, t} - {1'b0, head} : {1'b0, t} + 7'(ROB_N) - {1'b0, head};
     endfunction
 
+    assign sy_esp = rrf[4][31:0]; assign sy_t0 = rrf[8][31:0]; assign sy_af = af;
     assign tail = add(head, cnt);
     assign room = 7'(ROB_N) - cnt;
 
@@ -166,6 +175,8 @@ module p6_rob
             if (rt_u[i].fw[1]) af[5:1] <= rob[rt_tag[i]].f[5:1];
             bnd <= rt_u[i].last;
         end
+        if (sy_we) rrf[sy_r][31:0] <= sy_d;
+        if (sy_fwe) af <= sy_f;
         c = cnt;
         if (restart) begin c = age(restart_tag) + 7'd1; end
         else c = c + 7'(al_n);

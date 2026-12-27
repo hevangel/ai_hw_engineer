@@ -18,6 +18,7 @@ module tb_mob;
     logic [2:0] rt_v; tag_t [2:0] rt_tag; uop_t [2:0] rt_u; tag_t restart_tag, head, tail, nuke_tag;
     logic [4:0] lb_room, sb_room;
     logic empty;
+    logic sy_we = 0, sy_fwe = 0; lreg_t sy_r = 0; logic [31:0] sy_d = 0, sy_esp, sy_t0; logic [5:0] sy_f = 0, sy_af;
     p6_ooo dut (.*);
     logic ld_ready, sta_ready, ld_v, sta_v, std_v; tag_t ld_tag, sta_tag, std_tag; logic [31:0] ld_la, sta_la; logic [63:0] std_d;
     logic [1:0] t_v, t_hit, t_fault; logic [1:0][31:0] t_la; logic [1:0][35:12] t_pa; logic t_wake;
@@ -26,7 +27,7 @@ module tb_mob;
     logic [1:0] rq_id, rs_id = 0, rs_chunk = 0; logic [35:3] rq_pa; logic [63:0] rs_d = 0;
     logic [35:5] ev_pa, sn_pa = 0; logic [255:0] ev_d, sn_d;
     // The page walker's port: see below
-    logic [1:0] t_old; logic w_v = 0, w_hi = 0, w_ack; logic [35:3] w_pa = 0; logic [6:5] w_set = 0; logic [31:0] w_exp = 0; logic [63:0] w_d;
+    logic [1:0] t_old; logic w_wr = 0; logic [7:0] w_be = 0; logic [63:0] w_wd = 0; logic w_v = 0, w_hi = 0, w_ack; logic [35:3] w_pa = 0; logic [6:5] w_set = 0; logic [31:0] w_exp = 0; logic [63:0] w_d;
     p6_mob #(.MSHR(MSHR), .FORWARD(FORWARD)) mob (.*, .al_u(q), .al_n(q_pop));
 
     function automatic logic [DW-1:0] res(input uop_t u, input logic [DW-1:0] a, b);

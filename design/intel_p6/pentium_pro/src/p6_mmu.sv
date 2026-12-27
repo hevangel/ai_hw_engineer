@@ -25,6 +25,8 @@ module p6_mmu
     input  logic [31:0]   inv_la,
     /* verilator lint_on UNUSEDSIGNAL */
     input  logic          drop,                  // forget reported faults
+    input  logic          forget,                // forget waiting requests too
+    input  logic          sup,                   // the data access is the processor's own
     // Instruction fetch
     input  logic          i_v,
     /* verilator lint_off UNUSEDSIGNAL */
@@ -55,7 +57,7 @@ module p6_mmu
     input  logic [63:0]   w_d
 );
     logic pg, pae, user;
-    assign pg = sys.pg; assign pae = sys.pae; assign user = sys.user;
+    assign pg = sys.pg; assign pae = sys.pae; assign user = sys.user && !sup;
 
     // ------------------------------------------------------------------
     // TLBs (V3 table 11-1): 64 entries each for 4 KB pages, 4 and 8 for large
@@ -272,6 +274,10 @@ module p6_mmu
         for (int k = 0; k < 3; k++) if (miss[k] && !(p[k].v && p[k].old && !in[k].old)) p[k] <= in[k];
         if (flush || flush_all) begin pdv <= 0; if (st != W_IDLE) stale <= 1; ifv <= 0; dfv <= 0; end
         if (inv && st != W_IDLE) stale <= 1;
+        if (forget) begin
+            for (int k = 0; k < 3; k++) p[k].v <= 0;
+            ifv <= 0; dfv <= 0; if (st != W_IDLE) stale <= 1;
+        end
         if (!rst_n) begin
             st <= W_IDLE; last <= 0; pdv <= 0; ifv <= 0; dfv <= 0; stale <= 0; cur <= 0;
             i_cr2 <= 0; d_cr2 <= 0; i_err <= 0; d_err <= 0;

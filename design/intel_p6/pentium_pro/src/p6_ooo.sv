@@ -24,7 +24,14 @@ module p6_ooo
     output logic          refetch,
     output logic          boundary, restart, clear, fault, flush,
     output tag_t          restart_tag, head,
-    output logic          empty                  // nothing between renaming and retirement
+    output logic          empty,                 // nothing between renaming and retirement
+    input  logic          sy_we,
+    input  lreg_t         sy_r,
+    input  logic [31:0]   sy_d,
+    input  logic          sy_fwe,
+    input  logic [5:0]    sy_f,
+    output logic [31:0]   sy_esp, sy_t0,
+    output logic [5:0]    sy_af
 );
     logic [6:0] room;
     logic [2:0] s_v, s_ain, s_bin, s_fin, s_ash, s_bsh, s_ar, s_br, s_fr;

@@ -11,8 +11,10 @@ module p6_xlat
     output logic       br, direct,               // a branch; its target is known now
     output btype_t     bt
 );
-    // Beyond the vectors in flt
-    localparam logic [9:0] V_NOTYET = 10'h100, V_HLT = 10'h200;
+    localparam logic [9:0] V_NOTYET = V_SYS;
+    function automatic logic [9:0] sy(input logic [2:0] f, input logic [3:0] op);
+        return V_SYS | {3'b0, f, op};
+    endfunction
     logic m, z, two, w8, rep;
     logic [2:0] f;
     always_comb begin
@@ -68,8 +70,11 @@ module p6_xlat
             8'hc6, 8'hc7: if (x.rg == 0) l = m ? L_STI : L_MOVI;
             8'hc8: l = sys.ss32 ? L_ENTER : L_ENTER16;
             8'hc9: l = L_LEAVE;
-            8'hcc: flt = 3;
-            8'hcd: flt = {2'b0, x.imm[7:0]};
+            8'hcc: flt = V_SOFT | 10'd3;
+            8'hcd: flt = V_SOFT | {2'b0, x.imm[7:0]};
+            8'hcf: if (x.os) begin l = L_SYS; flt = sy(0, SY_IRET); end else flt = V_NOTYET;
+            8'hfa: begin l = L_SYS; flt = sy(0, SY_CLI); end
+            8'hfb: begin l = L_SYS; flt = sy(0, SY_STI); end
             8'hd4: l = L_AAM;
             8'hd5: l = L_AAD;
             8'hd7: l = L_XLAT;
@@ -103,6 +108,13 @@ module p6_xlat
         endcase else case (x.op) inside
             8'h08, 8'h09, [8'h18:8'h1f]: l = L_NOP;   // INVD, WBINVD, reserved NOPs, also the long NOP 1F
             8'h0b, 8'hff: ;
+            // LTR; LGDT, LIDT, INVLPG; MOV CR. 16-bit forms are not there yet
+            8'h00: if (x.rg == 3) begin l = x.mem ? L_SYSM : L_SYSR; flt = sy(0, SY_LTR); end else flt = V_NOTYET;
+            8'h01: if (x.mem && x.os && x.as && x.rg inside {3'd2, 3'd3, 3'd7}) begin
+                    l = L_SYSA; flt = sy(x.seg, x.rg == 2 ? SY_LGDT : x.rg == 3 ? SY_LIDT : SY_INVLPG);
+                end else flt = V_NOTYET;
+            8'h20: if (!x.mem) begin l = L_SYSD; flt = sy(x.rg, SY_MOVFCR); end
+            8'h22: if (!x.mem) begin l = L_SYSR; flt = sy(x.rg, SY_MOVTCR); end
             [8'h40:8'h4f]: l = m ? L_CMOV_M : L_CMOV;
             [8'h80:8'h8f]: begin l = L_JCC; br = 1; direct = 1; end
             [8'h90:8'h9f]: l = m ? L_SET_M : L_SET;

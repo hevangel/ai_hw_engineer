@@ -17,6 +17,8 @@ module tb_ooo;
     logic [2:0] rt_v; tag_t [2:0] rt_tag; uop_t [2:0] rt_u; tag_t restart_tag, head;
     logic [4:0] lb_room = 16, sb_room = 12; tag_t tail, nuke_tag = 0; logic nuke = 0, refetch;
     logic empty;
+    // The system unit's way into the register file is idle here
+    logic sy_we = 0, sy_fwe = 0; lreg_t sy_r = 0; logic [31:0] sy_d = 0, sy_esp, sy_t0; logic [5:0] sy_f = 0, sy_af;
     p6_ooo #(.ROB_N(ROB_N), .RS_N(RS_N), .INORDER(INORDER)) dut (.*);
 
     // What a micro-op computes. The value depends on every operand bit that it may read.

@@ -20,18 +20,18 @@ in the [implementation plan](implementation_plan.md), all measurements are in th
 | 3 Execution | Integer part done. **x87 is missing** |
 | 4 Memory order buffer, data cache | Done, inside `p6_mob`; snoop port tested at block level |
 | 5 Fetch, decoders, microcode, core | Done for integer instructions, in twelve stages |
-| 6 `p6_mmu` | Paging is done: TLBs, page walks, 4 MB, PAE, global pages, page faults that stop the core. MTRRs and everything of segmentation and exceptions are missing |
+| 6 `p6_mmu`, `p6_sys` | Paging, and delivery of exceptions and software interrupts in 32-bit protected mode with IRETD, MOV CR, LGDT, LIDT, LTR, INVLPG, CLI, STI. MTRRs, segmentation and task switches are missing |
 
 The core runs 16- and 32-bit integer programs in lockstep with Unicorn, also with paging. Last full run: lint, block tests,
-360 random programs, 210 programs with paging, front-end clocks, ten C programs in six variants and synthesis of twelve
+360 random programs, 210 programs with paging, 200 with exceptions, front-end clocks, ten C programs in six variants and synthesis of thirteen
 units, all passed. Clock for clock it was 1.15 times as fast as the K5 and 1.48 times as fast as the Pentium of this
 repository; its own clocks have not changed since, and the comparison was not run again.
 
 ## Remaining, in the suggested order
 
-1. **Rest of step 6**: exceptions first (a page fault has to enter its handler through the IDT, from the microcode),
-   with them MOV CR, INVLPG and the privilege level; then segment loads, protection, gates, task switches, interrupts,
-   the other system registers and the MTRRs.
+1. **Rest of step 6**: hardware interrupts first (`hold` and `boundary` of `p6_ooo`, through the delivery of `p6_sys`);
+   then segment registers with their limits (MOV and POP to them, far transfers, nulling by IRET), POPF, 16-bit gates and
+   IRET for DOS, task switches, virtual-8086 mode and the MTRRs. Real mode interrupts are needed for a PC to boot.
 2. **x87** (rest of step 3): start from the pipelined unit in `design/intel_pentium/p5` with P6 latencies; FCMOV, FCOMI; FXCH only in the alias table.
    The register numbers from 8 up and 80-bit data paths are already in the engine.
 3. **Step 7, `p6_l2` and `p6_bus`**: private L2, bus in phases, snoops, deferred replies, and coherence of the instruction cache with stores.
@@ -42,7 +42,7 @@ repository; its own clocks have not changed since, and the comparison was not ru
 
 Open points in what exists:
 
-- The longest path measured inside a unit is in `p6_mob`, 121 gates (96 before the walker's port, reason not understood), then `p6_fetch` 83 and `p6_rat` 78. Paths between units have never been measured,
+- The longest path measured inside a unit is in `p6_mob`, 113 gates (96 before the walker's port, reason not understood), then `p6_fetch` 83 and `p6_rat` 78. Paths between units have never been measured,
   for example result bus, wake-up and selection.
 - SORT and VM are slower than on the K5 in clocks (0.83 and 0.68), because they mispredict much and the pipeline is long.
 - The alias table is reset when a mispredicted branch retires, as in the P6. The directed loop loses 13 clocks per misprediction; the minimum is 9.
@@ -54,12 +54,8 @@ Open points in what exists:
 
 In `src/p6_core.sv`:
 
-- `sys` (`sys_t`: segment bases, sizes, flags, CR0, CR3, CR4 bits, user level) comes from the bench and is constant.
-  The system registers will drive it. `flush`, `flush_all` and `inv` of `p6_mmu` are tied off; MOV CR and INVLPG drive them.
-- `cr2` and `pf_err` hold the page fault for the exception sequence. `p6_mmu` reports a fault only to the oldest
-  micro-op, so delivery is precise.
-- `hold` and `boundary` of `p6_ooo` are for interrupts between instructions.
-- `fault` stops the core and reports the vector. It has to start an exception sequence in the microcode instead.
+- `rst_sys` is the system state after reset, from the bench; `p6_sys` holds it from then on. An instruction that needs the
+  system unit is a micro-op of port `P_NONE` with a code (`V_SYS | {field, SY_*}`), after one that puts its operand in T0.
 - `rq_*`, `rs_*`, `ev_*`, `sn_*` (data) and `irq_*`, `irs_*` (instructions) are the line interfaces for the L2.
 
 An instruction that the core does not know becomes the line `L_FAULT` in `p6_xlat`. New instructions get a line in `p6_ucode_pkg`, its micro-ops in `p6_urom`
@@ -75,6 +71,7 @@ The manuals are linked in the specification; keep them out of the repository.
 | `scripts/run_lint.sh` | Lint with `-Wall` | seconds |
 | `scripts/build_core.sh core` | Lockstep bench in `work/core` | 30 s |
 | `tb/test_paging.sh work/core/lockstep 30` | Programs with paging | about 2 min |
+| `tb/test_exc.sh work/core/lockstep 100` | Programs with exceptions | about 1 min |
 | `python tb/test_front.py work/core/lockstep work/front` | Micro-op counts, clocks, the twelve stages | about 1 min |
 | `scripts/run_sim.sh` | Block tests | 5 min |
 | `scripts/run_core.sh` | Decoders, random and C programs, feature table | 8 min |
@@ -82,13 +79,14 @@ The manuals are linked in the specification; keep them out of the repository.
 | `scripts/compare.sh` | Clocks against K5 and Pentium | seconds after `run_core.sh` |
 | `scripts/depth.sh UNIT` | Size and longest path in gates | seconds to 5 min (`p6_rs`) |
 | `scripts/prof.sh PROGRAM` | Clocks per instruction of a C program | seconds |
-| `python tb/deliberate_errors.py` | Breaks the newest logic; 44 must be caught, the control escapes | 8 min |
+| `python tb/deliberate_errors.py` | Breaks the newest logic; 61 entries: all must be caught but the control | 8 min |
 
 `run_all.sh` runs lint, block tests, core and synthesis. Results are only in the ignored folder `work/`.
 
 ## Working rules that paid off
 
 - Break new logic on purpose. Errors that escaped found missing tests and logic that did nothing.
+- The report lists more Unicorn quirks with exceptions.
 - Unicorn 2.1.4 returns silently from a single step into a page fault; the bench uses a second instance.
 - Unicorn 2.1.4 is wrong for SF and PF of a locked NEG and rejects F6 /1; the bench works around both.
 - Test a full structure with a small one: `-GRS_N=5` found an error that nine long runs with 20 entries had missed.

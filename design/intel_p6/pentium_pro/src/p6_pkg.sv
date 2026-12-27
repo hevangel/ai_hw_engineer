@@ -130,12 +130,17 @@ package p6_pkg;
         return c == 1 ? 2'b01 : c == 3 ? 2'b11 : 2'b10;
     endfunction
 
+    // What a micro-op of port P_NONE asks for, in its immediate: an exception
+    // vector, or one of these
+    localparam logic [9:0] V_SYS = 10'h100, V_HLT = 10'h200, V_SOFT = 10'h300;   // V_SYS alone: not implemented yet
+    localparam logic [3:0] SY_IRET = 1, SY_MOVTCR = 2, SY_MOVFCR = 3, SY_LGDT = 4, SY_LIDT = 5, SY_INVLPG = 6, SY_LTR = 7, SY_CLI = 8, SY_STI = 9;
+
     // State that is not renamed. Changing it restarts fetching.
     typedef struct packed {
         logic             cs32, ss32;            // default sizes of code and stack
         logic [31:0]      efl;                   // only the bits outside the renamed flags
         logic [5:0][31:0] base;                  // ES CS SS DS FS GS
-        logic             pg, wp;                // CR0
+        logic             pe, pg, wp;            // CR0
         logic             pse, pae, pge;         // CR4
         logic             user;                  // CPL 3
         logic [31:0]      cr3;

@@ -45,6 +45,9 @@ module p6_mob
     input  logic [31:0]   w_exp,
     output logic          w_ack,
     output logic [63:0]   w_d,
+    input  logic          w_wr,                  // write the bytes `w_be` of the quadword (p6_sys)
+    input  logic [7:0]    w_be,
+    input  logic [63:0]   w_wd,
     // Results
     output wb_t           ld_wb,
     output logic          sta_fin, std_fin, sta_fault,
@@ -362,9 +365,9 @@ module p6_mob
         w_d = da[w_pa[11:5]][ww][{w_pa[4:3], 6'b0} +: 64];
         wold = w_hi ? w_d[63:32] : w_d[31:0];
         // A store that may write in this clock goes first; whether it does is known late
-        w_ack = w_v && whit && !wfill && !sn_v && !fgo && !(cgo && chit) && (w_set == 0 || wown);
+        w_ack = w_v && whit && !wfill && !sn_v && !fgo && !(cgo && chit) && ((w_set == 0 && !w_wr) || wown);
         wwrite = w_ack && w_set != 0 && (wold & ~32'h60) == (w_exp & ~32'h60);
-        wnew = w_v && !(whit && (w_set == 0 || wown)) && !wfill && !newfb && !cnew && havefb && !(ew && ewa == w_pa[35:5]) && !(sn_v && sn_pa == w_pa[35:5]);
+        wnew = w_v && !(whit && ((w_set == 0 && !w_wr) || wown)) && !wfill && !newfb && !cnew && havefb && !(ew && ewa == w_pa[35:5]) && !(sn_v && sn_pa == w_pa[35:5]);
     end
 
     // Requests to the L2, oldest buffer number first
@@ -472,8 +475,12 @@ module p6_mob
             da[w_pa[11:5]][ww][{w_pa[4:3], w_hi, 5'b0} +: 32] <= wold | {25'b0, w_set, 5'b0};
             ms[w_pa[11:5]][ww] <= M;
         end
+        if (w_ack && w_wr) begin
+            for (int b = 0; b < 8; b++) if (w_be[b]) da[w_pa[11:5]][ww][{w_pa[4:3], 3'(b), 3'b0} +: 8] <= w_wd[8*b +: 8];
+            ms[w_pa[11:5]][ww] <= M;
+        end
         // Line buffers
-        if (wnew) fb[freefb] <= '{v: 1'b1, own: w_set != 0, sent: 1'b0, dead: 1'b0, shared: 1'b0, pa: w_pa, got: 4'b0, d: 256'b0};
+        if (wnew) fb[freefb] <= '{v: 1'b1, own: w_set != 0 || w_wr, sent: 1'b0, dead: 1'b0, shared: 1'b0, pa: w_pa, got: 4'b0, d: 256'b0};
         if (newfb) fb[freefb] <= '{v: 1'b1, own: 1'b0, sent: 1'b0, dead: 1'b0, shared: 1'b0, pa: pa[35:3], got: 4'b0, d: 256'b0};
         else if (cnew) fb[freefb] <= '{v: 1'b1, own: 1'b1, sent: 1'b0, dead: 1'b0, shared: 1'b0, pa: {cpa, cpart ? 2'b0 : sb[sh].la[4:3]}, got: 4'b0, d: 256'b0};
         if (rq_v && rq_ready) fb[rq_id].sent <= 1;

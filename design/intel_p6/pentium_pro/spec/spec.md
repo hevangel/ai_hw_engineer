@@ -116,8 +116,26 @@ micro-op (for fetching: an empty machine) with no retired store waiting. That re
 store to the tables just before it is seen without a serializing instruction. A TLB hit without the permission
 counts as a miss. Accessed bits are set by speculative walks too.
 
-A page fault stops the core with vector 14, CR2 and the error code on `cr2` and `pf_err`. The controls come from
-`sys`; the instructions that write them (MOV CR, INVLPG) do not exist yet, and `p6_core` ties the flush inputs off.
+`p6_sys` holds CR0, CR3 and CR4 and drives the flushes.
+
+## Exceptions and system instructions
+
+With CR0.PE, `p6_sys` delivers exceptions and software interrupts through 32-bit interrupt and trap gates and
+executes IRETD, MOV to and from CR0, CR2, CR3 and CR4, LGDT, LIDT, LTR, INVLPG, CLI and STI (V3 chapters 2 to 6).
+Without CR0.PE an exception stops the core with its vector. It does:
+
+- the checks of gate, code segment and, from level 3, the stack segment of the TSS, with their error codes;
+- the accessed bits of the descriptors it loads and the busy bit of the TSS;
+- RF in the pushed EFLAGS of a fault;
+- double fault, and shutdown (the core stops with vector 8) for a fault while delivering it;
+- the privilege checks of the system instructions.
+
+It is a state machine that takes over when the oldest micro-op faults or is a system instruction, not microcode
+(ASSUMPTION P21). Its clock counts do not follow the P6.
+
+Not there: segment limits and the loading of data segment registers (and so no nulling of them by IRET), task
+gates and task switches, 16-bit gates, segments and IRET, LDT, virtual-8086 mode, hardware interrupts, the debug
+exception of TF, POPF. Where one of these is met the core stops with vector 100h or ignores it.
 
 ## Architecture beyond the Pentium
 
@@ -165,6 +183,7 @@ The RTL marks each with `ASSUMPTION Pn`.
 | P18 | TLB replacement is round robin | Not published |
 | P19 | A PDPTE register is loaded at its first use after CR3 was written | V3 3.8 loads all four with CR3; to change with MOV CR3 |
 | P20 | A read-modify-write of a missing page reports a read (W/R = 0), because its load faults first | Not checked against a processor |
+| P21 | Delivery, IRET and the system instructions are sequenced by `p6_sys` and not by microcode | A design choice; only the clock counts differ |
 | P16 | F6 /1 and F7 /1 are TEST like /0, and shift /6 is SHL | Undocumented |
 
 ## Micro-ops of an instruction
