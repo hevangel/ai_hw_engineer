@@ -4,16 +4,10 @@
 
 Transistor logic for low-power computation. Airborne equipment had strict power and weight limits. Bell Labs built the experimental TRADIC for the US Air Force. The 1954 prototype preceded the lighter airborne version.
 
-## Assumption ledger
+Phase One storage counts and serial addition follow Felker (1954), p. 46. Plugboard codes and the sample are reconstructed for teaching. No original program, multiply/divide or aircraft equipment.
 
-Illustrative 16-bit serial adder with a fixed control sequence, three input registers and an output latch. Register size, wiring and sample data are teaching choices. No original instruction decoder or flight equipment.
+## Execution model
 
-The target year follows the issue. No microprocessor or firmware ROM is assumed. Synchronous active-low reset starts the controller. The testbench zeroes storage and deposits the hexadecimal image from host/panel.json over the shared maintenance bus. One step advances one logical operation or transport tick. The display bus reports state after a step. No original electrical timing or complete software compatibility is claimed.
+J. H. Felker, [Performance of TRADIC Transistor Digital Computer](https://bitsavers.trailing-edge.com/pdf/afips/1954-12_%2306.pdf), p. 46, describes 16-digit serial words and 16 µs addition. Lines 0–17 represent one-word electric delay lines by indexing the current bit. Lines 18–30 represent toggle constants. Only maintenance can change those constants. Line 31 is reserved. Lines 32–63 hold 32 plugboard rows, selected by a five-bit counter.
 
-## Store and program
-
-[Issue #516](https://github.com/hevangel/ai_engineer/issues/516) · [Reference](https://www.computerhistory.org/siliconengine/transistorized-computers-emerge/)
-
-The RTL allocates 16 locations of 16 bits. The [image](../host/panel.json) uses decimal locations and hexadecimal contents. Execution starts at 0. The regression probes location 13. The 16-bit maintenance address and 96-bit observation ports are simulation interfaces.
-
-Each clock feeds a low-order accumulator bit and one input bit into a full adder. Register 10 is consumed first. After 16 pulses the accumulator is back in its original orientation. Carry out is discarded at each boundary. This demonstrates serial arithmetic only. The museum reference establishes the prototype history, not this invented datapath.
+Each teaching row is hexadecimal 0xFNN. F selects stop (0), load (1), add (2), subtract (3), store (4) or branch on nonzero (5). NN selects a decimal line encoded in hex or a zero-based row for a branch. Arithmetic wraps at 16 bits. A store takes one circulation. Stop and branch take one pulse. Patch rows while stopped at a word boundary.

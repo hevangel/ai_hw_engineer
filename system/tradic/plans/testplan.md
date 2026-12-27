@@ -1,7 +1,7 @@
 # Operator tests
 
-The demonstration sums three sample readings one bit at a time. Step through the carry pulses and run to store 7 + 5 + 9 at 13. The low bit travels first.
+Lines 10, 11 and 12 hold readings of 7, 5 and 9. Rows 32–36 of the plugboard load, add twice, store and stop. Step 16 pulses to circulate one word, low bit first. Run to see 21 (hex 15) on line 13.
 
-Put F at line 10 to change the first reading to 15. The new sum is 29.
+Reset and deposit 30B at line 33 to replace ADD 11 with SUB 11. Run for 7 − 5 + 9 = 11 (hex B).
 
-Check first step, stop, output, reset and the changed input, then inspect the web panel on desktop and phone layouts.
+Check constant protection, wraparound, conditional loops and a changed plugboard row. Exercise desktop and narrow layouts.

@@ -128,10 +128,10 @@ These standalone RTL studies use no processor chips. Each folder includes an ope
 | [IBM 650](ibm_650/) | 1953 | Drum scheduling and adapted SOAP table | [ibm_650/](ibm_650/) |
 | [IBM 704](ibm_704/) | 1954 | Teaching example | [ibm_704/](ibm_704/) |
 | [Manchester Transistor Computer](manchester_transistor/) | 1953 | Drum scheduling study | [manchester_transistor/](manchester_transistor/) |
-| [Bell Labs TRADIC](tradic/) | 1954 | Serial carry study | [tradic/](tradic/) |
+| [Bell Labs TRADIC](tradic/) | 1954 | Programmable serial arithmetic | [tradic/](tradic/) |
 | [MIT TX-0](tx_0/) | 1956 | MIT input routine | [tx_0/](tx_0/) |
 | [MIT TX-2](tx_2/) | 1958 | Lincoln Writer simulator example | [tx_2/](tx_2/) |
 | [IBM 1401](ibm_1401/) | 1959 | Van Snyder’s card lister | [ibm_1401/](ibm_1401/) |
 | [IBM 7090](ibm_7090/) | 1959 | IBM manual Figure 94 | [ibm_7090/](ibm_7090/) |
 | [CDC 1604](cdc_1604/) | 1960 | Indexed order pair | [cdc_1604/](cdc_1604/) |
-| [Ferranti Atlas](ferranti_atlas/) | 1962 | Page transfer study | [ferranti_atlas/](ferranti_atlas/) |
+| [Ferranti Atlas](ferranti_atlas/) | 1962 | Chilton B-line loop and paging | [ferranti_atlas/](ferranti_atlas/) |

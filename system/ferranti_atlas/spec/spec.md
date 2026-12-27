@@ -4,16 +4,10 @@
 
 One-level storage with automatic page transfers. Manchester needed to run calculations larger than the available core memory. Atlas made the drum and core appear to be one store. Page transfers became a system responsibility.
 
-## Assumption ledger
+B-line subset with two core frames, four drum pages and alternating replacement. Control transfers use listing word numbers. Stop is direct. Floating point, supervisor and general extracodes remain unimplemented.
 
-Teaching controller with two 512-word core frames and four backing pages. The exercise reads logical words 10, 522 and 10. No Atlas order decoder, replacement policy, supervisor or extracodes.
+## Execution model
 
-The target year follows the issue. No microprocessor or firmware ROM is assumed. Synchronous active-low reset starts the controller. The testbench zeroes storage and deposits the hexadecimal image from host/panel.json over the shared maintenance bus. One step advances one logical operation or transport tick. The display bus reports state after a step. No original electrical timing or complete software compatibility is claimed.
+The [Chilton example](https://www.chilton-computing.org.uk/acl/technology/atlas/p007.htm) uses orders 0–4 followed by stop 1117. The panel inserts three memory orders before stop. Fields are function (10 bits, octal), Ba (7), Bm (7), N (24). B0 reads zero and B127 represents the next order. B121/122/124/127 set, subtract, add or mask using N + Bm modulo 2²⁴. B215 assigns N if Bm is nonzero.
 
-## Store and program
-
-[Issue #522](https://github.com/hevangel/ai_engineer/issues/522) · [Reference](https://www.curation.cs.manchester.ac.uk/atlas/)
-
-The RTL allocates 2,048 locations of 48 bits. The [image](../host/panel.json) uses decimal locations and hexadecimal contents. Execution starts at 0. The regression probes location 12. The 16-bit maintenance address and 96-bit observation ports are simulation interfaces.
-
-Locations 0–2 define a reference stream rather than Atlas instructions. One tick detects a miss. The controller copies one word per tick and retries after the final word. Tags are visible only after a full page has arrived. Alternating frame allocation is a teaching simplification. The result at location 12 is an observation latch in the backing array. No production paging policy is represented.
+Following [Edinburgh HASE](https://www.icsa.inf.ed.ac.uk/research/groups/hase/models/atlas/), B101/102/104/113 use eighth-word addresses. This model uses aligned words and the low 24 bits for B-line data. Stores preserve the upper half and write through. Fetch and data misses retry after 512 copies. A deposit invalidates both frames. Unsupported functions and invalid addresses fault.

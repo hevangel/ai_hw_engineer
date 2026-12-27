@@ -32,9 +32,9 @@ put(
         : c.issue === 518
           ? "Simulator example"
           : c.issue === 516
-            ? "Serial arithmetic study"
+            ? "Phase One · plugboard"
             : c.issue === 522
-              ? "Paging study"
+              ? "Chilton loop · extended"
               : [504, 505, 509].includes(c.issue)
                 ? c.issue === 509
                   ? "Adapted historical listing"
@@ -165,6 +165,18 @@ function render(s) {
       );
     }
     let answer = format(s.watched ?? memory[watch]);
+    if (c.fmt === "paging") {
+      const original = memory[5] === c.image[8];
+      $("watch").firstChild.data = original ? "B6" : "Line " + watch;
+      if (original) answer = String(number(s.acc) & 0xffffffn);
+      put("kind", original ? "Chilton loop" : "Chilton loop · extended");
+      put(
+        "lesson",
+        original
+          ? "Run the six orders. B3 counts down from five. Order 4 jumps back to 2 until B3 reaches zero. Read the sum in B6. Reset restores the two-page exercise."
+          : c.lesson,
+      );
+    }
     if (c.id === "zuse_z3") {
       const raw = Number(number(memory[c.watch]));
       const exponent = (raw >> 14) & 127;
@@ -398,24 +410,34 @@ function draw(s) {
         275,
       );
       break;
-    case "serial":
-      bank("CIRCULATING SUM", s.acc, 42, 16);
-      label("CARRY", 116, 162);
-      lamp(116, 194, !!(number(s.acc) & 65536n), 14);
-      for (let j = 0; j < 3; j++) {
-        const x = 264 + 129 * j;
-        label("INPUT 0" + (j + 1), x, 160);
-        label(format(memory[10 + j]), x, 209, 32, "#ffca7a");
-        box(x - 47, 239, 94, 5, "#405448");
-        box(
-          x - 47,
-          239,
-          94 * Math.min(1, Math.max(0, (s.cycles - 16 * j) / 16)),
-          5,
-          "#e3c790",
+    case "serial": {
+      const phase = Number((number(s.acc) >> 17n) & 15n);
+      bank("CIRCULATING SUM", s.acc, 36, 16);
+      label("CARRY", 79, 142);
+      lamp(79, 177, !!(number(s.acc) & 65536n), 13);
+      label("PULSE " + phase, 79, 223);
+      // Five successive plugboard rows. The active row follows the counter.
+      const start = Math.min(27, Math.max(0, s.pc - 4));
+      for (let j = 0; j < 5; j++) {
+        const row = start + j;
+        const code = Number(number(memory[32 + row]));
+        const x = 173 + 98 * j;
+        const on = row === s.pc;
+        box(x - 44, 118, 88, 133, on ? "#5c5034" : "#25352f");
+        label("ROW " + (32 + row), x, 141, 13);
+        for (let k = 0; k < 6; k++)
+          lamp(x - 30 + k * 12, 163, k === code >> 8, 4);
+        label(
+          ["STOP", "LOAD", "ADD", "SUB", "STORE", "JNZ"][code >> 8] || "?",
+          x,
+          198,
+          16,
+          "#ffca7a",
         );
+        if (code) label(String(code & 31), x, 229, 20);
       }
       break;
+    }
     case "track": {
       const slot = Number(number(s.acc) >> 44n) & 63;
       dot(158, 147, 125, "#929988");
@@ -473,7 +495,11 @@ function draw(s) {
         }
       }
       label(
-        "TRANSFERS   " +
+        "B3  " +
+          ((number(s.acc) >> 24n) & 0xffffffn) +
+          "    B6  " +
+          (number(s.acc) & 0xffffffn) +
+          "    TRANSFERS  " +
           (bus >> 16n) +
           "     /     WORD   " +
           ((bus >> 6n) & 511n),

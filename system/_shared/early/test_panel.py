@@ -13,13 +13,13 @@ from panel import Panel, HERE
 # Independent expected results after each tutorial edit, in raw memory units.
 EXPERIMENTS = {
     "manchester_transistor": ({8: 31}, 50),
-    "tradic": ({10: 15}, 29),
+    "tradic": ({33: 0x30B}, 11),
     "tx_0": ({11: 0x1008}, 97),
     "tx_2": ({66: 0xA07FFFC}, 0xA07FFFC),
     "ibm_1401": ({100: 0x33}, 83),
     "ibm_7090": ({100: 0x1FC008003}, 897),
     "cdc_1604": ({10: 32}, 47),
-    "ferranti_atlas": ({10: 16}, 39),
+    "ferranti_atlas": ({0: 0x144180000006}, 21),
     "zuse_z3": ({9: 0}, 0x5000),
     "colossus": ({6: 32}, 6),
     "harvard_mark_i": ({65: 0x200}, 0x575),
@@ -93,14 +93,17 @@ def execute(panel, inputs, expected):
         step = 8 if inputs else 4
         assert s["points"] == [[416 + i, i] for i in range(0, 96, step)]
     if c["id"] == "ferranti_atlas":
-        assert int(s["acc"], 16) >> 64 == 2 and s["cycles"] == 1030
+        assert int(s["acc"], 16) >> 64 == 2 and s["cycles"] == (
+            1053 if inputs else 1050
+        )
+        assert int(s["acc"], 16) & 0xFFFFFFFFFFFF == expected * (1 + (1 << 24))
     if c["id"] == "ibm_7090":
         path = [100, 101] + [102, 103] * (3 if inputs else 300) + [104, 105]
         assert s["cycles"] == len(path)
         assert [r[0] for r in s["history"]] == path[-16:]
         assert int(s["watched"], 16) == sum(range(298 if inputs else 1, 301))
     if c["id"] == "tradic":
-        assert s["cycles"] == 48
+        assert s["cycles"] == 65
     if c["id"] == "manchester_transistor":
         assert s["cycles"] == 26
     if c["id"] == "ibm_650":
@@ -138,6 +141,61 @@ def verify(root, long_test):
     try:
         execute(p, {}, int(p.config["expected"], 16))
         execute(p, *EXPERIMENTS[root.name])
+        if root.name == "ferranti_atlas":
+            # Chilton, Index Instructions, including the original stop at 5.
+            p.runner.act(p.control({"action": "RESET"}))
+            s = p.runner.act(["PUT 5 93c000000000", "RUN 600"])
+            assert s["halted"] and not s["fault"] and s["cycles"] == 531
+            assert [r[0] for r in s["history"]] == [2, 3, 4] * 5 + [5]
+            assert int(s["acc"], 16) & 0xFFFFFFFFFFFF == 15
+            # Touch page 2 after writing page 1. Reload the evicted code
+            # page, then read page 1 back from drum after its eviction.
+            p.runner.act(p.control({"action": "RESET"}))
+            s = p.runner.act(
+                [
+                    "PUT 6 104180002000",
+                    "PUT 7 104180001050",
+                    "PUT 8 12c180000060",
+                    "PUT 9 93c000000000",
+                    "RUN 3000",
+                ]
+            )
+            assert s["halted"] and not s["fault"] and s["memory"][12] == "f"
+            assert int(s["acc"], 16) >> 64 == 5
+            p.runner.act(p.control({"action": "RESET"}))
+            s = p.runner.act(["PUT 0 104180000001", "RUN 520"])
+            assert s["fault"] and not s["halted"] and s["pc"] == 0
+        if root.name == "tradic":
+            # Subtract a toggle constant three times, branching on the sum.
+            p.runner.act("RESET")
+            s = p.runner.act(
+                [
+                    "PUT 18 1",
+                    "PUT 19 3",
+                    "PUT 32 113",
+                    "PUT 33 312",
+                    "PUT 34 501",
+                    "PUT 35 40a",
+                    "PUT 10 ffff",
+                    "RUN 128",
+                ]
+            )
+            assert s["halted"] and s["cycles"] == 84 and s["memory"][10] == "0"
+            p.runner.act("RESET")
+            s = p.runner.act(
+                [
+                    "PUT 18 ffff",
+                    "PUT 19 1",
+                    "PUT 32 112",
+                    "PUT 33 213",
+                    "PUT 34 412",
+                    "RUN 31",
+                ]
+            )
+            assert int(s["acc"], 16) & 65536
+            s = p.runner.act("RUN 2")
+            assert s["fault"] and s["memory"][18] == "ffff"
+            assert int(s["acc"], 16) & 0x1FFFF == 0
         if root.name == "tx_0":
             p.runner.act(p.control({"action": "RESET"}))
             s = p.runner.act(["PUT 89 0", "RUN 256"])
@@ -288,6 +346,21 @@ def capture(root, browser):
                 url.replace("localhost", "127.0.0.1") + "api/state"
             ).json()
             assert int(state["acc"], 16) >> 19 == 1
+            page.click("#reset")
+            wait("#count", "0")
+        if c["id"] in ("tradic", "ferranti_atlas"):
+            atlas = c["id"] == "ferranti_atlas"
+            page.fill("#address", "5" if atlas else "33")
+            page.fill("#word", "93c000000000" if atlas else "30B")
+            page.click("#edit button")
+            page.wait_for_function(
+                "([i,t]) => document.querySelectorAll('#memory button')[i].textContent.endsWith(t)",
+                arg=[5, "93C000000000"] if atlas else [33, "30B"],
+            )
+            page.click("#run")
+            wait("#status", "Stopped")
+            wait("#answer", "15" if atlas else "11")
+            wait("#pc", "5" if atlas else "4")
             page.click("#reset")
             wait("#count", "0")
         page.fill("#address", "0")

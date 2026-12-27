@@ -1,6 +1,6 @@
 # Operating the early computer studies
 
-Start with [Manchester Baby](../../manchester_baby/), [EDSAC](../../edsac/), [Whirlwind](../../whirlwind_i/) or [IBM 650](../../ibm_650/). Each uses a historical listing or a documented adaptation. The [TX-0](../../tx_0/) boots a manual routine and the [IBM 7090](../../ibm_7090/) runs a manual loop. The [IBM 1401](../../ibm_1401/) lists editable cards and the [TX-2](../../tx_2/) prints a simulator example. Other studies use teaching exercises. The [system index](../../README.md#early-computers-under-development) links all 23.
+Start with [Manchester Baby](../../manchester_baby/), [EDSAC](../../edsac/), [Whirlwind](../../whirlwind_i/) or [IBM 650](../../ibm_650/). Each uses a historical listing or a documented adaptation. The [TX-0](../../tx_0/) boots a manual routine and the [IBM 7090](../../ibm_7090/) runs a manual loop. The [IBM 1401](../../ibm_1401/) lists editable cards and the [TX-2](../../tx_2/) prints a simulator example. The [Atlas](../../ferranti_atlas/) runs the Chilton B-line loop with optional page transfers for data. [TRADIC](../../tradic/) uses a teaching plugboard with the Phase One storage organization. Other studies use teaching exercises. The [system index](../../README.md#early-computers-under-development) links all 23.
 
 ## Run locally
 
