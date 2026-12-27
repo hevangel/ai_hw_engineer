@@ -1,19 +1,23 @@
-# ENIAC · functional target
+# ENIAC accumulator bank
 
-[Issue 503](https://github.com/hevangel/ai_engineer/issues/503) · [Starting reference](https://eniacinaction.com/the-book/supporting-technical-materials/)
+[Issue 503](https://github.com/hevangel/ai_engineer/issues/503) · [Burks and Huskey, ENIAC Operating Manual, June 1946](https://bitsavers.trailing-edge.com/pdf/univOfPennsylvania/eniac/ENIAC_Operating_Manual_Jun46.pdf)
 
-20-accumulator decimal dataflow electronic computer with plugboard and function tables. Computing firing tables required thousands of small changes in position and velocity. Cables connected decimal accumulators into a calculation that could repeat.
+## Source and assumptions
 
-## Assumptions and limits
+Section 2.2, printed pages 7–8, specifies two positive cards with all ten significant figures. The master programmer sends 1111111111 eighteen times, then 1 twice. The specified readings are M 99999 99998 and P 00000 00000. We connect all twenty accumulators. The front view on PDF page 20 informs the decade lamp layout. The cards are preloaded.
 
-Fixed patch for a finite difference table. Twenty ten-digit BCD accumulators, positive pulses only. No general programmer or function tables. The issue supplies the date and historical target. The panel is an interpretation. Primary manual and timing review remain open.
+Each accumulator holds ten decimal counters and a P/M sign flip-flop. A carry beyond the tenth digit toggles the sign. The arithmetic ring has modulus 20,000,000,000. M means subtract 10,000,000,000 from the digit field. S transmission inverts the sign, takes the nine’s complement and injects a units carry. One enabled edge models a whole transmission including carries. All recipients sample the same source simultaneously.
 
-The system has no separate processor chip or ROM. Synchronous active-low reset clears control state. The host deposits the image through the maintenance port with execution disabled. One rising edge advances one order or transport step. Locations are zero based. The image in host/panel.json defines the initial program, data and observation address. The read port exposes the selected word without consuming a step.
+## Maintenance map
 
-## Image and connections
+Locations 1–20 hold accumulators and 21–22 hold card constants. Bits 39–0 are packed BCD and bit 40 is M. Location 23 holds the pass count (1–99). Locations 24–31 hold eight switch settings. These fields encode the simulator wiring.
 
-[Historical starting point](https://eniacinaction.com/the-book/supporting-technical-materials/)
+| Bits | Setting |
+| --- | --- |
+| 19–0 | Recipient mask, bit 0 for accumulator 1 |
+| 24–20 | Source 1–22 |
+| 25 | S output when set, A otherwise |
+| 32–26 | Transmission count, 1–99 |
+| 33 | End of chain, repeat from stage zero or stop |
 
-The model allocates 32 words of 40 bits. Reset loads the exercise at order 0. Unlisted words are zeroed by the host bench. The console watches location 2. The hardware exposes a 96-bit zero-extended observation bus, a 16-bit order counter, stop and fault. The low display bits feed the waveform.
-
-This is an original teaching input. No period software or manual example has been validated.
+Synchronous reset clears the sequencer. The host clears and deposits the patch. Invalid digits, out-of-range controls, empty fan-out, self-connections and unterminated chains fault. This restricted stepper omits parallel independent chains, multiplier, divider, function tables, card transport and pulse timing.

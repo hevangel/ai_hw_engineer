@@ -1,7 +1,3 @@
-# ENIAC
+# ENIAC patch controls
 
-https://github.com/hevangel/ai_engineer/issues/503
-
-Integrate storage and sequencing directly in RTL. Connect the program cables view through the shared simulator. Scope for this iteration follows.
-
-Fixed patch for a finite difference table. Twenty ten-digit BCD accumulators, positive pulses only. No general programmer or function tables.
+Keep signed decimal counters, two transmitter groups, fan-out and repetition controls in RTL. Translate operator wiring to maintenance deposits. Render decade lamps, selected accumulator and destination sockets. Teach the 1946 diagnostic and an editable two-stage motion exercise.
