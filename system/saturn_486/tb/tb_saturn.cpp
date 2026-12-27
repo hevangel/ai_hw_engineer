@@ -4,6 +4,7 @@
 //   +bios=<64 KB image> [+vga=<32 KB image>] [+cycles=N] [+trace] [+history]
 //   +screen=<text> and +debug=<text>: what must appear in VGA text memory and
 //   on the BIOS debug ports; the run ends when both have.
+//   +disk=<image>: an ATA disk, and CMOS set to boot from it.
 #include "Vsaturn_486.h"
 #include "verilated.h"
 #include <cstdint>
@@ -18,10 +19,12 @@
 #include <vector>
 
 #include "dram_model.h"
+#include "ide_model.h"
 #include "sram_model.h"
 
 static std::unique_ptr<Vsaturn_486> d;
 static DramModel dram;
+static IdeModel ide;
 static SramModel sram;
 static std::vector<uint8_t> bios, vga;
 static uint8_t vram[0x20000];
@@ -47,6 +50,8 @@ static uint8_t cmos(uint8_t i) {      // 01:02:03, VGA, cold start
     case 0x02: return 0x02;
     case 0x04: return 0x01;
     case 0x14: return 0x02;
+    case 0x3D: return ide.present() ? 0x02 : 0x00;   // boot the hard disk
+    case 0x3F: return ide.present() ? 0x01 : 0x00;   // no floppy signature wait
     default: return 0x00;
     }
 }
@@ -120,10 +125,10 @@ static uint8_t isa_mem_read(uint32_t a) {
     return 0xFF;
 }
 
-static bool iow_was = true, memw_was = true;
-static uint8_t read_byte;
+static bool iow_was = true, memw_was = true, io_cycle;
+static uint16_t read_value;
 static uint32_t wr_addr;
-static uint8_t wr_data;
+static uint16_t wr_data;
 static std::map<uint16_t, long> io_count;
 static std::deque<std::string> history;    // the last instructions, +history
 static bool keep_history, left_rom;
@@ -144,14 +149,20 @@ static bool ior_seen = true, dma_ior_was = true, dma_iow_was = true;
 
 static void isa_before() {
     const bool cpu_cycle = !d->aen && d->refresh_n;
+    const bool disk = ide.present() && IdeModel::is_port(d->sa);
+    d->iocs16_n = !(disk && d->sa == 0x1F0);
     if (cpu_cycle && !d->ior_n && ior_seen) {       // reads act once
-        read_byte = io_read(d->sa);
+        read_value = disk ? ide.read(d->sa) : io_read(d->sa) * 0x0101;
+        if (disk && d->sa != 0x1F0) read_value *= 0x0101;
         io_count[d->sa]++;
     }
     ior_seen = d->ior_n;
     if (!d->memr_n)
-        read_byte = d->bios_cs ? bios[d->sa & 0xFFFF] : isa_mem_read(d->sa);
-    d->sd_i = !d->ior_n || !d->memr_n ? read_byte * 0x0101 : 0xFFFF;
+        read_value = (d->bios_cs ? bios[d->sa & 0xFFFF] : isa_mem_read(d->sa))
+                     * 0x0101;
+    d->sd_i = !d->ior_n || !d->memr_n ? read_value : 0xFFFF;
+    if (ide.irq()) d->irq |= 1 << 14;
+    else d->irq &= ~(1 << 14);
     const bool dma = d->aen && d->refresh_n;
     if (dma && !d->ior_n) d->sd_i = 0xFF00 | uint8_t(dma_given ^ 0x5C);
     if (dma && !d->iow_n) dma_latch = d->sd_o;
@@ -165,8 +176,13 @@ static void isa_after() {       // writes take effect as the command ends
     if (dma && d->tc) dma_wanted = false;
     dma_ior_was = !dma || d->ior_n;
     dma_iow_was = !dma || d->iow_n;
-    if (!d->iow_n || !d->memw_n) { wr_addr = d->sa; wr_data = d->sd_o; }
-    if (d->iow_n && !iow_was && !dma) io_write(wr_addr, wr_data);
+    if (!d->iow_n || !d->memw_n) {
+        wr_addr = d->sa; wr_data = d->sd_o; io_cycle = !d->iow_n;
+    }
+    if (d->iow_n && !iow_was && !dma) {
+        if (ide.present() && IdeModel::is_port(wr_addr)) ide.write(wr_addr, wr_data);
+        else io_write(wr_addr, wr_data);
+    }
     if (d->memw_n && !memw_was && wr_addr >= 0xA0000 && wr_addr < 0xC0000)
         vram[wr_addr - 0xA0000] = wr_data;
     iow_was = d->iow_n; memw_was = d->memw_n;
@@ -224,6 +240,7 @@ static std::vector<uint8_t> load(const char *path, size_t size) {
 
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
+    std::setvbuf(stdout, nullptr, _IOLBF, 4096);   // progress shows at once
     std::srand(486);
     long limit = 200000000;
     std::string on_screen, on_debug;
@@ -231,6 +248,14 @@ int main(int argc, char **argv) {
         if (!std::strncmp(argv[i], "+bios=", 6)) bios = load(argv[i] + 6, 65536);
         if (!std::strncmp(argv[i], "+vga=", 5)) vga = load(argv[i] + 5, 32768);
         if (!std::strncmp(argv[i], "+cycles=", 8)) limit = std::atol(argv[i] + 8);
+        if (!std::strncmp(argv[i], "+disk=", 6)) {
+            std::ifstream f(argv[i] + 6, std::ios::binary);
+            ide.disk.assign(std::istreambuf_iterator<char>(f), {});
+            if (ide.disk.empty() || ide.disk.size() % 512) {
+                std::fprintf(stderr, "%s: not a disk image\n", argv[i] + 6);
+                return 2;
+            }
+        }
         if (!std::strncmp(argv[i], "+screen=", 8)) on_screen = argv[i] + 8;
         if (!std::strncmp(argv[i], "+debug=", 7)) on_debug = argv[i] + 7;
         if (!std::strcmp(argv[i], "+trace")) trace = true;
@@ -258,8 +283,13 @@ int main(int argc, char **argv) {
                     && screen().find(on_screen) != std::string::npos
                     && debug_text.find(on_debug) != std::string::npos;
             if (trace && cycles % 2000000 == 0)
-                std::printf("[%ld] at %08x+%08x dram %d\n", cycles, d->cs_base,
-                            d->eip, dram.accesses);
+            {
+                std::string s = screen();
+                if (!s.empty()) s.pop_back();
+                std::printf("[%ld] at %08x+%08x dram %d disk %ld | %s\n", cycles,
+                            d->cs_base, d->eip, dram.accesses, ide.sectors_read,
+                            s.substr(s.rfind('\n') + 1).c_str());
+            }
         }
     }
     std::printf("\n---- screen ----\n%s----\n", screen().c_str());
@@ -268,6 +298,9 @@ int main(int argc, char **argv) {
                 d->halted ? ", halted" : "", d->shutdown ? ", shutdown" : "");
     std::printf("PCI bursts %ld, snoops %ld, L2 SRAM writes %ld, DMA bytes %u/%u\n",
                 bursts, snoops, l2_writes, dma_given, dma_taken);
+    if (ide.present())
+        std::printf("disk sectors read %ld, written %ld\n", ide.sectors_read,
+                    ide.sectors_written);
     std::printf("unmodelled ports:");
     for (auto &p : unclaimed) std::printf(" %x(%ld)", p.first, p.second);
     std::printf("\n");

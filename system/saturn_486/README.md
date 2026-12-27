@@ -30,14 +30,24 @@ The set-up firmware needs no download, only GNU binutils:
 sh scripts/run_setup.sh
 ```
 
-Each takes several minutes. `+trace` prints POST codes and progress,
+To boot FreeDOS from an ATA disk, give the same ROMs and the pinned FreeDOS
+1.4 LiteUSB image (`FD14LITE.img`, inside
+[FD14-LiteUSB.zip](https://download.freedos.org/1.4/FD14-LiteUSB.zip)):
+
+```sh
+BIOS_ROM=... VGA_ROM=... DOS_DISK=/path/to/FD14LITE.img sh scripts/run_dos.sh
+```
+
+The first two take several minutes, the DOS boot longer. `+trace` prints POST codes and progress,
 `+history` the instructions before the processor first leaves the ROM.
 
 ## Verification and boundaries
 
 The BIOS self test completes, with the chip set at its reset settings. Our own
 [set-up firmware](fw/setup.s) configures it and passes its checks with caches,
-posting and DMA on. See the [report](report/final_report.md). There is no disk.
+posting and DMA on. FreeDOS 1.4 boots to its shell from an ATA disk, with the
+chip set as the BIOS leaves it: at its reset settings, caches off. See the
+[report](report/final_report.md).
 
 - [Specification](spec/spec.md)
 - [Implementation plan](plans/implementation_plan.md)

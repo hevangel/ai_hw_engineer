@@ -4,4 +4,5 @@
 2. **Done:** ISA, ROM and memory models; the Bochs BIOS self test.
 3. **Done:** set-up firmware of our own that configures the chip set (PCI scan,
    DRAM sizing, shadowing, caches, posting, DMA) and checks it.
-4. A disk, and an operating system boot.
+4. Done: an ATA disk in the testbench, and a FreeDOS boot.
+5. A BIOS that configures this chip set, so the OS runs with the caches on.

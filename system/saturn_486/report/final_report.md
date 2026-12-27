@@ -31,11 +31,23 @@ memory survives, because the 82378IB takes about 100 clocks a dword and the
 240 clocks. The 82378IB ends each transaction after one dword, so no burst
 ever carries two.
 
+## FreeDOS boot
+
+`scripts/run_dos.sh` passed on 2026-12-27: 297,000,000 clocks, 7,260,576 DRAM
+accesses with no timing error, 370 disk sectors read, none written, and
+"I486 DOS BOOT OK" on screen after the FreeCom banner. The chip set is at its
+reset settings throughout, so no cache, burst or DMA is involved.
+
+Two faults were found on the way, both in the testbench's new disk model, none
+in the chips: it reported ready while held in soft reset, and its identify data
+lacked the sector size the BIOS sizes transfers by.
+
 ## What this shows, and what it does not
 
 The processor bus, the 82424TX's routing of memory and I/O, its DRAM
 controller, the PCI link to the 82378IB, that chip's BIOS decode, ISA cycles
-and timers ran firmware written by others.
+(8 and 16 bit) and timers ran firmware and an operating system written by
+others.
 
 - Under the BIOS, only reset settings: the BIOS programs neither bridge. It does
   write configuration mechanism #1 (CF8h-CFFh), which this chip set does not have,
@@ -45,8 +57,9 @@ and timers ran firmware written by others.
   together, not that they match Intel's.
 - The processor is this repository's transaction reference model, not the
   [pipelined 486](../../../design/intel_80486dx/) and not hardware.
-- The keyboard controller, CMOS clock and VGA are models with only the
-  behaviour this boot needs.
+- The disk, keyboard controller, CMOS clock and VGA are models with only the
+  behaviour these boots need. The BIOS polls the disk, so IRQ14 is wired but
+  not exercised.
 - Lint with the chip waivers leaves one warning: a signal inside the reused
   386 core has the same name as the board's `sa` pins. No synthesis of the
   board was run.
