@@ -7,6 +7,7 @@ Canonical family issue: [#591](https://github.com/hevangel/ai_hw_engineer/issues
 | ATI Graphics Solution: CW16800-A (1985\*), CW16800-B Plus (1987), 18700 GS-SC (1988) | [#516](https://github.com/hevangel/ai_hw_engineer/issues/516) | [graphics_solution](graphics_solution/README.md): MDA/Hercules/CGA/Plantronics card with ATI 640x200x16 and 132-column text; one RTL module, `VARIANT` 0/1/2 selects the chip |
 | ATI EGA Wonder (1987) | [#517](https://github.com/hevangel/ai_hw_engineer/issues/517) | [ega_wonder](ega_wonder/README.md): 1987 board (C&T EGA set + ATI gate array); full card in RTL (gate array + IBM EGA model + ATI ROM), frames verified in standard modes; extended clocks not yet modelled |
 | ATI VGA Wonder (1988) | [#518](https://github.com/hevangel/ai_hw_engineer/issues/518) | [vga_wonder](vga_wonder/README.md): 18800 card in RTL around the IBM VGA core: 512 KB, packed 256-colour, 800x600, 1024x768 interlaced, CGA/Hercules graphics, bus mouse; no DOS/Windows software run |
+| ATI VGA Wonder+ (1990) | [#758](https://github.com/hevangel/ai_hw_engineer/issues/758) | [vga_wonder_plus](vga_wonder_plus/README.md): research only; no RTL |
 | ATI Mach8 (Graphics Ultra) | [#519](https://github.com/hevangel/ai_hw_engineer/issues/519) | planned |
 | ATI Mach32 (Graphics Ultra Pro) | [#520](https://github.com/hevangel/ai_hw_engineer/issues/520) | planned |
 | ATI Mach64 | [#499](https://github.com/hevangel/ai_hw_engineer/issues/499) | planned |
