@@ -420,6 +420,10 @@ int main(int argc, char **argv) {
                 uc_reg_read(uc, UC_X86_REG_EIP, &upc);
             } while (rep && upc == pc0);
             if (lk >= 0) put(0xf0);
+            // FCOMI clears OF, SF and AF on an Intel processor; Unicorn keeps them
+            if (fp_image && (o == 0xdb || o == 0xdf) && p[i + 1] >= 0xe8 && p[i + 1] <= 0xf7) {
+                uint32_t f = 0; uc_reg_read(uc, UC_X86_REG_EFLAGS, &f); f &= ~(OF | SF | AF); uc_reg_write(uc, UC_X86_REG_EFLAGS, &f);
+            }
             if (fsqrt) { uint32_t sw = 0; uc_reg_read(uc, UC_X86_REG_FPSW, &sw); sw = (sw & ~0x4500u) | (sw0 & 0x4500); uc_reg_write(uc, UC_X86_REG_FPSW, &sw); }
             n++; newins = true; sti_shadow = false; if (bad) break;
             uc_reg_read(uc, UC_X86_REG_EFLAGS, &uf);

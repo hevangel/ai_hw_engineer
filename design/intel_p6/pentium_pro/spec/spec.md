@@ -155,15 +155,16 @@ the accesses of `p6_sys` itself (delivery, IRET, far transfers and its memory op
 
 In the core: loads of 32 and 64 bit reals and 16, 32 and 64 bit integers, stores of the same (integer stores also
 popping), FLD and FST of registers, FXCH, FLD1, FLDZ, add, subtract, multiply and divide in all register forms and with
-real memory operands, FCHS, FABS, FSQRT, FRNDINT, FCOM, FCOMP, FCOMPP, FUCOM, FUCOMP, FUCOMPP, FNSTSW AX, FLDCW, FNSTCW,
-FNINIT, FNCLEX. All run through port 0 and `p6_fpx`.
+real and integer memory operands, FCHS, FABS, FSQRT, FRNDINT, FCOM, FCOMP, FCOMPP, FUCOM, FUCOMP, FUCOMPP, FCOMI, FCOMIP,
+FUCOMI, FUCOMIP, FCMOVcc, FTST, FXAM, 80 bit loads and stores (as two accesses), FNSTSW, FLDCW, FNSTCW, FNINIT, FNCLEX. All run through port 0 and `p6_fpx`.
 
 The decoders keep the register stack (TOP, the register behind each slot, the empty slots) as they keep the direction
 flag, and every micro-op carries it, so a misprediction or fault restores it. FXCH only changes that table. The
 registers are numbers 16 to 23 of the engine. The status flags are gathered at retirement.
 
-Not there: 80 bit memory operands, arithmetic with integer memory operands, BCD, transcendentals, FCMOV, FCOMI,
-FSTSW to memory, FNSTENV, FLDENV, FNSAVE, FRSTOR, unmasked exceptions, #NM and #MF, CR0.EM and TS. The core stops on
+FCOMI clears OF, SF and AF, as the Intel processor of the test machine does.
+
+Not there: BCD, transcendentals, FFREE, FINCSTP, FDECSTP, FNSTENV, FLDENV, FNSAVE, FRSTOR, unmasked exceptions, #NM and #MF, CR0.EM and TS. The core stops on
 the missing instructions.
 
 ## Real mode and POPF
@@ -225,6 +226,7 @@ The RTL marks each with `ASSUMPTION Pn`.
 | P20 | A read-modify-write of a missing page reports a read (W/R = 0), because its load faults first | Not checked against a processor |
 | P21 | Delivery, IRET and the system instructions are sequenced by `p6_sys` and not by microcode | A design choice; only the clock counts differ |
 | P22 | The interrupt vector is on `intr_vec` in the clock of `inta` | The acknowledge cycles belong to the bus unit, which is missing |
+| P25 | FCMOVcc is one micro-op with two registers and the flags | The P6 takes two. Only the count differs |
 | P24 | The x87 unit answers every exception as if masked; flags come with each result | Unmasked responses and the deferred #MF are still to do |
 | P23 | A register that is already null gets selector 0 at an outward RET or IRET | V2 does not say. QEMU does so for DS and ES but keeps the RPL bits in FS and GS. Not checked against a processor |
 | P16 | F6 /1 and F7 /1 are TEST like /0, and shift /6 is SHL | Undocumented |

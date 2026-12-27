@@ -38,18 +38,24 @@ module p6_port0
     // x87. The multipliers and dividers of integers and the x87 unit are not in
     // use at the same time, so their results never meet on the bus
     logic [4:0] fop;
-    logic [79:0] fa, fd;
+    logic [79:0] fa, fb, fd;
+    logic [63:0] comi;                           // by tag: the result goes to EFLAGS
     logic fready, fdone, fbusy, fsf, fc1, mbusy;
     logic [5:0] ftag, fexc; logic [2:0] fcc;
     logic [63:0] killed;
     always_comb begin
-        fop = e.u.op[4:0]; fa = e.u.bimm ? {48'b0, e.u.imm} : e.a;
+        fop = e.u.op[4:0]; fb = e.b;
+        fa = e.u.bimm && fop == FX_LD32 ? {48'b0, e.u.imm} : e.a;
+        // ASSUMPTION P25: FCMOVcc takes three operands in one micro-op
+        if (fop == FX_CMOV) begin fa = cond(e.u.imm[3:0], e.f) ? e.b : e.a; fop = FX_ST80; end
+        if (fop == FX_JOIN) begin fa = {e.b[15:0], e.a[63:0]}; fop = FX_LD80; end
+        if (fop == FX_HIGH) begin fa = {64'b0, e.a[79:64]}; fop = FX_ST80; end
         if (fop == FX_ILD) fa = {16'b0, {32{e.a[31]}}, e.a[31:0]};
         if (fop == FX_ILD64) fop = FX_ILD;
         for (int t = 0; t < 64; t++) killed[t] = dead(tag_t'(t));
     end
     assign mbusy = m[1].v || m[2].v || m[3].v;
-    p6_fpx u_fpx (.clk, .rst_n, .v(e.v && fp && !mbusy && !dbusy && !dead(e.tag)), .op(fop), .a(fa), .b(e.b),
+    p6_fpx u_fpx (.clk, .rst_n, .v(e.v && fp && !mbusy && !dbusy && !dead(e.tag)), .op(fop), .a(fa), .b(fb),
         .ea(e.u.fpe[0]), .eb(e.u.fpe[1]), .full(e.u.fpe[2]), .pc(fcw[9:8]), .rc(fcw[11:10]), .tag(e.tag), .ready(fready),
         .done(fdone), .done_tag(ftag), .d(fd), .exc(fexc), .sf(fsf), .c1(fc1), .cc(fcc), .killed, .busy(fbusy));
     logic [1:0] ms;                              // size of the factors
@@ -81,6 +87,8 @@ module p6_port0
         wb = '0; dtake = 0; go = 0; p = m[ML-1].p; wide = 0;
         if (fdone) begin
             wb.v = 1; wb.tag = ftag; wb.d = fd; wb.fx = {fexc, fsf, fc1, fcc};
+            // ZF, PF, CF from C3, C2, C0; the others are cleared, as the processor does
+            if (comi[ftag]) wb.f = {2'b0, fcc[2], 1'b0, fcc[1], fcc[0]};
         end else if (m[ML-1].v) begin
             wb.v = 1; wb.tag = m[ML-1].tag;
             // The product does not fit the size of the operands
@@ -110,6 +118,7 @@ module p6_port0
         m[1] <= '{v: go && mul && !dead(e.tag), tag: e.tag, sz: ms, s: e.u.op == X_IMUL || e.u.op == X_IMUL8, p: mp[63:0]};
         for (int i = 2; i < ML; i++) begin m[i] <= m[i-1]; if (dead(m[i-1].tag)) m[i].v <= 0; end
         if (go && div) begin dtag <= e.tag; dsz <= e.u.d.sz; end
+        if (go && fp) comi[e.tag] <= e.u.op[4:0] == FX_COMI || e.u.op[4:0] == FX_UCOMI;
         if (!rst_n) begin e.v <= 0; for (int i = 1; i < ML; i++) m[i].v <= 0; end
     end
 endmodule

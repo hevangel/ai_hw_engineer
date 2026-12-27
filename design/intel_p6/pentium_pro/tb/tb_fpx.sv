@@ -10,7 +10,7 @@ module tb_fpx;
     logic [4:0] op = 0; logic [79:0] a = 0, b = 0, d; logic [1:0] pc = 3, rc = 0; logic [5:0] tag = 0, done_tag, exc; logic [2:0] cc;
     p6_fpx dut (.*, .busy(busy_));
     typedef struct {int op; int cw; logic [79:0] a, b, d; int f, c1, cc; bit ea, eb, full; int at;} vec_t;
-    bit directed = 0; vec_t cur, pend [64]; bit busy [64]; int fd, now = 0, n = 0, checked = 0, cancelled = 0, seed; int count [20];
+    bit directed = 0; vec_t cur, pend [64]; bit busy [64]; int fd, now = 0, n = 0, checked = 0, cancelled = 0, seed; int count [24];
     int counts_kind [3];
     function automatic bit get();
         int r;
@@ -31,7 +31,7 @@ module tb_fpx;
             vec_t x;
             if (!busy[done_tag]) begin $display("FAIL: result without an operation, tag %0d", done_tag); $fatal(1); end
             x = pend[done_tag]; busy[done_tag] = 0;
-            if ((x.op != 6 && x.op != 7 && (d & stored(x.op)) !== x.d) || int'(exc) != x.f || int'(c1) != x.c1 || int'(cc) != x.cc) begin
+            if ((!(x.op inside {6, 7, 21, 22, 23}) && (d & stored(x.op)) !== x.d) || int'(exc) != x.f || int'(c1) != x.c1 || int'(cc) != x.cc) begin
                 $display("FAIL: op %0d cw %h a %h b %h: %h flags %h c1 %b cc %0d, expected %h flags %h c1 %0d cc %0d", x.op, x.cw, x.a, x.b, d, exc, c1, cc, x.d, x.f, x.c1, x.cc);
                 $fatal(1);
             end
@@ -101,7 +101,7 @@ module tb_fpx;
             end
             @(negedge clk);
         end
-        for (int o = 0; o < 20; o++) if (count[o] == 0) begin $display("FAIL: operation %0d not tested", o); $fatal(1); end
+        for (int o = 0; o < 24; o++) if (o != 20 && count[o] == 0) begin $display("FAIL: operation %0d not tested", o); $fatal(1); end
         $display("fpx: PASS seed %0d, %0d results right, %0d cancelled", seed, checked, cancelled);
         $finish;
     end

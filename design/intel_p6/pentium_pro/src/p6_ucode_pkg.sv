@@ -25,9 +25,9 @@ package p6_ucode_pkg;
         N_K, N_KV,                               // constant, also times the operand size
         N_IM, N_SH, N_CC, N_FLT, N_DISP, N_TGT, N_IND, N_NIP, N_SEL,
         // From here on only in lines of more than one micro-op
-        N_STEP, N_EFL, N_OFF, N_RET, N_BT, N_FFFF, N_IT, N_IT1, N_ENT, N_SELO, N_DISPS, N_SELI, N_FCW, N_FC
+        N_STEP, N_EFL, N_OFF, N_RET, N_BT, N_FFFF, N_IT, N_IT1, N_ENT, N_SELO, N_DISPS, N_SELI, N_FCW, N_FC, N_DISP8
     } ns_t;
-    typedef enum logic [2:0] {F_0, F_C, F_O, F_A, F_CC, F_SH} fs_t;   // F_0 to F_A are the flag groups themselves
+    typedef enum logic [2:0] {F_0, F_C, F_O, F_A, F_CC, F_SH, F_FC} fs_t;   // F_0 to F_A are the flag groups themselves
     typedef enum logic [2:0] {M_, M_EA, M_SS, M_ES, M_X} ms_t;        // the operand; [a] in SS, ES, the instruction's segment
 
     typedef struct packed {
@@ -76,6 +76,8 @@ package p6_ucode_pkg;
         // x87: register arithmetic (to ST0 or to ST(i), R: operands exchanged), with memory, compare, loads, stores
         L_FAR, L_FARR, L_FARI, L_FARIR, L_FAM32, L_FAM32R, L_FAM64, L_FAM64R, L_FCM, L_FCM32, L_FCM64,
         L_FLD32, L_FLD64, L_FILD16, L_FILD32, L_FILD64, L_FLDR, L_FLDC, L_FST32, L_FST64, L_FIST16, L_FIST32, L_FIST64,
-        L_FSTR, L_FUN, L_FNOP, L_FSTCW
+        L_FSTR, L_FUN, L_FNOP, L_FSTCW,
+        // ... FCOMI, FCMOV, FTST, integer operands, 80-bit operands, the status word to memory
+        L_FCOMI, L_FCMOV, L_FTST, L_FXAM, L_FIAM16, L_FIAM16R, L_FIAM32, L_FIAM32R, L_FICM16, L_FICM32, L_FLD80, L_FST80, L_FST80B, L_SYSAS
     } line_t;
 endpackage

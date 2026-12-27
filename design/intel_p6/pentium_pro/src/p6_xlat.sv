@@ -20,6 +20,16 @@ module p6_xlat
     endfunction
     logic m, z, two, w8, rep;
     logic [2:0] f;
+    // The operation of an integer-operand opcode (DA and DE), as for D8
+    task automatic rev_int(input logic [2:0] rg);
+        case (rg)
+            0: fx = FX_ADD;
+            1: fx = FX_MUL;
+            2, 3: fx = FX_COM;
+            4, 5: fx = FX_SUB;
+            default: fx = FX_DIV;
+        endcase
+    endtask
     always_comb begin
         m = x.mem; w8 = !x.op[0]; rep = x.rep != 0; z = x.imm[4:0] == 0;
         l = L_FAULT; flt = 6; br = 0; direct = 0; bt = BT_COND;
@@ -137,13 +147,23 @@ module p6_xlat
                 end else if (x.mem) l = x.op[2] ? (rev ? L_FAM64R : L_FAM64) : rev ? L_FAM32R : L_FAM32;
                 else l = to_i ? (rev ? L_FARIR : L_FARI) : rev ? L_FARR : L_FAR;
             end
-            8'hde: if (x.mem) flt = V_NOTYET;
-                else if (x.rg == 3 && x.rm == 1) begin l = L_FCM; fx = FX_COM; fa = FA_POP2; end     // FCOMPP
+            8'hde: if (x.mem) begin              // integer operand of 16 bits
+                    rev_int(x.rg);
+                    if (x.rg == 2 || x.rg == 3) begin l = L_FICM16; if (x.rg == 3) fa = FA_POP; end
+                    else l = x.rg[2] && x.rg[0] ? L_FIAM16R : L_FIAM16;
+                end else if (x.rg == 3 && x.rm == 1) begin l = L_FCM; fx = FX_COM; fa = FA_POP2; end     // FCOMPP
                 else if (x.rg != 2 && x.rg != 3) begin
                     fx = x.rg == 0 ? FX_ADD : x.rg == 1 ? FX_MUL : x.rg[2:1] == 2 ? FX_SUB : FX_DIV;
                     l = x.rg[2] && !x.rg[0] ? L_FARIR : L_FARI; fa = FA_POP;
                 end
-            8'hda: if (!x.mem && x.rg == 5 && x.rm == 1) begin l = L_FCM; fx = FX_UCOM; fa = FA_POP2; end else flt = V_NOTYET;
+            8'hda: if (x.mem) begin              // integer operand of 32 bits
+                    rev_int(x.rg);
+                    if (x.rg == 2 || x.rg == 3) begin l = L_FICM32; if (x.rg == 3) fa = FA_POP; end
+                    else l = x.rg[2] && x.rg[0] ? L_FIAM32R : L_FIAM32;
+                end else if (x.rg == 5 && x.rm == 1) begin l = L_FCM; fx = FX_UCOM; fa = FA_POP2; end
+                else if (x.rg < 4) begin         // FCMOVB, E, BE, U
+                    l = L_FCMOV; fc = x.rg == 0 ? 32'd2 : x.rg == 1 ? 32'd4 : x.rg == 2 ? 32'd6 : 32'd10;
+                end else flt = V_NOTYET;
             8'hd9: if (x.mem) case (x.rg)
                     0: begin l = L_FLD32; fa = FA_PUSH; end
                     2: l = L_FST32;
@@ -158,6 +178,8 @@ module p6_xlat
                         6'o20: l = L_FNOP;
                         6'o40: begin l = L_FUN; fx = FX_CHS; end
                         6'o41: begin l = L_FUN; fx = FX_ABS; end
+                        6'o44: l = L_FTST;
+                        6'o45: l = L_FXAM;
                         6'o50: begin l = L_FLDC; fa = FA_PUSH; fc = 32'h3f800000; end                // FLD1
                         6'o56: begin l = L_FLDC; fa = FA_PUSH; end                                   // FLDZ
                         6'o72: begin l = L_FUN; fx = FX_SQRT; end
@@ -169,6 +191,7 @@ module p6_xlat
                     0: begin l = L_FLD64; fa = FA_PUSH; end
                     2: l = L_FST64;
                     3: begin l = L_FST64; fa = FA_POP; end
+                    7: if (x.as) begin l = L_SYSAS; flt = sy(SX_FSTSWM, 0); end else flt = V_NOTYET;
                     default: flt = V_NOTYET;
                 endcase else case (x.rg)
                     2: l = L_FSTR;
@@ -181,8 +204,14 @@ module p6_xlat
                     0: begin l = L_FILD32; fa = FA_PUSH; end
                     2: l = L_FIST32;
                     3: begin l = L_FIST32; fa = FA_POP; end
+                    5: begin l = L_FLD80; fa = FA_PUSH; end
+                    7: begin l = L_FST80; fa = FA_POP; end
                     default: flt = V_NOTYET;
-                endcase else if (x.rg == 4 && x.rm == 2) begin l = L_SYS; flt = sy(SX_FNCLEX, 0); end
+                endcase else if (x.rg < 4) begin // FCMOVNB, NE, NBE, NU
+                    l = L_FCMOV; fc = x.rg == 0 ? 32'd3 : x.rg == 1 ? 32'd5 : x.rg == 2 ? 32'd7 : 32'd11;
+                end else if (x.rg == 5) begin l = L_FCOMI; fx = FX_UCOMI; end
+                else if (x.rg == 6) begin l = L_FCOMI; fx = FX_COMI; end
+                else if (x.rg == 4 && x.rm == 2) begin l = L_SYS; flt = sy(SX_FNCLEX, 0); end
                 else if (x.rg == 4 && x.rm == 3) begin l = L_SYS; flt = sy(SX_FNINIT, 0); end
                 else flt = V_NOTYET;
             8'hdf: if (x.mem) case (x.rg)
@@ -193,6 +222,8 @@ module p6_xlat
                     7: begin l = L_FIST64; fa = FA_POP; end
                     default: flt = V_NOTYET;
                 endcase else if (x.rg == 4 && x.rm == 0) begin l = L_SYS; flt = sy(SX_FSTSW, 0); end
+                else if (x.rg == 5) begin l = L_FCOMI; fx = FX_UCOMI; fa = FA_POP; end
+                else if (x.rg == 6) begin l = L_FCOMI; fx = FX_COMI; fa = FA_POP; end
                 else flt = V_NOTYET;
             8'h9b: l = L_FNOP;                   // FWAIT: there are no unmasked exceptions yet
             8'hd6, 8'hf1: ;

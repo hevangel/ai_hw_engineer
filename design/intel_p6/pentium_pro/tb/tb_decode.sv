@@ -96,7 +96,7 @@ module tb_decode;
                 insn(9'(op), 3'(rg), 3'(rm), 1'(m));
         for (int i = 0; i < 256; i++) begin
             line_t q; q = line_t'(i);
-            if (q.name() != "" && !seen[i] && !(q inside {[L_FAR:L_FSTCW]})) begin $display("FAIL: line %s never used", q.name()); $fatal(1); end
+            if (q.name() != "" && !seen[i] && !(q inside {[L_FAR:L_SYSAS]})) begin $display("FAIL: line %s never used", q.name()); $fatal(1); end
         end
         $display("PASS: decoders, %0d instructions (%0d single), %0d lines, %0d micro-ops equal", insns, singles, lines, words);
         $finish;

@@ -121,7 +121,7 @@ module p6_front
         uq <= uqn; un <= unn; iq <= iqn; in_ <= inn;
         dgo <= rd; dgo_la <= rd_la; dgo_rsp <= rd_rsp;
         df <= dfs[eat];                          // it goes along with every micro-op
-        if (ok[0]) fps <= fps0;            // x87 instructions are a single line
+        if (ok[0] && !more) fps <= fps0;   // once for an instruction of two lines
         if (ok[0]) begin
             ms_v <= more; ms_l <= next;
             // The level of ENTER needs five bits; a repeated instruction needs none

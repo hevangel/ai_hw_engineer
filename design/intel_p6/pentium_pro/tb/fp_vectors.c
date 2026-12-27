@@ -7,7 +7,7 @@
 #include <string.h>
 typedef uint64_t u64;
 typedef struct __attribute__((packed)) { u64 m; uint16_t e; uint8_t pad[6]; } x80;
-enum { ADD, SUB, MUL, DIV, SQRT, RND, COM, UCOM, LD32, LD64, ILD, LD80, ST32, ST64, IST16, IST32, IST64, ST80, CHS, ABS_ };
+enum { ADD, SUB, MUL, DIV, SQRT, RND, COM, UCOM, LD32, LD64, ILD, LD80, ST32, ST64, IST16, IST32, IST64, ST80, CHS, ABS_, ILD64_, COMI, UCOMI, XAM };
 static u64 s = 88172645463325252ull;
 static u64 rnd(void) { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return s * 0x2545F4914F6CDD1Dull; }
 static x80 val(void) {
@@ -40,7 +40,8 @@ static u64 mem64(void) {
 int main(int argc, char **argv) {
     long n = argc > 1 ? atol(argv[1]) : 200000;
     for (long i = 0; i < n; i++) {
-        int op = rnd() % 20;
+        int op = rnd() % 24;
+        if (op == ILD64_) op = XAM;
         int pc = (int[]){0, 2, 3}[rnd() % 3], rc = rnd() % 4;
         uint16_t cw = 0x007f | pc << 8 | rc << 10, sw = 0;
         x80 a = val(), b = val(), d = {0};
@@ -75,14 +76,23 @@ int main(int argc, char **argv) {
             case IST64: OP("fldt %[a];", "fistpll %[out]; fnstsw %[sw]"); break;
             case ST80: OP("fldt %[a];", "fstpt %[d]; fnstsw %[sw]"); break;
             case CHS: ONE("fchs"); break;
+            // FCOMI and FUCOMI: ZF, PF and CF take the place of C3, C2 and C0
+            case COMI: OP("fldt %[b]; fldt %[a];", "fcomi %%st(1), %%st; pushfq; popq %[out]; fnstsw %[sw]"); break;
+            case UCOMI: OP("fldt %[b]; fldt %[a];", "fucomi %%st(1), %%st; pushfq; popq %[out]; fnstsw %[sw]"); break;
+            case XAM: OP("fldt %[a];", "fxam; fnstsw %[sw]"); break;
             default: ONE("fabs"); break;
         }
         if (op >= ST32 && op <= IST64) { memset(&d, 0, sizeof d); d.m = out; }
         if (op == LD32 || op == LD64 || op == ILD) { memset(&a, 0, sizeof a); a.m = mem; }
         if (op == COM || op == UCOM) memset(&d, 0, sizeof d);
         int cc = (sw >> 14 & 1) << 2 | (sw >> 10 & 1) << 1 | (sw >> 8 & 1);
+        if (op == COMI || op == UCOMI) {
+            if (out & 0x890) { fprintf(stderr, "OF, SF or AF set after FCOMI\n"); return 1; }
+            cc = (out >> 6 & 1) << 2 | (out >> 2 & 1) << 1 | (out & 1);
+        }
+        if (op >= COMI) memset(&d, 0, sizeof d);
         printf("%d %x %04x%016llx %04x%016llx %04x%016llx %02x %d %d\n", op, cw, a.e, (unsigned long long)a.m, b.e, (unsigned long long)b.m,
-               d.e, (unsigned long long)d.m, sw & 0x3f, sw >> 9 & 1, (op == COM || op == UCOM) ? cc : 0);
+               d.e, (unsigned long long)d.m, sw & 0x3f, sw >> 9 & 1, (op == COM || op == UCOM || op >= COMI) ? cc : 0);
     }
     return 0;
 }

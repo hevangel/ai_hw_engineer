@@ -43,6 +43,7 @@ module p6_sys
     input  logic [31:0]   eip, next,
     input  lreg_t         dst,
     input  logic [1:0]    osz,                   // operand size of a system instruction
+    input  logic [2:0]    oseg,                  // segment of a memory operand
     input  logic          sb_empty,
     input  logic          df,
     // Registers, only written while nothing is in the engine
@@ -135,6 +136,7 @@ module p6_sys
     logic [9:0]  rcode;
     logic [31:0] reip, rnext;
     lreg_t       rdst;
+    logic [2:0]  rseg;
     logic        wide;                           // 32-bit operands
     logic [2:0]  tgt;                            // segment register to load
     logic [3:0]  sop;                            // system instruction
@@ -260,6 +262,8 @@ module p6_sys
     assign go = st == DONE;
     assign stop_eip = reip;
 
+    logic [15:0] sword;                          // ES and B stay 0: everything is masked
+    assign sword = {1'b0, fsw[2], ftop, fsw[1], fsw[3], fsw[0], 1'b0, fsw[4], fsw[10:5]};
     // Where things are written
     logic done_int, done_ret;
     assign done_int = st == COMMIT;
@@ -270,15 +274,14 @@ module p6_sys
         if (done_int || done_ret || st == RDONE) reg_we = 1;
         fsw_clex = 0; fsw_init = 0;
         if (st == START && !hw && rcode[9:8] == 2'b01 && sop == 0) begin
-            if (sf == SX_FSTSW) begin                // ES and B stay 0: everything is masked
-                reg_we = 1; reg_w16 = 1; reg_r = 5'd0;
-                reg_d = {16'b0, 1'b0, fsw[2], ftop, fsw[1], fsw[3], fsw[0], 1'b0, fsw[4], fsw[10:5]};
+            if (sf == SX_FSTSW) begin
+                reg_we = 1; reg_w16 = 1; reg_r = 5'd0; reg_d = {16'b0, sword};
             end
             fsw_clex = sf == SX_FNCLEX;
             fsw_init = sf == SX_FNINIT;
         end
         if (done_ret && sop == SY_IRET && !hw) fl_we = 1;
-        if (st == SEGC && sop == 0) begin
+        if (st == SEGC && sop == 0 && sf == SX_POPF) begin
             reg_we = 1; reg_d = spv(osize); fl_we = 1;
             fl = {t0[11], t0[7], t0[6], t0[4], t0[2], t0[0]}; df_d = t0[10];
         end
@@ -321,7 +324,7 @@ module p6_sys
                 err <= 0; rcode <= 10'h3ff;
             end else if (fault && (cr0[0] || real_ || (code[9:8] == 2'b01 && code[6:0] != 0))) begin
                 sti_shadow <= 0; hw <= 0;
-                rcode <= code; reip <= eip; rnext <= next; rdst <= dst; wide <= osz == 2; dlv <= 0; swi <= 0; st <= DRAIN;
+                rcode <= code; reip <= eip; rnext <= next; rdst <= dst; wide <= osz == 2; rseg <= oseg; dlv <= 0; swi <= 0; st <= DRAIN;
                 if (code == {2'b0, 8'd14}) begin cr2 <= f_cr2; pf_err <= f_err; end
             end
             DRAIN: if (sb_empty) begin st <= START; forget <= 1; end
@@ -339,6 +342,7 @@ module p6_sys
                     else if (sop == 0 && sf == SX_FLDCW) fcw <= (t0[15:0] & 16'h1f3f) | 16'h0040;
                     else if (sop == 0 && sf == SX_FNINIT) fcw <= 16'h037f;
                     else if (sop == 0 && (sf == SX_FSTSW || sf == SX_FNCLEX)) ;
+                    else if (sop == 0 && sf == SX_FSTSWM) begin ev <= 0; `ACCESS(base[rseg] + t0, 4'd2, 1'b1, {48'b0, sword}, cpl != 3, SEGC) end
                     else if (sop == 0) begin st <= SHUT; stop_vector <= 32'h100; ev <= 0; end
                     else if (sop inside {SY_CLI, SY_STI}) begin
                         if (cpl > iopl) begin ev <= 0; `RAISE(8'd13, 32'd0) end
@@ -560,7 +564,8 @@ module p6_sys
                 else if (!mrd[40]) `ACCESS(gsel + 32'd5, 4'd1, 1'b1, {56'b0, mrd[47:41], 1'b1}, 1'b1, SEGC)
                 else st <= SEGC;
             end
-            SEGC: if (sop == 0) begin        // POPF: the flags that the level may change
+            SEGC: if (sop == 0 && sf == SX_FSTSWM) begin go_la <= base[1] + rnext; st <= DONE; ev <= 1; ev_eip <= reip; end
+                  else if (sop == 0) begin    // POPF: the flags that the level may change
                 tf <= t0[8]; eflh[0] <= t0[14];
                 if (wide) begin eflh[4] <= t0[18]; eflh[7] <= t0[21]; end
                 if (cpl <= iopl) ifl <= t0[9];

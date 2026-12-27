@@ -290,6 +290,8 @@ def case(kind, user):
         if s not in (0, 3):
             a = DATA - 0x4000 + 4 * rng.randrange(64)     # through the new base
             emit(f"add ebx, dword ptr {seg}:[{a}]" + ("" if s in readonly else f"; mov dword ptr {seg}:[{a + 0x200}], ebx"))
+            if s not in readonly:
+                emit(f"fnstsw word ptr {seg}:[{a + 0x204}]")
         emit(f"mov ax, {0x23 if seg != 'fs' else rng.choice([0x23, 0x33])}; mov {seg}, ax")
     elif kind == "lxs":                           # LDS and its siblings
         op, seg = rng.choice([(b"\xc4", "es"), (b"\x0f\xb4", "fs"), (b"\x0f\xb5", "gs"), (b"\xc5", "ds"), (b"\x0f\xb2", "ss")])
@@ -460,7 +462,9 @@ emit("xor eax, eax; xor ebx, ebx; xor ecx, ecx; xor edx, edx; xor esi, esi; xor 
 raw(dtr(2, PSEUDO)); raw(dtr(3, PSEUDO + 8)); emit(f"mov ax, {TSEL}; ltr ax; xor eax, eax")
 if irq:
     emit("sti")
-# In every program: an execute-only segment cannot be loaded for data
+# In every program: the x87 status word goes through a segment with a base
+emit(f"mov ax, 0x30; mov gs, ax; xor eax, eax; fnstsw word ptr gs:[{DATA - 0x1000 + 0x1f0}]")
+# ... and an execute-only segment cannot be loaded for data
 p = resume(); emit("mov eax, 0x50"); expect(13, 13, 0x50, emit("mov es, ax")); p(here())
 for _ in range(rng.randrange(8, 20)):
     case(rng.choice(KINDS), False)

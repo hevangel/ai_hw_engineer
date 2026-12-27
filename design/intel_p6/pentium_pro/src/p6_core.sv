@@ -187,7 +187,7 @@ module p6_core
     assign retired = (rt_v[0] && rt_u[0].last) || (rt_v[1] && rt_u[1].last) || (rt_v[2] && rt_u[2].last);
     logic kind_sy;                               // p6_sys takes it
     assign kind_sy = fault && (sys.pe || !sys.cs32 || (code[9:8] == 2'b01 && code[6:0] != 0));
-    p6_sys u_sys (.clk, .rst_n, .rst_sys, .sys, .intr, .intr_vec, .nmi, .inta, .hold, .take(at_boundary), .retired, .shadow, .halted_if0, .fault, .code, .f_err(ferr), .f_cr2(fcr2), .eip(rt_u[0].eip), .next(rt_u[0].next), .dst(rt_u[0].d.r), .osz(rt_u[0].d.sz), .t1(st1), .reg_w16(sw16),
+    p6_sys u_sys (.clk, .rst_n, .rst_sys, .sys, .intr, .intr_vec, .nmi, .inta, .hold, .take(at_boundary), .retired, .shadow, .halted_if0, .fault, .code, .f_err(ferr), .f_cr2(fcr2), .eip(rt_u[0].eip), .next(rt_u[0].next), .dst(rt_u[0].d.r), .oseg(rt_u[0].seg), .osz(rt_u[0].d.sz), .t1(st1), .reg_w16(sw16),
         .sb_empty, .fsw, .ftop(fps.top), .fsw_clex, .fsw_init, .df, .esp(sesp), .t0(st0), .af(saf), .reg_we(swe), .reg_r(sreg_r), .reg_d(sreg_d), .fl_we(sfl), .fl(sfl_d), .df_d(sdf),
         .busy(sbusy), .m_v(sm_v), .m_wr(sm_wr), .m_sup(sm_sup), .m_la(sm_la), .m_hit(sm_wr ? mm_hit[1] : mm_hit[0]),
         .m_fault(sm_wr ? mm_fault[1] : mm_fault[0]), .m_pa(sm_wr ? t_pa[1] : t_pa[0]), .m_cr2(d_cr2), .m_err(d_err), .forget(sabort),

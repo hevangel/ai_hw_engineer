@@ -42,10 +42,28 @@ def sti():
     return rng.randrange(depth)
 
 
+def src80():
+    # a ten-byte operand: from the table of extended values or one stored before
+    return (0x41000 if rng.random() < .7 else 0x43000) + 16 * rng.randrange(0x40)
+
+
+def dst80():
+    return 0x43000 + 16 * rng.randrange(0x40)
+
+
+def flags_use():
+    # the flags of FCOMI: as a whole and by a selection
+    emit(0x9f, 0x01, 0xc3)                        # LAHF; ADD EBX, EAX
+    if rng.random() < .5 and depth:
+        emit(rng.choice([0xda, 0xdb]), rng.choice([0xc0, 0xc8, 0xd0, 0xd8]) + sti())      # FCMOVcc
+
+
 def push():
     global depth
-    k = rng.randrange(8)
-    if k == 0 and depth:
+    k = rng.randrange(10)
+    if k == 8:
+        mem(0xdb, 5, src80())                     # FLD m80
+    elif k == 0 and depth:
         emit(0xd9, 0xc0 + sti())                  # FLD ST(i)
     elif k == 1:
         emit(0xd9, rng.choice([0xe8, 0xee]))      # FLD1, FLDZ
@@ -63,8 +81,17 @@ def push():
 
 def pop():
     global depth
-    k = rng.randrange(6)
-    if k == 0:
+    k = rng.randrange(8)
+    if k == 6:
+        mem(0xdb, 7, dst80())                     # FSTP m80
+    elif k == 7 and depth > 1:
+        emit(rng.choice([0xdb, 0xdf]), rng.choice([0xe8, 0xf0]) + sti())       # FCOMI, FUCOMI and popping
+        if code[-2] == 0xdb:                      # not popping: do it now
+            emit(0xdd, 0xd8)
+        depth -= 1
+        flags_use()
+        return
+    elif k == 0:
         mem(0xd9, 3, dst(4))                      # FSTP m32
     elif k == 1:
         mem(0xdd, 3, dst(8))
@@ -84,8 +111,27 @@ def pop():
 
 def work():
     """Leaves the depth as it is"""
-    k = rng.randrange(12)
-    if k in (0, 1, 2):                            # ST0 op ST(i), ST(i) op ST0
+    k = rng.randrange(17)
+    if k == 12:                                   # integer operands
+        op, n = rng.choice([(0xda, 4), (0xde, 2)])
+        r = rng.choice([0, 1, 2, 4, 5, 6, 7])     # /3 pops: compare_and_pop
+        mem(op, r, src(n))
+        if r == 2:
+            emit(0xdf, 0xe0, 0x01, 0xc3)          # FNSTSW AX; ADD EBX, EAX
+    elif k == 13:
+        emit(0xdb, rng.choice([0xe8, 0xf0]) + sti())     # FUCOMI, FCOMI
+        flags_use()
+    elif k == 14:                                 # a condition from the integer side
+        emit(rng.choice([0xf8, 0xf9]), rng.choice([b"\x39\xd1", b"\x85\xdb", b"\x90"]))
+        emit(rng.choice([0xda, 0xdb]), rng.choice([0xc0, 0xc8, 0xd0, 0xd8]) + sti())
+    elif k == 15:
+        emit(0xd9, rng.choice([0xe4, 0xe5]), 0xdf, 0xe0, 0x01, 0xc3)      # FTST, FXAM; FNSTSW AX
+    elif k == 16:
+        a = dst(2)
+        mem(0xdd, 7, a)                           # FNSTSW m16, masked as for AX
+        emit(b"\x66\x81\x25", struct.pack("<IH", a, 0x7d00))
+        emit(b"\x0f\xb7\x05", struct.pack("<I", a), 0x01, 0xc3)
+    elif k in (0, 1, 2):                            # ST0 op ST(i), ST(i) op ST0
         emit(rng.choice([0xd8, 0xdc]), rng.choice([0xc0, 0xc8, 0xe0, 0xe8, 0xf0, 0xf8]) + sti())
     elif k == 3:                                  # with memory
         op, n = rng.choice([(0xd8, 4), (0xdc, 8)])
@@ -126,7 +172,10 @@ def compare():
 def compare_and_pop():
     global depth
     n = 2 if depth >= 2 and rng.random() < .4 else 1
-    if n == 2:
+    if n == 1 and rng.random() < .3:
+        op, size = rng.choice([(0xda, 4), (0xde, 2)])
+        mem(op, 3, src(size))                     # FICOMP
+    elif n == 2:
         emit(rng.choice([b"\xde\xd9", b"\xda\xe9"]))      # FCOMPP, FUCOMPP
     else:
         emit(rng.choice([0xd8, 0xdd]), 0)
@@ -164,6 +213,11 @@ def balanced(n):
 emit(b"\xdb\xe3")                                 # FNINIT
 for r in (0, 1, 2, 3, 6, 7):
     emit(0xb8 + r, struct.pack("<I", rng.getrandbits(32)))
+# In every program: integer compares with a negative operand of 16 bits (-32768, at 40800h)
+emit(0xd9, 0xe8)                                  # FLD1
+for reg in (2, 3):                                # FICOM, then FICOMP which pops
+    mem(0xde, reg, DATA + 0x800)
+    emit(0xdf, 0xe0, 0x01, 0xc3)
 for _ in range(rng.randrange(20, 60)):
     k = rng.randrange(10)
     if k == 0:                                    # a branch on data: often mispredicted
@@ -213,5 +267,21 @@ for i in range(0, 0x800, 8):
     if v >> 52 & 0x7ff == 0x7ff and v & (1 << 52) - 1:
         struct.pack_into("<Q", data, i, v | 1 << 51)
 image[DATA:DATA + 0x800] = data
+struct.pack_into("<h", image, DATA + 0x800, -32768)
+# Extended values: normals, zeros, infinities, quiet NaNs and denormals
+for i in range(0x40):
+    k, s = rng.randrange(8), rng.getrandbits(1)
+    m, e = 1 << 63 | rng.getrandbits(63), 0x3fff + rng.randrange(-20, 30)
+    if k == 0:
+        m, e = 0, 0
+    elif k == 1:
+        m, e = 1 << 63, 0x7fff
+    elif k == 2:
+        m, e = 3 << 62 | rng.getrandbits(62), 0x7fff
+    elif k == 3:
+        m, e = rng.getrandbits(62), 0
+    elif k == 4:
+        e = rng.choice([1, 2, 0x7ffe, 0x43ff, 0x3bcd])
+    struct.pack_into("<QH", image, 0x41000 + 16 * i, m, e | s << 15)
 image[0xffe0:0xfff0] = struct.pack("<IIII", ORG, 32, 0, 128)
 open(out, "wb").write(image)

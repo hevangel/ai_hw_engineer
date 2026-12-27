@@ -84,6 +84,7 @@ module p6_fill
         case (t.fr)
             F_CC: u.fr = cond_fr(x.op[3:1]);
             F_SH: u.fr = x.rg[2] ? 2'b00 : 2'b10;
+            F_FC: u.fr = cond_fr(fc[3:1]);
             default: u.fr = t.fr[1:0];
         endcase
         // Operation
@@ -128,6 +129,7 @@ module p6_fill
             N_IND: u.imm = x.hit ? x.tgt - sys.base[1] : nip;
             N_FCW: u.imm = {16'b0, sys.fcw};
             N_FC: u.imm = fc;
+            N_DISP8: u.imm = x.disp + 32'd8;
             default: u.imm = k;
         endcase
         u.fps = fp_step(fps, fa, x.rm);

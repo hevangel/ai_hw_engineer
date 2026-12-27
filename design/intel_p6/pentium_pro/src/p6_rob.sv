@@ -197,7 +197,7 @@ module p6_rob
             for (int i = 0; i < 3; i++) if (rt_v[i] && rt_u[i].op[6:5] == 2'b11 && rt_u[i].port == P_0) begin
                 s[10:4] = s[10:4] | rob[rt_tag[i]].fx[10:4];
                 s[3] = rob[rt_tag[i]].fx[3];
-                if (rt_u[i].op[4:0] == FX_COM || rt_u[i].op[4:0] == FX_UCOM) s[2:0] = rob[rt_tag[i]].fx[2:0];
+                if (rt_u[i].op[4:0] == FX_COM || rt_u[i].op[4:0] == FX_UCOM || rt_u[i].op[4:0] == FX_XAM) s[2:0] = rob[rt_tag[i]].fx[2:0];
             end
             if (fsw_clex) s[10:4] = 0;
             if (fsw_init) s = 0;

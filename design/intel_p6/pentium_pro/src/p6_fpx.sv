@@ -102,7 +102,7 @@ module p6_fpx
         rmem_t rm;
         n1 = '0; n1.v = go; n1.tag = tag; n1.mul = op == FX_MUL; n1.p = p; n1.rc = rc; n1.m = M_DONE; n1.x = a; n1.y = b;
         start_div = 0; start_sqrt = 0;
-        two = op == FX_ADD || op == FX_SUB || op == FX_MUL || op == FX_DIV || op == FX_COM || op == FX_UCOM;
+        two = op == FX_ADD || op == FX_SUB || op == FX_MUL || op == FX_DIV || op == FX_COM || op == FX_UCOM || op == FX_COMI || op == FX_UCOMI;
         y = two ? b : a;
         nan = is_nan(a) || (two && is_nan(y));
         bad = bad_enc(a) || (two && bad_enc(y));
@@ -153,17 +153,25 @@ module p6_fpx
                     endcase
                 end
             end
-            FX_COM, FX_UCOM: begin
+            FX_COM, FX_UCOM, FX_COMI, FX_UCOMI: begin
                 n1.s.cc = 3'b111;
                 if (ea || eb) begin ie = 1; n1.s.sf = 1; end
                 else if (bad) ie = 1;
-                else if (nan) ie = op == FX_COM || is_snan(a) || is_snan(b);
+                else if (nan) ie = op == FX_COM || op == FX_COMI || is_snan(a) || is_snan(b);
                 else begin
                     logic [15:0] w;
                     de = den(a) || den(b);
                     w = ucmp(a, b);
                     n1.s.cc = {w[14], w[10], w[8]};
                 end
+            end
+            FX_XAM: begin                        // the class of the operand; C1 its sign
+                n1.s.c1 = a[79];
+                if (ea) n1.s.cc = 3'b101;
+                else if (bad_enc(a)) n1.s.cc = 3'b000;
+                else if (a[78:64] == 15'h7fff) n1.s.cc = is_nan(a) ? 3'b001 : 3'b011;
+                else if (a[78:64] == 0) n1.s.cc = a[63:0] == 0 ? 3'b100 : 3'b110;
+                else n1.s.cc = 3'b010;
             end
             FX_LD32, FX_LD64, FX_ILD, FX_LD80: begin
                 logic [79:0] val;

@@ -54,7 +54,10 @@ package p6_pkg;
     // Operations of p6_fpx; on port 0 they are X_FP plus this number
     localparam logic [4:0] FX_ADD = 0, FX_SUB = 1, FX_MUL = 2, FX_DIV = 3, FX_SQRT = 4, FX_RND = 5, FX_COM = 6, FX_UCOM = 7,
         FX_LD32 = 8, FX_LD64 = 9, FX_ILD = 10, FX_LD80 = 11, FX_ST32 = 12, FX_ST64 = 13, FX_IST16 = 14, FX_IST32 = 15, FX_IST64 = 16,
-        FX_ST80 = 17, FX_CHS = 18, FX_ABS = 19, FX_ILD64 = 20;
+        FX_ST80 = 17, FX_CHS = 18, FX_ABS = 19, FX_ILD64 = 20,
+        FX_COMI = 21, FX_UCOMI = 22,             // compare into EFLAGS
+        FX_XAM = 23,
+        FX_CMOV = 24, FX_JOIN = 25, FX_HIGH = 26; // port 0 only: select, 80 bits from two loads, bits 79-64
     localparam logic [6:0] X_FP = 7'd96;
 
     typedef struct packed {
@@ -166,7 +169,7 @@ package p6_pkg;
     localparam logic [9:0] V_SYS = 10'h100, V_HLT = 10'h200, V_SOFT = 10'h300;   // V_SYS alone: not implemented yet
     localparam logic [3:0] SY_IRET = 1, SY_MOVTCR = 2, SY_MOVFCR = 3, SY_LGDT = 4, SY_LIDT = 5, SY_INVLPG = 6, SY_LTR = 7, SY_CLI = 8, SY_STI = 9;
     // With the operation 0 and a field: more of them
-    localparam logic [2:0] SX_POPF = 1, SX_FSTSW = 2, SX_FLDCW = 3, SX_FNINIT = 4, SX_FNCLEX = 5;
+    localparam logic [2:0] SX_POPF = 1, SX_FSTSW = 2, SX_FLDCW = 3, SX_FNINIT = 4, SX_FNCLEX = 5, SX_FSTSWM = 6;
     // Segment loads and far transfers. The operand is in T0, a selector also in
     // T1; `d.sz` of the micro-op is the operand size
     localparam logic [3:0] SY_MOVSR = 10, SY_POPSR = 11, SY_LSEG = 12, SY_JMPF = 13, SY_CALLF = 14, SY_RETF = 15;

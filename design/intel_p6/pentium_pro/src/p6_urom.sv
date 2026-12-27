@@ -349,6 +349,25 @@ module p6_urom
             L_FUN: t = W(FP('{ST0, Z0}, '{ST0, Z0}, NO0));
             L_FNOP: t = W(MOV(NO2, NO0));
             L_FSTCW: begin c = 1; t = W(EA(P_STA, NO0, Z1), SI(N_FCW)); end
+            L_FCOMI: begin t = W(FP(NO0, '{ST0, Z0}, '{STI, Z0})); t[0].fw = 3; end
+            L_FCMOV: begin t = W(CV(FX_CMOV, '{ST0, Z0}, '{ST0, Z0})); t[0].b = '{STI, Z0}; t[0].n = N_FC; t[0].fr = F_FC; end
+            L_FTST: begin t = W(CV(FX_COM, NO0, '{ST0, Z0})); t[0].bimm = 1; t[0].n = N_K; end      // with +0.0
+            L_FXAM: t = W(CV(FX_XAM, NO0, '{ST0, Z0}));
+            L_FIAM16, L_FIAM16R, L_FIAM32, L_FIAM32R: begin
+                c = 2;
+                t = W(l == L_FIAM16 || l == L_FIAM16R ? SXD(EA(P_LD, '{FT0, Z1}, Z1)) : EA(P_LD, '{FT0, Z2}, Z2), CV(FX_ILD, '{FT1, Z0}, '{FT0, Z0}),
+                      l == L_FIAM16 || l == L_FIAM32 ? FP('{ST0, Z0}, '{ST0, Z0}, '{FT1, Z0}) : FP('{ST0, Z0}, '{FT1, Z0}, '{ST0, Z0}));
+            end
+            L_FICM16: begin c = 2; t = W(SXD(EA(P_LD, '{FT0, Z1}, Z1)), CV(FX_ILD, '{FT1, Z0}, '{FT0, Z0}), FP(NO0, '{ST0, Z0}, '{FT1, Z0})); end
+            L_FICM32: begin c = 2; t = W(EA(P_LD, '{FT0, Z2}, Z2), CV(FX_ILD, '{FT1, Z0}, '{FT0, Z0}), FP(NO0, '{ST0, Z0}, '{FT1, Z0})); end
+            L_FLD80: begin
+                c = 2; t = W(EA(P_LD, '{FT0, Z3}, Z3), EA(P_LD, '{FT1, Z1}, Z1, N_DISP8), CV(FX_JOIN, '{STN, Z0}, '{FT0, Z0}));
+                t[2].b = '{FT1, Z0};
+            end
+            // The stack pops after the second line, so both see the same ST0
+            L_FST80: begin c = 2; seq = S_NEXT; next = L_FST80B; t = W(CV(FX_HIGH, '{FT0, Z0}, '{ST0, Z0}), EA(P_STA, NO0, Z3), SD('{ST0, Z0})); end
+            L_FST80B: begin c = 1; t = W(EA(P_STA, NO0, Z1, N_DISP8), SD('{FT0, Z0})); end
+            L_SYSAS: begin c = 1; t = W(LEA('{T0, Z2}), A(P_NONE, X_ADD, O_, NO0, NO0, NO0)); t[1].n = N_FLT; t[1].m = M_EA; end
             default: ;
         endcase
     end
