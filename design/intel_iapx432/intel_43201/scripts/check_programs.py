@@ -20,6 +20,7 @@ sys.path[:0] = [HERE]
 import gdp_programs as programs                        # noqa: E402  (sets the path of the 43202)
 import check_microcode as mc                           # noqa: E402
 import gdp_address as adr                              # noqa: E402
+import gdp_create                                      # noqa: E402
 import gdp_core as core                                # noqa: E402
 import gdp_image as img                                # noqa: E402
 import gdp_space as space                              # noqa: E402
@@ -52,7 +53,8 @@ ENTERS = MOVES | {"RET_FAULT", "ENTER_ENV_1", "ENTER_ENV_2", "ENTER_ENV_3"}   # 
 CONTEXTS = [(img.CONTEXT, 0x410)] + [(img.SYSTEM_OBJECT[f"CONTEXT{k}"][1], img.CONTEXT_ROOM[0])
                                      for k in range(1, img.CONTEXTS + 1)]
 DESCRIPTORS = [img.DIRECTORY + 16 * d for d in range(16)] + [img.OBJECTS + 16 * k for k in range(16)] + [img.PROCESSORS + 16] + \
-    [0x4000 + 16 * t for t in range(len(space.TABLES) * space.ENTRIES)] + [img.SYSTEM + 16 * k for k in range(1, 32)]
+    [0x4000 + 16 * t for t in range(len(space.TABLES) * space.ENTRIES)] + [img.SYSTEM + 16 * k for k in range(1, img.SYSTEM_ENTRIES)] + \
+    [img.HEAP_AT + 16 * k for k in range(1, img.HEAP_ENTRIES)]
 
 
 def comparable(ram, current):
@@ -96,6 +98,8 @@ def different_rule(ins, c):
             return "descriptor of an environment changed without entering it"
     if ins.get("name") in ("BLK_MOV", "LOCK_OBJ", "UNLOCK_OBJ") and c.fault and c.fault.code in (0x5F, 0x4E):
         return "a block move or lock in an object without a data part: AdaPX reports an overflow"
+    if "reserved object type" in c.events:
+        return "type control object with a reserved object type: no rule in the manual"   # B62
     if "row" not in ins:
         return None
     if not ins["fmt"]:
@@ -126,6 +130,9 @@ def compare_area(c, ins, ours, theirs, kinds):
     if code == 0x0020:
         kinds["0020: address after the last one"] += 1
         mine[1] = other[1]
+    if code == 0x0020 and mine[5] != other[5]:
+        kinds["0020: AdaPX has no memory destination"] += 1
+        mine[5] = other[5]
     data = code < 4
     if code in (core.DOMAIN_INDEX, 0x0020, 0x0400, 0x7880, 0x3880) or code & 0x8040 == 0x8040:
         mine[10:] = other[10:]                         # selector and displacement not defined [pp.12-12 to 12-15]
@@ -227,6 +234,9 @@ def run_program(p, lib, kinds, names, errors, limit):
             else:
                 kinds[f"fault {code:04x} without a code in AdaPX" if status else "stop"] += 1
             break
+        if ins["name"] in core.MODIFIES and (code, theirs) == (0x60E0, 0x2080):
+            kinds["no write rights and beyond the end: AdaPX reads first"] += 1      # B29
+            break
         if code != theirs:
             if code is None or code != 0x0020 or theirs not in (0x3880, 0x7880):
                 if (code, theirs) not in mc_known and (ins["name"], theirs) != ("AMPLIFY_RIGHTS", 0x57):
@@ -272,6 +282,11 @@ def run_program(p, lib, kinds, names, errors, limit):
             kinds["fault data area compared"] += 1
             # Equal areas from here on, for handlers that read it
             other.ram[AREA:AREA + 48] = ram[AREA:AREA + 48]
+        if ins["name"] in gdp_create.NAMES and code is not None and code not in gdp_create.REPAIRABLE:
+            a = img.PROCESS + 8                        # B60: AdaPX writes the area after more faults
+            if ours[a:a + 8] != other.ram[a:a + 8]:
+                kinds["allocation fault area after a fault that no resources repair"] += 1
+                other.ram[a:a + 8] = ours[a:a + 8]
         current = c.unit.s[0].data
         a, b = comparable(ours, current), comparable(other.ram, current)
         if a != b:

@@ -245,6 +245,7 @@ module intel_43202_execute #(
             8'hA6:               object_op = 4'd14;          // MOVS
             8'hA7:               object_op = 4'd9;           // CLR
             8'hF0:               object_op = 4'd8;           // FLUSH
+            8'hAA:               object_op = 4'd10;          // PHYS
             default:             object_op = 4'd11;          // LVL, LVLB, DLEN
         endcase
     end
@@ -337,6 +338,10 @@ module intel_43202_execute #(
                 adr_selector = word_q[8] || word_q[10] ? 16'd0 : w_q[word_q[3:0]][15:0];     // of SEL
                 adr_disp     = word_q[15:8] == 8'hA6 ? {12'd0, word_q[3:0]} : 16'd0;
                 adr_mode     = word_q[1:0];
+                if (word_q[15:8] == 8'hAA) begin                             // 8 bytes at W[s]
+                    adr_reg  = word_q[7:4];
+                    adr_disp = 16'd7;
+                end
             end
             step[Load]: begin
                 adr_op   = load_op_q == LoBase ? 4'd10 : load_op_q == LoResolve ? 4'd4 : load_op_q == LoClear ? 4'd9 : 4'd8;
@@ -580,7 +585,8 @@ module intel_43202_execute #(
                     16'b1010_0110_????_????,                         // MOVS
                     16'b1010_0111_????_0000,                         // CLR
                     16'b1010_1000_????_????,                         // LVLB
-                    16'b1010_1001_????_????: begin                   // DLEN
+                    16'b1010_1001_????_????,                         // DLEN
+                    16'b1010_1010_????_????: begin                   // PHYS
                         todo_q[Object] <= 1'b1;
                         state_q        <= StRun;
                     end
@@ -709,6 +715,8 @@ module intel_43202_execute #(
                             else if (step[Compute] || !bad) if (to_r_q) r_q <= value;
                             else if (!to_operand_q) begin
                                 w_q[word_q[3:0]] <= value[31:0];
+                                // GET of 8 bytes: two registers
+                                if (step[Fetch] && length_q == 3'd3) w_q[word_q[3:0] | 4'd1] <= value[63:32];
                                 if (half_q) r_q <= value;                   // GETL: for DATA INS
                             end
                             else if (n_q == 2'd1) begin

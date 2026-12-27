@@ -65,6 +65,10 @@ TABLE = 3                                             # directory index of the o
 # Objects for the operators on objects, contexts and domains, in a table of their own. Its first
 # entry is the header that the process names as its object table header [p.9-14].
 SYSTEM_TABLE, SYSTEM = 14, 0x4800                     # directory index and address
+SYSTEM_ENTRIES, STACK_END = 48, 45                    # entries 34 to 45 are free for the stack SRO
+HEAP_TABLE, HEAP_AT, HEAP_ENTRIES = 13, 0x6D00, 16     # the object table of the heap SROs
+STACK_BLOCK = 0x6400, 0x6B00                           # free storage of the process
+HEAP_BLOCKS = (0x7000, 0x7100, 0), (0x7100, 0x7C00, 2), (0x7C00, 0x8000, 1)     # the second one is dirty
 CONTEXTS = 5                                          # that can be called, one after another
 CONTEXT_ROOM = 0x180, 128                             # largest data and access part of these
 # name: segment index, fence, data bytes, access bytes, system type
@@ -74,7 +78,10 @@ SYSTEM_OBJECT = {
     "TCO1": (9, 0x5BA0, 8, 8, 14), "TCO2": (10, 0x5BC0, 8, 8, 14), "TCO3": (11, 0x5BE0, 8, 8, 14),
     "TDO1": (12, 0x5C00, 8, 0, 13), "TDO2": (13, 0x5C10, 8, 0, 13), "TYPED1": (14, 0x5C60, 32, 32, 12),
     "TYPED2": (16, 0x5CC0, 32, 32, 12), "TDO": (17, 0x5CE0, 8, 0, 13), "GLOBALS": (18, 0x5D40, 32, 32, 0),
-    "LOCAL1": (19, 0x5D90, 32, 16, 0), "LOCAL2": (20, 0x5DD0, 32, 16, 0), "PSO": (21, 0x5E00, 48, 0, 10),
+    "LOCAL1": (32, 0x6C40, 32, 16, 0), "LOCAL2": (33, 0x5DD0, 32, 16, 0), "PSO": (21, 0x5E00, 48, 0, 10),
+    "SRO": (26, 0x5E80, 4, 12, 9), "HEAP": (27, 0x5EA0, 80, 0, 10), "SCO": (28, 0x5F00, 4, 0, 11),
+    "SRO0": (29, 0x5F40, 4, 12, 9),
+    "SRO1": (30, 0x5F80, 4, 12, 9),                 # its claim is no storage claim object
     "SUB1": (22, 0x6000, 512, 0, 3), "SUB2": (23, 0x6200, 512, 0, 3),
 }
 # name: segment index, base object, offset and length of the access part and of the data part, system type
@@ -127,9 +134,10 @@ class Image:
     def add_system(self):
         """The objects of SYSTEM_OBJECT and REFINEMENT, linked with the processor, process and context.
         A CALL gives the next context these lengths and this level itself or finds them: B48."""
-        self.put(DIRECTORY + 16 * SYSTEM_TABLE, descriptor(SYSTEM, 32 * 16, 0, 1), 16)
-        self.ram[SYSTEM:0x6400] = bytes(0x6400 - SYSTEM)
-        self.put(SYSTEM, HEADER | pack("header_entry", stack_ot_header=1, free_index=SYSTEM_OBJECT["LOCAL2"][0]), 16)
+        self.put(DIRECTORY + 16 * SYSTEM_TABLE, descriptor(SYSTEM, SYSTEM_ENTRIES * 16, 0, 1), 16)
+        self.ram[SYSTEM:0x8000] = bytes(0x8000 - SYSTEM)
+        self.put(SYSTEM, HEADER | pack("header_entry", stack_ot_header=1, free_index=SYSTEM_OBJECT["LOCAL2"][0],
+                                    end_index=STACK_END), 16)
         for name, (index, fence, dp, ap, kind) in SYSTEM_OBJECT.items():
             level = index + 1 if kind == 4 else 0
             self.put(SYSTEM + 16 * index, descriptor(fence, dp, ap, kind, int(kind not in (0, 12)), level), 16)
@@ -166,8 +174,29 @@ class Image:
             self.put(PROCESS + offset, value, 2)
         self.slot(PROCESSOR, 10, self.ad("TDO"))
         pso = SYSTEM_OBJECT["PSO"][1]                 # one storage block, number 1
-        for offset, value, size in ((2, 1, 2), (4, 1, 2), (16, 0x5C00, 4), (20, 0x5C80, 4), (24, 1, 4)):
+        for offset, value, size in ((2, 1, 2), (4, 1, 2), (16, STACK_BLOCK[0], 4), (20, STACK_BLOCK[1], 4), (24, 1, 4)):
             self.put(pso + offset, value, size)
+        self.add_heap()
+
+    def add_heap(self):
+        """Two storage resource objects, one with a claim and level 1, one global without a claim.
+        They share a table of free entries and a physical storage object with three blocks."""
+        self.put(DIRECTORY + 16 * HEAP_TABLE, descriptor(HEAP_AT, HEAP_ENTRIES * 16, 0, 1), 16)
+        self.put(HEAP_AT, HEADER | pack("header_entry", free_index=1), 16)
+        for k in range(1, HEAP_ENTRIES):
+            self.put(HEAP_AT + 16 * k, pack("free_entry", free_index=(k + 1) % HEAP_ENTRIES), 16)
+        heap = SYSTEM_OBJECT["HEAP"][1]
+        for offset, value in ((2, 1), (4, 2)):
+            self.put(heap + offset, value, 2)
+        for k, (begin, end, flags) in enumerate(HEAP_BLOCKS, 1):
+            for offset, value, size in ((0, begin, 4), (4, end, 4), (8, flags, 4)):
+                self.put(heap + 16 * k + offset, value, size)
+        self.put(SYSTEM_OBJECT["SCO"][1], 0x1800, 4)
+        for name, level, claim in (("SRO", 1, self.ad("SCO")), ("SRO0", 0, 0), ("SRO1", 1, self.ad("GLOBALS"))):
+            fence = SYSTEM_OBJECT[name][1]
+            self.put(fence + 2, level, 2)
+            for index, value in ((0, self.ad("HEAP")), (1, ad(HEAP_TABLE, 0)), (2, claim)):
+                self.slot(fence, index, value)
 
     def header(self, code, data=0x100, access=128, sp=STACK, constants=11 << 2):
         """What a CALL reads at the start of an instruction object [p.9-49]."""

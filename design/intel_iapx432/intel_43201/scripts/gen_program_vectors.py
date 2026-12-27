@@ -22,6 +22,7 @@ import sys
 import gdp_programs as programs                        # noqa: I001  (sets the path of the 43202)
 import gdp_address as adr
 import gdp_core as core
+import gdp_create
 import gdp_handwritten as hand
 import gdp_image as img
 import gdp_storage
@@ -34,7 +35,9 @@ EVENTS = {"spill", "pop from the register", "forward", "backward", "not taken", 
           "fault inside a fault", "fault of a trace event", "trace event 2", "trace event 3", "call", "return",
           "call through a refinement", "storage given back", "descriptors given back", "environment left", "lock taken",
           "change by another processor", "bus error in an operator on objects", "object lock taken",
-          "object lock refused", "long block", "region beyond one move"} | {
+          "object lock refused", "long block", "region beyond one move",
+          "object created from the stack", "object created from a heap", "refinement created from the stack",
+          "refinement created from a heap", "refinement of a refinement", "block too small", "large object"} | {
               f"fault {c:04x}" for c in (0, 1, 2, 3, 0x20, 0x400, 0x600, 0x3880, 0x7880, 0x2080, 0x60E0, 0x20C0, 0x5F,
                                          core.DOMAIN_INDEX, 0x8043)}
 
@@ -45,6 +48,9 @@ JUMPS = {"forward", "backward", "to an open object", "to a closed object", "trac
 STORE = {0x0203, 0x0204}
 CALLS = {core.DOMAIN_INDEX, 0x0205, 0x0206, 0x0400, 0x8042, 0x8043, 0x8044}
 RETURNS = {core.DOMAIN_INDEX, 0x0207, 0x0209, 0x0400, 0x0057, 0x0044, 0x8042, 0x8043, 0x8044, 0x804A}
+# [pp.12-29 to 12-32]: OD and Store AD, and the faults of segment allocation
+ALLOCATION = {0x0207, 0x8049, 0x0044, 0x020B, 0x0040, 0x0203}
+SEGMENTS = {0x804B, 0x804A, 0x0209, 0x020D, 0x020E, 0x020F, 0x0208}
 OWN_FAULTS = {
     "COPY_AD": STORE, "NULL_AD": {0x0203}, "MOV_TO_EDV": {0x0203}, "COPY_PRCS_GLOBALS": STORE,
     "RETRIEVE_TYPE_DEF": STORE | {0x0205}, "AMPLIFY_RIGHTS": {0x0203, 0x0206, 0x0208, 0x804E},
@@ -52,7 +58,10 @@ OWN_FAULTS = {
     "RET": RETURNS, "RET_FAULT": {0x0004},
     "LOCK_OBJ": {0x0206}, "UNLOCK_OBJ": {0x0206, 0x0209}, "MOV_TO_ICT": {0x0205, 0x0206},
     "MOV_FM_ICT": {0x0205, 0x0206}, "BLK_MOV": {0x0001, 0x20C0, 0x60E0},
-    **{name: {0x7880} for name in sorted(gdp_storage.ATOMIC)}}
+    **{name: {0x7880} for name in sorted(gdp_storage.ATOMIC)},
+    "CREATE_OBJ": ALLOCATION | SEGMENTS, "CREATE_TYPED_OBJ": ALLOCATION | SEGMENTS | {0x0206, 0x0204, 0x804E},
+    "CREATE_RFN": ALLOCATION | {0x0205, 0x0046, 0x0209, 0x020A, 0x0204},
+    "CREATE_TYPED_RFN": ALLOCATION | {0x0206, 0x804E, 0x0205, 0x0046, 0x0208, 0x0209, 0x020A, 0x0204}}
 # What the interconnect space holds: any value will do, but not 0 everywhere
 INTERCONNECT = bytes((37 * k + 11) & 255 for k in range(0x1000))
 
@@ -71,17 +80,17 @@ class Writer:
         for other, write, half, address, size, modifier, value, error in log:
             self.line("A", other, write, half > 0, address, av.BUS_LENGTH[size], modifier, value, error)
 
-    def program(self, image, start, sp, instructions, codes, limit, end=None, answers=(), errors=False, fail_at=None, intrude=None):
+    def program(self, image, start, sp, instructions, codes, limit, end=None, answers=(), errors=False, fail_at=None, intrude=None, bad_at=None):
         """Write one program. codes: (base, length) of the instruction objects, the first one is where it
         starts. errors: it may get a bus error. fail_at, intrude: a bus error, a change by another processor
-        at this access of the first instruction."""
+        at this access of the first instruction. bad_at: address of a byte whose fetch gives a bus error."""
         rng = self.rng
         self.binary.write(bytes(image.ram).ljust(IMAGE, b"\0"))
         u = programs.make_unit(bytearray(image.ram), image.code, image.context, data_entries=self.caches[0],
                                table_entries=self.caches[1])
         u.registers_space.ram[:] = INTERCONNECT
         c = programs.make_core(image, u, start, sp)
-        bad = None
+        bad = bad_at
         if errors and rng.randrange(6) == 0:
             base, length = codes[0] if rng.randrange(2) else rng.choice(codes)
             bad = base + rng.randrange(8, length - 4) if length > 20 else None
@@ -176,7 +185,8 @@ class Writer:
             c, u.log = programs.make_core(snap, u, snap.start, snap.sp), []
             c.step(ins)                                # its accesses with empty caches
             log = u.log
-            part = min(1.0, 48 / len(log)) if ins["name"] == "BLK_MOV" else 1.0       # not every access of a long one
+            long = ins["name"] in ("BLK_MOV", *gdp_create.NAMES)
+            part = min(1.0, 64 / len(log)) if long else 1.0       # not every access of a long one
             for k in range(1, len(log) + 1):
                 if rng.random() < share * part:
                     run(snap, fail_at=k)
@@ -228,6 +238,13 @@ class Writer:
             if ins["name"] == "LOCK_OBJ":
                 for tries in (1, 2, 32, 33):           # another one holds this lock for so many tries
                     run(snap, intrude={halves[-1]: rng.getrandbits(14) << 2 | rng.randrange(1, 4), halves[-1] + 2 * tries: 0})
+            if ins["name"] in gdp_create.NAMES and halves:
+                run(snap, intrude={halves[-1]: rng.getrandbits(8 * log[halves[-1] - 1][4])})
+                for at in (k for k in halves if log[k - 1][3] == img.SYSTEM_OBJECT["HEAP"][1]
+                           or log[k - 1][3] == img.SYSTEM_OBJECT["PSO"][1]):
+                    for tries in (1, 32, 33):
+                        run(snap, intrude={at: rng.getrandbits(14) << 2 | 1, at + 2 * tries: 0})
+                    break
             if "storage given back" in events:
                 at = next(k for k in halves if log[k - 1][3] == img.SYSTEM_OBJECT["PSO"][1])
                 for tries in (1, 2, 32, 33):           # the lock of the storage object is taken so often
@@ -238,6 +255,24 @@ class Writer:
         """Values on both sides of a limit that the operator checks itself."""
         if name[:3] == "RET" and address == img.SYSTEM and size == 4:        # the object table header
             return {old ^ 4, old ^ 8}
+        if name in gdp_create.NAMES:
+            heap = [img.SYSTEM_OBJECT[n][1] for n in ("HEAP", "PSO")]
+            if address in (img.SYSTEM, img.HEAP_AT) and size == 4:            # the header: no entry left
+                return {old & 0xFFFFF, old & 0xFFFFF | img.STACK_END << 20}
+            if address - 2 in heap or address - 4 in heap:                    # block indices of the storage
+                return {0, 0xFFF, old + 1, old + 5}
+            # The bytes that are taken, from the block that changes: a claim and a block of just this size
+            total = 0
+            for a in log:
+                if a[1] and a[4] == 4 and any(a[3] - base - 16 * k in (0, 4) for base in heap for k in (1, 2, 3)):
+                    total = abs(a[6] - snap.get(a[3], 4))
+            if address == img.SYSTEM_OBJECT["SCO"][1]:
+                return {0, 31, 32, 33, 1 << 31} | ({total, total - 1} if total else set())
+            if total and size == 4 and any(address == base + 16 * k + 4 for base in heap for k in (1, 2, 3)):
+                begin = snap.get(address - 4, 4)
+                return {begin + total, begin + total - 8, 0x1000008}          # the last: beyond memory, B65
+            if any(address == base + 16 * k + 8 for base in heap for k in (1, 2, 3)):
+                return {old ^ 1, old ^ 2}
         mine = img.PROCESS_ID | gdp_storage.LONG_TERM
         if name in gdp_storage.LOCKS and size == 2:    # a lock of this process, and of others
             return {0, mine, mine ^ 1, mine ^ 3, mine ^ 4}
@@ -271,6 +306,10 @@ def main():
         image, start, instructions, end, answers = make()
         w.program(image, start, img.STACK, instructions, [(b, 8) for b in {b for b, _ in instructions}], 100000, end, answers)
         w.seen["handwritten"] += 1
+    for make in hand.ALL[:4]:                          # again, with a byte of the code that cannot be read
+        image, start, instructions, end, _ = make()
+        w.program(image, start, img.STACK, instructions, [(b, 8) for b in {b for b, _ in instructions}], 100000, end,
+                  bad_at=img.CODE + 8 + rng.randrange(8))
     for p in programs.data_faults(rng):
         w.program(p.image, p.start, p.sp, p.instructions, [(c.base, c.size) for c in p.codes.values()], 200)
     w.every_step(0.4)

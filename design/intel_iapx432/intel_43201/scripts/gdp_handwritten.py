@@ -676,7 +676,7 @@ def local_objects():
     first, pso = img.SYSTEM_OBJECT["LOCAL1"], img.SYSTEM_OBJECT["PSO"][1]
     # The storage below LOCAL1 is free again: its access part, 8 bytes of prefix [p.9-3]
     image, start, out, end, answers = finish(a, [
-        (pso, 2, 0), (pso + 16, 4, 0x5C00), (pso + 20, 4, first[1] - first[3] - 8), (pso + 24, 2, 3),
+        (pso, 2, 0), (pso + 16, 4, img.STACK_BLOCK[0]), (pso + 20, 4, first[1] - first[3] - 8), (pso + 24, 2, 3),
         (img.SYSTEM, 4, 0x24 | first[0] << 20)])
     system(image)
     s.attach(image, out, OTHER, 3, OPEN)
@@ -705,6 +705,7 @@ def locks_and_moves():
     a("CALL_THRU_DOMAIN", word("link", NO_LINK), word("beyond", 0x3FFF << 2, 4))       # 0202: no domain there, no selector
     a("UNLOCK_OBJ", data_sel, lock)
     a("UNLOCK_OBJ", data_sel, lock)                       # 0209
+    a("LOCK_OBJ", word("no write", fixed), lock, one)     # 0206
     # Indivisible operators: the old value is on the stack
     a.put(0x386, [5, 7], 2)
     a.put(0x390, [0x00FF00FF, 3], 4)
@@ -722,6 +723,7 @@ def locks_and_moves():
     # Interconnect: the value that was written comes back
     a("MOV_TO_ICT", word("ict", interconnect), word("four", 4), word("value", 0x1234))
     a("MOV_FM_ICT", words["ict"], words["four"], at(0x3B4))
+    a("MOV_FM_ICT", words["ict"], words["four"], at(0x3B4))
     a("MOV_TO_ICT", words["ict"], word("odd offset", 3), words["value"])              # 0206
     a("MOV_FM_ICT", words["ict"], words["odd offset"], at(0x3B6))                     # 0206
     a("MOV_TO_ICT", word("odd", odd), words["four"], words["value"])                  # 0205
@@ -735,12 +737,14 @@ def locks_and_moves():
         a("BLK_MOV", word(name + " to", target[0] | target[1] << 16, 4),
           word(name + " from", source[0] | source[1] << 16, 4), word(name + " count", count))
     here = img.DATA_SELECTOR
+    move("very long", (here, 0x900), (here, 0), 1599)                                 # 200 units
     move("long", (here, 0x602), (here, 0x400), 263)                                   # 33 units
     move("top", (here, 0x100), (here, 0), 2048 + 15)                                  # 2 units, from 2048 on
     move("end", (here, 0xFFF8), (here, 0), 15)                                        # 0001
     move("hidden", (here, 0x600), (hidden, 0), 15)                                    # 20C0
     move("fixed", (fixed, 0x600), (here, 0), 15)                                      # 60E0
     move("short", (here, 0x0FFC), (here, 0), 7)                                       # 6080
+    a("RESTRICT_RIGHTS", word("all rights", 0xFFFFFFFF, 4), word("kept", 26 << 2))
     # A full operand stack: no room for the old value
     a.put(0x3C0, [0x410 - 16, -(0x410 - 16) & 0xFFFF], 2)
     a("ADJ_SP", at(0x3C0), at(0x3C4))
@@ -752,7 +756,7 @@ def locks_and_moves():
     h("MOV_SO", area(66), element(0x3D0, 26))             # the codes, in their order
     h("INC_SO", EVENTS, EVENTS)
     h("BR_ISEG_WO_TRACE", area(48))
-    faults = [0x0202, 0x0209, 0x0206, 0x0206, 0x0205, 0x0205, 0x0001, 0x20C0, 0x60E0, 0x6080] + [0x7880] * 4
+    faults = [0x0202, 0x0209, 0x0206, 0x0206, 0x0206, 0x0205, 0x0205, 0x0001, 0x20C0, 0x60E0, 0x6080] + [0x7880] * 4
     image, start, out, end, answers = finish(a, [
         (img.DATA + 0x380, 2, 0), (img.DATA + 0x382, 1, 1), (img.DATA + 0x384, 1, 0),
         (img.DATA + 0x388, 2, 12), (img.DATA + 0x38A, 2, 7),
@@ -765,11 +769,81 @@ def locks_and_moves():
     system(image)
     h.attach(image, out, FAULT, 0, CLOSED)
     for slot, name, rights in ((22, "ICT", img.RIGHTS), (23, "ICT_ODD", img.RIGHTS),
-                               (24, "DATA", img.RIGHTS & ~(1 << 18)), (25, "DATA", img.RIGHTS & ~(1 << 19))):
+                               (24, "DATA", img.RIGHTS & ~(1 << 18)), (25, "DATA", img.RIGHTS & ~(1 << 19)),
+                               (26, "DATA", img.RIGHTS & ~(1 << 16))):
         image.slot(img.CONTEXT, slot, image.ad(name, rights))
+    answers.append((img.CONTEXT - 4 * 27, 4, image.ad("DATA", img.RIGHTS & ~(1 << 16))))
     return image, start, out, end, answers
 
 
-CONTEXTS = [locks_and_moves, recursion, type_manager, refined_domain, raised, traced_calls, local_objects, own_environments]
+def creation():
+    """Objects and refinements from the stack and from heaps, used at once, and the faults of the
+    four operators. The handler lists the fault codes and goes on behind the faulted instruction."""
+    a, h = Assembler(), Assembler()
+    words = []
+
+    def word(value, size=2):
+        words.append(0x40 + 8 * len(words))
+        a.put(words[-1], [value], size)
+        return at(words[-1])
+
+    def lengths(data, access=0):
+        return word((data - 1 if data else 0) | (data > 0) << 16 | (access // 2 - 1 if access else 0) << 17, 4)
+
+    def extent(offset, length, access_at=0, access=0):
+        return word(1 | (access // 2 - 1 if access else 0) << 1 | access_at << 16 | (length - 1) << 32 | offset << 48, 8)
+    stack, heap, heap0, tco, create_only = word(0), word(20 << 2), word(21 << 2), 22 << 2, 25 << 2
+    new, large, part, inner, typed, spare = (k << 2 for k in (16, 17, 18, 19, 24, 27))
+    data, value = img.DATA_SELECTOR, word(0x5AA5)
+
+    a("CREATE_OBJ", stack, word(new), lengths(16, 8))
+    a("MOV_SO", value, place(new, 2))
+    a("MOV_SO", place(new, 2), at(0x380))
+    a("CREATE_OBJ", heap, word(large), lengths(16))
+    a("MOV_SO", value, place(large, 0))
+    a("MOV_SO", place(large, 0), at(0x382))
+    a("CREATE_OBJ", heap, word(spare), lengths(2600))                       # 0208: the block is dirty
+    a("CREATE_TYPED_OBJ", heap0, word(tco | spare << 16, 4), lengths(2312))  # 0208: 8 bytes over the limit
+    a("MOV_SO", word(0), place(30 << 2, 40))                                # the program clears that bit
+    a("CREATE_OBJ", heap, word(spare), lengths(2600))
+    a("CREATE_OBJ", heap, word(spare), lengths(3000))                       # 020E
+    a("CREATE_OBJ", heap, word(spare), lengths(6200))                       # 020F
+    a("CREATE_OBJ", heap0, word(spare), lengths(1000))                      # the next block
+    a("CREATE_OBJ", word(data), word(spare), lengths(4))                    # 8049
+    a("CREATE_TYPED_OBJ", heap0, word(tco | typed << 16, 4), lengths(8, 4))
+    a("CREATE_TYPED_OBJ", stack, word(tco | spare << 16, 4), lengths(0))
+    a("CREATE_TYPED_OBJ", stack, word(data | spare << 16, 4), lengths(4))   # 804E
+    a("CREATE_TYPED_OBJ", heap, word(tco | spare << 16, 4), lengths(6200))  # 020F
+    a("CREATE_TYPED_OBJ", word(26 << 2), word(tco | spare << 16, 4), lengths(4))           # 804B
+    a("CREATE_RFN", stack, word(part | data << 16, 4), extent(0x200, 16))
+    a("MOV_SO", value, place(part, 4))
+    a("MOV_SO", at(0x204), at(0x384))
+    a("CREATE_RFN", heap, word(inner | part << 16, 4), extent(4, 4))        # a refinement of it
+    a("MOV_SO", place(inner, 0), at(0x386))
+    a("CREATE_RFN", stack, word(spare | 29 << 2 << 16, 4), extent(0, 4))    # 0205: a null source
+    a("CREATE_RFN", stack, word(spare | part << 16, 4), extent(8, 16))      # 020A
+    a("CREATE_RFN", stack, word(spare | data << 16, 4), extent(0, 4, 2, 4))  # 0209
+    a("CREATE_TYPED_RFN", word(tco | 21 << 2 << 16 | spare << 32 | 23 << 2 << 48, 8), extent(0, 8, 0, 8))
+    a("CREATE_TYPED_RFN", word(tco | spare << 32 | 23 << 2 << 48, 8), extent(4, 8))
+    a("CREATE_TYPED_RFN", word(tco | spare << 32 | 23 << 2 << 48, 8), extent(8, 4, 4, 8))
+    a("CREATE_TYPED_RFN", word(tco | spare << 32 | data << 48, 8), extent(0, 4))           # 0208: type
+    a("CREATE_TYPED_RFN", word(create_only | spare << 32 | 23 << 2 << 48, 8), extent(0, 4))  # 0206
+    a("CREATE_TYPED_RFN", word(tco | spare << 32 | 23 << 2 << 48, 8), extent(0, 4, 2, 4))   # 0209
+    h("MOV_SO", area(66), element(0x3D0, 26))
+    h("INC_SO", EVENTS, EVENTS)
+    h("BR_ISEG_WO_TRACE", area(48))
+    faults = [0x0208, 0x0208, 0x020E, 0x020F, 0x8049, 0x804E, 0x020F, 0x804B, 0x0205, 0x020A, 0x0209, 0x0208, 0x0206, 0x0209]
+    image, start, out, end, answers = finish(a, [
+        (img.DATA + 0x380, 2, 0x5AA5), (img.DATA + 0x382, 2, 0x5AA5), (img.DATA + 0x384, 2, 0x5AA5),
+        (img.DATA + 0x386, 2, 0x5AA5),
+        (img.DATA + 26, 2, len(faults)), *[(img.DATA + 0x3D0 + 2 * k, 2, code) for k, code in enumerate(faults)]])
+    system(image)
+    h.attach(image, out, FAULT, 0, CLOSED)
+    for slot, name in ((20, "SRO"), (21, "SRO0"), (22, "TCO1"), (23, "TYPED1"), (25, "TCO2"), (26, "SRO1"), (30, "HEAP")):
+        image.slot(img.CONTEXT, slot, image.ad(name, img.RIGHTS & ~8 if name == "TCO2" else img.RIGHTS))
+    return image, start, out, end, answers
+
+
+CONTEXTS = [creation, locks_and_moves, recursion, type_manager, refined_domain, raised, traced_calls, local_objects, own_environments]
 ALL = [total, sort, fibonacci, divisor, expression, checksum, remainder, statistics, saturate, full_trace, flow_trace,
        *CONTEXTS]

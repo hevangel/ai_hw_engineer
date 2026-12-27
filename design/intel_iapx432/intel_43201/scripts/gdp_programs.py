@@ -19,6 +19,7 @@ import check_address as ca                             # noqa: E402
 import check_adapx as adapx                            # noqa: E402
 import check_float as cf                               # noqa: E402
 import gdp_address as adr                              # noqa: E402
+import gdp_create                                      # noqa: E402
 import gdp_core as core                                # noqa: E402
 import gdp_encoder as enc                              # noqa: E402
 import gdp_image as img                                # noqa: E402
@@ -215,7 +216,7 @@ class Program:
     def system_ad(self):
         rng = self.rng
         name = rng.choice(["DOMAIN", "DOMAIN2", "DOMAIN3", "DOMAIN3R", "DOMAIN3R", "TCO1", "TCO2", "TCO3", "TDO1", "TYPED1",
-                           "TYPED1R", "TYPED2", "LOCAL2", "GLOBALS", "OTHER", "OTHER", "DATA", "CONTEXT1", "ICT", "ICT", "ICT_ODD"])
+                           "TYPED1R", "TYPED2", "LOCAL2", "GLOBALS", "OTHER", "OTHER", "DATA", "CONTEXT1", "ICT", "ICT", "ICT_ODD", "SRO", "SRO", "SRO0", "TCO1", "TCO2"])
         return img.Image.ad(name, space.rights(rng) & ~rng.choice([0, 0, 0, 0, img.RIGHTS & 0xE]) | rng.choice([0, 0xE]))
 
     def make_domain(self, handlers, trap):
@@ -482,6 +483,8 @@ class Program:
             good = [x for x, c in codes.items() if c >= OTHER] or [2]
             index = rng.choice(good) if rng.randrange(10) else rng.choice([rng.randrange(20), 0x3FFF, 32])
             return domain | (index << 2 | rng.randrange(4)) << 16
+        if name in gdp_create.NAMES:
+            return self.create_operand(name, k)
         if name in gdp_storage.NAMES:
             return self.storage_operand(name, k)
         if name == "SET_CTXT_MODE":
@@ -548,6 +551,48 @@ class Program:
         if rng.randrange(20) == 0:                     # at the end of the largest object
             return selector | rng.choice([0xFFF8, 0xFFFF, 0x10000 - 64, rng.getrandbits(16)]) << 16
         return selector | rng.randrange(max(length - (count & 0x7FF), 1) + 4) << 16
+
+    def create_operand(self, name, k):
+        """Operand k of an operator that creates an object or a refinement."""
+        rng = self.rng
+
+        def sro():
+            found = [s for s, (kind, _) in self.kinds.items() if kind == 9]
+            return rng.choice([0, 0, rng.choice(found or [0])]) if rng.randrange(12) else self.pick(*range(17))
+
+        def lengths():
+            data = rng.choice([rng.randrange(48)] * 12 + [rng.randrange(400), 2303, 2304, rng.getrandbits(16)])
+            access = rng.choice([0, 0, 1, rng.randrange(1, 8), rng.randrange(1, 8), rng.choice([63, 0x7FFF])])
+            return data | (rng.randrange(5) != 0) << 16 | access << 17
+
+        def refinable():
+            found = [s for s, (kind, n) in self.kinds.items() if kind in (0, 2, 12) and n >= 0 and self.view[s] & 1]
+            typed = [s for s, (kind, _) in self.kinds.items() if kind == 12]
+            return rng.choice(typed if typed and name == "CREATE_TYPED_RFN" and rng.randrange(3) else found or [0]) \
+                if rng.randrange(10) else self.pick(*range(17))
+
+        def extent():
+            data, offset = rng.choice([1, 2, 4, 8, rng.randrange(1, 40)]), rng.choice([0, 0, 2, rng.randrange(40)])
+            access, at = rng.choice([0, 0, 1, rng.randrange(1, 8)]), rng.choice([0, 0, 4, 8, 4 * rng.randrange(8)])
+            if rng.randrange(10) == 0:
+                at = rng.choice([1, 2, 0xFFFC, rng.getrandbits(16)])
+            if rng.randrange(10) == 0:
+                offset = rng.choice([0xFFFF, rng.getrandbits(16)])
+            if rng.randrange(16) == 0:
+                data = rng.choice([0x10000, rng.randrange(1, 0x10000)])
+            if rng.randrange(16) == 0:
+                access = rng.choice([0x7FFF, rng.getrandbits(15)])
+            return (rng.randrange(5) != 0) | access << 1 | at << 16 | (data - 1) << 32 | offset << 48
+
+        if name == "CREATE_OBJ":
+            return [sro, self.target, lengths][k]()
+        if name == "CREATE_TYPED_OBJ":
+            return [sro, lambda: self.pick(14) | self.target() << 16, lengths][k]()
+        if name == "CREATE_RFN":
+            return [sro, lambda: self.target() | refinable() << 16, extent][k]()
+        if k == 0:
+            return self.pick(14) | sro() << 16 | self.target() << 32 | refinable() << 48
+        return extent()
 
     def value(self, size, value):
         self.case.used += 2

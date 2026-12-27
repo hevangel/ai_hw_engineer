@@ -15,6 +15,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "intel_43202", "scripts"))
 import gdp_address as adr                              # noqa: E402
+import gdp_create                                      # noqa: E402
 import gdp_encoder as enc                              # noqa: E402
 import gdp_float                                       # noqa: E402
 import gdp_model as model                              # noqa: E402
@@ -27,7 +28,7 @@ DOMAIN_INDEX = 0x0202                                  # Domain Access Index Ove
 DATA_FAULT = {model.DOMAIN: 0, model.OVERFLOW: 1, model.UNDERFLOW: 2, model.INEXACT: 3}
 OBJECT = {"COPY_AD", "NULL_AD", "AMPLIFY_RIGHTS", "RESTRICT_RIGHTS", "RETRIEVE_TYPE_DEF", "INSPECT_AD", "INSPECT_OBJ",
           "EQL_ACCESS", "MOV_TO_EDV", "MOV_FM_EDV", "ENTER_ENV_1", "ENTER_ENV_2", "ENTER_ENV_3", "COPY_PRCS_GLOBALS",
-          "SET_CTXT_MODE", "ADJ_SP", "CALL", "CALL_THRU_DOMAIN", "RET", "RET_FAULT"} | gdp_storage.NAMES  # of stages 7 and 8
+          "SET_CTXT_MODE", "ADJ_SP", "CALL", "CALL_THRU_DOMAIN", "RET", "RET_FAULT"} | gdp_storage.NAMES | gdp_create.NAMES  # of stages 7 and 8
 WRITES = {"INSPECT_AD", "MOV_FM_EDV", "EQL_ACCESS", "ADJ_SP", "LOCK_OBJ", "MOV_FM_ICT"}       # those with a result
 BRANCHES = {"BR_T", "BR_F", "BR_INDIRECT", "BR_ISEG", "BR_ISEG_WO_TRACE"}
 MODIFIES = {"INS_SO", "INS_O"} | gdp_storage.ATOMIC    # the destination is also a source
@@ -65,7 +66,7 @@ def operator_ids():
 OPERATOR_ID = operator_ids()
 
 
-class Core(gdp_objects.Objects, gdp_storage.Storage):
+class Core(gdp_objects.Objects, gdp_storage.Storage, gdp_create.Create):
     def __init__(self, unit, ip, sp, status=0, process_status=0, dai=2 << 2):
         """status, process_status: with rounding, precision, inexact control and trace mode.
         unit.s[4] is the process object, unit.s[5] the processor object."""

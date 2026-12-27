@@ -707,10 +707,11 @@ binding exist.
 **Object operators** are microprograms of the 43201
 ([`object.uc`](../../intel_43201/microcode/object.uc),
 [`context.uc`](../../intel_43201/microcode/context.uc),
-[`storage.uc`](../../intel_43201/microcode/storage.uc)). 29 work: the 20 of
+[`storage.uc`](../../intel_43201/microcode/storage.uc),
+[`create.uc`](../../intel_43201/microcode/create.uc)). 33 work: the 20 of
 stage 7 (access descriptors, rights, inspection, environments, CALL and
-RETURN) and, of stage 8, locks, indivisible operators, block move and the
-interconnect moves.
+RETURN) and the 13 of stage 8 (object and refinement creation, locks,
+indivisible operators, block move and the interconnect moves).
 Every check of an operator comes before its first store. CALL and RETURN
 prepare the objects of the other context in free registers and make them
 current after the last store, so a fault always finds the old context
@@ -1094,6 +1095,34 @@ the manual while its top element is in the register; the tests leave it out.
   object, and lists no fault for it [pp.10-71, 12-31]. ASSUMPTION: the system
   type field reads as 0, so the generic type definition is returned. AdaPX
   faults. **Open.**
+- **B60 — Allocation Fault Area.** The area is written "when an
+  allocation-related fault occurs" [p.12-4], without a list. ASSUMPTION: the
+  faults that software can repair and then repeat: Object Descriptor
+  Exhaustion, Storage Block Fragmentation, Storage Claim Underflow and Clear
+  Memory Size. The SRO AD image (0 for the stack) and the destination access
+  selector are written; the displacement is not. AdaPX writes the area after
+  more of the allocation faults. **Open.**
+- **B61 — A heap entry taken meanwhile.** The list of free entries of a heap
+  object table has no lock in the algorithm. ASSUMPTION: the header is changed
+  by a read-modify-write, and Race Condition (0203) is raised if its Free
+  Index has changed since the checks. **Open.**
+- **B62 — Reserved object types in a TCO.** Not checked. The result is not
+  defined. **Open.**
+- **B63 — Refinements of objects that have none.** SRO, TCO, PSO and SCO do
+  not support refinements [p.9-12]. ASSUMPTION: a refinement descriptor there
+  gives the Object Descriptor Type Fault 0 10111 with the indices of the AD.
+  **Open.**
+- **B64 — Tops of the stacks.** ASSUMPTION: a creation from the process stack
+  writes the new AD, without Delete Rights, to context AD 10, and for an object
+  also to AD 11, so that RETURN gives both back [pp.9-44, 10-88]. A new
+  object's Accessed, Altered and Copied bits are 1. **Open.**
+- **B65 — Segment allocation details.** ASSUMPTION: every check comes before
+  the first store (B46); the PSO stays locked from the search to the new
+  claim, and a bus error leaves it locked; a storage block that ends before it
+  begins or beyond 2**24 is not used; the size compared with 2,304 (B21) is
+  the rounded AP and DP without the prefix; the segment is cleared whether the
+  block is dirty or not. PSO Lock Fault reports the selector of the SRO.
+  **Open.**
 - **D4 — Negate and absolute value. Corrected.** Section 6.2 used to say
   that they do not check their operand, against the fault table of this same
   specification. The comparison with AdaPX exposed it.

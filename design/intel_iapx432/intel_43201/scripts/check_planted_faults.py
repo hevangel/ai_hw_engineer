@@ -18,6 +18,7 @@ q, e = "intel_43201/src/intel_43201_sequencer.sv", "intel_43202/src/intel_43202_
 c, a = "intel_43202/src/intel_43202_context.sv", "intel_43202/src/intel_43202_address.sv"
 o, x = "intel_43201/microcode/object.uc", "intel_43201/microcode/context.uc"
 g = "intel_43201/microcode/storage.uc"
+r = "intel_43201/microcode/create.uc"
 ELSEWHERE = {"entry last byte", "undecoded operator"}
 # name, file, text, text of the faulty version
 M = [
@@ -111,6 +112,42 @@ M = [
     ('insert old value',e,"if (half_q) r_q <= value; ","if (1'b0) r_q <= value;    "),
     ('push register',e,"w_q[push_q ? word_q[7:4] : word_q[3:0]]","w_q[word_q[3:0]]"),
     ('memory selector stays',e,"quiet_q <= ui_i[0];\n                            mem_sel_q <= 16'd0;","quiet_q <= ui_i[0];"),
+    ('create SRO rights',r,'        TBIT  W8 1\n        FAULT F SRO','        TBIT  W8 2\n        FAULT F SRO'),
+    ('create TCO right',r,'        TBIT  W8 1\n        FAULT F TCO','        TBIT  W8 3\n        FAULT F TCO'),
+    ('refine TCO right',r,'        TBIT  W8 3\n        FAULT F TCO','        TBIT  W8 1\n        FAULT F TCO'),
+    ('create header kind',r,'        LIT   W15 36 ','        LIT   W15 4  '),
+    ('create end index',r,'        EXT   W9 W9 4 12\n        TLTU  W14 W9','        EXT   W9 W9 5 12\n        TLTU  W14 W9'),
+    ('create unchecked copy',r,'        INS   W3 W9 17 1 ','        INS   W3 W9 18 1 '),
+    ('create free entry',r,'        EXT   W9 W9 0 5\n        TZ    W9\n        BC    T od_done','        EXT   W9 W9 0 2\n        TZ    W9\n        BC    T od_done'),
+    ('create level of target',r,'        TLTU  W15 W5\n        FAULT T Level','        TLTU  W5 W15\n        FAULT T Level'),
+    ('create delete right',r,'        TBIT  W8 16\n        FAULT F Destination','        TBIT  W8 17\n        FAULT F Destination'),
+    ('create claim size',r,'        TLTU  W8 W10\n        BC    F','        TLTU  W10 W8\n        BC    T'),
+    ('create fit',r,'        TLTU  W8 W10\n        BC    F near','        TLTU  W10 W8\n        BC    T near'),
+    ('create clear limit',r,'        LIT16 W8 2312 ','        LIT16 W8 2320 '),
+    ('create block limit',r,'        LITH  W8 0x100\n','        LITH  W8 0x200\n'),
+    ('create stack place',r,'        MOV   W14 W15\n        SUB   W14 W10','        MOV   W14 W15'),
+    ('create free list',r,'        EXT   W15 W8 20 12              ; the free','        EXT   W15 W8 16 12              ; the free'),
+    ('create claim left',r,'        SUB   W8 W10\n        STU   W8 4 S14','        STU   W8 4 S14'),
+    ('create current block',r,'block_done: ST W12 2 S15 DP 4','block_done: ST W11 2 S15 DP 4'),
+    ('create prefix',r,'        ST    W3 4 S13 DP 0 ','        ST    W1 4 S13 DP 0 '),
+    ('create clear start',r,'        LIT   W9 8\n        ADD   W9 W14','        LIT   W9 16\n        ADD   W9 W14'),
+    ('create flags',r,'        LIT   W15 0xD7','        LIT   W15 0x97'),
+    ('create copied',r,'        LIT16 W9 0x100                  ; Copied','        LIT16 W9 0x000                  ; Copied'),
+    ('create completed',r,'        OR    W7 W12\n',''),
+    ('create top of storage',r,'        ST    W8 4 S0 AP 11\n',''),
+    ('create top of descriptors',r,'        ST    W8 4 S0 AP 10\nrfn_made','rfn_made'),
+    ('create flush',r,'made:   FLUSH 1','made:   NOP    '),
+    ('create fault area',r,'        ST    W9 2 S4 DP 12\n',''),
+    ('create type copied',r,'        COP   W7\n',''),
+    ('rfn source copied',r,'        COP   W8\n        MOV   W7 W8','        MOV   W7 W8'),
+    ('rfn source kind',r,'        LIT   W9 6                      ; a storage','        LIT   W9 2                      ; a storage'),
+    ('rfn type',r,'        TEQ   W9 W15\n        FAULT F Type','        TEQ   W9 W9\n        FAULT F Type'),
+    ('rfn offset multiple',r,'new_ap: EXT   W8 W11 0 2','new_ap: EXT   W8 W11 0 1'),
+    ('rfn data overflow',r,'        TLTU  W12 W8\n        FAULT T Refinement','        TLTU  W8 W12\n        FAULT T Refinement'),
+    ('rfn data offset',r,'        ADD   W8 W10\n        LIT   W13 0','        LIT   W13 0'),
+    ('rfn access offset',r,'        ADD   W8 W11\n        LIT   W11 0','        LIT   W11 0'),
+    ('rfn rights',r,'        LITH  W9 12\n','        LITH  W9 8\n'),
+    ('get of 8 bytes',e,"step[Fetch] && length_q == 3'd3","step[Fetch] && length_q == 3'd4"),
 ]
 
 def one(job):
