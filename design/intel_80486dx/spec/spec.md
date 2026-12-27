@@ -210,7 +210,9 @@ With CR0.AM and EFLAGS.AC set, a misaligned operand at CPL 3 raises #AC (table
 
 LOCK is accepted only before the instructions that chapter 26 lists, with a
 memory destination. Otherwise it raises #UD. The bus of this model has no LOCK#
-signal.
+signal, so a system with a second bus master cannot keep `XCHG` or a LOCK-prefixed
+instruction atomic, and semaphores shared with that master can fail (issue #623,
+finding 6).
 
 ASSUMPTION: a load of SS takes no single-step trap. The trap comes after the next
 instruction.
