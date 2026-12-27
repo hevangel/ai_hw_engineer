@@ -50,6 +50,7 @@ MOVES = {"CALL", "CALL_THRU_DOMAIN", "RET"}
 ENTERS = MOVES | {"RET_FAULT", "ENTER_ENV_1", "ENTER_ENV_2", "ENTER_ENV_3"}   # load the environments again
 
 
+TWO_OPCODES = {"SET_PRCS_MODE"}
 CONTEXTS = [(img.CONTEXT, 0x410)] + [(img.SYSTEM_OBJECT[f"CONTEXT{k}"][1], img.CONTEXT_ROOM[0])
                                      for k in range(1, img.CONTEXTS + 1)]
 DESCRIPTORS = [img.DIRECTORY + 16 * d for d in range(16)] + [img.OBJECTS + 16 * k for k in range(16)] + [img.PROCESSORS + 16] + \
@@ -79,6 +80,22 @@ def flushed(c):
     return r
 
 
+def chapter_11(p, c, other, ins, place):
+    """AdaPX takes the chapter 11 opcode where the manual has two (A1): it gets the instruction in that
+    form for this step. Returns what to put back."""
+    row = ins.get("row")
+    if not row or row["ch11_opcode"] in ("none", row["opcode"]) or ins["name"] not in TWO_OPCODES:
+        return None
+    code, width = programs.enc.bits(row["ch11_opcode"])     # the opcode is the last field
+    base, ip = place
+    first = ip + ins["length"] - width
+    at, n = base + first // 8, (first % 8 + width + 7) // 8
+    old = bytes(other.ram[at:at + n])
+    mask = (1 << width) - 1 << first % 8
+    other.ram[at:at + n] = (int.from_bytes(old, "little") & ~mask | code << first % 8).to_bytes(n, "little")
+    return at, old
+
+
 def different_rule(ins, c):
     """Cases in which AdaPX follows another rule on purpose or by its construction."""
     if ins.get("name") not in ("CALL", "CALL_THRU_DOMAIN", "RET", "RET_FAULT") and \
@@ -98,6 +115,9 @@ def different_rule(ins, c):
             return "descriptor of an environment changed without entering it"
     if ins.get("name") in ("BLK_MOV", "LOCK_OBJ", "UNLOCK_OBJ") and c.fault and c.fault.code in (0x5F, 0x4E):
         return "a block move or lock in an object without a data part: AdaPX reports an overflow"
+    if ins.get("name", "").startswith("ENTER_ENV") and not c.fault and \
+            any(o is not None and o.interconnect for o in c.unit.s[1:4]):
+        return "environment in the interconnect space: no rule in the manual"     # B68
     if "reserved object type" in c.events:
         return "type control object with a reserved object type: no rule in the manual"   # B62
     if "row" not in ins:
@@ -133,6 +153,8 @@ def compare_area(c, ins, ours, theirs, kinds):
     if code == 0x0020 and mine[5] != other[5]:
         kinds["0020: AdaPX has no memory destination"] += 1
         mine[5] = other[5]
+    if ins["name"] == "SET_PRCS_MODE" and code in (0x0200, 0x0206, 0x0208):
+        mine[10:] = other[10:]                         # AdaPX names no selector
     data = code < 4
     if code in (core.DOMAIN_INDEX, 0x0020, 0x0400, 0x7880, 0x3880) or code & 0x8040 == 0x8040:
         mine[10:] = other[10:]                         # selector and displacement not defined [pp.12-12 to 12-15]
@@ -205,7 +227,10 @@ def run_program(p, lib, kinds, names, errors, limit):
             popped = sum(max(z, 2) for p, z in zip(places, ins["row"]["bytes"]) if p not in (1, 2, 3))
             low |= before[1] - popped < bottom
         other.ram[AREA + 18:AREA + 20] = b"\xEE\xEE"
+        put_back = None if traced else chapter_11(p, c, other, ins, place)
         status, ip = other.step()
+        if put_back:
+            other.ram[put_back[0]:put_back[0] + len(put_back[1])] = put_back[1]
         entered = other.get(AREA + 18, 2) != 0xEEEE
         if not entered:
             other.ram[AREA:AREA + 48] = zero
@@ -222,7 +247,7 @@ def run_program(p, lib, kinds, names, errors, limit):
             break
         if code is not None:
             kinds[f"fault {code:04x}"] += 1
-        if traced and code is not None:
+        if code is not None and (traced or events & {"trace event 2", "trace event 3"}):
             kinds["trace object not usable: AdaPX does not trace"] += 1  # B43
             break
         if ins["name"] in core.CONTROL and not traced and place[1] + ins["length"] > 0xFFFF and code != theirs:
@@ -236,6 +261,9 @@ def run_program(p, lib, kinds, names, errors, limit):
             break
         if ins["name"] in core.MODIFIES and (code, theirs) == (0x60E0, 0x2080):
             kinds["no write rights and beyond the end: AdaPX reads first"] += 1      # B29
+            break
+        if ins["name"] == "SET_PRCS_MODE" and (code, theirs) in ((0x0057, 0x005F), (0x0208, 0x0201)):
+            kinds["SET_PRCS_MODE with another object: AdaPX has its own test"] += 1    # B63, B66
             break
         if code != theirs:
             if code is None or code != 0x0020 or theirs not in (0x3880, 0x7880):
@@ -272,6 +300,11 @@ def run_program(p, lib, kinds, names, errors, limit):
             at = next(a[3] for a in reversed(c.unit.log) if a[1] and a[4] == 8 and a[5] == 3) - 8
             if (ours[at] ^ other.ram[at]) & 0x3F == 0:                   # the image has Accessed and Altered too
                 other.ram[at] = ours[at]
+        if ins["name"] == "READ_PRCS_CLOCK" and not traced and code is None:
+            # AdaPX adds the time used in the service period, which this project does not count yet (B67)
+            for x in c.unit.log:
+                if x[1] and x[4] == 4:
+                    other.ram[x[3]:x[3] + 4] = ours[x[3]:x[3] + 4]
         if code is not None:
             wrong = compare_area(c, ins, ours, other.ram, kinds)
             if wrong is None:

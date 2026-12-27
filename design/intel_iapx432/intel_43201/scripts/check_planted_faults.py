@@ -19,6 +19,7 @@ c, a = "intel_43202/src/intel_43202_context.sv", "intel_43202/src/intel_43202_ad
 o, x = "intel_43201/microcode/object.uc", "intel_43201/microcode/context.uc"
 g = "intel_43201/microcode/storage.uc"
 r = "intel_43201/microcode/create.uc"
+z = "intel_43201/microcode/process.uc"
 ELSEWHERE = {"entry last byte", "undecoded operator"}
 # name, file, text, text of the faulty version
 M = [
@@ -148,6 +149,12 @@ M = [
     ('rfn access offset',r,'        ADD   W8 W11\n        LIT   W11 0','        LIT   W11 0'),
     ('rfn rights',r,'        LITH  W9 12\n','        LITH  W9 8\n'),
     ('get of 8 bytes',e,"step[Fetch] && length_q == 3'd3","step[Fetch] && length_q == 3'd4"),
+    ('mode right',z,'        TBIT  W8 1\n','        TBIT  W8 2\n'),
+    ('mode object kind',z,'mode_kind: RES S8 W8 1 5 0','mode_kind: RES S8 W8 0 5 0'),
+    ('mode current process',z,'        AND   W9 W10\n        TZ    W9\n        FAULT F 0x0208','        AND   W9 W9\n        TZ    W10\n        FAULT T 0x0208'),
+    ('mode kept bits',z,'        LIT   W10 0x43 ','        LIT   W10 0x42 '),
+    ('mode new bits',z,'        BIC   W2 W10\n',''),
+    ('clock field',z,'        LD    W8 4 S4 DP 22','        LD    W8 4 S4 DP 20'),
 ]
 
 def one(job):

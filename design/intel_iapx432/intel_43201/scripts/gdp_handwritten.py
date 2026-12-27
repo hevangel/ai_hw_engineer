@@ -724,6 +724,7 @@ def locks_and_moves():
     a("MOV_TO_ICT", word("ict", interconnect), word("four", 4), word("value", 0x1234))
     a("MOV_FM_ICT", words["ict"], words["four"], at(0x3B4))
     a("MOV_FM_ICT", words["ict"], words["four"], at(0x3B4))
+    a("MOV_FM_ICT", words["ict"], words["four"], at(0x3B4))
     a("MOV_TO_ICT", words["ict"], word("odd offset", 3), words["value"])              # 0206
     a("MOV_FM_ICT", words["ict"], words["odd offset"], at(0x3B6))                     # 0206
     a("MOV_TO_ICT", word("odd", odd), words["four"], words["value"])                  # 0205
@@ -844,6 +845,41 @@ def creation():
     return image, start, out, end, answers
 
 
-CONTEXTS = [creation, locks_and_moves, recursion, type_manager, refined_domain, raised, traced_calls, local_objects, own_environments]
+def process_mode():
+    """SET PROCESS MODE and READ PROCESS CLOCK. The clock holds a value from the image."""
+    a, h = Assembler(), Assembler()
+    own, weak, data = 13 << 2, 20 << 2, img.DATA_SELECTOR
+    a.put(0x40, [own, weak, data, 0x2000, 0], 2)
+    a.put(0x50, [21 << 2], 2)
+    word_of_refinement = at(0x50)
+    a("SET_PRCS_MODE", at(0x40), at(0x46))             # an inexact result is a fault from now on
+    a("READ_PRCS_CLOCK", at(0x380))
+    a("SET_PRCS_MODE", at(0x42), at(0x48))             # 0206: no right to set the mode
+    a("SET_PRCS_MODE", at(0x44), at(0x48))             # 8045: not a process
+    a("SET_PRCS_MODE", at(0x40), at(0x48))
+    a("ENTER_ENV_2", word_of_refinement)               # the level of the base object counts, not its own
+    a.put(0x52, [23 << 2, 22 << 2], 2)
+    a("RETRIEVE_TYPE_DEF", at(0x52), at(0x54))         # a generic object that only GDPs can use
+    h("MOV_SO", area(66), element(0x3D0, 26))
+    h("INC_SO", EVENTS, EVENTS)
+    h("BR_ISEG_WO_TRACE", area(48))
+    faults = [0x0206, 0x8045]
+    image, start, out, end, answers = finish(a, [
+        (img.DATA + 0x380, 4, 0x12345678),
+        (img.DATA + 26, 2, len(faults)), *[(img.DATA + 0x3D0 + 2 * k, 2, code) for k, code in enumerate(faults)]])
+    system(image)
+    h.attach(image, out, FAULT, 0, CLOSED)
+    image.put(img.PROCESS + 22, 0x12345678, 4)
+    image.slot(img.CONTEXT, 21, image.ad("TYPED1R"))
+    image.put(img.SYSTEM + 16 * img.REFINEMENT["TYPED1R"][0] + 10, 9, 2)     # the refinement says 9, its base 0
+    answers.append((img.PROCESS + 28, 2, 0))           # Entered ENV 2 Level
+    image.slot(img.CONTEXT, 23, image.ad("GLOBALS"))
+    image.put(img.SYSTEM + 16 * img.SYSTEM_OBJECT["GLOBALS"][0] + 8, 1 << 5, 1)              # processor type GDP
+    answers.append((img.CONTEXT - 4 * 23, 4, image.ad("TDO")))
+    image.slot(img.CONTEXT, 20, image.ad("PROCESS", img.RIGHTS & ~2))
+    return image, start, out, end, answers
+
+
+CONTEXTS = [process_mode, creation, locks_and_moves, recursion, type_manager, refined_domain, raised, traced_calls, local_objects, own_environments]
 ALL = [total, sort, fibonacci, divisor, expression, checksum, remainder, statistics, saturate, full_trace, flow_trace,
        *CONTEXTS]

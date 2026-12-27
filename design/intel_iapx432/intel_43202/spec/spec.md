@@ -1123,6 +1123,15 @@ the manual while its top element is in the register; the tests leave it out.
   the rounded AP and DP without the prefix; the segment is cleared whether the
   block is dirty or not. PSO Lock Fault reports the selector of the SRO.
   **Open.**
+- **B66 — The current process in SET PROCESS MODE.** ASSUMPTION: it is the
+  process that the current process carrier of the processor carries. Valid AD,
+  Set Mode right (0206), refinement (B63), object type and then the indices are
+  checked in that order. **Open.**
+- **B67 — Process clock.** READ PROCESS CLOCK adds the time used in the current
+  service period [p.10-101]. Until the timers of stage 10 exist that time is 0.
+- **B68 — Environments in the interconnect space.** The manual does not say
+  what ENTER ENVIRONMENT of an interconnect object does. The result is not
+  defined. **Open.**
 - **D4 — Negate and absolute value. Corrected.** Section 6.2 used to say
   that they do not check their operand, against the fault table of this same
   specification. The comparison with AdaPX exposed it.

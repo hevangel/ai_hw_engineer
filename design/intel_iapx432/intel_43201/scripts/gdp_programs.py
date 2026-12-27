@@ -24,6 +24,7 @@ import gdp_core as core                                # noqa: E402
 import gdp_encoder as enc                              # noqa: E402
 import gdp_image as img                                # noqa: E402
 import gdp_model as model                              # noqa: E402
+import gdp_process                                     # noqa: E402
 import gdp_storage                                     # noqa: E402
 import gdp_space as space                              # noqa: E402
 
@@ -124,7 +125,10 @@ def single_steps(rng, names, first=(), wanted=3):
             if ins is None:
                 break
             traced = c.trace_next
-            before = Snapshot(c) if ins["name"] in names and not traced else None
+            domain = c.unit.memory.get(c.unit.s[0].access - 16, 4)
+            # a program that has overwritten its defining domain cannot be started again
+            usable = domain & 1 and domain >> 20 in (img.TABLE, img.SYSTEM_TABLE)
+            before = Snapshot(c) if ins["name"] in names and not traced and usable else None
             c.unit.log = []
             try:
                 c.step(ins)
@@ -216,7 +220,7 @@ class Program:
     def system_ad(self):
         rng = self.rng
         name = rng.choice(["DOMAIN", "DOMAIN2", "DOMAIN3", "DOMAIN3R", "DOMAIN3R", "TCO1", "TCO2", "TCO3", "TDO1", "TYPED1",
-                           "TYPED1R", "TYPED2", "LOCAL2", "GLOBALS", "OTHER", "OTHER", "DATA", "CONTEXT1", "ICT", "ICT", "ICT_ODD", "SRO", "SRO", "SRO0", "TCO1", "TCO2"])
+                           "TYPED1R", "TYPED2", "LOCAL2", "GLOBALS", "OTHER", "OTHER", "DATA", "CONTEXT1", "ICT", "ICT", "ICT_ODD", "SRO", "SRO", "SRO0", "TCO1", "TCO2", "PROCESS"])
         return img.Image.ad(name, space.rights(rng) & ~rng.choice([0, 0, 0, 0, img.RIGHTS & 0xE]) | rng.choice([0, 0xE]))
 
     def make_domain(self, handlers, trap):
@@ -483,6 +487,12 @@ class Program:
             good = [x for x, c in codes.items() if c >= OTHER] or [2]
             index = rng.choice(good) if rng.randrange(10) else rng.choice([rng.randrange(20), 0x3FFF, 32])
             return domain | (index << 2 | rng.randrange(4)) << 16
+        if name == "SET_PRCS_MODE":
+            if k == 0:
+                return self.pick(5)
+            # trace modes and inexact control often; fault vector mode, which stops the processor, rarely
+            return rng.getrandbits(2) << 4 | rng.choice([0, 0, 1]) << 13 | (rng.randrange(12) == 0) << 3 | \
+                rng.choice([0, 0, rng.getrandbits(16) & ~8])
         if name in gdp_create.NAMES:
             return self.create_operand(name, k)
         if name in gdp_storage.NAMES:

@@ -20,6 +20,7 @@ import gdp_encoder as enc                              # noqa: E402
 import gdp_float                                       # noqa: E402
 import gdp_model as model                              # noqa: E402
 import gdp_objects                                     # noqa: E402
+import gdp_process                                     # noqa: E402
 import gdp_storage                                     # noqa: E402
 
 IP_OVERFLOW, DISPLACEMENT = 0x0020, 0x0400             # [pp.12-9, 12-30]
@@ -28,8 +29,8 @@ DOMAIN_INDEX = 0x0202                                  # Domain Access Index Ove
 DATA_FAULT = {model.DOMAIN: 0, model.OVERFLOW: 1, model.UNDERFLOW: 2, model.INEXACT: 3}
 OBJECT = {"COPY_AD", "NULL_AD", "AMPLIFY_RIGHTS", "RESTRICT_RIGHTS", "RETRIEVE_TYPE_DEF", "INSPECT_AD", "INSPECT_OBJ",
           "EQL_ACCESS", "MOV_TO_EDV", "MOV_FM_EDV", "ENTER_ENV_1", "ENTER_ENV_2", "ENTER_ENV_3", "COPY_PRCS_GLOBALS",
-          "SET_CTXT_MODE", "ADJ_SP", "CALL", "CALL_THRU_DOMAIN", "RET", "RET_FAULT"} | gdp_storage.NAMES | gdp_create.NAMES  # of stages 7 and 8
-WRITES = {"INSPECT_AD", "MOV_FM_EDV", "EQL_ACCESS", "ADJ_SP", "LOCK_OBJ", "MOV_FM_ICT"}       # those with a result
+          "SET_CTXT_MODE", "ADJ_SP", "CALL", "CALL_THRU_DOMAIN", "RET", "RET_FAULT"} | gdp_storage.NAMES | gdp_create.NAMES | gdp_process.NAMES  # of stages 7 to 9
+WRITES = {"INSPECT_AD", "MOV_FM_EDV", "EQL_ACCESS", "ADJ_SP", "LOCK_OBJ", "MOV_FM_ICT", "READ_PRCS_CLOCK"}       # those with a result
 BRANCHES = {"BR_T", "BR_F", "BR_INDIRECT", "BR_ISEG", "BR_ISEG_WO_TRACE"}
 MODIFIES = {"INS_SO", "INS_O"} | gdp_storage.ATOMIC    # the destination is also a source
 READS_LAST = BRANCHES | OBJECT - WRITES - MODIFIES     # the last operand is a source
@@ -43,7 +44,7 @@ CONTEXT_FAULTED, VECTOR, ENABLE = 1 << 2, 1 << 3, 1 << 6         # process statu
 
 
 def built(row):
-    """Operators of stages 4 to 8."""
+    """Operators of stages 4 to 8, and those of stage 9 that use no port."""
     return row["mnemonic"] in CONTROL | OBJECT or row["group"] != "OBJECT"
 
 
@@ -66,7 +67,7 @@ def operator_ids():
 OPERATOR_ID = operator_ids()
 
 
-class Core(gdp_objects.Objects, gdp_storage.Storage, gdp_create.Create):
+class Core(gdp_objects.Objects, gdp_storage.Storage, gdp_create.Create, gdp_process.Process):
     def __init__(self, unit, ip, sp, status=0, process_status=0, dai=2 << 2):
         """status, process_status: with rounding, precision, inexact control and trace mode.
         unit.s[4] is the process object, unit.s[5] the processor object."""
