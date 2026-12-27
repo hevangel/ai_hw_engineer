@@ -129,3 +129,13 @@ Total single-pass wall time: `12,907 s` (`3 h 35 m 07 s`).
   remaining protected-mode/ISA combinations, native timing/pin behavior, and
   attached-80287 validation remain open as listed in
   [the completion requirements](../plans/completion_requirements.md).
+
+## Bus arbitration (2026-12-27, issue #623)
+
+HOLD no longer splits a word at an odd address, and three `Ti` separate the two INTA
+cycles. `../i486_reference/scripts/run_arbitration.sh 286` passes all 6 runs. Before, all
+of them failed: five had 4 to 9 torn words each, and the INTA cycles had no gap.
+`run_native_bus.sh`, `run_native_core.sh`, `run_bus_owner.sh`, `run_sim.sh` and the
+protection cases pass. The hardware replay, the software runs and the formal suite were not
+repeated. Descriptor updates and processor-extension transfers still have no lock. See the
+[failure note](../../../failure_notes/2026-12-27-x86-second-bus-master.md).

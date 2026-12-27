@@ -180,6 +180,10 @@ If HOLD is recognized during `Tc`, the CPU passes through `Ti` before entering
 explicit output-enable state; a two-state FPGA output value is not proof of a
 released physical bus. `HLDA` itself remains driven.
 
+HOLD waits for the second byte of a word at an odd address (210760-002, table 3-3).
+`intel_80286` reports the open word on `bus_mid_word_o`. The rule for the two halves of
+a processor-extension transfer has not been checked.
+
 `LOCK#` is active low and prevents another bus master from acquiring the
 protected resource for the documented operation. The CPU asserts it for the
 LOCK prefix and for automatic hardware cases including XCHG memory operations,
@@ -192,7 +196,8 @@ LOCK-related privilege checks, descriptor-table locks and processor-extension
 locks remain open. The active-low output stays asserted through operand
 transfers and their internal gaps, including all iterations of a repeated
 string operation, and is inactive during instruction fetch. Keep LOCK asserted
-across both back-to-back INTA cycles. The pin-level test checks READY waits,
+across both INTA cycles and the three `Ti` between them, which the 8259A needs
+(210760-002, figure 3-22 note H). The pin-level test checks READY waits,
 locked read/write gaps, repeated MOVS/INS/OUTS iterations, no HOLD grant while
 locked, release after the operation and no LOCK during instruction fetch.
 
@@ -340,7 +345,7 @@ Before this interface is called implemented, pin-level simulation must check:
    enables matching bus ownership.
 5. LOCK-prefix and automatic-lock cases, including no HOLD grant while
    locked.
-6. Both INTA cycles, lock coverage, first-cycle controller effects and
+6. Both INTA cycles, the three `Ti` between them, lock coverage, first-cycle controller effects and
    second-cycle vector sampling; NMI with no INTA cycles.
 7. HALT versus shutdown using `A1`, no accidental data request, shutdown
    persistence and RESET recovery.
