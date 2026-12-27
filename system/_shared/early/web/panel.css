@@ -371,3 +371,28 @@ footer {
 #z3 form[hidden] {
   display: none;
 }
+#enKeys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  margin: 16px 0;
+}
+#enKeys select {
+  padding: 7px;
+  background: var(--paper);
+  color: var(--ink);
+}
+#wireForm {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+}
+#wireForm label {
+  max-width: none;
+  min-width: 0;
+}
+#wireForm textarea {
+  width: 100%;
+  display: block;
+  font: 15px monospace;
+}

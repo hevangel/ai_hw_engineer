@@ -11,6 +11,45 @@ sys.path.insert(0, str(HERE.parent))
 from sim_host import Runner, Simulator, int_field, make_server, serve_forever
 
 
+def eniac_patch(body):
+    """Translate labelled patch settings into switch deposits."""
+    stages = body.get("stages")
+    if not isinstance(stages, str) or not 1 <= len(stages.strip().splitlines()) <= 8:
+        raise ValueError("Enter one to eight stages")
+    passes = int_field(body, "passes", 1, 99)
+    commands = ["RESET", f"PUT 23 {passes:x}"]
+    for i in (21, 22):
+        value = int_field(body, f"card{i}", -9999999999, 9999999999)
+        commands.append(f"PUT {i} {int(value < 0)}{value % 10000000000:010d}")
+    lines = stages.strip().splitlines()
+    for i, line in enumerate(lines):
+        fields = line.upper().split()
+        if len(fields) != 4 or fields[1] not in ("A", "S"):
+            raise ValueError(f"Stage {i} needs source, A or S, receivers and count")
+        src, mode, dest, n = fields
+        source = {"C1": 21, "C2": 22}.get(src)
+        if source is None:
+            source = int(src)
+            if not 1 <= source <= 20:
+                raise ValueError("Choose a source from 1–20, C1 or C2")
+        targets = range(1, 21) if dest == "*" else set(map(int, dest.split(",")))
+        if source in targets or not all(1 <= t <= 20 for t in targets):
+            raise ValueError("Choose receivers 1–20 excluding the sender")
+        count = int(n)
+        if not 1 <= count <= 99:
+            raise ValueError("Set the stage count to 1–99")
+        mask = sum(1 << (t - 1) for t in targets)
+        word = (
+            mask
+            | source << 20
+            | (mode == "S") << 25
+            | count << 26
+            | (i == len(lines) - 1) << 33
+        )
+        commands.append(f"PUT {24+i} {word:x}")
+    return commands
+
+
 class Panel:
     def __init__(self, root):
         self.config = c = json.loads((root / "host/panel.json").read_text())
@@ -136,6 +175,10 @@ class Panel:
                     commands.append(f"PUT {1024+i} {code:x}")
                 commands.append(f"PUT {1024+len(symbols)} 20")
             return commands
+        if action == "PATCH" and c["fmt"] == "patch":
+            return eniac_patch(body)
+        if action == "CHECKPOINT" and c["fmt"] == "patch":
+            return self.control({"action": "RESET"}) + ["RUN 18"]
         if action == "FILM" and c["fmt"] == "film":
             source = body.get("source")
             if not isinstance(source, str) or not 1 <= len(source.split()) <= 62:
@@ -177,6 +220,11 @@ class Panel:
             if not isinstance(body.get("word"), str):
                 raise ValueError("Expected hexadecimal digits")
             word = int(body["word"], 16)
+            if c["fmt"] == "patch" and 1 <= addr <= 22:
+                if any(ch not in "0123456789" for ch in f"{word:x}"):
+                    raise ValueError(
+                        "Use ten decimal digits with an optional leading 1 for M"
+                    )
             if c["fmt"] == "film" and 64 <= addr < 126 and word > 255:
                 raise ValueError("Each film row holds eight bits")
             if not 0 <= word < 1 << c["width"]:

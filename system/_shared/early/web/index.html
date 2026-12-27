@@ -58,6 +58,54 @@
           </form>
         </aside>
       </div>
+      <section id="eniac" hidden>
+        <div id="enKeys">
+          <button id="firstCard">First card</button>
+          <label
+            >Inspect accumulator
+            <select id="inspectAcc"></select
+          ></label>
+        </div>
+        <details id="wiring">
+          <summary>Wire the program</summary>
+          <p>
+            Each line gives a sender, its A (add) or S (subtract) jack,
+            receivers and a repetition count. Use C1 or C2 for a card and 1–20
+            for an accumulator. Separate receivers with commas or use * for all
+            twenty.
+          </p>
+          <form id="wireForm">
+            <label
+              >Card 1<input
+                id="card21"
+                required
+                type="number"
+                value="1111111111"
+            /></label>
+            <label
+              >Card 2<input id="card22" required type="number" value="1"
+            /></label>
+            <label
+              >Passes<input
+                id="passes"
+                required
+                type="number"
+                min="1"
+                max="99"
+                value="1"
+            /></label>
+            <label
+              >Stages<textarea id="stages" rows="3" required>
+C1 A * 18&#10;C2 A * 2</textarea>
+            </label>
+            <button>Connect and clear</button>
+          </form>
+          <p>
+            Connecting clears all accumulators. Deposit starting values
+            afterwards. Reset or First card restores the manual wiring.
+          </p>
+        </details>
+      </section>
       <section id="z3" hidden>
         <form id="keyboard" hidden>
           <label
@@ -212,6 +260,30 @@
         for 10 through 15. Press Deposit to replace the word, then run again.
       </p>
       <p id="experiment"></p>
+      <section id="patchLesson" hidden>
+        <h2>Read a wall of lamps</h2>
+        <p>
+          Each vertical column is a decimal digit. The lit row tells you its
+          value. P means positive. For M, subtract ten billion from the digits.
+          Select any accumulator to see its lamps and signed value. The numbered
+          sockets show which counters receive the broadcast.
+        </p>
+        <p>
+          ENIAC could send one number to many counters at once. A separate
+          program pulse told the units when to act. Section 2.2 of the 1946
+          manual uses this to test carry propagation. First card restores the
+          test and runs the first 18 transmissions. Step twice to see −1 and
+          then zero.
+        </p>
+        <h2>Wire a moving object</h2>
+        <p>
+          Under Wire the program set Card 1 to 1 and Passes to 5. Enter
+          <code>1 A 2 1</code> on the first line and <code>C1 A 1 1</code> on
+          the second. Choose Connect and clear. Deposit 2 at location 1, then
+          Run. Inspect accumulator 2 for the position, 2 + 3 + 4 + 5 + 6 = 20.
+          Accumulator 1 holds the next velocity, 7.
+        </p>
+      </section>
       <section id="filmLesson" hidden>
         <h2>Why two loads do different things</h2>
         <p>

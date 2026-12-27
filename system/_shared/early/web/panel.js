@@ -166,6 +166,47 @@ if (c.fmt === "film") {
     request("PUT", { address: 126, word: raw.toString(16) });
   };
 }
+let patchState;
+if (c.fmt === "patch") {
+  $("eniac").hidden = $("patchLesson").hidden = false;
+  for (let i = 1; i <= 20; i++) $("inspectAcc").add(new Option(i, i));
+  $("inspectAcc").value = "2";
+  $("inspectAcc").onchange = () => {
+    if (patchState) updatePatch(patchState);
+  };
+  $("firstCard").onclick = () => request("CHECKPOINT");
+  $("wireForm").onsubmit = (e) => {
+    e.preventDefault();
+    request("PATCH", {
+      stages: $("stages").value,
+      passes: $("passes").valueAsNumber,
+      card21: $("card21").valueAsNumber,
+      card22: $("card22").valueAsNumber,
+    });
+  };
+}
+function updatePatch(s) {
+  patchState = s;
+  const index = Number($("inspectAcc").value);
+  const value = Number(memory[index]);
+  $("watch").firstChild.data = "Acc. " + index;
+  put("answer", value >= 1e10 ? value - 2e10 : value);
+  const original = Object.entries(c.image).every(([a, v]) => memory[a] === v);
+  put("kind", original ? "Operating manual · §2.2" : "Operator wiring");
+  put("task", original ? c.task : "Follow the broadcast");
+  put(
+    "lesson",
+    original
+      ? c.lesson
+      : "Step sends one number to every lit socket. A adds and S subtracts. Select a receiving accumulator to watch its value. Reset restores the manual test.",
+  );
+  if (s.fault)
+    put(
+      "error",
+      "Check the sender, receivers and repetition count for stage " + s.pc,
+    );
+  draw(s);
+}
 function render(s) {
   if (c.tape) {
     put("frames", s.frames + " / " + s.length);
@@ -274,7 +315,8 @@ function render(s) {
     put("mq", BigInt.asIntN(40, number(s.acc) >> 40n).toString());
     if (s.memory) readPair();
   }
-  draw(s);
+  if (c.fmt === "patch") updatePatch(s);
+  else draw(s);
   trace(s.history);
   if (s.runnerError) throw Error(s.runnerError);
   if (running) timer = setTimeout(() => request("STATE"), 100);
@@ -290,6 +332,10 @@ async function request(action, fields = {}) {
     });
     const s = await r.json();
     if (!r.ok) throw Error(s.error);
+    if (c.fmt === "patch" && ["RESET", "CHECKPOINT"].includes(action)) {
+      $("wireForm").reset();
+      $("inspectAcc").value = "2";
+    }
     if (c.tape && action === "RESET") $("source").value = c.tape.join(" ");
     if (c.deck && ["RESET", "DECK"].includes(action))
       $("address").value = action === "DECK" ? 28 : c.watch;
@@ -648,36 +694,70 @@ function draw(s) {
       box(42 + 50 * Math.min(11, s.pc), 46, 5, 166, "#b74229");
       label("FRAMES READ    " + format(s.acc), 320, 256, 21);
       break;
-    case "patch":
-      for (let i = 1; i <= 3; i++) {
-        const x = 70 + (i - 1) * 192;
-        box(x, 19, 158, 251, "#39453f");
-        label("ACC.  0" + i, x + 79, 47);
-        [...memory[i].padStart(10, "0")].forEach((digit, j) => {
-          label(digit, x + 18 + 30 * (j % 5), 85 + 37 * Math.floor(j / 5), 23);
-        });
-        for (let j = 0; j < 4; j++)
-          lamp(
-            x + 27 + 34 * j,
-            161,
-            j === 0
-              ? memory[i] !== "0"
-              : (Number.parseInt(memory[i].slice(-1), 16) & (1 << (j - 1))) !==
-                  0,
-          );
+    case "patch": {
+      const index = Number($("inspectAcc").value);
+      const digits = memory[index].padStart(11, "0");
+      const stage = Number(number(memory[24 + s.pc]));
+      const source = (stage >> 20) & 31;
+      const sender = source > 20 ? "CARD " + (source - 20) : "ACC. " + source;
+      const sent = Number(number(s.acc) >> 41n) & 127;
+      const pass = Number(number(s.acc) >> 48n) + 1;
+      box(28, 16, 356, 262, "#38423e");
+      label("ACCUMULATOR   " + String(index).padStart(2, "0"), 206, 42, 16);
+      box(43, 54, 326, 169, "#1b2422");
+      for (let d = 0; d < 10; d++) {
+        const y = 68 + 15.6 * (9 - d);
+        label(d, 61, y + 4, 12);
+        for (let k = 0; k < 10; k++) {
+          const on = Number(digits[k + 1]) === d;
+          const x = 86 + k * 28 + (k >= 5 ? 9 : 0);
+          dot(x, y, 6.6, "#0a100d");
+          dot(x, y, 4.5, on ? "#ffbb56" : "#54483b", on ? 10 : 0);
+        }
       }
-      for (const [x, y, color] of [
-        [149, 341, "#cd6943"],
-        [533, 149, "#c9b675"],
-      ]) {
-        g.strokeStyle = color;
-        g.lineWidth = 6;
-        g.beginPath();
-        g.moveTo(x, 191);
-        g.bezierCurveTo(x, 280, y, 280, y, 191);
-        g.stroke();
+      label(
+        (digits[0] === "1" ? "M" : "P") +
+          "  " +
+          digits.slice(1, 6) +
+          "  " +
+          digits.slice(6),
+        206,
+        259,
+        25,
+        "#ffcd80",
+      );
+      box(397, 16, 215, 262, "#45483f");
+      label("PROGRAM   /   " + s.pc, 505, 42, 15);
+      box(409, 55, 190, 39, "#202821");
+      label(
+        sender + "   " + (stage & (1 << 25) ? "S" : "A"),
+        504,
+        81,
+        19,
+        "#ffcf82",
+      );
+      label(
+        "PASS " +
+          pass +
+          "   " +
+          sent +
+          " / " +
+          (Math.floor(stage / 2 ** 26) % 128),
+        505,
+        117,
+        14,
+      );
+      label("RECEIVERS", 505, 148, 13);
+      for (let j = 0; j < 20; j++) {
+        const x = 428 + (j % 5) * 38,
+          y = 170 + Math.floor(j / 5) * 28;
+        const on = stage & (1 << j);
+        dot(x, y, 12, j + 1 === index ? "#f9e2b1" : "#222924");
+        dot(x, y, 10, on ? "#c2783e" : "#313932");
+        label(j + 1, x, y + 4, 12, on ? "#fff8e7" : "#b7b4a9");
       }
       break;
+    }
     case "decimal":
     case "drum":
       if (c.deck && s.cards.length) {

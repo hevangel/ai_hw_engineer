@@ -23,7 +23,7 @@ EXPERIMENTS = {
     "zuse_z3": ({5: 0x200000}, 0x204000),
     "colossus": ({6: 32}, 6),
     "harvard_mark_i": ({65: 0x200}, 0x575),
-    "eniac": ({1: 3}, 0x25),
+    "eniac": ({22: 2}, 2),
     "manchester_baby": ({23: -24, 24: 23}, 12),
     "edsac": ({82: "P10S"}, 200),
     "manchester_mark_1": ({12: 41}, 41),
@@ -141,6 +141,10 @@ def verify(root, long_test):
     try:
         execute(p, {}, int(p.config["expected"], 16))
         execute(p, *EXPERIMENTS[root.name])
+        if root.name == "eniac":
+            import runpy
+
+            runpy.run_path(str(root / "tb/accumulators.py"))["check"](p)
         if root.name == "zuse_z3":
             import runpy
 
@@ -275,6 +279,10 @@ def capture(root, browser):
                 )
             ),
         )
+        if c["id"] == "eniac":
+            page.click("#firstCard")
+            wait("#count", "18")
+            wait("#answer", "-2")
         page.mouse.move(0, 0)
         page.screenshot(
             path=root / "assets/web-interface-waveform.jpg", quality=92, full_page=True
@@ -309,6 +317,27 @@ def capture(root, browser):
             wait("#frames", "347 / 347")
             page.click("#reset")
             wait("#frames", "0 / 348")
+        if c["id"] == "eniac":
+            page.click("#wiring summary")
+            page.fill("#card21", "1")
+            page.fill("#passes", "5")
+            page.fill("#stages", "1 A 2 1\nC1 A 1 1")
+            page.click("#wireForm button")
+            wait("#kind", "Operator wiring")
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            page.fill("#address", "1")
+            page.fill("#word", "2")
+            page.click("#edit button")
+            page.wait_for_function(
+                "document.querySelectorAll('#memory button')[1].textContent==='1 · 2'"
+            )
+            page.click("#run")
+            wait("#status", "Stopped")
+            wait("#answer", "20")
+            page.select_option("#inspectAcc", "1")
+            wait("#answer", "7")
+            page.click("#reset")
+            wait("#count", "0")
         if c["id"] == "zuse_z3":
             page.click("#film summary")
             page.fill("#rows", "70 58 78")

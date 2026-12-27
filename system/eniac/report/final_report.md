@@ -1,18 +1,18 @@
-# ENIAC first functional run
+# ENIAC accumulator checks
 
-[Historical starting point](https://eniacinaction.com/the-book/supporting-technical-materials/)
+The [1946 Operating Manual](https://bitsavers.trailing-edge.com/pdf/univOfPennsylvania/eniac/ENIAC_Operating_Manual_Jun46.pdf), §2.2, printed pages 7–8, specifies the two cards and the intermediate and final readings. The simulation uses ten significant figures and broadcasts to all twenty accumulators.
+
+| Transmission | Card | Counter reading | Signed value |
+| --- | --- | --- | --- |
+| 18 | 1111111111 | M 99999 99998 | −2 |
+| 19 | 0000000001 | M 99999 99999 | −1 |
+| 20 | 0000000001 | P 00000 00000 | 0 |
+
+[The test](../tb/accumulators.py) uses integer multiplication and reduction modulo 20 billion independently of RTL decimal carries. All 400 comparisons passed. Changing the second card to 2 gave +2. Additional tests covered negative cards, S transmission, selected receivers, repeated stages, invalid digits and invalid connections.
 
 ```sh
 system/eniac/scripts/run_all.sh --capture
 system/_shared/early/check_rtl.sh eniac
 ```
 
-The [initial image](../host/panel.json) reached stop at order 5 after 5 logical steps. The raw word at 2 was `0x20`. The test also reset the store and ran the tutorial variation.
-
-Put 3 at location 1 for a higher starting velocity. The position after five pulses is 25.
-
-This is an original teaching input. No period software or manual example has been validated.
-
-Icarus 12 executed the program. Verilator lint and Yosys coarse synthesis with structural checks cover the top module. Chromium exercised step, reset, run and deposit at 1280 and 390 pixel viewport widths across the browser test. The [capture](../assets/web-interface-waveform.jpg) shows the desktop run.
-
-Fixed patch for a finite difference table. Twenty ten-digit BCD accumulators, positive pulses only. No general programmer or function tables. No formal proof, gate mapping, hardware timing or complete system qualification is claimed.
+Icarus executed the manual program. Chromium captured [the first checkpoint](../assets/web-interface-waveform.jpg) and exercised the two-stage motion wiring at phone width. Verilator lint and Yosys coarse synthesis passed. The tests establish the numerical readings at transmission boundaries. They do not establish individual pulse timing or complete ENIAC compatibility.
