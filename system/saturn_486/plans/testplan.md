@@ -14,4 +14,10 @@ testbench's own counters guard against features being silently off.
 marker is on screen. The BIOS and the operating system are independent of this
 repository; the disk model is not.
 
+With `CACHED=1` the same boot runs behind the boot stub, and the testbench also
+requires L2 writes.
+
+The set-up firmware fills memory before the caches come on and compares it
+after.
+
 There is no formal or synthesis step of its own; the chips carry theirs.

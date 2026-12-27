@@ -26,6 +26,8 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-27 - saturn_486 firmware flushed an uninitialised L2 in write-back mode](2026-12-27-saturn486-l2-flush-writeback.md)
+  Random lines reached DRAM. Every check wrote its own data afterwards, so only a BIOS shadowed before the flush showed it.
 - [2026-12-26 - 82378IB: no MEMCS# for its own DMA cycles](2026-12-26-intel82378ib-memcs-own-cycles.md)
   MEMCS# came from the chip's PCI target state, which ignores its own cycles, so ISA DMA could not have reached memory. Found when the 82424TX's PCI target was written.
 - [2026-12-24 - PDP-1 `dzm` stored an unwritten slice register; three undefined shifts ran](2026-12-24-pdp1-instruction-proof-findings.md)

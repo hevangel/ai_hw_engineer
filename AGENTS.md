@@ -427,6 +427,10 @@ reference model cannot catch shared misreadings (see
   memory. Execute the directed handler path and check exact stack writes and
   bus addresses, not only the exception packet.
 
+Bring-up firmware that turns on a cache, buffer or remapping must write
+memory beforehand and check it afterwards: tests that write their own data
+after the change cannot see what the change destroyed.
+
 ## Context for LLM Agents
 
 When working on this repo, you have access to:

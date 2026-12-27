@@ -19,8 +19,8 @@ in the testbench.
 
 | Rows populated (MB) | Clocks | DRAM accesses, errors | PCI bursts held | Invalidations | L2 SRAM writes |
 |---|---|---|---|---|---|
-| 8, 2 | 24,200,000 | 194,044, 0 | 2 | 64 | 91,564 |
-| 2, 0, 32, 8, 2 | 27,000,000 | 242,210, 0 | 2 | 64 | 126,380 |
+| 8, 2 | 27,100,000 | 274,561, 0 | 1 | 64 | 173,488 |
+| 2, 0, 32, 8, 2 | 29,800,000 | 318,087, 0 | 1 | 64 | 208,304 |
 
 With the processor's EADS# input cut, the run fails at the DMA write step
 (code 80), so that step does detect a stale L1.
@@ -42,6 +42,20 @@ Two faults were found on the way, both in the testbench's new disk model, none
 in the chips: it reported ready while held in soft reset, and its identify data
 lacked the sector size the BIOS sizes transfers by.
 
+## FreeDOS boot with the caches on
+
+`CACHED=1 scripts/run_dos.sh` passed on 2026-12-27: 133,300,000 clocks against 297,000,000
+with the caches off, 332,186 DRAM accesses with no timing error, 2,162,678 L2
+SRAM writes, 9,154 PCI bursts held, 370 disk sectors read, and the same marker
+on screen.
+
+The first attempt did not: the VGA BIOS never started. The set-up code shared
+with `fw/setup.s` flushed the uninitialised L2 with write-back selected, which
+wrote random lines into DRAM. Our own firmware was wrong, not the chip; see the
+[post-mortem](../../../failure_notes/2026-12-27-saturn486-l2-flush-writeback.md).
+The set-up firmware now checks that memory written before the caches come on
+survives, and fails with code 41 on the old value.
+
 ## What this shows, and what it does not
 
 The processor bus, the 82424TX's routing of memory and I/O, its DRAM
@@ -49,7 +63,7 @@ controller, the PCI link to the 82378IB, that chip's BIOS decode, ISA cycles
 (8 and 16 bit) and timers ran firmware and an operating system written by
 others.
 
-- Under the BIOS, only reset settings: the BIOS programs neither bridge. It does
+- The BIOS alone runs at reset settings: it programs neither bridge. It does
   write configuration mechanism #1 (CF8h-CFFh), which this chip set does not have,
   and finds no PCI devices.
 - The set-up firmware was written here, from the same specifications as the

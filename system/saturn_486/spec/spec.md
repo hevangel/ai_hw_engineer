@@ -46,6 +46,16 @@ The DMA test device: a write to port E0h raises DREQ2; it supplies bytes
 i ^ 5Ch for a transfer to memory and sums bytes taken from memory, readable at
 E1h.
 
+## Boot stub
+
+The Bochs BIOS programs neither bridge. [`fw/stub.s`](../fw/stub.s) does it
+first: `scripts/patch_bios.py` puts it into unused space of the pinned image
+at F000:A400h and points the reset vector at it. It sizes DRAM, shadows the
+system BIOS and the VGA BIOS (C0000h-C7FFFh), turns on the caches, posting and
+MEMCS#, and jumps to the BIOS's own entry. After a processor reset with the chip
+set still configured it only turns the L1 back on. The sizing and enabling code
+is shared with the set-up firmware ([`fw/chip.inc`](../fw/chip.inc)).
+
 ## Disk
 
 An ATA master at 1F0h-1F7h and 3F6h on the ISA bus, in the testbench: PIO
@@ -59,7 +69,8 @@ prepares.
 
 The self test runs from the reset vector to the boot attempt: the VGA BIOS is
 installed, the system BIOS banner is in text memory, the debug port reports
-"No bootable device", and the DRAM model saw no timing violation.
+"No bootable device", and the DRAM model saw no timing violation; with the boot stub also more than 100,000 L2 SRAM writes, so the
+caches were in use.
 
 The set-up firmware reports "SETUP PASS" and the right DRAM size for two row
 populations, and the testbench itself sees PCI bursts, processor

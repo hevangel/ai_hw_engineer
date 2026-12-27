@@ -38,16 +38,17 @@ To boot FreeDOS from an ATA disk, give the same ROMs and the pinned FreeDOS
 BIOS_ROM=... VGA_ROM=... DOS_DISK=/path/to/FD14LITE.img sh scripts/run_dos.sh
 ```
 
-The first two take several minutes, the DOS boot longer. `+trace` prints POST codes and progress,
+The first two take several minutes, the DOS boot longer. Add `CACHED=1` to the
+DOS boot to have a [boot stub](fw/stub.s) configure the chip set first. `+trace` prints POST codes and progress,
 `+history` the instructions before the processor first leaves the ROM.
 
 ## Verification and boundaries
 
 The BIOS self test completes, with the chip set at its reset settings. Our own
 [set-up firmware](fw/setup.s) configures it and passes its checks with caches,
-posting and DMA on. FreeDOS 1.4 boots to its shell from an ATA disk, with the
-chip set as the BIOS leaves it: at its reset settings, caches off. See the
-[report](report/final_report.md).
+posting and DMA on. FreeDOS 1.4 boots to its shell from an ATA disk, both with
+the chip set at its reset settings and, through the boot stub, with the caches
+and posting on. See the [report](report/final_report.md).
 
 - [Specification](spec/spec.md)
 - [Implementation plan](plans/implementation_plan.md)

@@ -30,7 +30,7 @@ static std::vector<uint8_t> bios, vga;
 static uint8_t vram[0x20000];
 static std::string debug_text;
 static long cycles;
-static bool trace, chipset;
+static bool trace, chipset, cached;
 static std::map<unsigned, long> unclaimed;   // I/O ports nothing models
 
 // ---- ISA devices --------------------------------------------------------
@@ -269,6 +269,7 @@ int main(int argc, char **argv) {
             }
         }
         if (!std::strcmp(argv[i], "+chipset")) chipset = true;
+        if (!std::strcmp(argv[i], "+cached")) cached = true;
     }
     if (bios.empty()) { std::fprintf(stderr, "+bios=<image> needed\n"); return 2; }
     d = std::make_unique<Vsaturn_486>();
@@ -311,6 +312,8 @@ int main(int argc, char **argv) {
     if (chipset)
         ok = ok && bursts > 0 && snoops >= 64 && l2_writes > 1000
              && dma_given == 0 && dma_taken == 64;
+    // +cached: the boot stub configured the chip set and it stayed that way
+    if (cached) ok = ok && l2_writes > 100000;
     std::printf("%s\n", ok && !dram.errors ? "PASS" : "FAIL");
     return !(ok && !dram.errors);
 }
