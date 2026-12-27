@@ -11,5 +11,10 @@ yosys -ql work/synthesis.log -p '
     clean
     check -assert
     stat
+    write_json work/sst1_board.json
+    design -reset
+    read_json work/sst1_board.json
+    hierarchy -check -top sst1_board
+    check -assert
 '
-echo 'Generic synthesis and LUT mapping passed (work/synthesis.log)'
+echo 'Generic synthesis, LUT mapping and netlist reload passed (work/sst1_board.json)'
