@@ -13,7 +13,7 @@ from pathlib import Path
 P = Path(__file__).resolve().parent.parent
 VB = "verilator --binary -j 1 -O3 --timing -Wno-fatal -Wno-lint -Wno-style --timescale 1ns/1ps "
 ENGINE = "src/p6_pkg.sv src/p6_rat.sv src/p6_rob.sv src/p6_rs.sv src/p6_ooo.sv tb/tb_ooo.sv"
-# Tests: B tb_mob; F tb_fetch; O tb_ooo, then the core; S tb_ooo with five station entries; C the core; M tb_mmu; P programs with paging; E programs with exceptions.  File, old text, new text, meaning
+# Tests: B tb_mob; F tb_fetch; O tb_ooo, then the core; S tb_ooo with five station entries; C the core; M tb_mmu; P programs with paging; E programs with exceptions; R real-mode segment programs.  File, old text, new text, meaning
 ERRORS = [
     ('F', 'p6_fetch', '(!v2 || go3);', "1'b1;", 'chunk overwritten in IFU1'),
     ('F', 'p6_fetch', 'v1 && !go2 ? la1 : pc', 'pc', 'predictor answers for the next chunk while waiting'),
@@ -71,20 +71,31 @@ ERRORS = [
     ('E', 'p6_sys', 'if (!csd[40]) `ACCESS', 'if (0) `ACCESS', 'accessed bit not set on delivery'),
     ('E', 'p6_sys', 'if (cpl <= iopl) ifl <= nfl[9];', 'ifl <= nfl[9];', 'IRET changes IF at level 3'),
     ('E', 'p6_sys', 'fl_we = 1;\n', 'fl_we = 0;\n', 'IRET leaves the flags'),
-    ('E', 'p6_sys', 'if (outer) begin ss_sel <= nss; base[2]', 'if (0) begin ss_sel <= nss; base[2]', 'IRET keeps the stack segment'),
+    ('E', 'p6_sys', 'sel[2] <= nss; base[2] <= dbase(ssd); ss32 <= ssd[54];', 'ss32 <= ssd[54];', 'IRET keeps the stack segment'),
     ('E', 'p6_sys', 'if (cpl > iopl) begin', 'if (0) begin', 'CLI allowed at level 3'),
-    ('E', 'p6_sys', 'end else if (sop != SY_IRET && cpl != 0) begin', 'end else if (0) begin', 'privileged instructions not checked'),
+    ('E', 'p6_sys', 'end else if (sop inside {[SY_MOVTCR:SY_LTR]} && cpl != 0) begin', 'end else if (0) begin', 'privileged instructions not checked'),
     ('E', 'p6_sys', 'tlb_inv <= 1;', 'tlb_inv <= 0;', 'INVLPG does nothing'),
     ('E', 'p6_sys', 'DRAIN: if (sb_empty)', 'DRAIN: if (1)', 'stores not drained first'),
     ('E', 'p6_sys', 'assign intr_req = intr && ifl;', 'assign intr_req = intr;', 'INTR with IF clear'),
     ('E', 'p6_sys', 'if (sop == SY_STI && !ifl) sti_shadow <= 1;', 'if (0) sti_shadow <= 1;', 'no shadow after STI'),
     ('E', 'p6_sys', 'assign nmi_req = nmi_pend && !nmi_blk;', 'assign nmi_req = nmi_pend;', 'NMI inside NMI'),
-    ('E', 'p6_sys', 'nmi_blk <= 0;\n                // What', 'nmi_blk <= nmi_blk;\n                // What', 'IRET does not unblock NMI'),
+    ('E', 'p6_sys', 'nmi_blk <= 0;\n                    // What', 'nmi_blk <= nmi_blk;\n                    // What', 'IRET does not unblock NMI'),
     ('E', 'p6_sys', '!swi && !hw && vec != 8', '!swi && vec != 8', 'RF set for an interrupt'),
     ('E', 'p6_sys', 'perr <= !swi && !hw && has_err(vec);', 'perr <= !swi && has_err(vec);', 'error code for an interrupt'),
     ('E', 'p6_sys', 'else st <= HALT;', "else begin st <= SHUT; stop_vector <= 32'h200; end", 'HLT does not wait'),
     ('E', 'p6_core', '.go(go || fault || at_boundary || stopped || sbusy)', '.go(go || fault || stopped || sbusy)', 'front end not flushed by an interrupt'),
     ('O', 'p6_rob', 'if (shadow && i != 0 && rt_u[i-1].last) stop = 1;', 'if (0) stop = 1;', 'shadow ignored at retirement'),
+    ('E', 'p6_sys', 'if (s != 1 && s != 2 && !sconf[s] && sdpl[s] < ncpl)', 'if (0)', 'no nulling on an outward return'),
+    ('E', 'p6_sys', '(!(mrd[43] && mrd[42]) && (nsel[1:0] > mrd[46:45] || cpl > mrd[46:45])))', "1'b0)", 'data segment privilege not checked'),
+    ('E', 'p6_sys', '(mrd[43] && !mrd[41]) ||', '', 'execute-only code loaded as data'),
+    ('E', 'p6_sys', "else if (!mrd[47]) `RAISE(tgt == 2 ? 8'd12 : 8'd11", "else if (0) `RAISE(tgt == 2 ? 8'd12 : 8'd11", 'presence of a data segment not checked'),
+    ('E', 'p6_sys', 'if (tgt == 2) sti_shadow <= 1;', 'if (0) sti_shadow <= 1;', 'no shadow after MOV SS'),
+    ('E', 'p6_sys', "else if (!mrd[40]) `ACCESS(gsel + 32'd5, 4'd1, 1'b1, {56'b0, mrd[47:41], 1'b1}, 1'b1, SEGC)", "else if (0) `ACCESS(gsel + 32'd5, 4'd1, 1'b1, {56'b0, mrd[47:41], 1'b1}, 1'b1, SEGC)", 'accessed bit not set on a load'),
+    ('R', 'p6_sys', 'if (st == SEGC && sop == SY_POPSR) begin reg_we = 1; reg_d = spv(osize); end', '', 'POP of a segment register keeps ESP'),
+    ('R', 'p6_sys', 'reg_d = t0; reg_w16 = !wide; end', 'reg_d = t0; end', 'LDS with 16 bits writes 32'),
+    ('R', 'p6_sys', "nesp <= spv(32'd0 - osize - osize);", 'nesp <= esp;', 'far CALL keeps ESP'),
+    ('R', 'p6_sys', 'if (!cr0[0]) begin nesp <= spv(osize + osize + rimm); st <= RET; end', 'if (!cr0[0]) begin nesp <= spv(osize + osize); st <= RET; end', 'RETF drops no arguments'),
+    ('R', 'p6_sys', "return base[2] + (ss32 ? a : {16'b0, a[15:0]});", 'return base[2] + a;', '16-bit stack not wrapped'),
     ("C", "p6_core", "module p6_core", "module p6_core", "CONTROL, nothing changed"),
 ]
 
@@ -145,6 +156,11 @@ def one(i):
             r = "DOES NOT BUILD"
         elif sh("JOBS=1 bash tb/test_exc.sh work/core/lockstep 8").returncode:
             r = "caught by test_exc"
+    if unit == "R":
+        if sh("JOBS=2 bash scripts/build_core.sh core").returncode:
+            r = "DOES NOT BUILD"
+        elif sh("JOBS=1 bash tb/test_real.sh work/core/lockstep 16").returncode:
+            r = "caught by test_real"
     if unit in "CO" and r is None:
         r = core()
     shutil.rmtree(d, ignore_errors=True)

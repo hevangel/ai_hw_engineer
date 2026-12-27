@@ -62,6 +62,14 @@ steps the reference. It checks that IF was set, that nothing came in the shadow 
 that a request is served within 3,000 clocks. About 3,000 interrupts and 500 NMIs are taken in the 200 programs with interrupts of a regression run.
 The clocks from a request to the handler were not measured.
 
+## Segment registers
+
+Loads, stores, stack changes and far transfers agree with Unicorn in 300 real-mode programs and in the protected-mode
+cases of the exception programs, which also load bad descriptors and return to level 3. The segment base is applied;
+limits, read and write rights and null selectors are not checked at an access. Unicorn does not set the accessed bit
+on IRET or far transfers, so the bench does. On an outward
+return it keeps the RPL bits of a null FS or GS but not of DS or ES; the core gives selector 0 to all four (ASSUMPTION P23).
+
 ## Pipeline
 
 The core has the twelve stages of the P6 ([specification](../spec/spec.md)). It had nine: the predictor's answer and the cache

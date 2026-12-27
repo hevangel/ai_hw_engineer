@@ -1,6 +1,7 @@
 // System state and the sequences that change it: exception and interrupt
 // delivery through interrupt and trap gates, IRET, MOV CR, LGDT, LIDT, LTR,
-// INVLPG, CLI and STI (V3 chapters 2 to 6).
+// INVLPG, CLI and STI, segment register loads, far jumps, calls and returns
+// (V3 chapters 2 to 6). The last group also works without CR0.PE.
 //
 // A state machine and not microcode (ASSUMPTION P21). It starts when the
 // oldest micro-op reports an exception or is a system instruction. By then
@@ -14,7 +15,7 @@
 // ASSUMPTION P22: the vector is on `intr_vec` in the clock of `inta`; the
 // bus cycles of the acknowledge come with the bus unit.
 //
-// Not there: task gates and task switches, 16-bit gates and stacks, LDT,
+// Not there: task gates and task switches, call gates, 16-bit gates, LDT,
 // virtual-8086 mode. These stop the core.
 module p6_sys
     import p6_pkg::*;
@@ -39,12 +40,16 @@ module p6_sys
     input  logic [31:0]   f_cr2,
     input  logic [31:0]   eip, next,
     input  lreg_t         dst,
+    input  logic [1:0]    osz,                   // operand size of a system instruction
     input  logic          sb_empty,
     input  logic          df,
     // Registers, only written while nothing is in the engine
-    input  logic [31:0]   esp, t0,
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic [31:0]   esp, t0, t1,           // t1 holds a selector
+    /* verilator lint_on UNUSEDSIGNAL */
     input  logic [5:0]    af,
     output logic          reg_we,
+    output logic          reg_w16,
     output lreg_t         reg_r,
     output logic [31:0]   reg_d,
     output logic          fl_we,
@@ -81,11 +86,12 @@ module p6_sys
     output logic [7:0]    ev_vec,
     output logic [31:0]   ev_err, ev_eip
 );
-    typedef enum logic [4:0] {
+    typedef enum logic [5:0] {
         IDLE, DRAIN, START, MT, MA,
         GATE, GATEC, CSC, TSSR, TSSC, SSC, ACC1, ACC2, PUSH, COMMIT,
         POPC, RCS, ROUT, RSS, RACC1, RACC2, RET,
-        DTR, TRD, DONE, SHUT, HALT
+        DTR, TRD, DONE, SHUT, HALT, RSSC,
+        SEG, SEGD, SEGC, FAR, FARD, FARP, FARC
     } st_t;
     st_t st, ret;
 
@@ -93,7 +99,9 @@ module p6_sys
     logic [31:0] gdt_base, idt_base, tr_base;
     logic [15:0] gdt_limit, idt_limit;
     logic [31:0] tr_limit;
-    logic [15:0] cs_sel, ss_sel;
+    logic [5:0][15:0] sel;
+    logic [5:0][1:0]  sdpl;                      // of the descriptor in each
+    logic [5:0]       sconf;                     // ... conforming code: kept by an outward return
     logic [1:0]  cpl;
     logic        cs32, ss32;
     logic [17:0] eflh;                           // EFLAGS 31-14, 13-12 (IOPL), 9-8 (IF, TF)
@@ -105,7 +113,7 @@ module p6_sys
     always_comb begin
         sys.cs32 = cs32; sys.ss32 = ss32;
         sys.efl = 32'h2; sys.efl[31:14] = eflh; sys.efl[13:12] = iopl; sys.efl[9] = ifl; sys.efl[8] = tf;
-        sys.base = base;
+        sys.base = base; sys.sel = sel;
         sys.pe = cr0[0]; sys.pg = cr0[31]; sys.wp = cr0[16];
         sys.pse = cr4[4]; sys.pae = cr4[5]; sys.pge = cr4[7];
         sys.user = cpl == 3; sys.cr3 = cr3;
@@ -116,6 +124,8 @@ module p6_sys
     logic [9:0]  rcode;
     logic [31:0] reip, rnext;
     lreg_t       rdst;
+    logic        wide;                           // 32-bit operands
+    logic [2:0]  tgt;                            // segment register to load
     logic [3:0]  sop;                            // system instruction
     logic [2:0]  sf;                             // ... its field
     assign sop = rcode[3:0];
@@ -170,6 +180,20 @@ module p6_sys
     assign c_wd = (mwd >> {mdone[2:0], 3'b0}) << {off[2:0], 3'b0};
 
     // ------------------------------------------------------------------
+    // The stack: SP with a 16-bit stack segment
+    function automatic logic [31:0] spv(input logic [31:0] n);
+        return ss32 ? esp + n : {esp[31:16], esp[15:0] + n[15:0]};
+    endfunction
+    function automatic logic [31:0] stk(input logic [31:0] n);
+        logic [31:0] a;
+        a = spv(n);
+        return base[2] + (ss32 ? a : {16'b0, a[15:0]});
+    endfunction
+    logic [31:0] osize, rimm;
+    assign osize = wide ? 32'd4 : 32'd2;
+    assign rimm = sop == SY_RETF ? {16'b0, t0[15:0]} : 32'd0;
+
+    // ------------------------------------------------------------------
     // Descriptors
     // Not every bit of a descriptor or of EFLAGS is looked at
     /* verilator lint_off UNUSEDSIGNAL */
@@ -204,10 +228,10 @@ module p6_sys
         eflags[10] = df;
     end
     always_comb case (pi)
-        0: pword = {16'b0, ss_sel};
+        0: pword = {16'b0, sel[2]};
         1: pword = esp;
         2: begin pword = eflags; if (!swi && !hw && vec != 8) pword[16] = 1; end   // RF for faults
-        3: pword = {16'b0, cs_sel};
+        3: pword = {16'b0, sel[1]};
         4: pword = swi ? rnext : reip;
         default: pword = err;
     endcase
@@ -222,10 +246,13 @@ module p6_sys
     assign done_int = st == COMMIT;
     assign done_ret = st == RET;
     always_comb begin
-        reg_we = 0; reg_r = 5'd4; reg_d = nesp; fl_we = 0;
+        reg_we = 0; reg_w16 = 0; reg_r = 5'd4; reg_d = nesp; fl_we = 0;
         fl = {nfl[11], nfl[7], nfl[6], nfl[4], nfl[2], nfl[0]}; df_d = nfl[10];
         if (done_int || done_ret) reg_we = 1;
-        if (done_ret) fl_we = 1;
+        if (done_ret && sop == SY_IRET && !hw) fl_we = 1;
+        if (st == SEGC && sop == SY_POPSR) begin reg_we = 1; reg_d = spv(osize); end
+        if (st == SEGC && sop == SY_LSEG) begin reg_we = 1; reg_r = rdst; reg_d = t0; reg_w16 = !wide; end
+        if (st == FARC && sop == SY_CALLF) reg_we = 1;
         if (st == START && sop == SY_MOVFCR && rcode[9:8] == 2'b01 && cpl == 0 && sf inside {3'd0, 3'd2, 3'd3, 3'd4}) begin
             reg_we = 1; reg_r = rdst;
             reg_d = sf == 0 ? cr0 : sf == 2 ? cr2 : sf == 3 ? cr3 : cr4;
@@ -260,9 +287,9 @@ module p6_sys
                 if (nmi_req) begin vec <= 8'd2; nmi_pend <= 0; nmi_blk <= 1; end
                 else vec <= intr_vec;
                 err <= 0; rcode <= 10'h3ff;
-            end else if (fault && cr0[0]) begin
+            end else if (fault && (cr0[0] || (code[9:8] == 2'b01 && code[3:0] != 0))) begin
                 sti_shadow <= 0; hw <= 0;
-                rcode <= code; reip <= eip; rnext <= next; rdst <= dst; dlv <= 0; swi <= 0; st <= DRAIN;
+                rcode <= code; reip <= eip; rnext <= next; rdst <= dst; wide <= osz == 2; dlv <= 0; swi <= 0; st <= DRAIN;
                 if (code == {2'b0, 8'd14}) begin cr2 <= f_cr2; pf_err <= f_err; end
             end
             DRAIN: if (sb_empty) begin st <= START; forget <= 1; end
@@ -280,13 +307,17 @@ module p6_sys
                     else if (sop inside {SY_CLI, SY_STI}) begin
                         if (cpl > iopl) begin ev <= 0; `RAISE(8'd13, 32'd0) end
                         else begin ifl <= sop == SY_STI; if (sop == SY_STI && !ifl) sti_shadow <= 1; end
-                    end else if (sop != SY_IRET && cpl != 0) begin ev <= 0; `RAISE(8'd13, 32'd0) end
+                    end else if (sop inside {[SY_MOVTCR:SY_LTR]} && cpl != 0) begin ev <= 0; `RAISE(8'd13, 32'd0) end
                     else case (sop)
                         SY_IRET: begin
                             ev <= 0; dlv <= 0;
-                            if (eflags[14] || !ss32 || !cs32) begin st <= SHUT; stop_vector <= 32'h100; end
-                            else `ACCESS(base[2] + esp, 4'd8, 1'b0, 64'b0, cpl != 3, POPC)
+                            if (!cr0[0] || eflags[14]) begin st <= SHUT; stop_vector <= 32'h100; end
+                            else `ACCESS(stk(32'd0), 4'd8, 1'b0, 64'b0, cpl != 3, POPC)
                         end
+                        SY_RETF: begin ev <= 0; `ACCESS(stk(32'd0), wide ? 4'd8 : 4'd4, 1'b0, 64'b0, cpl != 3, POPC) end
+                        SY_MOVSR, SY_POPSR: begin ev <= 0; tgt <= sf; nsel <= t0[15:0]; st <= SEG; end
+                        SY_LSEG: begin ev <= 0; tgt <= sf; nsel <= t1[15:0]; st <= SEG; end
+                        SY_JMPF, SY_CALLF: begin ev <= 0; nsel <= t1[15:0]; neip <= wide ? t0 : {16'b0, t0[15:0]}; st <= FAR; end
                         SY_MOVTCR: case (sf)
                             0: if ((t0[31] && !t0[0]) || (t0[29] && !t0[30])) begin ev <= 0; `RAISE(8'd13, 32'd0) end
                                else begin cr0 <= (t0 & 32'he005003f) | 32'h10; tlb_flush_all <= 1; end
@@ -385,8 +416,8 @@ module p6_sys
                       `ACCESS((inner ? dbase(ssd) : base[2]) + nesp - 32'd4, 4'd4, 1'b1, {32'b0, pword}, ncpl != 3, PUSH)
                   end
             COMMIT: begin
-                cs_sel <= {nsel[15:2], ncpl}; base[1] <= dbase(csd); cs32 <= 1; cpl <= ncpl;
-                if (inner) begin ss_sel <= nss; base[2] <= dbase(ssd); ss32 <= 1; end
+                sel[1] <= {nsel[15:2], ncpl}; base[1] <= dbase(csd); cs32 <= 1; cpl <= ncpl; sdpl[1] <= csd[46:45]; sconf[1] <= csd[42];
+                if (inner) begin sel[2] <= nss; base[2] <= dbase(ssd); ss32 <= 1; sdpl[2] <= ncpl; end
                 tf <= 0; eflh[0] <= 0; eflh[2] <= 0; eflh[3] <= 0;        // NT, RF, VM
                 if (!gate[40]) ifl <= 0;          // an interrupt gate
                 go_la <= dbase(csd) + neip; st <= DONE; dlv <= 0;
@@ -394,14 +425,17 @@ module p6_sys
             end
 
             // --------------------------------------------------------------
-            // IRET
+            // IRET and RETF
             POPC: begin
-                neip <= mrd[31:0]; nsel <= mrd[47:32];
-                `ACCESS(base[2] + esp + 32'd8, 4'd4, 1'b0, 64'b0, cpl != 3, RCS)
+                neip <= wide || sop == SY_IRET ? mrd[31:0] : {16'b0, mrd[15:0]};
+                nsel <= wide || sop == SY_IRET ? mrd[47:32] : mrd[31:16];
+                if (sop == SY_IRET) `ACCESS(stk(32'd8), 4'd4, 1'b0, 64'b0, cpl != 3, RCS)
+                else st <= RCS;
             end
             RCS: begin
-                nfl <= mrd[31:0]; outer <= nsel[1:0] > cpl; ncpl <= nsel[1:0];
-                if (mrd[17] && cpl == 0) begin st <= SHUT; stop_vector <= 32'h100; end
+                nfl <= mrd[31:0]; ncpl <= cr0[0] ? nsel[1:0] : 2'd0; outer <= cr0[0] && nsel[1:0] > cpl;
+                if (!cr0[0]) begin nesp <= spv(osize + osize + rimm); st <= RET; end
+                else if (sop == SY_IRET && mrd[17] && cpl == 0) begin st <= SHUT; stop_vector <= 32'h100; end
                 else if (nsel[15:2] == 0) `RAISE(8'd13, 32'd0)
                 else if (nsel[2]) begin st <= SHUT; stop_vector <= 32'h100; end
                 else if (!in_gdt(nsel) || nsel[1:0] < cpl) `RAISE(8'd13, sel_err(nsel, 1'b0))
@@ -411,22 +445,24 @@ module p6_sys
                 csd <= mrd;
                 if (!mrd[44] || !mrd[43] || (mrd[42] ? mrd[46:45] > ncpl : mrd[46:45] != ncpl)) `RAISE(8'd13, sel_err(nsel, 1'b0))
                 else if (!mrd[47]) `RAISE(8'd11, sel_err(nsel, 1'b0))
-                else if (!mrd[54]) begin st <= SHUT; stop_vector <= 32'h100; end
-                else if (outer) `ACCESS(base[2] + esp + 32'd12, 4'd8, 1'b0, 64'b0, cpl != 3, RSS)
-                else begin nesp <= esp + 32'd12; st <= RACC1; end
+                else if (outer) `ACCESS(stk(sop == SY_IRET ? 32'd12 : osize + osize + rimm), wide || sop == SY_IRET ? 4'd8 : 4'd4, 1'b0, 64'b0, cpl != 3, RSS)
+                else begin nesp <= spv(sop == SY_IRET ? 32'd12 : osize + osize + rimm); st <= RACC1; end
             end
             RSS: begin
-                nesp <= mrd[31:0]; nss <= mrd[47:32];
-                if (mrd[47:34] == 0) `RAISE(8'd13, 32'd0)
-                else if (mrd[34] || !in_gdt(mrd[47:32]) || mrd[33:32] != ncpl) `RAISE(8'd13, sel_err(mrd[47:32], 1'b0))
-                else `ACCESS(gdt_base + {16'b0, mrd[47:35], 3'b0}, 4'd8, 1'b0, 64'b0, 1'b1, RACC1)
+                nesp <= (wide || sop == SY_IRET ? mrd[31:0] : {16'b0, mrd[15:0]}) + rimm;
+                nss <= wide || sop == SY_IRET ? mrd[47:32] : mrd[31:16];
+                st <= RSSC;
+            end
+            RSSC: begin
+                if (nss[15:2] == 0) `RAISE(8'd13, 32'd0)
+                else if (nss[2] || !in_gdt(nss) || nss[1:0] != ncpl) `RAISE(8'd13, sel_err(nss, 1'b0))
+                else `ACCESS(gdt_base + {16'b0, nss[15:3], 3'b0}, 4'd8, 1'b0, 64'b0, 1'b1, RACC1)
             end
             RACC1: begin
                 if (outer && ret == RACC1) begin     // the stack descriptor has just been read
                     ssd <= mrd; ret <= RACC2;
                     if (!mrd[44] || mrd[43] || !mrd[41] || mrd[46:45] != ncpl) `RAISE(8'd13, sel_err(nss, 1'b0))
                     else if (!mrd[47]) `RAISE(8'd12, sel_err(nss, 1'b0))
-                    else if (!mrd[54]) begin st <= SHUT; stop_vector <= 32'h100; end
                 end else if (!csd[40]) begin
                     csd[40] <= 1; `ACCESS(gsel + 32'd5, 4'd1, 1'b1, {56'b0, csd[47:41], 1'b1}, 1'b1, RACC2)
                 end else st <= RACC2;
@@ -435,14 +471,78 @@ module p6_sys
                    else if (outer && !csd[40]) begin csd[40] <= 1; `ACCESS(gsel + 32'd5, 4'd1, 1'b1, {56'b0, csd[47:41], 1'b1}, 1'b1, RACC2) end
                    else st <= RET;
             RET: begin
-                cs_sel <= nsel; base[1] <= dbase(csd); cs32 <= 1; cpl <= ncpl;
-                if (outer) begin ss_sel <= nss; base[2] <= dbase(ssd); ss32 <= 1; end
-                nmi_blk <= 0;
-                // What the level before the return may change
-                tf <= nfl[8]; eflh[0] <= nfl[14]; eflh[2] <= 0; eflh[4] <= nfl[18]; eflh[7] <= nfl[21];
-                if (cpl <= iopl) ifl <= nfl[9];
-                if (cpl == 0) begin iopl <= nfl[13:12]; eflh[5] <= nfl[19]; eflh[6] <= nfl[20]; end
-                go_la <= dbase(csd) + neip; st <= DONE; ev <= 1; ev_eip <= reip;
+                sel[1] <= nsel; base[1] <= cr0[0] ? dbase(csd) : {12'b0, nsel, 4'b0}; cpl <= ncpl;
+                if (cr0[0]) begin cs32 <= csd[54]; sdpl[1] <= csd[46:45]; sconf[1] <= csd[42]; end
+                if (outer) begin
+                    sel[2] <= nss; base[2] <= dbase(ssd); ss32 <= ssd[54]; sdpl[2] <= ncpl;
+                    // Data segments that the outer level may not use become null, with
+                    // selector 0 (V2, IRET and RET). ASSUMPTION P23: a register that is
+                    // already null counts as data of DPL 0 and gets selector 0 too
+                    for (int s = 0; s < 6; s++) if (s != 1 && s != 2 && !sconf[s] && sdpl[s] < ncpl) begin sel[s] <= 0; base[s] <= 0; sdpl[s] <= 0; end
+                end
+                if (sop == SY_IRET) begin
+                    nmi_blk <= 0;
+                    // What the level before the return may change
+                    tf <= nfl[8]; eflh[0] <= nfl[14]; eflh[2] <= 0; eflh[4] <= nfl[18]; eflh[7] <= nfl[21];
+                    if (cpl <= iopl) ifl <= nfl[9];
+                    if (cpl == 0) begin iopl <= nfl[13:12]; eflh[5] <= nfl[19]; eflh[6] <= nfl[20]; end
+                end
+                go_la <= (cr0[0] ? dbase(csd) : {12'b0, nsel, 4'b0}) + neip; st <= DONE; ev <= 1; ev_eip <= reip;
+            end
+
+            // --------------------------------------------------------------
+            // Data and stack segment registers. Without CR0.PE the base is the
+            // selector times 16; limits stay
+            SEG: if (!cr0[0]) st <= SEGC;
+                 else if (nsel[15:2] == 0) begin if (tgt == 2) `RAISE(8'd13, 32'd0) else st <= SEGC; end
+                 else if (nsel[2]) begin st <= SHUT; stop_vector <= 32'h100; end
+                 else if (!in_gdt(nsel)) `RAISE(8'd13, sel_err(nsel, 1'b0))
+                 else `ACCESS(gsel, 4'd8, 1'b0, 64'b0, 1'b1, SEGD)
+            SEGD: begin
+                csd <= mrd;
+                if (tgt == 2 ? !mrd[44] || mrd[43] || !mrd[41] || nsel[1:0] != cpl || mrd[46:45] != cpl :
+                    !mrd[44] || (mrd[43] && !mrd[41]) || (!(mrd[43] && mrd[42]) && (nsel[1:0] > mrd[46:45] || cpl > mrd[46:45])))
+                    `RAISE(8'd13, sel_err(nsel, 1'b0))
+                else if (!mrd[47]) `RAISE(tgt == 2 ? 8'd12 : 8'd11, sel_err(nsel, 1'b0))
+                else if (!mrd[40]) `ACCESS(gsel + 32'd5, 4'd1, 1'b1, {56'b0, mrd[47:41], 1'b1}, 1'b1, SEGC)
+                else st <= SEGC;
+            end
+            SEGC: begin
+                sel[tgt] <= nsel;
+                if (!cr0[0]) base[tgt] <= {12'b0, nsel, 4'b0};
+                else if (nsel[15:2] == 0) begin base[tgt] <= 0; sdpl[tgt] <= 0; sconf[tgt] <= 0; end
+                else begin
+                    base[tgt] <= dbase(csd); sdpl[tgt] <= csd[46:45]; sconf[tgt] <= csd[43] && csd[42];
+                    if (tgt == 2) ss32 <= csd[54];
+                end
+                if (tgt == 2) sti_shadow <= 1;     // as after STI
+                go_la <= base[1] + rnext; st <= DONE; ev <= 1; ev_eip <= reip;
+            end
+
+            // --------------------------------------------------------------
+            // Far jump and call, to a code segment
+            FAR: if (!cr0[0]) st <= FARP;
+                 else if (nsel[15:2] == 0) `RAISE(8'd13, 32'd0)
+                 else if (nsel[2]) begin st <= SHUT; stop_vector <= 32'h100; end
+                 else if (!in_gdt(nsel)) `RAISE(8'd13, sel_err(nsel, 1'b0))
+                 else `ACCESS(gsel, 4'd8, 1'b0, 64'b0, 1'b1, FARD)
+            FARD: begin
+                csd <= mrd;
+                if (!mrd[44]) begin st <= SHUT; stop_vector <= 32'h100; end      // gates and TSSs
+                else if (!mrd[43] || (mrd[42] ? mrd[46:45] > cpl : nsel[1:0] > cpl || mrd[46:45] != cpl)) `RAISE(8'd13, sel_err(nsel, 1'b0))
+                else if (!mrd[47]) `RAISE(8'd11, sel_err(nsel, 1'b0))
+                else if (!mrd[40]) `ACCESS(gsel + 32'd5, 4'd1, 1'b1, {56'b0, mrd[47:41], 1'b1}, 1'b1, FARP)
+                else st <= FARP;
+            end
+            FARP: if (sop == SY_CALLF) begin
+                      nesp <= spv(32'd0 - osize - osize);
+                      `ACCESS(stk(32'd0 - osize - osize), wide ? 4'd8 : 4'd4, 1'b1,
+                              wide ? {16'b0, sel[1], rnext} : {32'b0, sel[1], rnext[15:0]}, cpl != 3, FARC)
+                  end else st <= FARC;
+            FARC: begin
+                if (cr0[0]) begin sel[1] <= {nsel[15:2], cpl}; base[1] <= dbase(csd); cs32 <= csd[54]; sdpl[1] <= csd[46:45]; sconf[1] <= csd[42]; end
+                else begin sel[1] <= nsel; base[1] <= {12'b0, nsel, 4'b0}; end
+                go_la <= (cr0[0] ? dbase(csd) : {12'b0, nsel, 4'b0}) + neip; st <= DONE; ev <= 1; ev_eip <= reip;
             end
 
             // --------------------------------------------------------------
@@ -471,7 +571,8 @@ module p6_sys
             cr3 <= rst_sys.cr3; base <= rst_sys.base; cs32 <= rst_sys.cs32; ss32 <= rst_sys.ss32;
             eflh <= rst_sys.efl[31:14]; iopl <= rst_sys.efl[13:12]; ifl <= rst_sys.efl[9]; tf <= rst_sys.efl[8];
             cpl <= rst_sys.user ? 2'd3 : 2'd0;
-            cs_sel <= rst_sys.user ? 16'h1b : 16'h08; ss_sel <= rst_sys.user ? 16'h23 : 16'h10;
+            sel <= rst_sys.sel; sconf <= '0;
+            for (int s = 0; s < 6; s++) sdpl[s] <= rst_sys.sel[s][1:0];
             gdt_base <= 0; idt_base <= 0; tr_base <= 0; gdt_limit <= 0; idt_limit <= 0; tr_limit <= 0;
         end
         `undef ACCESS

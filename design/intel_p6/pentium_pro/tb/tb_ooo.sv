@@ -21,7 +21,7 @@ module tb_ooo;
     bit taking = 0; int unsigned taken_ints = 0;
     assign int_take = at_boundary && taking;
     // The system unit's way into the register file is idle here
-    logic sy_we = 0, sy_fwe = 0; lreg_t sy_r = 0; logic [31:0] sy_d = 0, sy_esp, sy_t0; logic [5:0] sy_f = 0, sy_af;
+    logic sy_we = 0, sy_w16 = 0, sy_fwe = 0; lreg_t sy_r = 0; logic [31:0] sy_d = 0, sy_esp, sy_t0, sy_t1; logic [5:0] sy_f = 0, sy_af;
     p6_ooo #(.ROB_N(ROB_N), .RS_N(RS_N), .INORDER(INORDER)) dut (.*);
 
     // What a micro-op computes. The value depends on every operand bit that it may read.

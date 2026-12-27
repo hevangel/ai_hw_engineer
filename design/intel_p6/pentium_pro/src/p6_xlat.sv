@@ -26,7 +26,10 @@ module p6_xlat
         else if (x.bad) flt = 13;
         else if (!x.tb) case (x.op) inside
             [8'h00:8'h3f], [8'h80:8'h83]: if (!x.op[7] && x.op[2:1] == 3) begin
-                if (x.op[5] && x.op[0]) l = x.op[4] ? L_AAA : L_DAA; else flt = V_NOTYET;   // segment registers
+                if (x.op[5] && x.op[0]) l = x.op[4] ? L_AAA : L_DAA;
+                else if (x.op[5]) flt = V_NOTYET;
+                else if (x.op[0]) begin l = L_POPSYS; flt = sy(x.op[5:3], SY_POPSR); end
+                else l = L_PUSHSR;
             end else if (!x.op[7] && x.op[2]) l = two ? L_ADCA : L_ALUA;
             else if (!x.op[7] && x.op[1]) l = m ? (two ? L_ADC_M1 : L_ALU_M1) : two ? L_ADC1 : L_ALU1;
             else l = m ? (two ? L_ADC_M : f == 7 ? L_CMP_M : L_ALU_M) : two ? L_ADC0 : L_ALU0;
@@ -44,6 +47,12 @@ module p6_xlat
             8'h86, 8'h87: l = m ? L_XCHG_M : L_XCHG;
             8'h88, 8'h89: l = m ? L_ST : L_MOVMR;
             8'h8a, 8'h8b: l = m ? L_LD : L_MOVRM;
+            8'h8c: if (x.rg < 6) l = m ? L_MOVSEG_M : L_MOVSEG;
+            8'h8e: if (x.rg < 6 && x.rg != 1) begin l = m ? L_SYSM : L_SYSR; flt = sy(x.rg, SY_MOVSR); end
+            8'hc4, 8'hc5: if (m) begin l = L_FARLD; flt = sy(x.op[0] ? 3'd3 : 3'd0, SY_LSEG); end
+            8'h9a: begin l = L_FARIMM; flt = sy(1, SY_CALLF); end
+            8'hea: begin l = L_FARIMM; flt = sy(1, SY_JMPF); end
+            8'hca, 8'hcb: begin l = L_RETF; flt = sy(1, SY_RETF); end
             8'h8d: if (m) l = x.os && !x.as ? L_LEAX : L_LEA;
             8'h8f: if (x.rg == 0) l = m ? L_POP_M : x.rm == 4 ? L_POPSPX : L_POP_R;
             8'h90, 8'hfc, 8'hfd: l = L_NOP;      // the decoder keeps the direction flag
@@ -101,7 +110,7 @@ module p6_xlat
                 4: begin l = m ? L_JIND_M : L_JIND; br = 1; bt = BT_JUMP; end
                 6: l = m ? L_PUSH_M : L_PUSH_R;
                 7: ;
-                default: flt = V_NOTYET;
+                default: if (m) begin l = L_FARLD; flt = sy(1, x.rg == 3 ? SY_CALLF : SY_JMPF); end
             endcase
             8'hd6, 8'hf1: ;
             default: flt = V_NOTYET;
@@ -113,6 +122,9 @@ module p6_xlat
             8'h01: if (x.mem && x.os && x.as && x.rg inside {3'd2, 3'd3, 3'd7}) begin
                     l = L_SYSA; flt = sy(x.seg, x.rg == 2 ? SY_LGDT : x.rg == 3 ? SY_LIDT : SY_INVLPG);
                 end else flt = V_NOTYET;
+            8'ha0, 8'ha8: l = L_PUSHSR;
+            8'ha1, 8'ha9: begin l = L_POPSYS; flt = sy(x.op[5:3], SY_POPSR); end
+            8'hb2, 8'hb4, 8'hb5: if (x.mem) begin l = L_FARLD; flt = sy(x.op[2:0], SY_LSEG); end
             8'h20: if (!x.mem) begin l = L_SYSD; flt = sy(x.rg, SY_MOVFCR); end
             8'h22: if (!x.mem) begin l = L_SYSR; flt = sy(x.rg, SY_MOVTCR); end
             [8'h40:8'h4f]: l = m ? L_CMOV_M : L_CMOV;

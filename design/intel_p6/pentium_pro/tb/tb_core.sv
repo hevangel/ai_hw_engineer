@@ -16,7 +16,7 @@ module tb_core
     output logic [1:0]        s_ev,
     output logic [7:0]        s_vec,
     output logic [31:0]       s_err, s_eip, s_d,
-    output logic              s_we, s_fwe, s_df,
+    output logic              s_we, s_w16, s_fwe, s_df,
     output logic [4:0]        s_r,
     output logic [5:0]        s_f,
     output logic          halted,
@@ -45,6 +45,9 @@ module tb_core
         rst_sys = '0; rst_sys.cs32 = mode32; rst_sys.ss32 = mode32; rst_sys.efl = 32'h2;
         {rst_sys.pe, rst_sys.pge, rst_sys.pae, rst_sys.pse, rst_sys.wp, rst_sys.pg} = paging; rst_sys.cr3 = cr3;
         for (int i = 0; i < 6; i++) rst_sys.base[i] = base;
+        // Selectors as lockstep.cpp has them in the reference: ES CS SS DS FS GS
+        if (paging[5]) rst_sys.sel = {16'h0, 16'h0, 16'h23, 16'h10, 16'h08, 16'h23};
+        else if (!mode32) rst_sys.sel = {base[19:4] + 16'h40, base[19:4] + 16'h30, base[19:4], base[19:4] + 16'h20, base[19:4], base[19:4] + 16'h10};
         // Different segments in 16-bit programs, as lockstep.cpp sets them
         if (!mode32) begin rst_sys.base[0] = base + 32'h100; rst_sys.base[2] = base + 32'h200; rst_sys.base[4] = base + 32'h300; rst_sys.base[5] = base + 32'h400; end
     end
@@ -54,6 +57,7 @@ module tb_core
     assign rq_pa[2:0] = 0; assign ev_pa[4:0] = 0; assign irq_pa[2:0] = 0;
     assign sb_empty = dut.u_mob.sb_empty; assign t_df = dut.df;
     assign s_ev = dut.sev, s_vec = dut.sev_vec, s_err = dut.sev_err, s_eip = dut.sev_eip;
+    assign s_w16 = dut.sw16;
     assign s_we = dut.swe, s_r = dut.sreg_r, s_d = dut.sreg_d, s_fwe = dut.sfl, s_f = dut.sfl_d, s_df = dut.sdf;
     // Events of the stages; from stage 8 on those of the micro-op that was followed there
     logic [11:0] ev; tag_t ft; logic [3:0] fp; logic [7:0] fn; logic fk, fa; logic [11:0][7:0] tm;

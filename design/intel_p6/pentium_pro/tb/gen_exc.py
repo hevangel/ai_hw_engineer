@@ -66,10 +66,21 @@ def desc(base, limit, access, flags):
     return struct.pack("<HHBBBB", limit & 0xffff, base & 0xffff, base >> 16 & 0xff, access, limit >> 16 & 0xf | flags << 4, base >> 24)
 
 
-mem[GDT:GDT + 48] = (bytes(8) + desc(0, 0xfffff, 0x9a, 0xc) + desc(0, 0xfffff, 0x92, 0xc) + desc(0, 0xfffff, 0xfa, 0xc)
-                     + desc(0, 0xfffff, 0xf3, 0xc) + desc(TSS, 0x67, 0x89, 0))
+GDT_N = 16
+mem[GDT:GDT + 8 * GDT_N] = (bytes(8) + desc(0, 0xfffff, 0x9a, 0xc) + desc(0, 0xfffff, 0x92, 0xc) + desc(0, 0xfffff, 0xfa, 0xc)
+                            + desc(0, 0xfffff, 0xf3, 0xc) + desc(TSS, 0x67, 0x89, 0)
+                            + desc(0x1000, 0xfffff, 0xf2, 0xc)     # 30h: data, level 3, based
+                            + desc(0x2000, 0xfffff, 0x92, 0xc)     # 38h: data, level 0, based
+                            + desc(0x3000, 0xfffff, 0xf2, 0x4)     # 40h: data, level 3, 16-bit, based
+                            + desc(0, 0xfffff, 0x72, 0xc)          # 48h: data, level 3, not present
+                            + desc(0, 0xfffff, 0x98, 0xc)          # 50h: code, execute only
+                            + desc(0, 0xfffff, 0x9a, 0xc)          # 58h: code, level 0
+                            + desc(0, 0xfffff, 0x9e, 0xc)          # 60h: code, conforming
+                            + desc(0, 0xfffff, 0xfa, 0xc)          # 68h: code, level 3
+                            + desc(0, 0xfffff, 0x92, 0xc)          # 70h: data, level 0, a second stack
+                            + desc(0, 0xfffff, 0xf2, 0xc))         # 78h: data, level 3, a second stack
 struct.pack_into("<IH", mem, TSS + 4, STACK0, DATA0)
-struct.pack_into("<HI", mem, PSEUDO, 47, GDT)
+struct.pack_into("<HI", mem, PSEUDO, 8 * GDT_N - 1, GDT)
 struct.pack_into("<HI", mem, PSEUDO + 8, NVEC * 8 - 1, IDT)
 
 
@@ -114,7 +125,7 @@ for v in (0, 6):                                  # faults: go on at RESUME
     common[v] = handler(False)
     emit(f"mov eax, dword ptr [{RESUME}]; mov dword ptr [esp], eax")
     back()
-for v in (8, 11, 13):
+for v in (8, 11, 12, 13):
     common[v] = handler(True)
     emit(f"add esp, 4; mov eax, dword ptr [{RESUME}]; mov dword ptr [esp], eax")
     back()
@@ -133,7 +144,7 @@ emit(f"pop eax; add esp, 4; mov eax, dword ptr [{RESUME}]; mov dword ptr [esp], 
 back()
 # Hardware interrupts: vectors 20h to 27h, two that are exceptions with an error code
 # elsewhere (10, 12), and NMI
-for v in [2, 10, 12] + list(range(0x20, 0x28)):
+for v in [2, 10, 17] + list(range(0x20, 0x28)):
     common[v] = handler(False)
     back()
 # End of the program, reached from level 3
@@ -175,6 +186,14 @@ def resume():
 
 absent = [0x80 + i for i in range(12)]            # pages from 80000h that are mapped on demand
 rng.shuffle(absent)
+
+
+def load(seg, s, user):
+    if rng.random() < .5:
+        emit(f"mov eax, {s}; mov {seg}, ax")
+    else:
+        emit(f"push {s}")
+        raw({"es": b"\x07", "ds": b"\x1f", "fs": b"\x0f\xa1", "gs": b"\x0f\xa9"}[seg])
 
 
 def case(kind, user):
@@ -253,6 +272,96 @@ def case(kind, user):
         for _ in range(rng.randrange(3, 12)):
             noise()
         emit(rng.choice(["sti", "sti; cli; sti", "sti; nop"]))
+    elif kind == "sreg":                          # loads and stores of the data segment registers
+        seg = rng.choice(["es", "fs", "gs", "ds"])
+        sels = [0x23, 0x33, 0x43, 0x7b] + ([] if user else [0x30, 0x38, 0x10, 0x70, 0x58, 0x60])
+        if seg != "ds":
+            sels += [0, 3]
+        s = rng.choice(sels)
+        load(seg, s, user)
+        emit(f"mov eax, {seg}; add ebx, eax; push {seg}; pop eax; add ebx, eax; mov word ptr [{DATA + 0x100 + 2 * rng.randrange(16)}], {seg}")
+        if s not in (0, 3):
+            a = DATA - 0x4000 + 4 * rng.randrange(64)     # through the new base
+            emit(f"add ebx, dword ptr {seg}:[{a}]; mov dword ptr {seg}:[{a + 0x200}], ebx")
+        emit(f"mov ax, {0x23 if seg != 'fs' else rng.choice([0x23, 0x33])}; mov {seg}, ax")
+    elif kind == "lxs":                           # LDS and its siblings
+        op, seg = rng.choice([(b"\xc4", "es"), (b"\x0f\xb4", "fs"), (b"\x0f\xb5", "gs"), (b"\xc5", "ds"), (b"\x0f\xb2", "ss")])
+        ptr = DATA + 0x180 + 8 * rng.randrange(8)
+        sel = (0x7b if user else 0x70) if seg == "ss" else rng.choice([0x23, 0x33, 0x43])
+        value = STACK3 - 0x1000 if seg == "ss" else rng.getrandbits(32)
+        if seg == "ss":                           # LSS ESP, [ptr] onto the second stack, and back
+            emit(f"mov edx, esp; mov dword ptr [{ptr}], esp; mov word ptr [{ptr + 4}], {sel}")
+            raw(b"\x0f\xb2\x25" + struct.pack("<I", ptr))
+            emit(f"push ebx; pop eax; mov ax, {0x23 if user else 0x10}; mov ss, ax")
+        else:
+            emit(f"mov dword ptr [{ptr}], {value}; mov word ptr [{ptr + 4}], {sel}")
+            raw(op + b"\x35" + struct.pack("<I", ptr))   # ..., ESI
+            emit(f"add ebx, esi; mov eax, {seg}; add ebx, eax; mov ax, 0x23; mov {seg}, ax")
+    elif kind == "stack":                         # MOV SS and POP SS
+        sel = 0x7b if user else 0x70
+        emit(f"mov eax, {sel}")
+        if rng.random() < .5:
+            emit("mov ss, ax")
+        else:
+            emit("push eax")
+            raw(b"\x17")                           # POP SS
+        emit(f"push ebx; pop eax; mov eax, ss; add ebx, eax; mov ax, {0x23 if user else 0x10}; mov ss, ax")
+    elif kind == "badseg":                        # descriptors that may not be loaded
+        rpl = 3 if user else 0
+        what = rng.choice(["outside", "absent", "priv", "ssnull", "sstype", "ssabsent", "cs", "farjmp", "farabsent", "exec"])
+        p = resume()
+        if what == "outside":
+            s = 8 * rng.randrange(GDT_N, 200) | rpl
+            emit(f"mov eax, {s}"); expect(13, 13, s & ~3, emit("mov fs, ax"))
+        elif what == "absent":
+            emit("mov eax, 0x4b"); expect(11, 11, 0x48, emit("mov es, ax"))
+        elif what == "priv" and user:
+            emit("mov eax, 0x3b"); expect(13, 13, 0x38, emit("mov gs, ax"))
+        elif what == "ssnull":
+            emit("xor eax, eax"); expect(13, 13, 0, emit("mov ss, ax"))
+        elif what == "sstype":
+            s = 0x1b if user else 0x08
+            emit(f"mov eax, {s}"); expect(13, 13, s & ~3, emit("mov ss, ax"))
+        elif what == "ssabsent" and user:
+            emit("mov eax, 0x4b"); expect(12, 12, 0x48, emit("mov ss, ax"))
+        elif what == "cs":
+            expect(6, 6, 0, raw(b"\x8e\xc8"))        # MOV CS, AX
+        elif what == "farjmp":                    # to a data segment
+            expect(13, 13, 0x30, here()); raw(b"\xea" + struct.pack("<IH", here(), 0x30 | rpl))
+        elif what == "farabsent":
+            expect(13, 13, 0x48, here()); raw(b"\xea" + struct.pack("<IH", here(), 0x48 | rpl))
+        elif what == "exec":                      # an execute-only segment cannot be read
+            emit("mov eax, 0x50"); expect(13, 13, 0x50, emit("mov es, ax"))
+        p(here())
+    elif kind == "far":                           # far jumps, calls and returns at this level
+        other = 0x68 | 3 if user else rng.choice([0x58, 0x60])
+        home = 0x1b if user else 0x08
+        raw(b"\xea" + struct.pack("<IH", here() + 7, other))
+        emit("mov eax, cs; add ebx, eax")
+        if rng.random() < .5:
+            raw(b"\xea" + struct.pack("<IH", here() + 7, home))
+        else:                                     # push the pair and return far
+            p = later(f"push {home}; push {{}}")
+            raw(b"\xcb")
+            p(here())
+        emit("mov eax, cs; add ebx, eax")
+        # CALL far to a routine that returns with RETF and drops an argument
+        p = later("jmp over; over: push {}" if False else "push {}")
+        skip = len(code); raw(b"\xeb\x00")
+        sub_at = here()
+        emit("mov eax, cs; add ebx, eax; add ebx, dword ptr [esp+8]")
+        n = rng.choice([4, 0])
+        raw(b"\xca" + struct.pack("<H", n) if n else b"\xcb")
+        code[skip + 1] = len(code) - skip - 2
+        p(rng.getrandbits(31))
+        if rng.random() < .5:
+            raw(b"\x9a" + struct.pack("<IH", sub_at, rng.choice([home, other])))
+        else:
+            ptr = DATA + 0x1c0
+            emit(f"mov dword ptr [{ptr}], {sub_at}; mov word ptr [{ptr + 4}], {home}")
+            raw(b"\xff\x1d" + struct.pack("<I", ptr))   # CALL FAR [ptr]
+        if not n:
+            emit("add esp, 4")
     elif kind == "pf" and paging and absent:
         n = absent.pop()
         a = n << 12 | rng.randrange(0, 4000) & ~3
@@ -294,7 +403,8 @@ def case(kind, user):
 
 KINDS = ["div", "ud", "int3", "int", "int0", "limit", "np", "cli", "cr", "ltr", "df", "pf", "pf", "pf", "prot", "fetch",
          "accessed", "iret", "remap", "remap",
-         "string", "string", "wait", "masked"]
+         "string", "string", "wait", "masked",
+         "sreg", "sreg", "sreg", "lxs", "lxs", "stack", "badseg", "badseg", "far", "far"]
 
 # main, at 10800h
 emit(f"mov esp, {STACK0}")
@@ -305,9 +415,15 @@ if irq:
 for _ in range(rng.randrange(8, 20)):
     case(rng.choice(KINDS), False)
 # Down to level 3
-p = later("push {}".format(DATA3) + "; push " + str(STACK3) + "; push 0x202; push " + str(CODE3) + "; push {}")
-emit("iretd")
+emit(f"mov ax, 0x38; mov fs, ax; mov ax, 0x30; mov gs, ax")
+if rng.random() < .5:
+    p = later("push {}".format(DATA3) + "; push " + str(STACK3) + "; push 0x202; push " + str(CODE3) + "; push {}")
+    emit("iretd")
+else:
+    p = later("push {}".format(DATA3) + "; push " + str(STACK3) + "; push " + str(CODE3) + "; push {}")
+    raw(b"\xcb")
 p(here())
+emit("mov eax, fs; add ebx, eax; mov eax, gs; add ebx, eax; mov ax, 0x23; mov fs, ax; mov gs, ax")
 for _ in range(rng.randrange(8, 20)):
     case(rng.choice(KINDS), True)
 noise()

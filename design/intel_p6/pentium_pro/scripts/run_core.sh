@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The core against the Unicorn emulator, instruction by instruction: random
 # programs of tb/gen_p6.py and the C programs of tb/bench; micro-op counts
-# and clocks (tb/test_front.py); programs with paging (tb/test_paging.sh) and with exceptions (tb/test_exc.sh); every opcode against the reference decoder (tb/tb_decode.sv). Then the C programs with single features off.
+# and clocks (tb/test_front.py); programs with paging (tb/test_paging.sh) with exceptions (tb/test_exc.sh) and with real-mode segments (tb/test_real.sh); every opcode against the reference decoder (tb/tb_decode.sv). Then the C programs with single features off.
 #   PROGRAMS  random programs per operand size and memory model (default 60)
 #   PAGED     programs of each kind with paging (default 30)
 #   EXC       programs with exceptions, flat and with paging (default 100 each)
@@ -23,6 +23,7 @@ S
 python tb/test_front.py work/core/lockstep work/front > work/front.log & front=$!
 bash tb/test_paging.sh work/core/lockstep ${PAGED:-30} > work/paging.log 2>&1 & paging=$!
 bash tb/test_exc.sh work/core/lockstep ${EXC:-100} > work/exc.log 2>&1 & exc=$!
+bash tb/test_real.sh work/core/lockstep ${REAL:-200} > work/real.log 2>&1 & real=$!
 n=${PROGRAMS:-60}
 {
     for m in 16 32; do
@@ -36,6 +37,8 @@ wait $paging || { cat work/paging.log; exit 1; }
 grep "PASS" work/paging.log
 wait $exc || { cat work/exc.log; exit 1; }
 grep "PASS" work/exc.log
+wait $real || { cat work/real.log; exit 1; }
+grep "PASS" work/real.log
 wait $front || { grep "FAIL" work/front.log; exit 1; }
 grep "clocks\|PASS\|mispred" work/front.log
 names=$(python tb/bench/images.py work/bench)

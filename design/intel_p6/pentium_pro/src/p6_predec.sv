@@ -71,6 +71,7 @@ module p6_predec
         if (!x.tb) case (x.op)
             8'hc2, 8'hca, 8'hc8: x.imm = {16'b0, u[15:0]};
             8'h9a, 8'hea: x.disp = {16'b0, x.os ? u[47:32] : u[31:16]};
+            8'hcb: x.imm = 0;
             default: ;
         endcase
         n = 5'(i.len) + 5'(pf.n);

@@ -22,9 +22,9 @@ package p6_ucode_pkg;
     } ox_t;
     typedef enum logic [4:0] {
         N_K, N_KV,                               // constant, also times the operand size
-        N_IM, N_SH, N_CC, N_FLT, N_DISP, N_TGT, N_IND, N_NIP,
+        N_IM, N_SH, N_CC, N_FLT, N_DISP, N_TGT, N_IND, N_NIP, N_SEL,
         // From here on only in lines of more than one micro-op
-        N_STEP, N_EFL, N_OFF, N_RET, N_BT, N_FFFF, N_IT, N_IT1, N_ENT
+        N_STEP, N_EFL, N_OFF, N_RET, N_BT, N_FFFF, N_IT, N_IT1, N_ENT, N_SELO, N_DISPS, N_SELI
     } ns_t;
     typedef enum logic [2:0] {F_0, F_C, F_O, F_A, F_CC, F_SH} fs_t;   // F_0 to F_A are the flag groups themselves
     typedef enum logic [2:0] {M_, M_EA, M_SS, M_ES, M_X} ms_t;        // the operand; [a] in SS, ES, the instruction's segment
@@ -55,7 +55,7 @@ package p6_ucode_pkg;
     typedef enum logic [7:0] {
         L_FAULT, L_NOP, L_ALU0, L_ALU1, L_ALUA, L_TEST, L_TESTA, L_INCO, L_INC, L_IMULI, L_IMUL, L_JCC, L_JMP, L_JCXZ, L_JIND,
         L_MOVMR, L_MOVRM, L_LD, L_LDA, L_MOVB, L_MOVV, L_MOVI, L_LEA, L_CBW, L_CWDE, L_CDQ, L_SAHF, L_LAHF, L_XLAT,
-        L_DAA, L_AAA, L_CMC, L_CLC, L_STC, L_NOT, L_NEG, L_MUL8, L_SHI, L_SHC, L_SHZ, L_SET, L_BT, L_BTI, L_ZXM, L_ZXR, L_SXM, L_SX8, L_SX16, L_BSWAP, L_SYS, L_SYSD,
+        L_DAA, L_AAA, L_CMC, L_CLC, L_STC, L_NOT, L_NEG, L_MUL8, L_SHI, L_SHC, L_SHZ, L_SET, L_BT, L_BTI, L_ZXM, L_ZXR, L_SXM, L_SX8, L_SX16, L_BSWAP, L_SYS, L_SYSD, L_MOVSEG,
 
         L_ALU_M1 = 64, L_ALU_M, L_CMP_M, L_ADC0, L_ADC1, L_ADCA, L_ADC_M1, L_ADC_M, L_SDW, L_SDV,
         L_TEST_M, L_INC_M, L_NOT_M, L_NEG_M, L_IMULI_M, L_IMUL_M,
@@ -71,6 +71,6 @@ package p6_ucode_pkg;
         L_CMOV, L_CMOV_M, L_SET_M, L_BT32, L_BT16, L_BTR, L_BTW, L_BT32W, L_BT16W, L_BTI_M, L_BTIW_M,
         L_SHLDI, L_SHLDC, L_SHLDZ, L_SHRDI, L_SHRDC, L_SHRDZ, L_SHLDI_M, L_SHLDC_M, L_SHLDZ_M, L_SHRDI_M, L_SHRDC_M, L_SHRDZ_M,
         L_CX, L_CXA, L_CX2, L_CXA2, L_CX_M, L_CX_M2, L_BSF, L_BSF_M, L_XADD, L_XADD_M, L_XADD_M2, L_CX8, L_CX8B, L_CX8C, L_CX8D,
-        L_SYSR, L_SYSA, L_SYSM
+        L_SYSR, L_SYSA, L_SYSM, L_MOVSEG_M, L_PUSHSR, L_POPSYS, L_FARLD, L_FARIMM, L_RETF
     } line_t;
 endpackage

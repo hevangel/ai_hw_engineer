@@ -103,6 +103,7 @@ module p6_fill
             N_IM: u.imm = x.imm;
             N_SH: u.imm = x.op[4] ? 32'd1 : x.imm;
             N_CC: u.imm = {28'b0, x.op[3:0]};
+            N_SEL: u.imm = {16'b0, sys.sel[x.rg]};
             N_FLT: u.imm = {22'b0, flt};
             N_DISP: u.imm = x.disp;
             N_TGT: u.imm = tgt;
@@ -122,6 +123,9 @@ module p6_fill
             N_IT: u.imm = it0;
             N_IT1: u.imm = it1;
             N_ENT: u.imm = ent;
+            N_SELO: u.imm = {16'b0, sys.sel[x.op[5:3]]};
+            N_DISPS: u.imm = x.disp + (v == 2 ? 32'd4 : 32'd2);
+            N_SELI: u.imm = {16'b0, x.disp[15:0]};
             default: ;
         endcase
     end

@@ -147,7 +147,9 @@ module p6_flow_ref
                 case (x.op)
                     8'h27, 8'h2f: put(A(P_0, x.op[3] ? X_DAS : X_DAA, R(EAX, 0), R(EAX, 0), no, 0, FA, FA));
                     8'h37, 8'h3f: put(A(P_0, x.op[3] ? X_AAS : X_AAA, R(EAX, 1), R(EAX, 1), no, 1, FA, FA));
-                    default: put(F(V_NOTYET));   // PUSH and POP of segment registers
+                    default: if (x.op[5]) put(F(V_NOTYET));
+                    else if (x.op[0]) begin put(RA(P_LD, T(0, v), v, R(ESP, sw), 0, 3'd2)); t = F(sy(x.op[5:3], 11)); t.d.sz = v; put(t); end
+                    else push(v, SI({16'b0, sys.sel[x.op[5:3]]}));   // PUSH of a segment register
                 endcase
             end else begin
                 op = {4'b0, x.op[5:3]};
@@ -260,6 +262,20 @@ module p6_flow_ref
             8'hc9: begin                         // LEAVE
                 put(RA(P_LD, T(0, v), v, R(EBP, sw), 0, 3'd2)); put(I(P_01, X_ADD, R(ESP, sw), R(EBP, sw), bytes(v), sw, 0, 0)); put(MOV(R(EBP, v), T(0, v)));
             end
+            8'h8c: if (x.rg > 5) put(F(6)); else if (m) begin put(EA(P_STA, no, 1)); put(SI({16'b0, sys.sel[x.rg]})); end
+                   else put(I(P_01, X_MOV, X(x.rm, v), no, {16'b0, sys.sel[x.rg]}, v, 0, 0));
+            8'h8e: if (x.rg > 5 || x.rg == 1) put(F(6)); else begin
+                if (m) put(EA(P_LD, T(0, 1), 1)); else put(MOV(T(0, 2), X(x.rm, 2)));
+                put(F(sy(x.rg, 10)));
+            end
+            8'hc4, 8'hc5: if (!m) put(F(6)); else begin
+                put(EA(P_LD, T(0, v), v)); put(EA(P_LD, T(1, 1), 1, bytes(v))); t = F(sy(x.op[0] ? 3 : 0, 12)); put(t);
+            end
+            8'h9a, 8'hea: begin
+                put(I(P_01, X_MOV, T(0, v), no, im, v, 0, 0)); put(I(P_01, X_MOV, T(1, 2), no, {16'b0, x.disp[15:0]}, 2, 0, 0));
+                put(F(sy(1, x.op == 8'h9a ? 14 : 13)));
+            end
+            8'hca, 8'hcb: begin put(I(P_01, X_MOV, T(0, 2), no, im, 2, 0, 0)); put(F(sy(1, 15))); end
             8'hcc: put(F(V_SOFT | 3));
             8'hcd: put(F(V_SOFT | {24'b0, im[7:0]}));
             8'hcf: if (x.os) put(F(sy(0, 1))); else put(F(V_NOTYET));    // IRETD
@@ -317,7 +333,9 @@ module p6_flow_ref
                 end
                 4: if (w8) put(F(6)); else begin src(v); jind(E, BT_JUMP); end
                 6: if (w8) put(F(6)); else begin src(v); push(v, SD(E)); end
-                3, 5: put(F(w8 ? 6 : V_NOTYET));
+                3, 5: if (w8) put(F(6)); else if (!m) put(F(6)); else begin
+                    put(EA(P_LD, T(0, v), v)); put(EA(P_LD, T(1, 1), 1, bytes(v))); put(F(sy(1, x.rg == 3 ? 14 : 13)));
+                end
                 default: put(F(6));
             endcase
             8'hd6, 8'hf1: put(F(6));
@@ -333,6 +351,11 @@ module p6_flow_ref
                 t = A(P_0, X_LEA, T(0, 2), x.base, x.idx, 2, 0, 0); t.op = 7'(X_LEA) | {5'b0, x.sc}; t.imm = x.disp; put(t);
                 put(F(sy(x.seg, x.rg == 2 ? 4 : x.rg == 3 ? 5 : 6)));
             end else put(F(V_NOTYET));
+            8'ha0, 8'ha8: push(v, SI({16'b0, sys.sel[x.op[5:3]]}));
+            8'ha1, 8'ha9: begin put(RA(P_LD, T(0, v), v, R(ESP, sw), 0, 3'd2)); put(F(sy(x.op[5:3], 11))); end
+            8'hb2, 8'hb4, 8'hb5: if (!m) put(F(6)); else begin
+                put(EA(P_LD, T(0, v), v)); put(EA(P_LD, T(1, 1), 1, bytes(v))); put(F(sy(x.op[2:0], 12)));
+            end
             8'h20: if (m) put(F(6)); else begin t = F(sy(x.rg, 3)); t.d = X(x.rm, 2); put(t); end   // MOV r, CR
             8'h22: if (m) put(F(6)); else begin put(MOV(T(0, 2), X(x.rm, 2))); put(F(sy(x.rg, 2))); end
             [8'h18:8'h1f]: put(A(P_01, X_MOV, no, no, no, 2, 0, 0)); // reserved NOPs, also the long NOP 1F

@@ -19,7 +19,7 @@ module tb_mob;
     logic [4:0] lb_room, sb_room;
     logic empty;
     logic shadow = 0, at_boundary, int_take = 0;
-    logic sy_we = 0, sy_fwe = 0; lreg_t sy_r = 0; logic [31:0] sy_d = 0, sy_esp, sy_t0; logic [5:0] sy_f = 0, sy_af;
+    logic sy_we = 0, sy_w16 = 0, sy_fwe = 0; lreg_t sy_r = 0; logic [31:0] sy_d = 0, sy_esp, sy_t0, sy_t1; logic [5:0] sy_f = 0, sy_af;
     p6_ooo dut (.*);
     logic ld_ready, sta_ready, ld_v, sta_v, std_v; tag_t ld_tag, sta_tag, std_tag; logic [31:0] ld_la, sta_la; logic [63:0] std_d;
     logic [1:0] t_v, t_hit, t_fault; logic [1:0][31:0] t_la; logic [1:0][35:12] t_pa; logic t_wake;

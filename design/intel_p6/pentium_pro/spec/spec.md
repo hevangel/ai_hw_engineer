@@ -138,8 +138,16 @@ IF is set; NMI on its rising edge, blocked until IRET. `p6_ooo` stops retirement
 also between the iterations of a repeated string instruction, and `p6_sys` delivers from there. STI holds
 interrupts off for one instruction. HLT waits for one.
 
-Not there: segment limits and the loading of data segment registers (and so no nulling of them by IRET), task
-gates and task switches, 16-bit gates, segments and IRET, LDT, virtual-8086 mode, the debug
+## Segment registers
+
+MOV and PUSH of a segment register are microcode: a load restarts fetching, so the decoders always see the current
+selectors. MOV to and POP of a segment register, LDS, LES, LSS, LFS, LGS, far JMP, CALL and RET go through
+`p6_sys`, with or without CR0.PE. In protected mode they check the descriptor (type, privilege, presence), set its
+accessed bit and keep its base; an outward RET or IRET makes the data segments null that the outer level may not
+use. MOV SS and POP SS hold interrupts off for one instruction. Call gates, task gates and the LDT are missing.
+
+Not there: segment limit and access checks (a load through a null or read-only segment does not fault), task
+gates, call gates and task switches, 16-bit gates and IRET, LDT, virtual-8086 mode, the debug
 exception of TF, POPF. Where one of these is met the core stops with vector 100h or ignores it.
 
 ## Architecture beyond the Pentium
@@ -190,6 +198,7 @@ The RTL marks each with `ASSUMPTION Pn`.
 | P20 | A read-modify-write of a missing page reports a read (W/R = 0), because its load faults first | Not checked against a processor |
 | P21 | Delivery, IRET and the system instructions are sequenced by `p6_sys` and not by microcode | A design choice; only the clock counts differ |
 | P22 | The interrupt vector is on `intr_vec` in the clock of `inta` | The acknowledge cycles belong to the bus unit, which is missing |
+| P23 | A register that is already null gets selector 0 at an outward RET or IRET | V2 does not say. QEMU does so for DS and ES but keeps the RPL bits in FS and GS. Not checked against a processor |
 | P16 | F6 /1 and F7 /1 are TEST like /0, and shift /6 is SHL | Undocumented |
 
 ## Micro-ops of an instruction

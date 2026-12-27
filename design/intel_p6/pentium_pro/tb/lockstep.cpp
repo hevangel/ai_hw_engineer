@@ -13,7 +13,7 @@
 // the exceptions it expects. The bench delivers each one itself to the
 // reference, from the tables in memory, after the emulator has raised it too;
 // IRET and the system instructions the emulator executes. With bit 6 of the
-// controls the bench raises INTR (vectors 20h-27h, 10, 12) and NMI at random once the
+// controls the bench raises INTR (vectors 20h-27h, 10, 17) and NMI at random once the
 // program has executed STI, and builds the frame where the core took them.
 // -free: no comparison, only clocks. -prof: clocks before the retirement of each
 // instruction, how often it retired and was mispredicted. The image layout is that of gen_int.py.
@@ -124,7 +124,7 @@ int main(int argc, char **argv) {
     // exception into a double fault
     const uint64_t until = exc_image ? 0x1ff180 : 0xffffffff;
     auto setup_segments = [&](uc_engine *u) {
-        uc_x86_mmr g{0, 0x1000, 47, 0}, i{0, 0x1800, 0x1ff, 0};
+        uc_x86_mmr g{0, 0x1000, 0x7f, 0}, i{0, 0x1800, 0x1ff, 0};
         uint32_t cr0 = 0x11 | (ctl & 1 ? 0x80000000u : 0) | (ctl & 2 ? 0x10000 : 0), v;
         if (uc_reg_write(u, UC_X86_REG_CR0, &cr0) || uc_reg_write(u, UC_X86_REG_GDTR, &g) || uc_reg_write(u, UC_X86_REG_IDTR, &i)) exit(2);
         const int seg[4] = {UC_X86_REG_CS, UC_X86_REG_SS, UC_X86_REG_DS, UC_X86_REG_ES}; const uint32_t sel[4] = {0x08, 0x10, 0x23, 0x23};
@@ -132,6 +132,10 @@ int main(int argc, char **argv) {
     };
     uc_engine *uc = open_emulator();
     if (exc_image) setup_segments(uc);
+    const int SR[4] = {UC_X86_REG_DS, UC_X86_REG_ES, UC_X86_REG_FS, UC_X86_REG_GS};
+    auto copy_data_segments = [&](uc_engine *from, uc_engine *to) {
+        for (int r : SR) { uint32_t v = 0; uc_reg_read(from, r, &v); if (uc_reg_write(to, r, &v)) { printf("cannot copy a segment register %x\n", v); exit(2); } }
+    };
     // A second emulator with the state of the first, on the same memory
     auto clone = [&](uc_engine *from) -> uc_engine * {
         uc_engine *u = open_emulator(); setup_segments(u);
@@ -141,7 +145,11 @@ int main(int argc, char **argv) {
         for (int r : {UC_X86_REG_CR4, UC_X86_REG_CR3, UC_X86_REG_CR0, UC_X86_REG_CR2}) { uc_reg_read(from, r, &v); uc_reg_write(u, r, &v); }
         for (int r : R) { uc_reg_read(from, r, &v); uc_reg_write(u, r, &v); }
         uc_reg_read(from, UC_X86_REG_EFLAGS, &efl); uc_reg_read(from, UC_X86_REG_CS, &cs);
-        if ((cs & 3) == 0) uc_reg_write(u, UC_X86_REG_EFLAGS, &efl);
+        if ((cs & 3) == 0) {
+            uc_reg_write(u, UC_X86_REG_EFLAGS, &efl);
+            uint32_t s2 = 0; uc_reg_read(from, UC_X86_REG_SS, &s2);
+            if (uc_reg_write(u, UC_X86_REG_CS, &cs) || uc_reg_write(u, UC_X86_REG_SS, &s2)) { puts("cannot copy CS or SS"); exit(2); }
+        }
         else {                                   // down with an IRET from a place of the bench
             const uint32_t at = 0x1ff000; std::vector<uint8_t> keep(um.begin() + at, um.begin() + at + 0x200);
             uc_reg_read(from, UC_X86_REG_EIP, &eip); uc_reg_read(from, UC_X86_REG_ESP, &esp); uc_reg_read(from, UC_X86_REG_SS, &ss);
@@ -151,6 +159,7 @@ int main(int argc, char **argv) {
             uint32_t now = 0; uc_reg_read(u, UC_X86_REG_CS, &now); if ((now & 3) != 3) { puts("cannot go to level 3"); exit(2); }
             std::copy(keep.begin(), keep.end(), um.begin() + at);
         }
+        copy_data_segments(from, u);
         return u;
     };
     // Unicorn 2.1.4 overwrites CR2 when it starts with paging on: the bench holds it
@@ -191,7 +200,7 @@ int main(int argc, char **argv) {
     t->rst_n = 1; clk = 0;
     while (!t->halted && clk < limit && !bad) {
         if (irq_on) {
-            if (!intr && irng() % 300 == 0) { intr = true; vec = irng() % 6 == 0 ? (irng() % 2 ? 10 : 12) : 0x20 + irng() % 8; waited = 0; }
+            if (!intr && irng() % 300 == 0) { intr = true; vec = irng() % 6 == 0 ? (irng() % 2 ? 10 : 17) : 0x20 + irng() % 8; waited = 0; }
             // ... but none at the end, where it would wake the final HLT and go on behind it
             if (!nmi && !t->nmi && events + 1 < expected.size() && irng() % (in_nmi ? 60 : 2000) == 0) { nmi = true; waited_nmi = 0; }      // also a second one inside the handler
             // A request that may be taken is taken before long
@@ -203,7 +212,7 @@ int main(int argc, char **argv) {
         const bool ack = t->rst_n && t->inta;
         if (ack) acked = t->intr_vec;
         // Writes of the system unit
-        if (t->rst_n && t->s_we && t->s_r < 8) gpr[t->s_r] = t->s_d;
+        if (t->rst_n && t->s_we && t->s_r < 8) gpr[t->s_r] = t->s_w16 ? (gpr[t->s_r] & ~0xffffu) | (t->s_d & 0xffff) : t->s_d;
         if (t->rst_n && t->s_fwe) fl = unpack(t->s_f);
         if (t->rst_n && t->s_ev && !free_) {
             last = clk; uint32_t v, uf;
@@ -213,7 +222,9 @@ int main(int argc, char **argv) {
                     uint8_t at[16]; code(base + upc, at);
                     sti_shadow = false;
                     if (at[0] == 0xfb && !if_set()) { sti_shadow = true; irq_on = irq_image; }
+                    if ((at[0] == 0x8e && (at[1] >> 3 & 7) == 2) || at[0] == 0x17 || (at[0] == 0x0f && at[1] == 0xb2)) sti_shadow = true;
                     if (at[0] == 0xcf) in_nmi = false;
+                    uint32_t cpl_before = 0; uc_reg_read(uc, UC_X86_REG_CS, &cpl_before); cpl_before &= 3;
                     uc_err e = UC_ERR_OK;
                     if (at[0] == 0x0f && at[1] == 0x20 && (at[2] >> 3 & 7) == 2) {          // MOV r, CR2
                         uc_reg_write(uc, R[at[2] & 7], &ref_cr2); uint32_t nx = upc + 3; uc_reg_write(uc, UC_X86_REG_EIP, &nx);
@@ -222,11 +233,19 @@ int main(int argc, char **argv) {
                         e = uc_emu_start(uc, base + upc, until, 0, 1);
                     }
                     // IRET sets the accessed bits of the descriptors (V3 3.4.3.1); Unicorn does not
-                    if (at[0] == 0xcf) for (int r : {UC_X86_REG_CS, UC_X86_REG_SS}) { uint32_t sel = 0; uc_reg_read(uc, r, &sel); um[translate(um, cr3, ctl, 0x1000 + (sel & ~7) + 5) & (SIZE - 1)] |= 1; }
+                    if (exc_image) if (at[0] == 0xcf || at[0] == 0xea || at[0] == 0x9a || at[0] == 0xca || at[0] == 0xcb || (at[0] == 0xff && ((at[1] >> 3 & 7) == 3 || (at[1] >> 3 & 7) == 5)))
+                        for (int r : {UC_X86_REG_CS, UC_X86_REG_SS}) { uint32_t sel = 0; uc_reg_read(uc, r, &sel); um[translate(um, cr3, ctl, 0x1000 + (sel & ~7) + 5) & (SIZE - 1)] |= 1; }
                     uint32_t now = 0; uc_reg_read(uc, UC_X86_REG_EIP, &now);
                     // as for a jump below: done, though an error is reported
                     if (e && now == upc) { printf("unicorn at %08x: %s\n", upc, uc_strerror(e)); bad = true; }
                     upc = now;
+                    // V2: an outward return gives a null FS or GS the selector 0; QEMU keeps its RPL bits
+                    if (exc_image && (at[0] == 0xcf || at[0] == 0xca || at[0] == 0xcb)) {
+                        uint32_t cs = 0; uc_reg_read(uc, UC_X86_REG_CS, &cs);
+                        if ((cs & 3) > cpl_before) for (int r : {UC_X86_REG_FS, UC_X86_REG_GS}) { uint32_t s = 0; uc_reg_read(uc, r, &s); if ((s & 0xfffc) == 0) { s = 0; uc_reg_write(uc, r, &s); } }
+                    }
+                    // A far transfer moves the code segment
+                    if (mode == 16) { uint32_t cs = 0; uc_reg_read(uc, UC_X86_REG_CS, &cs); base = cs << 4; }
                     // Unicorn keeps RF after IRET and PUSHF then shows it; the processor
                     // clears it after an instruction (V3 2.3)
                     uc_reg_read(uc, UC_X86_REG_EFLAGS, &uf); uf &= ~0x10000u; uc_reg_write(uc, UC_X86_REG_EFLAGS, &uf);
@@ -290,6 +309,11 @@ int main(int argc, char **argv) {
                         if (!hard && (x.delivered == 14 || x.raised == 14)) ref_cr2 = cr2;
                         for (int r : R) { uc_reg_read(w, r, &v); uc_reg_write(uc, r, &v); }
                         uc_reg_write(uc, UC_X86_REG_ESP, &nsp);
+                        {   // the stack of the handler, and the data segments as they were
+                            uint32_t nss = cs & 3 ? rd(tr.base + 8) & 0xffff : ss, ncs = lo >> 16;
+                            if (uc_reg_write(uc, UC_X86_REG_CS, &ncs) || uc_reg_write(uc, UC_X86_REG_SS, &nss)) { puts("cannot load CS or SS"); exit(2); }
+                            copy_data_segments(w, uc);
+                        }
                         uf &= ~(0x100u | 0x4000 | 0x10000 | 0x20000); if (!(hi & 0x100)) uf &= ~0x200u;
                         uc_reg_write(uc, UC_X86_REG_EFLAGS, &uf);
                         upc = target;

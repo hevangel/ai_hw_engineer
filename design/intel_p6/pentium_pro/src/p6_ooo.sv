@@ -29,11 +29,12 @@ module p6_ooo
     output tag_t          restart_tag, head,
     output logic          empty,                 // nothing between renaming and retirement
     input  logic          sy_we,
+    input  logic          sy_w16,
     input  lreg_t         sy_r,
     input  logic [31:0]   sy_d,
     input  logic          sy_fwe,
     input  logic [5:0]    sy_f,
-    output logic [31:0]   sy_esp, sy_t0,
+    output logic [31:0]   sy_esp, sy_t0, sy_t1,
     output logic [5:0]    sy_af
 );
     logic [6:0] room;

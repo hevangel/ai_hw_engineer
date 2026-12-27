@@ -50,7 +50,7 @@ module p6_core
     sys_t sys;
     logic sbusy, sgo, sstop, sm_v, sm_wr, sm_sup, sc_v, sc_wr, sc_ack, sabort, sfl, sinv, sflush, sflush_all, sdf, swe;
     logic [31:0] sgo_la, svec, seip, sm_la, sinv_la, sreg_d, sesp, st0; logic [35:3] sc_pa; logic [7:0] sc_be; logic [63:0] sc_wd;
-    logic [5:0] sfl_d, saf; lreg_t sreg_r; logic [1:0] sev; logic [7:0] sev_vec; logic [31:0] sev_err, sev_eip;
+    logic [31:0] st1; logic sw16; logic [5:0] sfl_d, saf; lreg_t sreg_r; logic [1:0] sev; logic [7:0] sev_vec; logic [31:0] sev_err, sev_eip;
     logic [9:0] code; logic [3:0] ferr; logic [31:0] fcr2;
 
     // The walker's way into the cache, shared with p6_sys
@@ -101,7 +101,7 @@ module p6_core
     logic [2:0] rt_v; tag_t [2:0] rt_tag; uop_t [2:0] rt_u;
     p6_ooo #(.ROB_N(ROB_N), .RS_N(RS_N), .INORDER(INORDER)) u_ooo (.clk, .rst_n, .q, .q_n, .q_pop, .lb_room, .sb_room, .tail, .ready, .iss, .wb,
         .fin_v, .fin_tag, .fin_fault, .hold, .shadow, .at_boundary, .int_take(at_boundary), .rt_v, .rt_tag, .rt_u, .nuke, .nuke_tag, .refetch, .boundary(), .restart, .clear, .fault, .flush, .restart_tag, .head, .empty,
-        .sy_we(swe), .sy_r(sreg_r), .sy_d(sreg_d), .sy_fwe(sfl), .sy_f(sfl_d), .sy_esp(sesp), .sy_t0(st0), .sy_af(saf));
+        .sy_we(swe), .sy_w16(sw16), .sy_t1(st1), .sy_r(sreg_r), .sy_d(sreg_d), .sy_fwe(sfl), .sy_f(sfl_d), .sy_esp(sesp), .sy_t0(st0), .sy_af(saf));
     p6_port0 #(.ROB_N(ROB_N)) u_p0 (.clk, .rst_n, .ready(ready[0]), .iss(iss[0]), .wb(wb[0]), .head, .restart, .clear, .restart_tag);
     p6_port1 u_p1 (.clk, .rst_n, .ready(ready[1]), .iss(iss[1]), .wb(wb[1]), .target(jtgt), .br(jv), .bu(ju));
 
@@ -164,8 +164,8 @@ module p6_core
     logic [31:0] scr2; logic [3:0] serr;
     assign retired = (rt_v[0] && rt_u[0].last) || (rt_v[1] && rt_u[1].last) || (rt_v[2] && rt_u[2].last);
     logic kind_sy;                               // p6_sys takes it
-    assign kind_sy = fault && sys.pe;
-    p6_sys u_sys (.clk, .rst_n, .rst_sys, .sys, .intr, .intr_vec, .nmi, .inta, .hold, .take(at_boundary), .retired, .shadow, .halted_if0, .fault, .code, .f_err(ferr), .f_cr2(fcr2), .eip(rt_u[0].eip), .next(rt_u[0].next), .dst(rt_u[0].d.r),
+    assign kind_sy = fault && (sys.pe || (code[9:8] == 2'b01 && code[3:0] != 0));
+    p6_sys u_sys (.clk, .rst_n, .rst_sys, .sys, .intr, .intr_vec, .nmi, .inta, .hold, .take(at_boundary), .retired, .shadow, .halted_if0, .fault, .code, .f_err(ferr), .f_cr2(fcr2), .eip(rt_u[0].eip), .next(rt_u[0].next), .dst(rt_u[0].d.r), .osz(rt_u[0].d.sz), .t1(st1), .reg_w16(sw16),
         .sb_empty, .df, .esp(sesp), .t0(st0), .af(saf), .reg_we(swe), .reg_r(sreg_r), .reg_d(sreg_d), .fl_we(sfl), .fl(sfl_d), .df_d(sdf),
         .busy(sbusy), .m_v(sm_v), .m_wr(sm_wr), .m_sup(sm_sup), .m_la(sm_la), .m_hit(sm_wr ? mm_hit[1] : mm_hit[0]),
         .m_fault(sm_wr ? mm_fault[1] : mm_fault[0]), .m_pa(sm_wr ? t_pa[1] : t_pa[0]), .m_cr2(d_cr2), .m_err(d_err), .forget(sabort),

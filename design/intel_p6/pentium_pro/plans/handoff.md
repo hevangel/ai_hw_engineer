@@ -20,7 +20,7 @@ in the [implementation plan](implementation_plan.md), all measurements are in th
 | 3 Execution | Integer part done. **x87 is missing** |
 | 4 Memory order buffer, data cache | Done, inside `p6_mob`; snoop port tested at block level |
 | 5 Fetch, decoders, microcode, core | Done for integer instructions, in twelve stages |
-| 6 `p6_mmu`, `p6_sys` | Paging, and delivery of exceptions, software and hardware interrupts in 32-bit protected mode with IRETD, MOV CR, LGDT, LIDT, LTR, INVLPG, CLI, STI. MTRRs, segmentation and task switches are missing |
+| 6 `p6_mmu`, `p6_sys` | Paging, and delivery of exceptions, software and hardware interrupts in 32-bit protected mode with IRETD, MOV CR, LGDT, LIDT, LTR, INVLPG, CLI, STI; segment register loads and far transfers. MTRRs, limit checks and task switches are missing |
 
 The core runs 16- and 32-bit integer programs in lockstep with Unicorn, also with paging. Last full run: lint, block tests,
 360 random programs, 210 programs with paging, 200 with exceptions, front-end clocks, ten C programs in six variants and synthesis of thirteen
@@ -29,8 +29,8 @@ repository; its own clocks have not changed since, and the comparison was not ru
 
 ## Remaining, in the suggested order
 
-1. **Rest of step 6**: segment registers with their limits (MOV and POP to them, far transfers, nulling by IRET);
-   then POPF, 16-bit gates and IRET and real-mode interrupts for DOS, task switches, virtual-8086 mode and the MTRRs.
+1. **Rest of step 6**: segment limit and access checks (the bases are applied, nothing is checked); POPF, 16-bit gates
+   and IRET and real-mode interrupts for DOS, call gates, task switches, virtual-8086 mode and the MTRRs.
 2. **x87** (rest of step 3): start from the pipelined unit in `design/intel_pentium/p5` with P6 latencies; FCMOV, FCOMI; FXCH only in the alias table.
    The register numbers from 8 up and 80-bit data paths are already in the engine.
 3. **Step 7, `p6_l2` and `p6_bus`**: private L2, bus in phases, snoops, deferred replies, and coherence of the instruction cache with stores.
@@ -71,6 +71,7 @@ The manuals are linked in the specification; keep them out of the repository.
 | `scripts/build_core.sh core` | Lockstep bench in `work/core` | 30 s |
 | `tb/test_paging.sh work/core/lockstep 30` | Programs with paging | about 2 min |
 | `tb/test_exc.sh work/core/lockstep 100` | Programs with exceptions | about 1 min |
+| `tb/test_real.sh work/core/lockstep 200` | Real-mode segment programs | about 1 min |
 | `python tb/test_front.py work/core/lockstep work/front` | Micro-op counts, clocks, the twelve stages | about 1 min |
 | `scripts/run_sim.sh` | Block tests | 5 min |
 | `scripts/run_core.sh` | Decoders, random and C programs, feature table | 8 min |

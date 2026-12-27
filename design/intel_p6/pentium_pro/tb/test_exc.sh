@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 bin=$1; n=${2:-100}
+rm -rf work/exc
 mkdir -p work/exc
 cat > work/exc/one.sh <<'S'
 bin=$1; s=$2; kind=$3; f=work/exc/$kind-$s
