@@ -109,7 +109,7 @@ The prefetch queue holds up to four aligned code doublewords ahead of the core a
 | `ads_n` | `ads_n` | Address strobe, low in T1 |
 | `a_o[31:2]`, `be_n[3:0]` | `a_o[23:1]`, `bhe_n`, `ble_n` | Address and byte enables |
 | `mio_o`, `dc_o`, `wr_o` | same | Cycle definition: 000 INTA, 010 I/O read, 011 I/O write, 100 code read, 101 halt (address 2) or shutdown (address 0), 110 memory read, 111 memory write |
-| `lock_n` | `lock_n` | Asserted low across INTA cycles, LOCK-prefixed RMW, XCHG mem, descriptor updates, and page-table updates (HRM 3.5.1); refuses HOLD while low |
+| `lock_n` | `lock_n` | Asserted low across INTA cycles, LOCK-prefixed RMW, XCHG mem, descriptor updates, and page-table updates (HRM 3.5.1); refuses HOLD while low. HOLD is granted between transactions and, on the DX only, between the two cycles of an unlocked misaligned transfer, but not before the second cycle that BS16# needs (HRM 3.6). The SX never splits a transfer (datasheet, HOLD latency) |
 | `d_o[31:0]`, `d_oe`, `d_i[31:0]` | `d_o[15:0]`, `d_oe`, `d_i[15:0]` | Data bus (separate in/out) |
 | `ready_n` | `ready_n` | Sampled at the end of each T2; high inserts a wait state |
 | `bs16_n` | (none) | DX only: a 16-bit cycle. A cycle with bytes in both halves is completed by a second cycle for BE3#/BE2#; upper-half-only BS16# reads take data from D15–D0 (HRM 3.1.9) |

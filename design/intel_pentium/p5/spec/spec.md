@@ -726,6 +726,9 @@ Results do not depend on any of this.
   parity and BUSCHK#. The write-back of a snooped line has its own path. It
   goes before every other cycle, also with AHOLD high, between locked cycles
   and before a cycle that BOFF# aborted (data book sec. 6.3.3.4 and 6.4).
+* An inquiry that hits a line whose write-back is already on the bus causes no second
+  one (fig. 6-28). HLDA follows HOLD also while BOFF# is low (ch. 5, HLDA), and
+  HOLD waits for a lock only after the first locked cycle has started (sec. 6.3.3.3).
 * No other write-back enters a locked sequence (sec. 6.3.3.4, note). A code miss
   waits for the lock to end. If the operand is on two pages, both lines leave the
   data cache before the first locked read (sec. 6.3.3.1.1).

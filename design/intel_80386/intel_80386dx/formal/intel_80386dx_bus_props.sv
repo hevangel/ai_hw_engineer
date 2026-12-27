@@ -10,9 +10,10 @@
 //     with no transaction in flight memW = shadow;
 //  A2 protocol: ADS# is never low in two consecutive clocks; READY# is only
 //     honoured in a T2; D31-D0 is driven only in write cycles; HLDA only
-//     while idle;
-//  A3 liveness: with READY# within 3 wait states and HOLD released, every
-//     request is acknowledged within 40 clocks.
+//     with no cycle on the pins, and never before the second cycle that
+//     BS16# needs;
+//  A3 liveness: with READY# within 3 wait states, every request is
+//     acknowledged within 40 clocks, not counting those with HLDA.
 // The lookahead port (nx_valid_i) is held off here; a separate harness
 // covers the prefetch queue.
 module intel_80386dx_bus_props (
@@ -136,11 +137,25 @@ module intel_80386dx_bus_props (
     if (!busy && !cur_v && !nxt_v) assert (memW == shadow);
   end
 
+  logic half;            // BS16# ended a cycle that also needs the upper half
+  logic split;           // a misaligned transfer has run its first cycle only
+  always_ff @(posedge clk) begin
+    if (init) begin half <= 1'b0; split <= 1'b0; end
+    else begin
+      if (ending) half <= !bs16_n && cur_l[1:0] != 2'b0 && cur_l[3:2] != 2'b0;
+      else if (!ads_n) half <= 1'b0;
+      if (!busy || ack_o) split <= 1'b0;
+      else if (ending && cur_mem && cur_a == t_addr[31:2] && {1'b0, t_addr[1:0]} + t_size > 3'd4) split <= 1'b1;
+    end
+    if (!init) cover (hlda && split && !t_we);
+    if (!init) cover (ack_o && t_we && $past(split) && $past(hlda, 6));
+  end
+
   // ---- A2 protocol
   always_ff @(posedge clk) if (!init) begin
     if (!$past(init)) assert (!(!ads_n && !$past(ads_n)));
     if (d_oe) assert (cur_v && cur_wr || !ads_n && wr_o);
-    if (hlda) assert (!busy || ack_o);
+    if (hlda) assert (!cur_v && !nxt_v && !half);
     if (!ads_n) assert (be_n != 4'hF);
   end
 
@@ -148,8 +163,7 @@ module intel_80386dx_bus_props (
   logic [5:0] age;
   always_ff @(posedge clk) begin
     if (init || !busy || ack_o) age <= 6'd0;
-    else age <= age + 6'd1;
+    else if (!hlda) age <= age + 6'd1;
   end
-  always_comb if (busy) assume (!hold);
   always_ff @(posedge clk) if (!init) assert (age < 6'd40);
 endmodule

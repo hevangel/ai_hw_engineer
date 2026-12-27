@@ -12,12 +12,13 @@ ARB_DESIGN_ROOT=/other/checkout/design bash design/i486_reference/scripts/run_ar
 ```
 
 Models: `8086`, `8088`, `286`, `386dx`, `386sx`, `dlc` and `slc` (Cx486), `ref`
-(i486 reference), `am486`, `cx486` (Cx486DX), `am5x86`, `p5`.
+(i486 reference), `486dx` (80486DX pipeline), `am486`, `cx486` (Cx486DX), `am5x86`, `p5`.
 
 | File | Purpose |
 | --- | --- |
 | `arb.s` | Locked counters, an `XCHG` spin lock, ordered mailboxes and words at odd addresses |
 | `pm.s` | The CPU sets Accessed and Dirty bits while the master changes other bits of the same entry |
+| `tss.s` | Task switches and LTR set and clear the Busy bit while the master changes the DPL of the same descriptor |
 | `inta.s` | 80286: Ti states between the two INTA cycles |
 | `master.svh` | The second master and the final checks |
 | `tb86.sv` to `tbp5.sv` | One bench for each bus |
@@ -31,6 +32,15 @@ What a run detects:
 - **386 family:** a code fetch with `LOCK#` low. **Pentium:** `LOCK#` high, or a
   write-back that no snoop asked for, between a locked read and its write.
 
+Three buses have checks of their own:
+
+- **386DX (`+split`):** HOLD is granted between the two cycles of a misaligned transfer.
+- **Pentium (`+pins`):** an inquiry during a write-back causes no second one, and HLDA
+  follows HOLD while BOFF# is low.
+- **80486DX pipeline:** it has a word port with `mem_lock` in place of pins, so the arbiter
+  is in the bench. No code fetch runs with `mem_lock` high, and it stays high from a
+  locked read to its write.
+
 Each run also makes an `INC` without `LOCK`. It loses counts in most runs, which shows
 that the two masters do collide.
 
@@ -40,6 +50,6 @@ text of Intel's and AMD's manuals. The programs were translated from NASM to GNU
 
 ## Not covered
 
-- The 80486DX pipeline. Its bus has no `LOCK#`.
+- The Cyrix 5x86, which has no `LOCK#`.
 - The AMD K5, which has its own cache and bus benches.
 - 80286 descriptor updates and processor-extension transfers.

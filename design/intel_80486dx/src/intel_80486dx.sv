@@ -20,6 +20,7 @@ module intel_80486dx #(
     output logic [31:0]  data_addr,
     output logic [2:0]   data_size,
     output logic [31:0]  data_wdata,
+    output logic         data_lock,      // from a locked read to the end of its write
     input  logic         data_ready,
     input  logic         data_fault,
     input  logic         data_walk_fault,
@@ -89,7 +90,7 @@ module intel_80486dx #(
         operation_t op;
         logic operand32, address32, byte_op, high_src, high_dst, immediate_src, memory_destination, memory_source;
         logic [2:0] src, dst, base, index, memory_segment;
-        logic writes_reg, uses_base, uses_index, repeat_string;
+        logic writes_reg, uses_base, uses_index, repeat_string, locked;
         logic [1:0] scale;
         logic [31:0] displacement, immediate, ip, next_ip;
         logic [15:0] segment;
@@ -100,6 +101,7 @@ module intel_80486dx #(
     typedef struct packed {
         operation_t op;
         logic operand32, address32, writes_reg, byte_op, high_dst, repeat_string, memory_destination, memory_source, hardware_irq;
+        logic locked;                 // LOCK prefix, or XCHG with memory
         logic [2:0] dst;
         logic [31:0] source, destination, address, ip, next_ip, auxiliary;
         logic has_error;
@@ -951,6 +953,7 @@ module intel_80486dx #(
             !(decode.memory_destination &&
               (decode.op inside {ADD, OR_OP, ADC, SBB, AND_OP, SUB, XOR_OP, INC, DEC, NOT_OP, NEG, XCHG, XADD, CMPXCHG} ||
                (decode.op == BIT_OP && decode.segment[1:0] != 0)))) decode.op = RAISE_UD;
+        decode.locked = lock_prefix || (decode.op == XCHG && decode.memory_destination);
         // Every byte of the instruction must lie inside the code segment.
         if ({1'b0, fetch_ip} + 33'(length) - 33'd1 > {1'b0, segment_limit[1]}) decode.op = RAISE_GP;
     end
@@ -1215,7 +1218,7 @@ module intel_80486dx #(
         .gdt_base(gdtr_base), .gdt_limit(gdtr_limit), .old_tss_base(tr_base),
         .old_tss_limit(tr_limit), .old_task_index(tr[15:3]), .old_next_ip(ex.next_ip), .old_flags(event_flags),
         .old_gpr(registers), .old_selectors(task_source_selectors), .active(task_active),
-        .done(task_done), .invalid(task_invalid), .valid(task_valid), .write_access(task_write),
+        .done(task_done), .invalid(task_invalid), .valid(task_valid), .write_access(task_write), .locked(task_lock),
         .address(task_address), .wdata(task_wdata), .size(task_size), .ready(data_request_ready),
         .rdata(load_data), .enter_task(task_enter), .load_cr3(task_load_cr3), .cr3_ready(task_cr3_ready),
         .new_cr3(task_cr3), .new_ip(task_ip), .new_flags(task_flags), .new_gpr(task_gpr),
@@ -1405,15 +1408,21 @@ module intel_80486dx #(
                            (protected_irq && gate_writing) || (task_jump && task_write) ||
                            (rmw_access && !rmw_read) || real_write || set_busy || ex.op == PUSHA || (fpu_mem_valid && fpu_mem_write) || (fpu_probe && fpu_store);
     assign data_request_ready = buffer_ready && !early_fault;
+    // Locked operations wait for the posted writes, and their own write is not
+    // posted (Intel 240440-002 §6.3.2). LTR and task switches lock the update of
+    // the descriptor.
+    logic request_lock, task_lock;
+    assign request_lock = ex.locked || (ex.op == LTR && read_step != 0) || (task_jump && task_lock);
+    assign data_lock = ex_valid && request_lock && write_buffer_empty && !early_fault;
     intel_80486dx_write_buffer #(.LOAD_BYPASS(CX5X86)) write_buffer (
-        .allow_post(!cr0[31] && !protected_irq && !task_jump && !table_operand && !pop_memory &&
+        .allow_post(!cr0[31] && !request_lock && !protected_irq && !task_jump && !table_operand && !pop_memory &&
                     !((ex.op == XCHG || ex.op == XADD || ex.op == CMPXCHG) && ex.memory_destination)),
         .request_valid(ex_valid && memory_op && !early_fault),
         .request_write,
         .request_addr(request_address), .request_size(request_size),
         .request_wdata(request_wdata),
         .request_ready(buffer_ready), .empty(write_buffer_empty),
-        .serialize(cx_ctl[3] || cr0[31] || serializing),
+        .serialize(cx_ctl[3] || cr0[31] || request_lock || serializing),
         .forwarded(load_bypassed), .forward_data, .*
     );
 
@@ -2414,7 +2423,7 @@ module intel_80486dx #(
                 ex <= '{op: iss.op, operand32: iss.operand32, writes_reg: iss.writes_reg,
                         dst: iss.dst, source: d2_source, destination: d2_destination,
                         byte_op: iss.byte_op, high_dst: iss.high_dst, address32: iss.address32,
-                        repeat_string: iss.repeat_string,
+                        repeat_string: iss.repeat_string, locked: iss.locked,
                         auxiliary: (iss.op == IMUL_IMMEDIATE || iss.op == JMP_FAR || iss.op == JMP_FAR_PROT ||
                                     iss.op == CALL_FAR || iss.op == CALL_PROT) ?
                                    d2_multiplier : d2_auxiliary,

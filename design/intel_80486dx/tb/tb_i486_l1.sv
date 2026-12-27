@@ -6,6 +6,7 @@ module tb_i486_l1;
     logic [31:2] req_addr = 0;
     logic [3:0] req_be = '1;
     logic [31:0] req_wdata = 0;
+    logic req_lock = 0, mem_locked;
     logic rsp_ready, rsp_data_port;
     logic [31:0] rsp_rdata;
     logic mem_valid, mem_fill_first, mem_fill_follow, mem_fill_last, mem_write;
@@ -47,9 +48,10 @@ module tb_i486_l1;
                 assert (mem_addr == {addr[31:4], offset} && mem_write == write_cycle &&
                         mem_be == 4'hf && (!write_cycle || mem_wdata == value))
                     else $fatal(1, "unstable or wrong cache/bus beat");
-                assert (mem_fill_first == (!write_cycle && !cache_disable && beats == 0) &&
+                assert (mem_fill_first == (!write_cycle && !cache_disable && !req_lock && beats == 0) &&
                         mem_fill_follow == (beats > 0) && mem_fill_last == (beats == 3))
                     else $fatal(1, "wrong fill markers");
+                assert (mem_locked == req_lock) else $fatal(1, "wrong lock marker");
                 if (invalidate_fill && beats == 1) begin
                     snoop_valid = 1;
                     snoop_addr = addr[31:4];
@@ -108,7 +110,15 @@ module tb_i486_l1;
         cycle();
         flush_l1 = 0;
         access_word('h3104, 4, memory_word(30'hc41));
-        $display("PASS: L1 tree replacement, CD/NW, snoops, final-beat KEN and flush");
+        // A locked read ignores a hit and never fills. Unlocked reads still hit.
+        req_lock = 1;
+        access_word('h3104, 1, memory_word(30'hc41));
+        access_word('h5104, 1, memory_word(30'h1441));
+        access_word('h3104, 1, 32'h0bad_cafe, 1);
+        req_lock = 0;
+        access_word('h3104, 0, 32'h0bad_cafe);
+        access_word('h5104, 4, memory_word(30'h1441));
+        $display("PASS: L1 tree replacement, CD/NW, snoops, final-beat KEN, flush and locked accesses");
         $finish;
     end
 endmodule

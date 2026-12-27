@@ -64,6 +64,7 @@ module p5_dcache (
     output logic [7:0] b_be,
     output logic [63:0] b_wdata,
     output logic [255:0] b_wline,
+    input  logic b_active,                   // the request is on the bus
     input  logic b_done, b_filled, b_wb,     // KEN# accepted the fill; WB/WT# level
     input  logic [63:0] b_rdata,
     input  logic [255:0] b_rline
@@ -328,9 +329,10 @@ module p5_dcache (
                     else fill_share <= 1;
                 end
             end
-            // Its write-back. The line may have left the cache meanwhile.
+            // Its write-back. The line may have left the cache meanwhile. If it is
+            // on the bus already, that write-back serves the snoop (Fig. 6-28).
             if (snp_pending && !s_req) begin
-                if (state == WB && b_done) ;
+                if (state == WB && (b_done || (b_active && wbway == !px0 && wbx == s_addr[11:5]))) ;
                 else if (px0 || px1) begin
                     s_req <= 1;
                     s_wline <= px0 ? data0[s_addr[11:5]] : data1[s_addr[11:5]];

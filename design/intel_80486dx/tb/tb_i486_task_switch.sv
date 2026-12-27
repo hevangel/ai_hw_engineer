@@ -6,6 +6,7 @@ module tb_i486_task_switch;
     logic [31:0] old_next_ip = 'h7654, old_flags = 'h202;
     logic [255:0] old_gpr = {32'h77, 32'h66, 32'h55, 32'h44, 32'h33, 32'h22, 32'h11, 32'h00};
     logic [95:0] old_selectors = {16'h0, 16'h18, 16'h18, 16'h18, 16'h10, 16'h18};
+    logic locked, was_locked_read;
     logic active, done, invalid, valid, write_access, ready, enter_task, load_cr3;
     logic [31:0] address, wdata, rdata, new_cr3, new_ip, new_flags;
     logic [2:0] size;
@@ -23,6 +24,7 @@ module tb_i486_task_switch;
     logic [5:0] new_wide;
     logic [31:0] memory [256];
     int writes, cr3_cycles, entries;
+    logic change_dpl = 0;
 
     intel_80486dx_task_switch dut (.*);
 
@@ -31,12 +33,13 @@ module tb_i486_task_switch;
 
     always_ff @(posedge clk) begin
         if (!rst_n) begin
+            was_locked_read <= 0;
             writes <= 0;
             entries <= 0;
             cr3_cycles <= 0;
         end else begin
             if (enter_task) begin
-                assert (load_cr3 && cr3_ready && memory[(gdt_base + 32'(task_selector & 16'hfff8) + 4) >> 2][15:8] == 8'h8b)
+                assert (load_cr3 && cr3_ready && memory[(gdt_base + 32'(task_selector & 16'hfff8) + 4) >> 2][12:8] == 5'h0b)
                     else $fatal(1, "task activated before new descriptor became busy");
                 entries <= entries + 1;
             end
@@ -48,6 +51,12 @@ module tb_i486_task_switch;
             if (valid) begin
                 assert (address < 1024 && (size == 1 || address[1:0] == 0))
                     else $fatal(1, "unexpected task bus request at %h", address);
+                // Every write to the GDT follows a locked read of the same byte.
+                was_locked_read <= locked && !write_access;
+                if (write_access && address >= gdt_base && address < gdt_base + 64)
+                    assert (locked && was_locked_read) else $fatal(1, "descriptor updated without a lock");
+                // Another master counts in the DPL of the incoming TSS just before that read.
+                if (address == gdt_base + 'h2c && !locked && change_dpl) memory['h4b][14:13] <= 2'b11;
                 if (write_access) begin
                     writes <= writes + 1;
                     for (int lane = 0; lane < 4; lane++)
@@ -169,6 +178,17 @@ module tb_i486_task_switch;
         assert (new_tr == 'h20 && !new_flags[14] && !memory['hc9][14] &&
                 memory['h49] == 'h8b00 && memory['h4b] == 'h8900)
             else $fatal(1, "wrong return from a nested task");
+        // A change of the DPL between the check and the update survives.
+        returning = 0;
+        old_task_index = 4;
+        old_tss_base = 'h200;
+        task_selector = 'h28;
+        change_dpl = 1;
+        run(0);
+        change_dpl = 0;
+        assert (memory['h4b] == 'heb00) else $fatal(1, "task switch undid a change of the descriptor");
+        memory['h49] = 'h8b00;
+        memory['h4b] = 'h8900;
         // A bad selector in the new TSS belongs to the new task.
         returning = 0;
         external = 1;

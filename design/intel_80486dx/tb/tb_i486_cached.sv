@@ -20,7 +20,7 @@ module tb_i486_cached;
 
     /* verilator lint_off PINCONNECTEMPTY */
     intel_80486dx_cached dut (
-        .io_valid(), .io_write(), .io_port(), .io_size(), .io_wdata(),
+        .mem_lock(), .io_valid(), .io_write(), .io_port(), .io_size(), .io_wdata(),
         .io_ready(1'b0), .io_rdata('0),
         .flush_l1(1'b0), .snoop_valid(1'b0), .snoop_addr('0),
         .agi_stall(unused_agi), .retire_ip(unused_retire_ip), .eip(unused_eip),

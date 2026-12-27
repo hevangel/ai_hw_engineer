@@ -8,7 +8,7 @@ int unsigned mr = 32'h1badcafe; int n_op=0, m1=0, m2=0, m3=0, m4=0, m5=0, ms=0, 
 int modes = 1, gapmax = 60, ops = 'h3ff;     // modes: bit0 HOLD, bit1 AHOLD, bit2 BOFF#
 int lk = 0, rdst = 0, l1st = 0; logic [1:0] dpl = 0; logic [2:0] avl = 0; logic go10 = 0, go11 = 0; logic [15:0] py, tv = 0;
 typedef enum int {M_GAP, M_REQ, M_SNP, M_ANS, M_ACT, M_WB, M_REL} mst_t;
-mst_t mst = M_GAP; int gap = 20, op = 0, mode = 0, ln = 0, nl = 1, wt_n = 0; logic [31:0] la [2]; logic minv; logic mstop = 0, aim = 1; logic ads1 = 1, ads2 = 1;
+mst_t mst = M_GAP; int gap = 20, op = 0, mode = 0, ln = 0, nl = 1, wt_n = 0; logic [31:0] la [2]; logic minv; logic mstop = 0, aim = 1, tssmode = 0; logic ads1 = 1, ads2 = 1;
 function automatic int rnd(input int n); mr = mr * 32'd1664525 + 32'd1013904223; return int'(mr >> 8) % n; endfunction
 function automatic logic [15:0] r16(input int a); return {`MEM[a+1], `MEM[a]}; endfunction
 function automatic logic [31:0] r32(input int a); return {`MEM[a+3], `MEM[a+2], `MEM[a+1], `MEM[a]}; endfunction
@@ -43,7 +43,7 @@ task automatic m_act();
         8: begin tv = {2{tv[7:0] + 8'd1}}; w16(T, tv); end
         // A and D cleared, a count in the bits next to them. The CPU's update must be one locked read-modify-write.
         10: begin if (go10 && `MEM[DES][6:5] != dpl) begin bad_des++; if (bad_des < 3) $display("%0t descriptor access byte %h: the CPU undid an update, DPL should be %0d", $time, `MEM[DES], dpl); end
-              go10 = 1; n_des += int'(`MEM[DES][0]); dpl++; `MEM[DES] = {1'b1, dpl, 5'h12}; end
+              go10 = 1; n_des += int'(tssmode ? `MEM[DES][1] : `MEM[DES][0]); dpl++; `MEM[DES] = {1'b1, dpl, tssmode ? `MEM[DES][4:0] : 5'h12}; end   // +tss: keep Busy
         11: begin if (go11 && `MEM[PTE+1][3:1] != avl) begin bad_pte++; if (bad_pte < 3) $display("%0t PTE %h: the CPU undid an update, AVL should be %0d", $time, r32(PTE), avl); end
               go11 = 1; n_pte += int'(`MEM[PTE][5]); avl++; w32(PTE, 32'h20007 | (32'(avl) << 9)); end
         default: ;

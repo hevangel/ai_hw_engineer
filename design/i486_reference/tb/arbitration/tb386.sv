@@ -32,7 +32,7 @@ module tb;
 `endif
     logic flush_n = 1;
     typedef struct packed {logic [19:0] a; logic [3:0] be; logic wr, mio, dc, lk;} cyc_t;
-    cyc_t cur, nxt; logic active=0, has=0, sp=0; int waits=2, left=0, n=200, smc=0, na=0, b16=0; longint c=0; string img; int n_pipe=0, n_lockfetch=0;
+    cyc_t cur, nxt; logic active=0, has=0, sp=0; int waits=2, left=0, n=200, smc=0, na=0, b16=0; longint c=0; string img; int n_pipe=0, n_lockfetch=0, n_split=0;
     task automatic slave();
         cyc_t s; logic was; was = !ready_n;
         s = '{a[19:0], be, wr_o, mio_o, dc_o, !lock_n};
@@ -65,12 +65,22 @@ module tb;
         for (int i=0;i<(1<<20);i++) ram[i] = 0;
         void'($value$plusargs("img=%s", img)); void'($value$plusargs("waits=%d", waits)); void'($value$plusargs("na=%d", na)); void'($value$plusargs("b16=%d", b16));
         void'($value$plusargs("n=%d", n)); void'($value$plusargs("smc=%d", smc)); void'($value$plusargs("seed=%d", mr)); void'($value$plusargs("gap=%d", gapmax)); void'($value$plusargs("ops=%h", ops));
-        l1st = -1; $readmemh(img, ram); {ram['hffff4],ram['hffff3],ram['hffff2],ram['hffff1],ram['hffff0]} = 40'h00008000ea;
+        tssmode = $test$plusargs("tss") != 0; l1st = -1; $readmemh(img, ram); {ram['hffff4],ram['hffff3],ram['hffff2],ram['hffff1],ram['hffff0]} = 40'h00008000ea;
         repeat (20) tick(); rst_n = 1;
         while (!halted && !shutdown && c < 6000000) begin tick(); c++; end
         mstop = 1; repeat (3000) tick();
         if (!halted) $display("CPU did not halt (shutdown=%b)", shutdown);
+`ifdef DX
+        if ($test$plusargs("split") && n_split == 0) begin errs++; $display("  WRONG HOLD was never granted inside a misaligned transfer"); end
+`endif
         chk("code fetches with LOCK# low", n_lockfetch, 0); m_report(`NAME, 386, n, smc, c); $display("  pipelined ADS# %0d", n_pipe); $finish;
     end
+`ifdef DX   // HOLD between the two cycles of a misaligned transfer (231732-005 sec. 3.6)
+    logic split = 0;
+    always @(negedge clk) begin
+        if (hlda && dut.u_bus.st == dut.u_bus.B_SPLIT && !split) n_split++;
+        split = hlda && dut.u_bus.st == dut.u_bus.B_SPLIT;
+    end
+`endif
     task automatic tick(); #5 clk = 1; #5 clk = 0; if (rst_n) begin #0.1; m_step(); #0.1; slave(); end endtask
 endmodule

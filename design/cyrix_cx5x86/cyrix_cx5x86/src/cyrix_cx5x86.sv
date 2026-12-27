@@ -68,6 +68,7 @@ module cyrix_cx5x86 #(
     logic [31:0] fault_address;
     logic [31:0] unused_cr2;
     /* verilator lint_off UNUSEDSIGNAL */
+    logic [2:0] unused_lock;       // this model has no LOCK# output
     logic [31:0] cr3;
     logic [31:0] unused_idtr_base;
     logic [15:0] unused_idtr_limit;
@@ -121,7 +122,7 @@ module cyrix_cx5x86 #(
         .cx_ctl({flush_cache || flush_busy, lock_nw, cpuid_en, serialize, loop_en, btb_en, return_stack_en}),
         // ASSUMPTION D2: EDX after reset carries family 4 and DIR0, as CPUID does.
         .cx_signature({16'h0000, 8'h04, dir0}),
-        .cx_line_valid, .cx_line(l1_line), .cx_flush_writeback, .cx_events(branch_events), .*
+        .cx_line_valid, .cx_line(l1_line), .cx_flush_writeback, .cx_events(branch_events), .data_lock(unused_lock[0]), .*
     );
 
     // A fault on either page must arrive before any part of the store.
@@ -172,6 +173,7 @@ module cyrix_cx5x86 #(
         .req_write(data_valid && data_write), .req_probe(data_valid && (data_probe || probe_split_store)),
         .req_be(data_valid ? (second_word ? lanes[7:4] : lanes[3:0]) : 4'b1111),
         .req_wdata(second_word ? store_words[63:32] : store_words[31:0]),
+        .req_lock(1'b0), .physical_lock(unused_lock[1]), .walk_lock(unused_lock[2]),
         .rsp_data(rsp_data_port), .*
     );
 

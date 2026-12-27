@@ -18,7 +18,9 @@ Sources are listed in [architecture.md](architecture.md).
 - **Cache**: 16 KB unified, four-way, 16-byte lines, one dirty bit per
   doubleword. Write-through by default; write-back with `CCR2.USE_WBAK` and
   `CR0.NW`. Three or more dirty doublewords are written back as a whole line.
-  `WT1`, `LOCK_NW`, snoops with HITM, `INVD`, `WBINVD` and `FLUSH#`.
+  `WT1`, `LOCK_NW`, snoops with HITM, `INVD`, `WBINVD` and `FLUSH#`. There is no
+  LOCK# output, so locked instructions and A, D and Busy bit updates are not atomic
+  against another bus master.
 - **Instructions added**: BSWAP, XADD, CMPXCHG, CPUID (`CyrixInstead`, gated by
   `CCR4.CPUIDEN`, with EFLAGS.ID), BOUND and the decimal adjusts.
 - **Configuration**: indexed registers on ports 22h/23h: `PCR0`, `CCR1-4`,

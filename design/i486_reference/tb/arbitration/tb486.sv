@@ -61,7 +61,7 @@ module tb;
         for (int i=0;i<(1<<20);i++) ram[i] = 0;
         void'($value$plusargs("img=%s", img)); void'($value$plusargs("waits=%d", waits)); void'($value$plusargs("width=%d", width)); void'($value$plusargs("modes=%d", modes));
         void'($value$plusargs("n=%d", n)); void'($value$plusargs("smc=%d", smc)); void'($value$plusargs("seed=%d", mr)); void'($value$plusargs("gap=%d", gapmax)); void'($value$plusargs("ops=%h", ops));
-        wbmode = $test$plusargs("wb") != 0; l1st = -1; aimed = $test$plusargs("aim") != 0;
+        wbmode = $test$plusargs("wb") != 0; tssmode = $test$plusargs("tss") != 0; l1st = -1; aimed = $test$plusargs("aim") != 0;
         $readmemh(img, ram); {ram['hffff4],ram['hffff3],ram['hffff2],ram['hffff1],ram['hffff0]} = 40'h00008000ea;
         por = 0; repeat (20) tick(); por = 1; rst_n = 1;
         while (!halted && !shutdown && c < 6000000) begin tick(); c++; end
