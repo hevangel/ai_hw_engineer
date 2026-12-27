@@ -58,7 +58,7 @@
 typedef unsigned char u8;
 static const unsigned SPACE = 1 << 24;
 typedef Board<Vtb_core> Bus;
-static const int EVENTS = 23;
+static const int EVENTS = 28;
 // Something that happens some clocks after ADS# of a cycle
 struct After { std::string kind; unsigned a, line; bool inv, boff; int delay; bool on; int pin, width; };
 static const char* PINS[] = {"smi", "flush", "init", "nmi", "intr", "stpclk", "ignne"};
@@ -204,6 +204,7 @@ int main(int, char** av) {
         bool random = flags >> 28 & 1, resuming = false;
         for (int& a : active) a = 0;
         int left = 1 + rng() % 6, pace = 1 + rng() % 6;     // so many events, about so often
+        unsigned flips = rng() % 3 ? 0 : 1 + rng() % 8;     // of 16 predictions; else the predictor alone
         bool running = false;
         t.ignne_n = 1;
         for (int i = 0; i < 8; i++) t.set_regs[i] = regs[i];
@@ -292,7 +293,7 @@ int main(int, char** av) {
                 flushing = true;
             }
             t.f_req = flushing && !flushed;
-            t.taken = ideal ? 0 : rng() & 1;
+            t.taken = !ideal && rng() % 16 < flips;      // turns the prediction around
             t.eval();
             if (t.hlt_v) hlt = t.ipc;
             for (int i = 0; i < EVENTS; i++) events[i] += t.ev >> i & 1;

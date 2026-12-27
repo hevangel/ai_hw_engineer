@@ -25,6 +25,7 @@ module k6_decode
     input  logic             single,     // decode one instruction per clock
     input  logic             fpu_na, wait_na, mmx_ud, fpu_err,
     input  logic [31:0]      ras_top,    // predicted return address
+    input  logic             ras_v,      // there is one
     input  logic             flush,      // a restart: forget prefixes
     input  logic             ready,      // the group, or a vector instruction, is taken
     // Result
@@ -37,6 +38,8 @@ module k6_decode
     output logic [31:0]      ipc,        // address of the first instruction, with prefixes
     // A branch in the group; the target is relative to the next instruction
     output logic             branch, is_call,
+    output logic             ret,        // a near RET, which goes on at ret_pc
+    output logic [31:0]      ret_pc,
     output logic [31:0]      br_seq, br_target,
     // Vector decode
     output logic             vector,
@@ -146,6 +149,7 @@ module k6_decode
     logic x_too_long, x_na, x_ud, x_lock, x_err;
     // FNINIT, FNCLEX, FNSTENV, FNSAVE, FNSTCW and FNSTSW do not wait
     logic nowait, waits;
+    logic [31:0] ret_to;
     logic mm0;                  // MMX or EMMS
     logic plain;
     // ASSUMPTION A96: an x87 instruction without predecode bits
@@ -290,7 +294,7 @@ module k6_decode
                 vector = 1'b1;
                 ops[0] = limm(T2, v_t2);
                 ops[1] = limm(T1, v_t1);
-                ops[3] = limm(T7, is_ret ? ras_top : next0);
+                ops[3] = limm(T7, is_ret ? ret_pc : next0);
                 if (is_ret)
                     ops[2] = mem_op(M_LD, 2'd0, SS, ss_b ? B4 : B2, env0.d32 ? B4 : B2, T6, 4'd4, 4'd15, 32'd0);
                 else if (mrm0 && m0[7:6] != 2'b11)
@@ -311,6 +315,12 @@ module k6_decode
         if (!valid && !lead) used = 4'd0;
     end
 
+    // A near RET goes on at the return address on top of the stack, if there is one, else
+    // behind itself. Microcode finds in t7 where that is, and compares as many bits as the
+    // operand has, so the address is cut to them here
+    assign ret    = vector && exc == X_NONE && is_ret;
+    assign ret_to = ras_v ? ras_top : next0;
+    assign ret_pc = env0.d32 ? ret_to : {16'd0, ret_to[15:0]};
     assign v_two   = f0 && !plain;
     assign v_op    = plain ? 8'h9b : op0;
     assign v_fop   = {op0[2:0], m0};

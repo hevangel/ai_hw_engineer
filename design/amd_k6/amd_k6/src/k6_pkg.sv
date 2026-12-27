@@ -218,6 +218,15 @@ package k6_pkg;
         logic        mm;                    // of an MMX instruction
     } ent_t;
 
+    // What a branch takes through the scheduler for the branch prediction
+    typedef struct packed {
+        logic        v;                     // a conditional branch of the decoders
+        logic        dir;                   // predicted as taken
+        logic [12:0] idx;                   // of its counter; bits 8:0 are the history before it
+        logic [1:0]  cnt;                   // the counter as read
+        logic [3:0]  sp;                    // of the return address stack
+    } bpi_t;
+
     // Fields for a group of four entries
     typedef struct packed {
         logic        v;
@@ -229,6 +238,7 @@ package k6_pkg;
         logic [3:0]  ilen0;
         logic [31:0] ipc;
         logic [14:0] sa1, sa2;              // physical address bits 19:5 of the code, first and last byte
+        bpi_t        bp;
     } quad_t;
 
     // Byte operands name AH to BH as 4 to 7

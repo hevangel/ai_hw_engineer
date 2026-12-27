@@ -147,7 +147,9 @@ int main(int, char** av) {
             bool commit = t.commit, exc = t.exc_v, kill = t.kill;
             unsigned cn = t.commit_n, cipc = t.commit_ipc, epc = t.exc_pc, einfo = t.exc_info;
             if (t.sr_we) printf("s %x %x\n", t.sr_num, t.sr_wdata);
-            if (put) q.push_back(st);
+            // A wrong branch takes the youngest stores, those that have not committed, with it
+            if (t.sq_drop) for (unsigned k = 0; k < t.sq_n && !q.empty() && !q.back().committed; k++) q.pop_back();
+            if (put && !t.ks2) q.push_back(st);
             std::string behind;
             for (unsigned i = 0, k = t.st_go && t.st_adv; i < q.size() && k; i++) if (!q[i].committed) {
                 q[i].committed = true; k--;
@@ -156,8 +158,9 @@ int main(int, char** av) {
                 // A store from row 4 belongs to the group behind the one that retires
                 if (t.st_row4 && commit) behind = text; else fputs(text, stdout);
             }
-            if (t.lu2_park) { parked = true; late = park; }
+            if (t.lu2_park && !t.kl2) { parked = true; late = park; }
             else if (t.lm_done) parked = false;
+            if (t.klm) parked = false;
             if (kill) parked = false;
             if (kill) while (!q.empty() && !q.back().committed) q.pop_back();
             bool vec = !raw && t.vector && !t.restart;

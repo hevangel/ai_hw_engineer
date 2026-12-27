@@ -12,6 +12,10 @@ module k6_lsu
     import k6_pkg::*;
 (
     input  logic               clk, rst_n, kill,
+    // A wrong branch discards the younger operations
+    input  logic               kl2, klm, ks2,  // the load, the parked load, the store in stage 2
+    input  logic               sq_drop, sq_open,
+    input  logic [2:0]         sq_n,           // so many of the youngest stores of the queue
     // Mode
     input  logic               pg, wp, user, cd, nw, ac,
     input  logic               a20m,           // clear bit 20 of addresses
@@ -259,7 +263,8 @@ module k6_lsu
     logic         any, all, c2_done, c2_pcd, c2_pwt;
     logic [63:0]  qdata;
     logic [7:0]   lbe;
-    k6_storeq sq (.clk, .rst_n, .kill, .put(sput), .put_last(spart || !scross),
+    // (the handshake of a discarded operation may run its course; only what it leaves behind matters)
+    k6_storeq sq (.clk, .rst_n, .kill, .drop(sq_drop), .drop_open(sq_open), .drop_n(sq_n), .put(sput && !ks2), .put_last(spart || !scross),
         .put_a({sthis.pfn, sla[11:3] + 9'(spart)}), .put_be(spart ? sbm[15:8] : sbm[7:0]),
         .put_data(spart ? sshift[127:64] : sshift[63:0]), .put_pcd(pg && sthis.pcd), .put_pwt(pg && sthis.pwt), .put_ms(sms),
         .full, .empty, .st_go, .st_adv, .front_a(st_a), .c2_v, .c2_a, .c2_be(s_be), .c2_data(s_data), .c2_pcd, .c2_pwt, .c2_ms(s_ms), .c2_last(s_last),
@@ -327,7 +332,7 @@ module k6_lsu
             mpcd  <= pg && lt.pcd;
             mpwt  <= pg && lt.pwt;
         end
-        mv <= rst_n && !kill && (lmiss || (mv && !l_v));
+        mv <= rst_n && !kill && ((lmiss && !kl2) || (mv && !l_v && !(mpark ? klm : kl2)));
     end
 
     // ---- Second stage of store commitment ----

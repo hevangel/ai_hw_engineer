@@ -67,7 +67,7 @@ The K6 has six pipeline stages (DS 2.2). This table is the contract for the RTL.
 | Store unit | Address, then data; also LEA and the ESP update of PUSH, one clock | OPT ch. 3 |
 | Store queue | Seven entries of up to 64 bits | OPT ch. 3 |
 | Load immediate | Needs no unit; the value is ready at once | OPT table 2, note 3 |
-| Mispredicted branch | 1 to 4 clocks | OPT table 12 |
+| Mispredicted branch | 1 to 4 clocks, see C23 | OPT table 12 |
 | Bus | The seven states of DS figure 44, pipelined by NA#; burst order of DS table 21 | DS ch. 6 |
 
 ## Decoding
@@ -102,7 +102,7 @@ The contract for `src/k6_sched.sv`, `k6_operand.sv`, `k6_rux.sv` and `k6_ruy.sv`
 | Loads take stages 1 and 2, LEA and the address of a store stage 1. A load waits in stage 2 for the addresses of older stores | OPT ch. 3, SCH table B.40 |
 | Operations that read flags get them in row 3, one clock after the operation that sets them. Their group moves on once they have the flags | SCH tables B.48, B.49 |
 | Writes of special registers cannot be undone; they execute in row 4 | SCH table B.51 |
-| Branches are resolved in row 4. After a wrong prediction the decoders start again at once, but the new operations wait until the branch reaches row 5 and everything behind it is discarded | SCH tables B.50, B.61 |
+| The oldest unresolved branch is resolved in any row, once its flags are there, also in the clock in which a unit computes them. After a wrong prediction all younger operations are discarded at once, from the pipes, the store queue and the parked load too, and the decoders start again. If x87 operations are among them, the branch waits for row 4 and they go when its group retires, as in SCH tables B.50 and B.61 | C23 |
 | Microcode groups: one flag reader, no flag writer before it; one branch, no flag writer behind it, no special register write beside it; one special register write | SCH, "Status flags" |
 
 Rules for microcode that follow from this and are not printed: no special
@@ -370,6 +370,26 @@ floating-point unit that MMX adds.
 | MOVD between an MMX and an integer register: a store operation and a load operation through emulation memory. The scheduler makes two register operations of unit X of them; no memory is accessed | DS table 12, C6, A100 |
 | INIT keeps the MMX registers, RESET clears them | DS 7.4, table 26 |
 
+## Branch prediction
+
+The contract for `src/k6_bpred.sv`, `src/k6_btc.sv` and their places in the core. A prediction changes clocks
+only, never a result.
+
+| Rule | Source |
+| --- | --- |
+| Branch history table: 8192 counters of two bits, no tags, indexed by four address bits of the branch and the directions of the last nine conditional branches. Targets are not stored | DS 2.7, PAT |
+| A counter of 2 or 3 predicts taken. A taken branch counts it up, one not taken down, without wrapping | PAT, C22 |
+| The history shifts in the predicted direction when a conditional branch is decoded (Jcc, LOOP) | PAT, A103 |
+| The branch takes its index and counter with it to row 4, where the counter is written. After a wrong prediction the history is that before the branch and the true direction | PAT |
+| Return address stack: 16 entries in a ring with one pointer. A near CALL, direct or indirect, pushes; a near RET pops and the decoders go on at that address, or behind the RET if nothing has been pushed there | DS 2.7, PAT, A104 |
+| Each group carries the pointer, and a wrong branch restores it | PAT |
+| A near RET compares the address that it has loaded with the prediction in t7. If they differ, WRIP sends the decoders there | A105 |
+| Branch target cache: 16 entries of up to 16 bytes with their predecode bits, direct mapped by bits 4:1 of the linear address behind the branch. For a PC-relative branch of a short decoder that is predicted as taken, a hit fills the instruction buffer at once, so that no clock is lost | DS 2.7, PAT, A106 |
+| The whole cache is emptied by a miss or an invalidation of the code cache, a miss or an invalidation of the code TLB, and a change of A20M# or user level | PAT, A107 |
+| An entry whose code a committing store writes to is not used | A107 |
+| Up to seven branches are open: one in each row of the scheduler and one in the decoders | DS 2.7 |
+| LOOPE, LOOPNE, JCXZ and the branches of the ROM have the prediction that the ROM holds | A108 |
+
 ## Bus unit and pins
 
 The contract for `src/k6_biu.sv` and `src/k6_pins.sv`. "Edge" is a rising edge of CLK.
@@ -462,6 +482,7 @@ comparison with QEMU in `tb/test_levels.py`, "segments" `tb/test_segments.py`, "
 | V86 mode: entry, exit, handlers, permission map | the same, **c** `v86.*` |
 | VME and PVI: each instruction with each IOPL, VIF, VIP, image and map bit | `tb/test_switch.py`, **c** `vme.*`, `pvi.*` |
 | x87 errors, exception 7, environment formats, x87 stores to code | rules `ferr.*`, `mf.*`, `nm.*`, `env.*`, `smc.*` of `tb/test_pins.py`; `tb/test_x87.py`; **c** `x87.*` |
+| Branch prediction: results, clocks, what empties the target cache, what a wrong branch discards | `tb/test_branch.py`, rules `branch.*` of `tb/test_pins.py`, the proofs of the target cache, store queue and scheduler |
 | MMX: exceptions, errors, registers, tags and TOS, faults, stores to code | rules `mmx.*`, `ferr.*`, `smc.movq`, `smc.movd` of `tb/test_pins.py`; `tb/test_x87.py --mmx`; `tb/mmx.cpp` |
 
 ## Contradictions and assumptions
@@ -488,6 +509,8 @@ comparison with QEMU in `tb/test_levels.py`, "segments" `tb/test_segments.py`, "
 | C18 | DS 6.3 and 6.6 name the flush acknowledge cycle before the write-backs, DS 5.22 after them and after the caches are empty | After them |
 | C19 | DS figure 44 samples NA# in every clock of the state Data, DS 5.34 not in the first clock after the ADS# of a second cycle | DS 5.34. A board that respects either sees no difference |
 | C20 | DS table 25 floats BE# during RESET, table 15 only by BOFF# and HLDA | Both |
+| C23 | SCH resolves a branch in row 4 and discards what is younger when its group retires. Built that way, a wrong prediction costs about 6 clocks, but OPT table 12 and DS give 1 to 4 | OPT holds. A branch is resolved as soon as its flags are there, in any row, and what is younger is discarded at once: 2 to 4 clocks. Unless x87 operations would have to be taken back: then as SCH describes |
+| C22 | PAT says the counter is decremented for a taken branch, and also that 2 and 3 predict taken | A taken branch counts up |
 | C21 | In DS figure 44 the state Transition goes to Pipeline Address if NA# is sampled. DS 5.34 lets ADS# follow NA# one edge later at the earliest | At once if NA# came before the state Transition; else through Data-NA# Requested |
 | C22 | FF70h and FF6Ch of the state map: LDT High and LDT Low in DS table 34, the reverse in GUIDE table 31, base and limit in the K5's | As in DS, the newer one |
 | A1 | The PLL is outside the RTL, as in the K5 | |
@@ -593,6 +616,15 @@ comparison with QEMU in `tb/test_levels.py`, "segments" `tb/test_segments.py`, "
 | A100 | How a MOVD between MMX and integer registers passes emulation memory | The first operation puts its 32 bits into scratch register T2, the second takes them from there. The decoders mark both with segment number 15 |
 | A101 | How MMX and x87 instructions, which share registers, overlap in the pipeline. Not documented | They do not: an MMX instruction waits in the decoder until all x87 operations are computed, an x87 instruction, EMMS included, until no MMX operation is in the scheduler |
 | A102 | 66h, F2h and F3h in front of an MMX instruction, which the manuals reserve | Ignored |
+
+| A103 | Which branches enter the history. PAT says "branch executions" | The conditional ones that the short and long decoders take. CALL, JMP and RET do not |
+| A104 | Far CALL and RET, interrupts and IRET, and the return stack | They do not touch it |
+| A105 | How a near RET finds that the return stack was wrong | A compare in the ROM, then a ROM branch, which costs nothing if the prediction holds |
+| A106 | Which bytes an entry of the target cache gets | Those of the first fetch at the target, up to 16 and to the end of the 32-byte line |
+| A107 | When the target cache forgets, beyond what PAT lists | Also at changes of A20M# and user level. An entry holds the physical address bits 19:5 of its line, as the instruction buffer does |
+| A108 | Prediction of microcoded conditional branches | None beyond the ROM's |
+| A109 | Which address bits index the history table and the target cache. PAT says the decode PC | Bits 3:0 and 4:1 of the address behind the branch |
+| A110 | The counters after RESET | They are not reset. Whatever they hold only changes clocks |
 
 ## Not modelled
 

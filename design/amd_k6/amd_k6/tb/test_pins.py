@@ -884,6 +884,20 @@ for i, (op, good) in enumerate((("movq 0xD00, %mm0", 1), ("movq 0xD04, %mm0", 0)
         check=lambda got, n, m, w, good=good: None if got[:1] == [1 if good else 17 << 16] else "got %s" % got[:4])
 
 
+# A store to the read-only segment in FS on a way that is predicted wrongly: the stores in front of it stay in the queue
+for i, slow in enumerate((0, 1, 3)):
+    pm("branch.fault-behind-stores.%d" % i, "a discarded operation leaves no trace",
+       "movl $16, %%ecx\n movl $0x5A000000, %%ebx\n xorl %%edx, %%edx\n movl $1, %%esi\n movl $0x2468ACE1, %%edi\n 1: movl %%edi, %%eax\n shll $13, %%eax\n xorl %%eax, %%edi\n movl %%edi, %%eax\n"
+       " shrl $17, %%eax\n xorl %%eax, %%edi\n testl $0x100, %%edi\n jz 3f\n incl %%ebp\n 3: movl %%ecx, %%esi\n shll $6, %%esi\n movl 0x20000(%%esi,%%ebp,4), %%esi\n %s movl %%ebx, 0x9000(,%%ecx,4)\n movl %%ebx, 0x9100(,%%ecx,4)\n testl $0, %%esi\n jz 2f\n"
+       " movl %%eax, %%fs:0x9400\n 2: addl 0x9000(,%%ecx,4), %%edx\n addl 0x9100(,%%ecx,4), %%edx\n addl $5, %%ebx\n decl %%ecx\n jnz 1b\n say %%edx\n" % ("nop\n " * slow),
+       [hex(2 * sum(0x5A000000 + 5 * k for k in range(16)) & 0xFFFFFFFF)], seeds=12)
+    pm("branch.fault-on-wrong-way.%d" % i, "a discarded operation leaves no trace",
+       "movl $12, %%ecx\n movl $0x5A000000, %%ebx\n xorl %%edx, %%edx\n 1: movl %%ebx, 0x9000(,%%ecx,4)\n movl %%ebx, 0x9100(,%%ecx,4)\n"
+       " movl %%ebx, 0x9200(,%%ecx,4)\n %s testl $0, %%ebx\n jz 2f\n movl %%eax, %%fs:0x9400\n 2: addl 0x9000(,%%ecx,4), %%edx\n addl 0x9100(,%%ecx,4), %%edx\n addl 0x9200(,%%ecx,4), %%edx\n"
+       " addl $5, %%ebx\n decl %%ecx\n jnz 1b\n say %%edx\n" % ("imull $1, %ebx, %ebx\n " * slow),
+       [hex(3 * sum(0x5A000000 + 5 * k for k in range(12)) & 0xFFFFFFFF)], seeds=12)
+
+
 def written_back(got, n, m, w):
     bus = [x[1] + " " + x[2] for x in w if x[0] == "b"]
     at = next(i for i, x in enumerate(w) if x[0] == "z")

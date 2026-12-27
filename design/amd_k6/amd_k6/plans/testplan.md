@@ -38,6 +38,7 @@
 | The top with its pads: levels and floating pins in RESET, clock ratios, Tri-State Test mode, a program from the reset vector to Halt | DS tables 13 and 25, 11.2, in `tb/k6.cpp` |
 | Paging, mode changes, x87 errors | The K5 specification's list of inherited rules, each with its test |
 | Protection | `design/i486_reference/tb/privilege`, by `tb/test_protect.py` |
+| Branch prediction: results, clocks, emptying of the target cache, wrong ways | Unicorn, clock counts and directed cases in `tb/test_branch.py`; rules `branch.*` in `tb/test_pins.py` |
 | Real software | Doom and Quake against QEMU |
 
 Rules taken from the K5's escaped defects:

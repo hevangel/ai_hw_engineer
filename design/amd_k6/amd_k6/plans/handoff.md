@@ -1,6 +1,6 @@
-# Handoff after step 7
+# Handoff after step 8
 
-For whoever continues the K6, written on 26 December 2026. The branch is `claude/amd-k6`, the issue [#426](https://github.com/hevangel/ai_hw_engineer/issues/426)
+For whoever continues the K6, written on 27 December 2026. The branch is `claude/amd-k6`, the issue [#426](https://github.com/hevangel/ai_hw_engineer/issues/426)
 of family [#394](https://github.com/hevangel/ai_hw_engineer/issues/394). Everything is committed; no work is half done.
 
 ## Done
@@ -14,14 +14,14 @@ of family [#394](https://github.com/hevangel/ai_hw_engineer/issues/394). Everyth
 | 5a to 5d | Microcode sequencer and ROM with its assembler, all integer instructions, real and protected mode, tasks, V86 mode, interrupts, SMM, debugging, CPUID, MSRs, the top `k6.sv` |
 | 6 | x87 unit with exceptions 7 and 16, FERR# and IGNNE# |
 | 7 | MMX: the multimedia unit `k6_mmx.sv` beside unit X, EMMS, registers shared with the x87 |
+| 8 | Branch prediction: `k6_bpred.sv`, `k6_btc.sv`; branches resolve in any row and discard what is younger at once |
 
-State of the last RTL: `run_sim.sh`, lint, 15 proofs and covers, and 19 synthesis runs pass. The [report](../report/final_report.md) has numbers, errors found, planted faults and limits.
+State of the last RTL: `run_sim.sh`, lint, 17 proofs and covers, and 21 synthesis runs pass. The [report](../report/final_report.md) has numbers, errors found, planted faults and limits.
 
 ## Remaining
 
 | Step | Content | What is known already |
 | --- | --- | --- |
-| 8 | Branch prediction: 8192-entry two-level history, 16 targets of 16 bytes, 16 return addresses, seven open branches | Spec section on branches, DS 2.7 and PAT. The decoder has `ras_top`, tied to 0. A wrong prediction may change timing only |
 | 9 | Model 7, self-test at the end of RESET, boundary scan, clock control | Spec table of Models 6 and 7, C1. TCK, TMS, TDI and TRST# do nothing and TDO floats |
 | 10 | Doom and Quake on the RTL, synthesis | `design/amd_k5/amd_k5/scripts/run_games.sh` and its board are the pattern. The games and firmware are not in the repository |
 
@@ -57,6 +57,10 @@ tb/debug/seeds.sh 301 303 100  # new seeds
 Helpers, with the lists of planted faults, are in [`tb/debug`](../tb/debug/README.md).
 
 ## Lessons
+
+- An induction that fails after a change in the scheduler: run `sat` once for each assertion with the others assumed
+  (`chformal -assert2assume` on the rest) to find the one that is not inductive. Then dump its counterexample with `-dump_vcd`.
+- A planted fault that only a proof finds counts only if the proof passes on the unchanged design. Check that first.
 
 - The floating-point unit takes back cancelled operations one per clock and is not yet `busy` in the clock of `kill`. Anything else that reads its
   registers has to look at `kill` too.

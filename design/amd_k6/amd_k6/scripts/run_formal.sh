@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Proofs of the scheduler (its operand bus for any contents, its invariants by
-# induction), of the store queue, the TLBs, the tags of the caches, and of the bus
+# induction), of the store queue, the TLBs, the tags of the caches, the branch target cache, and of the bus
 # unit against figure 44 of the data sheet. Each also needs a cover that can be reached.
 set -eu
 cd "$(dirname "$0")/.."
@@ -38,5 +38,7 @@ printf '%s\n' \
     "itlb|k6_tlb -G SETS=8 -G WAYS=1|src/k6_tlb.sv|prove|-verify -tempinduct -prove-asserts -seq 1 -maxsteps 1" \
     "biu|k6_biu|src/k6_biu.sv formal/k6_biu_props.sv|prove|-verify -tempinduct -prove-asserts -seq 1 -maxsteps 1" \
     "biu-cover|k6_biu|src/k6_biu.sv formal/k6_biu_props.sv|cover|-seq 16 -prove cov 0 -falsify" \
-    "operand-cover|$O|cover|-seq 1 -prove cov 0 -falsify" |
+    "operand-cover|$O|cover|-seq 1 -prove cov 0 -falsify" \
+    "btc|k6_btc -G E=4|src/k6_btc.sv|prove|-verify -tempinduct -prove-asserts -seq 1 -maxsteps 1" \
+    "btc-cover|k6_btc -G E=4|src/k6_btc.sv|cover|-seq 5 -prove cov 0 -falsify" |
     xargs -P "$JOBS" -d '\n' -I{} bash -c 'IFS="|" read -r -a a <<< "{}"; prove "${a[@]}"'

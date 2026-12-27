@@ -68,6 +68,12 @@ module k6_sched
     output logic             restart,    // the decoders go on at restart_pc
     output logic [31:0]      restart_pc,
     output logic             kill,      // everything that is not committed is discarded
+    // What a wrong branch discards at once, while the older operations go on
+    output logic             kl2, klm, ks2,     // the load, the parked load, the store in stage 2
+    output logic             sq_drop, sq_open,  // entries of the store queue: so many stores, and
+    output logic [2:0]       sq_n,              // one of which only the first part is there
+    output logic             br_done, br_wrong, // a branch is resolved, and was not as predicted
+    output bpi_t             br_from,
     output logic             u_restart, u_on, // so is what the sequencer does; it goes on
     output logic [11:0]      u_addr,     // there, except after a fault: then at the fault handler
     output quad_t            u_from,     // the group with the fault or branch
@@ -309,15 +315,18 @@ module k6_sched
             dead[i] = 1'b0;
             for (int j = i + 1; j < N; j++) if (j / 4 == i / 4 && e[j].fault) dead[i] = 1'b1;
         end
-    logic leave;                         // row 3 has a flag reader that does not start now
+    vec_t leave;                         // the flag reader of row 3 that does not start now
+    vec_t held;                          // the one in row 4 that waits
     always_comb begin
         hold3 = cc_held;
-        leave = 1'b0;
+        leave = '0;
+        held  = '0;
+        for (int i = 16; i < 20; i++) held[i] = is_ccdep(e[i]) && e[i].state inside {S_WAIT, S_0};
         hold4 = 1'b0;
         for (int i = 0; i < 4; i++) begin
             if (!dead[12 + i] && is_ccdep(e[12 + i]) && e[12 + i].state inside {S_WAIT, S_0}) begin
                 if (!(x_cc && x_stat && !x_low)) hold3 = 1'b1;
-                leave = !xgo;
+                leave[12 + i] = !xgo;
             end
             if (!dead[16 + i] && is_nonab(e[16 + i]) && e[16 + i].state inside {S_WAIT, S_0}) hold4 = !(x_na && xgo);
         end
@@ -356,24 +365,49 @@ module k6_sched
             (!(stay[5] && stay[6]) || x_time == 3'd0);
         ybump = y0 != '0 && !ygo && (!(stay[7] && stay[8]) || y_time == 3'd0);
     end
-    // ---- Branches: resolved in row 4 ----
-    vec_t br;
-    logic br_ok, br_true, br_lim, resolve;
+    // ---- Branches ----
+    // The oldest unresolved one is resolved as soon as its flags are there, in any row, also with the flags that
+    // the units compute in this clock. A wrong one discards everything younger at once; the older ones go on
+    // and the decoders start again (C23). If an x87 operation would have to be taken back, it waits for row 4
+    // instead, and what is younger is discarded when its group retires (SCH tables B.50, B.61).
+    vec_t br, ky, x87;                   // the branch; what is younger than it; waiting for or given to the FPU
+    logic br_ok, br_true, br_lim, br_emc, resolve, early_ok, cut;
+    logic [2:0] br_row;
     logic [31:0] br_alt;
     always_comb begin
+        logic [4:0] cc;
+        logic [3:0] ok;
+        stat_t      s;
+        vec_t       older;
         br      = '0;
-        br_ok   = 1'b0;
-        br_true = 1'b0;
+        br_row  = 3'd0;
+        cc      = 5'd0;
         br_alt  = 32'd0;
         br_lim  = 1'b0;
-        for (int i = 16; i < 20; i++) if (!dead[i] && is_branch(e[i]) && e[i].state == S_WAIT) begin
-            br[i]   = 1'b1;
-            br_ok   = (cc_groups(e[i].op[30:26]) & ~srdy[i]) == 4'd0;
-            br_true = cc_true(e[i].op[30:26], sv[i], stop);
+        for (int i = 0; i < 20; i++) if (!dead[i] && is_branch(e[i]) && e[i].state == S_WAIT) begin
+            br      = vec_t'(1) << i;    // the last one is the oldest
+            br_row  = 3'(i / 4);
+            cc      = e[i].op[30:26];
             br_alt  = e[i].val;
-            br_lim  = e[i].op[25];               // it goes behind the code limit
+            br_lim  = e[i].op[25];       // it goes behind the code limit
         end
-        resolve = br_ok && !mispred;
+        older = ~(br | (br - 24'd1));
+        ok = 4'b1111;
+        s  = flags;
+        for (int i = N - 1; i >= 0; i--)
+            if (older[i] && !(x1[i] && x_no_stat))
+                for (int g = 0; g < 4; g++) if (e[i].smod[g]) begin
+                    ok[g] = e[i].state == S_DONE || x1[i] || y1[i];
+                    s     = (s & ~stat_mask(4'b0001 << g)) |
+                        ((x1[i] ? x_st : y1[i] ? y_st : e[i].sval) & stat_mask(4'b0001 << g));
+                end
+        br_true = cc_true(cc, s, stop);
+        ky = br == '0 ? '0 : br - 24'd1;
+        for (int i = 0; i < N; i++) x87[i] = e[i].fw || e[i].fg;
+        br_emc   = q[br_row].emc;
+        early_ok = !br_lim && (ky & x87) == '0;
+        br_ok    = br != '0 && (cc_groups(cc) & ~ok) == 4'd0 && (br_row == 3'd4 || (!br_lim && (br_true || early_ok)));
+        resolve  = br_ok && !mispred;
     end
 
     // ---- Commit of row 5 ----
@@ -555,12 +589,28 @@ module k6_sched
         passed = 1'b0;
         for (int r = 0; r < 5; r++) if (q[r].v && q[r].last) passed = 1'b1;
         wrong      = resolve && !br_true && !br_lim;
-        restart    = (wrong && (!q[4].emc || passed)) || (kill && (exc || wrip || smc));
-        restart_pc = kill && (exc || wrip || smc) ? (exc ? exc_pc : wrip ? wrip_pc : smc_pc) : q[4].emc ? q[4].env.npc : br_alt;
+        cut      = wrong && early_ok && !kill;
+        restart    = (wrong && (!br_emc || passed)) || (kill && (exc || wrip || smc));
+        restart_pc = kill && (exc || wrip || smc) ? (exc ? exc_pc : wrip ? wrip_pc : smc_pc) : br_emc ? q[br_row].env.npc : br_alt;
         u_restart  = wrong || (kill && (exc || wrip || smc));
-        u_on       = kill && (exc || wrip || smc) ? exc : q[4].emc;
+        u_on       = kill && (exc || wrip || smc) ? exc : br_emc;
         u_addr     = br_alt[11:0];
-        u_from     = kill && exc ? q[5] : q[4];
+        u_from     = kill && exc ? q[5] : q[br_row];
+        br_done    = resolve;
+        br_wrong   = wrong;
+        br_from    = q[br_row].bp;
+    end
+
+    // ---- What a wrong branch discards in the load and store path ----
+    always_comb begin
+        kl2     = cut && (l2 & ky) != '0;
+        klm     = cut && (pk & ky) != '0;
+        ks2     = cut && (s2 & ky) != '0;
+        sq_drop = cut;
+        sq_open = (s2 & ~ky) == '0;      // no older store is between its two parts
+        sq_n    = 3'd0;
+        for (int i = 0; i < N; i++)
+            if (ky[i] && e[i].typ == K_ST && e[i].state == S_DONE && !e[i].fault && e[i].unc) sq_n++;
     end
 
     // ---- Floating-point unit ----
@@ -619,7 +669,7 @@ module k6_sched
     // ---- Rows ----
     always_comb begin
         go[5] = !q[5].v || commit;
-        go[4] = !q[4].v || (go[5] && !hold4 && !(br != '0 && !br_ok && !mispred));
+        go[4] = !q[4].v || (go[5] && !hold4 && !(br != '0 && br_row == 3'd4 && !br_ok && !mispred));
         go[3] = !q[3].v || (go[4] && !hold3);
         go[2] = !q[2].v || go[3];
         go[1] = !q[1].v || go[2];
@@ -707,7 +757,7 @@ module k6_sched
             if (i >= 16 && st_sel[3'(23 - i) ^ 3'd4] && st_go && st_adv) n[i].unc = 1'b0;
             if (br[i] && resolve) begin
                 n[i].state = S_DONE;
-                n[i].wrong = !br_true && !br_lim;
+                n[i].wrong = !br_true && !br_lim && !early_ok;   // else it is dealt with now
                 n[i].fault = !br_true && br_lim;
                 n[i].sval  = {2'b00, F_LIM, 3'd0};
             end
@@ -746,15 +796,29 @@ module k6_sched
                     end
                 end else e[4*r +: 4] <= n[4*r +: 4];
             end
+            // What is younger than a wrong branch goes, also while it moves down
+            if (cut)
+                for (int r = 0; r < 6; r++) begin
+                    logic [2:0] from;            // the row whose contents it gets
+                    from = 3'(r != 0 && go[r] ? r - 1 : r);
+                    if (from < br_row) begin
+                        q[r].v <= 1'b0;
+                        e[4*r +: 4] <= none;
+                    end else if (from == br_row)
+                        for (int k = 0; k < 4; k++)
+                            if (ky[4 * br_row + k]) e[4*r + k] <= none[k];
+                end
             if (ready && in_v) begin
                 q[0]   <= in_quad;
                 q[0].v <= 1'b1;
                 e[3:0] <= fresh;
             end
             if (commit) flags <= flags_next;
-            mispred <= !kill && (mispred || wrong);
+            mispred <= !kill && (mispred || (wrong && !early_ok));
             smc_trap <= smc_now && !(kill && (exc || wrip || smc));
-            cc_held <= !kill && (cc_held ? !(x_cc && x_low && xgo) : leave && q[3].v && go[3]);
+            // (a wrong branch of its own row may discard the reader, if something follows it there)
+            cc_held <= !kill && (cc_held ? !(x_cc && x_low && xgo) && !(cut && (held & ky) != '0) :
+                (leave & ~(cut ? ky : '0)) != '0 && q[3].v && go[3]);
             // ASSUMPTION: the start value; the patent says "a start value" of 3 bits
             x_time <= x0 == '0 || xgo || xbump ? 3'd7 : x_time - 3'(x_time != 3'd0);
             y_time <= y0 == '0 || ygo || ybump ? 3'd7 : y_time - 3'(y_time != 3'd0);
@@ -772,12 +836,14 @@ module k6_sched
         if (!rst_n || kill) begin
             {x1_v, y1_v, lu1_v, lu2_v, su1_v, su2_v} <= '0;
         end else begin
-            x1_v  <= xgo;
-            y1_v  <= ygo;
-            lu1_v <= lgo0 || (lu1_v && !lgo1);
-            su1_v <= sgo0 || (su1_v && !sgo1);
-            lu2_v <= lgo1 || (lu2_v && !lgo2);
-            su2_v <= sgo1 || (su2_v && !sgo2);
+            vec_t k;
+            k = cut ? ky : '0;
+            x1_v  <= xgo && (x0 & k) == '0;
+            y1_v  <= ygo && (y0 & k) == '0;
+            lu1_v <= (lgo0 && (l0 & k) == '0) || (lu1_v && !lgo1 && (l1 & k) == '0);
+            su1_v <= (sgo0 && (s0 & k) == '0) || (su1_v && !sgo1 && (s1 & k) == '0);
+            lu2_v <= (lgo1 && (l1 & k) == '0) || (lu2_v && !lgo2 && (l2 & k) == '0);
+            su2_v <= (sgo1 && (s1 & k) == '0) || (su2_v && !sgo2 && (s2 & k) == '0);
         end
         {x1_a, x1_b, y1_a, y1_b} <= {opv[5], opv[6], opv[7], opv[8]};
         x1_flags <= x_sv;
@@ -812,10 +878,18 @@ module k6_sched
     // Groups carry their number instead of an address
     logic [7:0] f_in, f_out;             // the next to enter, the next to retire
     always_comb assume (in_quad.ipc == 32'(f_in));
+    // The decoders and the sequencer give nothing away while the sequencer is turned to another address
+    always_comb assume (!(u_restart && in_v));
+    logic [2:0] f_gone;                  // groups that a wrong branch discards
+    always_comb begin
+        f_gone = 3'd0;
+        for (int r = 0; r < 6; r++) if (3'(r) < br_row && q[r].v) f_gone++;
+    end
     always_ff @(posedge clk)
         if (!rst_n) {f_in, f_out} <= '0;
         else begin
-            if (ready && in_v) f_in <= f_in + 8'd1;
+            if (cut) f_in <= f_in - 8'(f_gone);
+            else if (ready && in_v) f_in <= f_in + 8'd1;
             f_out <= kill ? f_in : f_out + 8'(commit);
         end
 
@@ -825,6 +899,8 @@ module k6_sched
         f_br = 3'd0;
         for (int k = 0; k < 4; k++) f_br += 3'(in_ops[k].op[37:31] == {ID_SPEC, 4'b0000});
         assume (f_br <= 3'd1);
+        // Operations that read flags are those of unit X: the decoders and the assembler of the ROM make no others
+        for (int k = 0; k < 4; k++) if (in_ops[k].op[37:36] == ID_REG && in_ops[k].op[33:32] == 2'b01) assume (in_ops[k].op[25]);
     end
 
     function automatic logic one(vec_t a);
@@ -935,7 +1011,22 @@ module k6_sched
         // Retired: finished, up to a fault, wrong branch or WRIP
         if (commit && !kill) assert (done[23:20] == 4'b1111 && broken[23:20] == 4'd0);
 
-        // After a wrong branch nothing enters until the abort, and it is found in row 4 or 5
+        for (int i = 0; i < N; i++) if (is_ccdep(e[i])) assert (e[i].typ == K_X);
+        // What only unit X can run is in no stage of unit Y
+        for (int i = 0; i < N; i++) if (e[i].typ == K_X && e[i].state inside {S_0, S_1}) assert (e[i].x);
+        // Row 3 is held for a flag reader only while one that has left it waits, in row 4 or 5
+        if (cc_held) begin
+            automatic logic there = 1'b0;
+            for (int i = 16; i < N; i++) if (is_ccdep(e[i]) && e[i].state inside {S_WAIT, S_0}) there = 1'b1;
+            assert (there);
+        end
+        // A group has one branch, so the oldest waiting one is the only one of its row
+        for (int r = 0; r < 6; r++) begin
+            automatic logic [2:0] here = 3'd0;
+            for (int k = 0; k < 4; k++) here += 3'(is_branch(e[4 * r + k]));
+            assert (here <= 3'd1);
+        end
+        // After a wrong branch that waits for row 4 nothing enters until the abort, and it is found in row 4 or 5
         if (mispred) assert ((broken[23:16] & 8'({e[23].wrong, e[22].wrong, e[21].wrong, e[20].wrong,
             e[19].wrong, e[18].wrong, e[17].wrong, e[16].wrong})) != 8'd0);
         for (int i = 0; i < N; i++) if (e[i].wrong) assert (mispred && i >= 16);

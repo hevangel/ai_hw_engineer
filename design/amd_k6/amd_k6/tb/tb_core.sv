@@ -70,7 +70,7 @@ module tb_core
     // Events for coverage
     output logic              code_a,                // sets A for a page of code
     output logic [19:0]       code_page,
-    output logic [22:0]       ev
+    output logic [27:0]       ev
 );
     logic    rst_n, ordered;
     stat_t  f;
@@ -119,6 +119,11 @@ module tb_core
         code_a    = chip.core.mem.st == chip.core.mem.UPDATE && chip.core.mem.who;
         code_page = chip.core.mem.la;
         ev = '0;
+        ev[23] = chip.core.fetch.take;                                                          // from the target cache
+        ev[24] = chip.core.br_done && chip.core.br_from.v && !chip.core.br_wrong;
+        ev[25] = chip.core.br_done && chip.core.br_from.v && chip.core.br_wrong;
+        ev[26] = chip.core.ret_go && chip.core.ras_v;                                           // RET with a prediction
+        ev[27] = chip.core.br_done && !chip.core.br_from.v && chip.core.br_wrong;               // of the ROM
         ev[0]  = chip.core.lu2_v && chip.core.lu2_done && !chip.core.lu2_fault && chip.core.lsu.mv && chip.core.lsu.mpark; // hit under miss
         ev[1]  = chip.core.lu2_park;
         ev[2]  = chip.core.lu2_v && chip.core.lu2_done && chip.core.lsu.any;                    // forwarded

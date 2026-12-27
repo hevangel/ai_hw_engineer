@@ -43,7 +43,7 @@ module tb_decode
 
     k6_decode dut (.clk, .rst_n, .ib, .ibp, .avail, .pc, .lpc(at[3:0]), .fetch_fault(fault), .cs_limit(limit), .cs_d,
         .ss_b, .eflags_df(df), .single, .fpu_na(na), .wait_na(1'b0), .fp_ins(), .v_fop(), .mmx_ud(ud), .fpu_err(err),
-        .ras_top(32'h12345678), .flush, .ready, .valid, .ops, .second, .count, .used, .ilen0, .ipc,
+        .ras_top(32'h12345678), .ras_v(1'b1), .ret(), .ret_pc(), .flush, .ready, .valid, .ops, .second, .count, .used, .ilen0, .ipc,
         .branch, .is_call, .br_seq, .br_target, .vector, .exc(x), .v_two(), .v_op(), .v_modrm(),
         .v_rep(), .v_lock(), .v_env(), .v_seg());
     for (genvar i = 0; i < 4; i++) begin : out

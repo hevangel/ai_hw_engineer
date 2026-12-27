@@ -29,7 +29,8 @@ EVENTS = ("hit under miss", "load parked", "forwarded", "load waits for store", 
           "SMC by scheduler", "SMC in buffer", "modified line replaced", "write allocate", "code sector filled",
           "A or D written", "table in data cache", "code in data cache", "data in code cache", "from bus to buffer",
           "inquiry during fill", "fill not kept", "inquiry before write-back", "inquiry during write-back",
-          "code lines overlap", "store waits for bus", "inquiry of modified line")
+          "code lines overlap", "store waits for bus", "inquiry of modified line", "from the target cache",
+          "branch predicted", "branch mispredicted", "return predicted", "microcode branch mispredicted")
 CS16, CS32 = [capstone.Cs(capstone.CS_ARCH_X86, m) for m in (capstone.CS_MODE_16, capstone.CS_MODE_32)]
 CS16.detail = CS32.detail = True
 SEGMENTS = [0x26, 0x2E, 0x36, 0x3E, 0x64, 0x65]        # prefixes
@@ -279,7 +280,10 @@ def compare(ref, case, lines, stats):
                 if got:
                     stats["left"] += 1                  # outside of the memory
                     return None
-                if after and ref.writes and any(set(range(a, a + n)) & where(base + pc, ins.size) for a, n in ref.writes):
+                # A write across two pages is reported as one range of physical addresses, so the second part is
+                # not seen here. That Unicorn has not finished such an instruction shows all the same
+                crossed = any(a % 4096 + n > 4096 for a, n in ref.writes) and ref.uc.reg_read(ux.UC_X86_REG_EIP) == pc
+                if after and ref.writes and (crossed or any(set(range(a, a + n)) & where(base + pc, ins.size) for a, n in ref.writes)):
                     stats["left"] += 1                  # it wrote over itself: Unicorn does not finish that
                     return None
                 pc = ref.uc.reg_read(ux.UC_X86_REG_EIP) & mask

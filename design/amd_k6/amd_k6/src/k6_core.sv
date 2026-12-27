@@ -1,6 +1,5 @@
-// The core of the K6 without branch prediction: fetch, decoders,
-// microcode, execution engine, floating-point unit, special registers, caches and TLBs. Predictions
-// come from outside until the step that builds them.
+// The core of the K6: fetch, branch prediction, decoders,
+// microcode, execution engine, floating-point unit, special registers, caches and TLBs.
 module k6_core
     import k6_pkg::*;
 (
@@ -9,7 +8,7 @@ module k6_core
     input  logic              single, stop,
     input  logic              start,             // for tests: go to start_pc
     input  logic [31:0]       start_pc,
-    input  logic              taken,             // prediction for a branch in the decoder
+    input  logic              taken,             // for tests: turn the prediction of a conditional branch around
     // Bus unit
     output logic              p_v,
     output preq_t             preq,
@@ -35,6 +34,15 @@ module k6_core
     input  logic              ignne,             // IGNNE# is low
     output logic              ferr               // FERR# is low
 );
+    // ---- Branch prediction ----
+    logic             is_call, ret, ras_v, br_done, br_wrong, cond, predicted, ret_go, call, btc_clear;
+    logic [31:0]      ras_top, ret_pc;
+    bpi_t             bp_now, bp_new, br_from;
+    logic             kl2, klm, ks2, sq_drop, sq_open;
+    logic [2:0]       sq_n;
+    logic             i_mhit, i_inv, i_put, i_clear;
+    logic             st_go;                      // a store commits
+
     // ---- Fetch and decode ----
     logic [15:0][7:0] ib;
     pre_t [15:0]      ibp;
@@ -93,7 +101,8 @@ module k6_core
     tlbe_t            w_ent;
 
     k6_fetch fetch (.clk, .rst_n, .pg, .a20m(a20m && !smm), .user, .base(seg[CS].base), .restart(restart || start || !rst_n),
-        .restart_pc(!rst_n ? 32'hfff0 : start ? start_pc : restart_pc), .jump, .jump_pc(br_target), .ib, .ibp, .avail, .pc, .lpc, .fault,
+        .restart_pc(!rst_n ? 32'hfff0 : start ? start_pc : restart_pc), .jump, .jump_pc(ret_go ? ret_pc : br_target),
+        .cached(!ret_go), .br_pc(br_seq), .btc_clear, .st_v(st_go), .ib, .ibp, .avail, .pc, .lpc, .fault,
         .fault_a, .fault_code, .used, .taken(go), .sa1, .sa2, .st_addr(st_a[16:2]), .smc(dec_smc), .c2_v, .c2_a,
         .quiet(idle), .still, .i_a(i_fa), .i_use, .i_hit, .i_data, .i_pre, .c_req, .c_pcd, .c_pwt, .c_a, .c_busy, .c_v, .c_va,
         .c_data(prsp.data), .w_req(w_req[1]), .w_la(w_la[1]), .w_done(w_done[1]), .w_fault, .w_code, .w_page, .w_ent,
@@ -130,8 +139,8 @@ module k6_core
     end
 
     k6_decode dec (.clk, .rst_n, .ib, .ibp, .avail, .pc, .lpc, .fetch_fault(fault), .cs_limit(seg[CS].limit), .cs_d(seg[CS].big), .ss_b(seg[SS].big), .eflags_df(df),
-        .single(single || alone), .fpu_na(em || ts), .wait_na(mp && ts), .mmx_ud(em), .fpu_err(es && ne), .fp_ins, .mmx_ins, .x87_ins, .v_fop, .ras_top(32'd0), .flush(restart || start),
-        .ready(go), .valid, .ops(d_ops), .second, .count, .used(d_used), .ilen0, .ipc, .branch, .is_call(), .br_seq,
+        .single(single || alone), .fpu_na(em || ts), .wait_na(mp && ts), .mmx_ud(em), .fpu_err(es && ne), .fp_ins, .mmx_ins, .x87_ins, .v_fop, .ras_top, .ras_v, .flush(restart || start),
+        .ready(go), .valid, .ops(d_ops), .second, .count, .used(d_used), .ilen0, .ipc, .branch, .is_call, .ret, .ret_pc, .br_seq,
         .br_target, .vector, .exc(vexc), .v_two, .v_op, .v_modrm, .v_rep, .v_lock, .v_env, .v_seg);
 
     always_comb begin
@@ -146,7 +155,25 @@ module k6_core
     // A target behind the code limit is not followed. The branch faults, if it is taken
     logic beyond;
     assign beyond = branch && br_target > seg[CS].limit;
-    assign follow = branch && !beyond && (taken || !has_br || always_br);
+    assign follow = branch && !beyond && (predicted || !has_br || always_br);
+
+    assign cond      = has_br && !always_br && !beyond;
+    // ASSUMPTION A108: branches of the ROM have the prediction that the ROM holds
+    assign predicted = bp_now.cnt[1] ^ taken;
+    assign ret_go    = go && ret;
+    // Near CALL: direct by a short decoder, indirect by the ROM
+    assign call      = vector ? vexc == X_NONE && !v_two && v_op == 8'hff && v_modrm[5:3] == 3'd2 : is_call && branch;
+    always_comb begin
+        bp_new     = bp_now;
+        bp_new.v   = cond && branch;
+        bp_new.dir = predicted;
+        // The pointer of the return stack as this instruction leaves it
+        bp_new.sp  = bp_now.sp + 4'(go && call) - 4'(ret_go);
+    end
+    k6_bpred bpred (.clk, .rst_n, .at(br_seq[3:0]), .info(bp_now), .cond(go && bp_new.v), .dir(predicted), .done(br_done),
+        .wrong(br_wrong), .from(br_from), .push(go && call), .pop(ret_go), .push_a(br_seq), .top(ras_top), .top_v(ras_v));
+    // The target cache forgets when the code cache or the code TLB miss or lose anything
+    assign btc_clear = i_clear || (i_inv && i_mhit) || i_put || w_req[1] || tlb_flush || tlb_inv;
     // An event comes in place of the next instruction. Alone: an instruction waits until nothing is under way
     assign alone  = serial || shaded;
     assign take   = evt_any && !u_busy && ready && !restart && !start && (none_left || !alone);
@@ -160,7 +187,7 @@ module k6_core
             for (int i = 0; i < 4; i++) if (count == 2'd1 || second[i]) x_ops[i] = i == 0 || !second[i - 1] ? fault_op(X_LIM) : NOOP;
     end
     assign used   = restart || start || take ? 4'd0 : valid && !go ? 4'd0 : d_used;
-    assign jump   = go && follow;
+    assign jump   = (go && follow) || ret_go;      // a RET always jumps: to the prediction
 
     // ---- Microcode ----
     // The decoders keep their next instruction until the ROM has given all groups of this one
@@ -196,10 +223,11 @@ module k6_core
         end
     end
     always_comb begin
-        quad = '{1'b1, vector && vexc == X_NONE, 1'b0, u_first, second, vector ? 2'd0 : count, ilen0, ipc, sa1, sa2};
-        if (take) quad = '{1'b1, 1'b1, 1'b0, u_first, 4'd0, 2'd0, 4'd0, ipc, sa1, sa2};
+        quad = '{1'b1, vector && vexc == X_NONE, 1'b0, u_first, second, vector ? 2'd0 : count, ilen0, ipc, sa1, sa2, bp_new};
+        if (take) quad = '{1'b1, 1'b1, 1'b0, u_first, 4'd0, 2'd0, 4'd0, ipc, sa1, sa2, bp_new};
         if (u_busy) begin
             quad       = u_quad;
+            quad.bp.v  = 1'b0;
             quad.last  = u_last;
             // The field for the next group is free in the last one. Own: 1 if the instruction starts again
             quad.count = 2'(u_last && !u_again && !u_now.evt);
@@ -210,7 +238,7 @@ module k6_core
 
     // ---- Execution ----
     logic        lu2_v, su2_v, su2_ready, su2_older, lu2_wait, lu2_done, lu2_fault, su2_done, su2_fault;
-    logic        lu2_park, lm_done, lu2_safe, su2_safe, lm_safe, lu1_go, su1_go, st_go, st_adv;
+    logic        lu2_park, lm_done, lu2_safe, su2_safe, lm_safe, lu1_go, su1_go, st_adv;
     logic [2:0]  lu2_skip;
     logic [5:0]  lu2_code, su2_code;
     logic [37:0] lu1_op, su1_op;
@@ -219,7 +247,7 @@ module k6_core
     logic [63:0] lu2_data, lm_data, su2_data;
     k6_exec exec (.clk, .rst_n, .in_v(go || take || (u_v && !u_restart && !start)), .in_ops(ops), .in_quad(quad),
         .in_alt(u_busy ? 32'(u_alt) : follow ? br_seq : br_target), .in_untaken(!u_busy && branch && !follow), .ready,
-        .quiet(idle && ordered && fp_idle && !f_req && (!still || (rest && bus_empty))), .u_restart, .u_on, .last, .u_addr, .hset_a, .u_from, .hset, .lu2_v, .su2_v, .su2_ready, .su2_older, .lu2_wait, .lu2_skip, .lu2_op(),
+        .quiet(idle && ordered && fp_idle && !f_req && (!still || (rest && bus_empty))), .u_restart, .u_on, .br_done, .br_wrong, .br_from, .kl2, .klm, .ks2, .sq_drop, .sq_open, .sq_n, .last, .u_addr, .hset_a, .u_from, .hset, .lu2_v, .su2_v, .su2_ready, .su2_older, .lu2_wait, .lu2_skip, .lu2_op(),
         .su2_op, .lu2_ea(), .su2_ea, .su2_data, .lu2_done, .lu2_fault, .su2_done, .su2_fault,
         .lu2_data, .su2_info, .lu2_code, .su2_code, .lu2_park, .lm_done, .lm_data,
         .lu2_safe, .su2_safe, .lm_safe, .lu1_go, .su1_go, .lu1_op, .su1_op, .lu1_ea, .su1_ea, .sr_num, .sr_rdata, .sr_we,
@@ -261,10 +289,10 @@ module k6_core
     mesi_t         s_state, s_now, s_new, d_state, d_new;
     assign s_state = s_ms ? INV : s_now;
     logic [26:0]   fill_a, d_a, d_adr, i_a;
-    logic          s_sect, d_vic, d_idx, d_vl, d_sect, d_set, d_put, d_clear, i_mhit, i_sect, i_inv, i_put, i_clear;
+    logic          s_sect, d_vic, d_idx, d_vl, d_sect, d_set, d_put, d_clear, i_sect;
     logic [9:0]    d_ix;
     logic [255:0]  d_line, fill;
-    k6_lsu lsu (.clk, .rst_n, .kill, .acc, .a20m(a20m && !smm), .ordered, .pg, .wp, .user, .cd, .nw, .ac, .seg, .lu1_go, .su1_go, .lu1_op, .su1_op, .lu1_ea,
+    k6_lsu lsu (.clk, .rst_n, .kill, .kl2, .klm, .ks2, .sq_drop, .sq_open, .sq_n, .acc, .a20m(a20m && !smm), .ordered, .pg, .wp, .user, .cd, .nw, .ac, .seg, .lu1_go, .su1_go, .lu1_op, .su1_op, .lu1_ea,
         .su1_ea, .lu2_v, .lu2_wait, .lu2_safe, .lu2_skip, .lu2_done, .lu2_fault, .lu2_park, .lu2_data, .lu2_code, .lm_safe,
         .lm_done, .lm_data, .su2_v, .su2_ready, .su2_older, .su2_safe, .su2_data, .su2_none(sd_none && su2_op[35:32] == M_STF), .su2_done,
         .su2_fault, .su2_info, .su2_code, .st_go, .st_adv, .st_a, .idle, .c2_v, .c2_a, .d_la, .d_hit, .d_data, .s_state,

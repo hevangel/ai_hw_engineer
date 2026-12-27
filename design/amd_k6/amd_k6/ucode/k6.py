@@ -568,6 +568,11 @@ for op in (0xC2, 0xC3):
     r.add(T2, T2, T1, 4)
     r.cia(T6)
     r.add(SP, SP, T2, S)
+    # ASSUMPTION A105: a RET finds by a compare that the return stack was wrong
+    r.sub(T0, T6, T7, st=8)                                         # t7: where the decoders have gone on
+    r.br(ZERO ^ 1, "ret_wrong%02x" % op)
+    r.end()
+    r.label("ret_wrong%02x" % op)
     r.wrip(T6)
     r.end()
 for m in (0, 1):

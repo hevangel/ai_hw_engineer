@@ -1,11 +1,11 @@
 # Verification report: AMD-K6
 
-Interim report of 26 December 2026, for steps 1 to 7 of the
+Interim report of 27 December 2026, for steps 1 to 8 of the
 [plan](../plans/implementation_plan.md): the instruction decoder; the integer core of
 scheduler, units X and Y, branch unit and registers; the caches, TLBs, load and
 store units, store queue and memory control; the bus unit with its pins; and the microcode
 sequencer with its ROM, the special registers, segment limits, real mode, protected mode, tasks and V86 mode;
-events, debugging, system management mode, CPUID and the model-specific registers; the floating-point unit; the multimedia unit; and the top module with its pads.
+events, debugging, system management mode, CPUID and the model-specific registers; the floating-point unit; the multimedia unit; branch prediction; and the top module with its pads.
 Command: `scripts/run_all.sh`.
 
 ## Decoder
@@ -166,6 +166,31 @@ the seeds of these five programs agree, and so do 24 further ones. The rest was 
 The decoder's tests of DS table 12 and the proofs of the scheduler cover MMX too; the latter needed one more invariant, that a
 multiplication is never bound to unit Y. All 15 proofs and covers, lint and the synthesis runs pass, `k6_mmx` among them.
 
+## Branch prediction
+
+| Check | Result |
+| --- | --- |
+| Random programs of loops, direct, indirect and recursive calls, deeper than the return stack, returns to other places, branches on data and stores into the code, in 16- and 32-bit code, with and without paging, against Unicorn after every instruction. A third of the runs turn some predictions around | PASS, the programs of `run_sim.sh` and four new seeds of 500: 2,000 programs, about 8 million instructions |
+| Directed programs: a store to the target of a branch that follows at once, a translation that changes, a fetch that goes on into another page behind the bytes of the target cache, a 16-bit RET in 32-bit code, split and faulting stores on a wrong way | PASS |
+| What empties the target cache: inquiry, WBINVD, replacement of the line, INVLPG, CR3, paging, user level, A20M# | PASS |
+| Proofs: a hit of the target cache gives what was filled last for that branch and none that a store has written since; a drop of the store queue takes exactly the stores that it is asked for; the scheduler's properties with the new abort | PASS |
+
+Clocks for a round of small loops, with memory that never waits:
+
+| Loop | Clocks |
+| --- | --- |
+| DEC and JNZ | 1 |
+| With one taken jump, with two | 2, 3 |
+| Two jumps that share an entry of the target cache | 5 |
+| A call and its return | 6 |
+| Four calls deep | 22 |
+| An indirect call and its return (the target is not predicted) | 16 |
+
+A wrong prediction costs 3.9 clocks if the flag is set just before the branch, 2.9 with two instructions between, and 2.0 with four
+(OPT table 12: 1 to 4). Built as SCH describes it, with resolution in row 4 and the abort at retirement, it cost about 6. The
+scheduler now resolves a branch in any row and discards what is younger at once (C23). AMD's documents give no other clock counts
+to compare with.
+
 ## What the tests found
 
 Besides wrong operations in unit X (shift by 0, flags of DAA) these were
@@ -260,6 +285,14 @@ In step 7, while it was written:
 - Two differences in the random programs were errors of the test: a program that stored into the data on which its own branches depend, and results of
   transcendental functions, which may be one unit off, left in registers that a later MMX instruction reads.
 
+In step 8:
+
+- A branch target cache entry that was **filled in the clock of a store** to its code became valid with the old bytes. Found by its proof.
+- **A flag reader that a wrong branch discards** behind it in its own row left the scheduler holding row 3 for it for ever. The decoders and the
+  microcode end a group at its branch, so the chip cannot reach this. Found while a proof of the new abort did not go through.
+- New seeds of the older tests gave one difference, a limit of the test: Unicorn does not finish a store into its own instruction, and the test did
+  not see that when the store crossed two pages. The version of step 7 fails on the same program.
+
 ## Planted faults
 
 Decoder: 12, all found after tests were added for four. Integer core: 16. One
@@ -323,8 +356,18 @@ added: shifts by an immediate with a memory operand or the reg field of PSRAQ wi
 the clock in which a wrong x87 way is discarded. Two more changed nothing that can be observed, conditions that were not needed, and were removed.
 The proofs were not run on these faults.
 
+Branch prediction and the new abort: 64 faults. 58 are found, many only after tests were added: the first tests missed about half. Some are found by
+clock counts only, and eight by proofs only, four of the store checks of the target cache among them. Of the other six, five are
+equal checks, each covered by another one: the tag and the target of the target cache, and three events that empty it, which US 5,926,642 lists.
+One is **not found**: the store queue keeping the first half of a discarded store that crosses 8 bytes. It takes a queue with one free entry at the
+moment of the abort, which no test reached; the proof of the queue assumes the right request. Conditions that were not needed were removed. Faults
+that were found early were not run again after the last changes.
+
 ## Limits
 
+- A branch with x87 operations on its wrong way waits for row 4 and for its group to retire, so a wrong prediction costs more there.
+- The targets of indirect jumps and calls, far transfers and the branches of the microcode are not predicted beyond what the ROM holds (A108).
+- The programs of `tb/test_branch.py` raise no exceptions; faults on wrong ways are in rules and in the tests of the integer core.
 - NMI and INIT come in rules only, not in random programs, because their references cannot follow them; INTR also in the x87 programs.
 - The test port does nothing yet.
 - The proof does not cover parity. The monitor does not check BREQ while a cycle waits.

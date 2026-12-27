@@ -557,7 +557,7 @@ def test_vector(rng, count):
         for o in c.ops:
             m.step(o)
         got = m.r[9], m.r[8], m.r[13] & (0xFFFF if t6 == 0x1234 else 0xFFFFFFFF), m.r[14]
-        want = t2, t1, t6, 0x12345678 if t7 is None else 0x1000 + t7
+        want = t2, t1, t6, (0x12345678 if t2 == 4 else 0x5678) if t7 is None else 0x1000 + t7
         if not c.vector or c.exc or any(w is not None and w != g for w, g in zip(want, got)):
             bad += 1
             print("vector:", b, [w if w is None else hex(w) for w in want], [hex(g) for g in got])

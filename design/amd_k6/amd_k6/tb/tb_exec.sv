@@ -44,6 +44,9 @@ module tb_exec
     input  logic              lu2_park, lm_done,
     input  logic [31:0]       lm_data,
     output logic              lu2_safe, su2_safe, lm_safe,
+    // Discarded by a wrong branch
+    output logic              kl2, klm, ks2, sq_drop,
+    output logic [2:0]        sq_n,
     output logic [7:0]        flags,
     output logic              busy,
     // State of the test
@@ -85,7 +88,7 @@ module tb_exec
         end
     k6_decode dec (.clk, .rst_n, .ib, .ibp, .avail(x86 ? avail : 5'd0), .pc, .lpc(at[3:0]), .fetch_fault(1'b0), .cs_limit('1), .cs_d,
         .ss_b, .eflags_df(df), .single, .fpu_na(1'b0), .wait_na(1'b0), .fp_ins(), .v_fop(), .mmx_ud(1'b0), .fpu_err(1'b0),
-        .ras_top(32'd0), .flush(restart || set), .ready(ready && !vector), .valid(d_valid), .ops(d_ops), .second, .count,
+        .ras_top(32'd0), .ras_v(1'b0), .ret(), .ret_pc(), .flush(restart || set), .ready(ready && !vector), .valid(d_valid), .ops(d_ops), .second, .count,
         .used(d_used), .ilen0, .ipc, .branch, .is_call(), .br_seq, .br_target, .vector, .exc(x), .v_two(),
         .v_op(), .v_modrm(), .v_rep(), .v_lock(), .v_env(), .v_seg());
 
@@ -137,7 +140,7 @@ module tb_exec
         if (set) mm_rf <= '0;
         for (int i = 0; i < 4; i++) if (mm_we[i]) mm_rf[mm_wa[i]] <= mm_wd[i];
     end
-    k6_exec dut (.mm_rf, .mm_we, .mm_wa, .mm_wd, .mm_touch(), .mm_busy(),
+    k6_exec dut (.br_done(), .br_wrong(), .br_from(), .kl2, .klm, .ks2, .sq_drop, .sq_open(), .sq_n, .mm_rf, .mm_we, .mm_wa, .mm_wd, .mm_touch(), .mm_busy(),
         .fp_v(), .fp_wait(), .sd_pop(), .fp_what(), .fp_data(), .fp_ip(), .fp_fop(), .fp_n(), .fp_ready(1'b1), .fp_busy(1'b0),
         .sd_v(1'b1), .sd_none(1'b0), .sd(64'd0), .clk, .rst_n, .in_v, .in_ops(ops), .in_quad(quad),
         .in_alt(x86 ? (go_taken ? br_seq : br_target) : raw_alt), .in_untaken(x86 && branch && !go_taken), .ready, .quiet(1'b1),

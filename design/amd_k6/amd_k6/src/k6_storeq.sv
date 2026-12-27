@@ -12,6 +12,9 @@ module k6_storeq
     input  logic [7:0]    put_be,
     input  logic [63:0]   put_data,
     input  logic          put_pcd, put_pwt, put_ms,
+    // A wrong branch: the youngest stores go
+    input  logic          drop, drop_open,  // also one of which only the first part is there
+    input  logic [2:0]    drop_n,           // so many complete ones
     output logic          full, empty,
     // Commitment
     input  logic          st_go,           // the oldest store commits
@@ -82,10 +85,27 @@ module k6_storeq
         end
     end
 
+    logic [2:0] gone;                      // entries that are dropped
+    always_comb begin
+        logic [2:0] skip;
+        logic       young;
+        gone  = 3'd0;
+        skip  = drop_n;
+        young = drop_open;
+        for (int i = 6; i >= 0; i--)
+            if (3'(i) < n) begin
+                if (q[i].last) begin
+                    young = skip != 3'd0;
+                    if (young) skip--;
+                end
+                if (young && drop) gone++;
+            end
+    end
+
     always_ff @(posedge clk) begin
         if (pop) for (int i = 0; i < 6; i++) q[i] <= q[i + 1];
         if (put) q[n - 3'(pop)] <= '{put_last, put_a, put_be, put_data, put_pcd, put_pwt, put_ms};
-        n <= kill ? 3'd0 : n + 3'(put) - 3'(pop);
+        n <= kill ? 3'd0 : n + 3'(put) - 3'(pop) - gone;
         if (pop) c2 <= q[0];
         c2_v <= pop || (c2_v && !c2_done);
         if (!rst_n) begin
@@ -94,6 +114,18 @@ module k6_storeq
         end
     end
 `ifdef FORMAL
+    logic [2:0] f_whole;                 // complete stores in the queue
+    always_comb begin
+        f_whole = 3'd0;
+        for (int i = 0; i < 7; i++) f_whole += 3'(3'(i) < n && q[i].last);
+    end
+    logic       f_dropped, f_opened;
+    logic [2:0] f_left;
+    always_ff @(posedge clk) begin
+        f_dropped <= rst_n && drop && !kill;
+        f_opened  <= drop_open;
+        f_left    <= f_whole - drop_n - 3'(pop && q[0].last) + 3'(put && put_last);
+    end
     logic past;
     initial past = 1'b0;
     always_ff @(posedge clk) past <= 1'b1;
@@ -102,6 +134,13 @@ module k6_storeq
         assume (!put || (!full && !kill));
         assume (!st_go || !empty);
         assume (!c2_done || c2_v);
+        // A drop takes only stores that have not committed. A store that comes in the same clock is older
+        // than the branch, so none that is in the queue goes then. A part of one is kept only for an older
+        // store that is between its two parts, and then there is nothing behind it
+        assume (!drop || (gone <= n - 3'(pop) && drop_n <= f_whole - 3'(pop && q[0].last)));
+        assume (!drop || !put || (drop_n == 3'd0 && !drop_open));
+        assume (!drop || drop_open || drop_n == 3'd0);
+        assume (!(drop && st_go) || gone < n);
     end
     // Any one store that enters: it stays as it is, keeps its place and leaves in order
     // Any constant: what an input happens to be during reset
@@ -121,7 +160,7 @@ module k6_storeq
                 f_at <= n - 3'(pop);
                 f_e  <= '{put_last, put_a, put_be, put_data, put_pcd, put_pwt, put_ms};
             end else if (f_q) begin
-                f_q  <= !(kill || (pop && f_at == 3'd0));
+                f_q  <= !(kill || (pop && f_at == 3'd0) || f_at >= n - gone);
                 f_at <= f_at - 3'(pop);
             end
             f_c2 <= (f_q && pop && f_at == 3'd0) || (f_c2 && !c2_done);
@@ -153,6 +192,10 @@ module k6_storeq
         if (f_c2) assert (c2_v && c2 == f_e);
         assert (!(f_q && f_c2));
         if (f_kill) assert (empty);
+        assert (gone <= n);
+        // After a drop so many complete stores are left, and no part of one if that was asked for
+        if (f_dropped) assert (f_whole == f_left);
+        if (f_dropped && f_opened && n != 3'd0) assert (q[n - 3'd1].last);
         assert (st_adv == (!empty && (!c2_v || c2_done) && q[0].last));
         if (l_be[f_b] && l_all) assert (f_any && l_data[8 * f_b +: 8] == f_byte);
         if (l_be[f_b] && !l_any) assert (!f_any);

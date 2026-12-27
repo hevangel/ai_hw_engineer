@@ -45,4 +45,10 @@ registers that take an input during reset.
 Not proven: that the scheduler never stops (simulation found three such
 deadlocks, see the report), and the units' results, which are compared in simulation.
 
+| Unit | Properties of step 8 |
+| --- | --- |
+| `k6_btc` | A hit gives what was filled last for that branch, with its target, and nothing after a clear or a store to its code. Proven with four entries |
+| `k6_storeq` | A drop leaves exactly the older complete stores, and no part of one if that is asked for |
+| `k6_sched` | A wrong branch in any row takes what is younger with it. New invariants: one branch in a row; a flag reader is of unit X and in no stage of unit Y; row 3 is held only for a reader that waits in row 4 or 5 |
+
 Planned: test port (step 9).
