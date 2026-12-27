@@ -23,13 +23,18 @@ module k6_events
     output logic [31:0] rdata,              // of SR_EVT
     output logic        any,
     output logic [2:0]  kind,               // the first one
-    output logic        shaded              // one waits for the end of an interrupt shadow
+    output logic        shaded,             // one waits for the end of an interrupt shadow
+    // Clock control (DS ch. 12)
+    input  logic        quiet,              // nothing is under way
+    output logic        resting,            // the microcode only polls, in Halt or stop grant
+    output logic        wake                // and what it polls for is there
 );
     // Something that lasts until the instruction after the one that set it is complete
     typedef struct packed {logic v, fresh;} mark_t;
     mark_t ss, sh, halted, io, ran;         // MOV SS; STI; HLT; I/O instruction; stop grant was left
     logic  nmi_off, nmi_off_out;            // NMI waits for IRET; outside of SMM
     logic  cmd;
+    logic  waits, granted;                  // the microcode polls; in stop grant
     assign cmd       = evt_we && !wdata[EV_IO];
     assign nmi_ack   = cmd && wdata[EV_NMI];
     assign smi_ack   = cmd && wdata[EV_SMI];
@@ -60,6 +65,10 @@ module k6_events
         rdata = {19'd0, io.v, tf, stpclk_q, halted.v, smm, now};
     end
 
+    // In stop grant the loop looks at STPCLK# alone, in Halt at all events but that
+    assign wake    = granted ? !stpclk_q : (now & ~(8'd1 << E_STPCLK)) != '0;
+    assign resting = waits && quiet;
+
     // ---- State ----
     function automatic mark_t age(mark_t m, logic next);
         return next ? '{m.v && m.fresh, 1'b0} : m;
@@ -74,6 +83,10 @@ module k6_events
         if (iret || (cmd && wdata[EV_IRET])) nmi_off <= 1'b0;
         if (evt_we && wdata[EV_IO]) io <= 2'b11;
         if (enter || (cmd && wdata[EV_ENTER])) {ss, sh, halted, io} <= '0;
+        // The loop writes nothing and completes nothing: anything else means that it has ended
+        if (retired || cmd) waits <= 1'b0;
+        if (cmd && wdata[EV_WAIT]) {waits, granted} <= {1'b1, wdata[EV_STILL]};
+        if (!rst_n) waits <= 1'b0;
         if (cmd) begin
             if (wdata[EV_NMI]) nmi_off <= 1'b1;
             if (wdata[EV_SS]) ss <= 2'b11;

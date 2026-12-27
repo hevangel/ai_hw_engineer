@@ -7,6 +7,7 @@ HALTED, SMM, TF_ON, IO_ON = 9, 8, 11, 12        # bits of SR_EVT; 0 to 7: events
 KINDS = ("trap", "flush", "smi", "init", "nmi", "intr", "stpclk", "code_bp")
 # Numbers for IDX
 WHCR, TR12, MCAR, MCTR, SMBASE, IOT, IO_EIP, FOR_DR6 = 0x10, 0x11, 0x12, 0x14, 0x15, 0x16, 0x17, 0x18
+MODEL7, EFER, STAR_LO, STAR_HI = 0x19, 0x1A, 0x1B, 0x1C
 NEW_TASK = 0x30000                              # T14: no error code, RF not set. No software interrupt
 
 
@@ -113,6 +114,8 @@ def build(r, privileged):
     done(EV_STILL)
     r.wrsr(SYNC, T0)
     cycle(0x12)
+    r.k(T5, 1 << EV_WAIT | 1 << EV_STILL)                           # in stop grant
+    r.wrsr(EVT, T5)
     r.label("granted")
     r.rdsr(T8, EVT)
     r.k(T5, 1 << 10)
@@ -132,6 +135,7 @@ def build(r, privileged):
     r.wrsr(SYNC, T0)
     cycle(2)
     done(EV_HALT)
+    done(EV_WAIT)
     r.k(T4, 1 << TF_ON | 0x7F & ~(1 << KINDS.index("stpclk")))      # ASSUMPTION A70
     r.label("halt")
     r.rdsr(T8, EVT)
@@ -191,6 +195,12 @@ def build(r, privileged):
         r.label("cpuid_%s" % (n if isinstance(n, str) else "%x" % n))
         for reg, v in zip((AX, BX, CX, DX), values):
             r.li(reg, v)
+        if n in (1, 0x80000001):                                    # Model 7: the signature
+            indexed(T8, MODEL7)
+            r.k(T9, values[0])
+            r.k(T10, 0x570 if n == 1 else 0x670)
+            r.sub(T0, T8, const(0), 4, E)
+            r.movcc(ZERO, AX, T10, T9, 4)
         r.wrip(T7, 4)
         r.end()
     r.routine(0x31, 1)
@@ -207,7 +217,8 @@ def build(r, privileged):
     r.mov(AX, T9, 4)
     r.mov(DX, T10, 4)
     r.end()
-    numbers = {0x00: "mcar", 0x01: "mctr", 0x0E: "tr12", 0x10: "tsc", 0xC0000082: "whcr"}
+    numbers = {0x00: "mcar", 0x01: "mctr", 0x0E: "tr12", 0x10: "tsc", 0xC0000080: "efer", 0xC0000081: "star",
+               0xC0000082: "whcr"}
     for op, name in ((0x32, "rd"), (0x30, "wr")):
         r.routine(op, 1)
         privileged()
@@ -225,6 +236,74 @@ def build(r, privileged):
         write(n, AX)
         r.wrip(T7, 4)
         r.end()
+    # EFER and STAR: Model 7 only
+    def model7():
+        indexed(T8, MODEL7)
+        bit(T8, 0, "gp", on=False)
+
+    r.label("rdefer")
+    model7()
+    indexed(T9, EFER)
+    r.jmp("edx_eax")
+    r.label("wrefer")
+    model7()
+    r.wrsr(SYNC, T0)
+    write(EFER, AX)
+    r.wrip(T7, 4)
+    r.end()
+    r.label("rdstar")
+    model7()
+    indexed(T9, STAR_LO)
+    indexed(T10, STAR_HI)
+    r.jmp("edx_eax")
+    r.label("wrstar")
+    model7()
+    r.wrsr(SYNC, T0)
+    write(STAR_LO, AX)
+    write(STAR_HI, DX)
+    r.wrip(T7, 4)
+    r.end()
+
+    # ---- SYSCALL and SYSRET ------------------------------------------------------------------------
+    def flat(n, high):
+        r.li(T3, 0x0000FFFF)
+        r.li(T4, high)
+        r.reg(WRDL, T0, T0, T3, 4, ext=n)
+        r.reg(WRDH, T0, T0, T4, 4, ext=n)
+
+    for op, ret in ((0x05, False), (0x07, True)):
+        r.routine(op, 1)
+        indexed(T8, EFER)
+        bit(T8, 0, "invalid", on=False)
+        if ret:
+            privileged()
+        indexed(T10, STAR_HI)                                       # the selectors
+        if ret:
+            r.reg(SRL, T10, T10, const(16), 4)
+            r.or_(T10, T10, const(3), 4)                            # ASSUMPTION A114
+            r.mov(T9, CX, 4)
+        else:
+            indexed(T9, STAR_LO)
+            r.mov(CX, T7, 4)
+        r.add(T11, T10, const(8), 4)
+        flat(CS, 0x00CFFB00 if ret else 0x00CF9B00)
+        if not ret:
+            flat(SS, 0x00CF9300)
+        r.rdsr(T8, EFL)
+        if ret:
+            r.li(T5, 1 << 9)
+            r.or_(T8, T8, T5, 4)
+        else:
+            r.li(T5, ~(1 << 9 | 1 << 17))                           # IF, VM
+            r.and_(T8, T8, T5, 4)
+        r.wrsr(EFL, T8)
+        r.k(T3, 3 if ret else 0)
+        r.wrsr(CPL, T3)
+        r.wrsr(CS, T10)
+        r.wrsr(SS, T11)
+        r.wrip(T9, 4)
+        r.end()
+
     r.label("rdmcar")
     indexed(T9, MCAR)
     indexed(T10, MCAR + 1)

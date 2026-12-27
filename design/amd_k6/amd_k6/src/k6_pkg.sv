@@ -90,6 +90,7 @@ package k6_pkg;
         EV_TRAP = 11,                   // debug trap taken
         EV_IRET = 12,                   // back to another task
         EV_STILL = 13,                  // no code is fetched until the decoders start elsewhere
+        EV_WAIT = 14,                   // the microcode only polls: with EV_STILL in stop grant
         EV_IO = 15;                     // instead: an I/O instruction. 31:16 port, 4 byte, 3 REP, 2 string, 1, 0 input
 
     // An access that breakpoints can meet
@@ -217,6 +218,15 @@ package k6_pkg;
         logic        fw, fg;                // waits for the floating-point unit; has been given to it
         logic        mm;                    // of an MMX instruction
     } ent_t;
+
+    // The test port of the arrays, for the self-test: read, compare and write one address
+    typedef struct packed {
+        logic [6:0] sel;                    // which array, one-hot (order: k6_bist)
+        logic       we;
+        logic       bg;                     // background: 0 all zeros, 1 a checkerboard
+        logic       old, nw;                // expected and written: the background or its inverse
+        logic [9:0] a;
+    } bist_t;
 
     // What a branch takes through the scheduler for the branch prediction
     typedef struct packed {

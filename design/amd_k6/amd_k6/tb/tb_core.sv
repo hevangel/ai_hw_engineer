@@ -3,6 +3,8 @@ module tb_core
     import k6_pkg::*;
 (
     input  logic              clk, ce,
+    input  logic              model7,
+    output logic              core_stopped,      // the clock of the core stands
     input  logic              pg, wp, cd, nw, pse, ci, user, em,
     input  logic [31:0]       cr3,
     input  logic [7:0]        whcr,
@@ -80,7 +82,7 @@ module tb_core
     // A program starts when the microcode of RESET has told where faults go
     always_ff @(posedge clk) booted <= rst_n && (booted || chip.core.hset[0]);
 
-    k6_chip chip (.start(start && booted), .flags(f), .drive_hi(), .float_all(), .*);
+    k6_chip chip (.start(start && booted), .flags(f), .drive_hi(), .float_all(), .bist_off(1'b1), .*);
     assign ordered = chip.ordered;
     assign smm     = chip.core.smm;
     assign f_done     = chip.core.f_done;

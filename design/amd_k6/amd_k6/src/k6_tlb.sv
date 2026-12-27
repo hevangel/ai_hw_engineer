@@ -4,7 +4,8 @@
 module k6_tlb
     import k6_pkg::*;
 #(
-    parameter int SETS = 64, WAYS = 2, BIG = 4, PORTS = 1
+    parameter int SETS = 64, WAYS = 2, BIG = 4, PORTS = 1,
+    parameter int SEL = 5                      // its number for the self-test
 ) (
     input  logic                   clk, rst_n,
     input  logic [PORTS-1:0]       use_v,      // the look-up counts for replacement
@@ -16,7 +17,10 @@ module k6_tlb
     input  tlbe_t                  fill_ent,
     input  logic                   flush,      // CR3 was written
     input  logic                   inv_v,      // INVLPG
-    input  logic [19:0]            inv_la
+    input  logic [19:0]            inv_la,
+    // Self-test: tags and entries of the 4-Kbyte pages
+    input  bist_t                  t,
+    output logic                   t_bad
 );
     localparam int S = $clog2(SETS), B = $clog2(BIG);
     logic  [WAYS-1:0][SETS-1:0]         v;
@@ -27,6 +31,17 @@ module k6_tlb
     logic  [BIG-1:0][9:0]               btag;
     tlbe_t [BIG-1:0]                    be;
     logic  [B-1:0]                      next;
+
+    localparam int W = $clog2(WAYS), E = $bits(tlbe_t);
+    logic              t_w;
+    logic [S-1:0]      t_s;
+    logic [19-S:0]     t_tbg;
+    logic [E-1:0]      t_ebg;
+    assign t_w   = WAYS > 1 && t.a[S];
+    assign t_s   = t.a[S-1:0];
+    assign t_tbg = (20-S)'({16{t.bg, 1'b0}});
+    assign t_ebg = E'({32{t.bg, 1'b0}});
+    assign t_bad = t.sel[SEL] && (tag[t_w][t_s] != (t_tbg ^ {(20-S){t.old}}) || E'(e[t_w][t_s]) != (t_ebg ^ {E{t.old}}));
 
     logic [PORTS-1:0] way;
     always_comb
@@ -63,6 +78,10 @@ module k6_tlb
     end
 
     always_ff @(posedge clk) begin
+        if (t.we && t.sel[SEL]) begin
+            tag[t_w][t_s] <= t_tbg ^ {(20-S){t.nw}};
+            e[t_w][t_s]   <= tlbe_t'(t_ebg ^ {E{t.nw}});
+        end
         for (int p = 0; p < PORTS; p++) if (use_v[p] && hit[p] && !ent[p].big) old[la[p][S-1:0]] <= !way[p];
         if (fill_v && !fill_ent.big) begin
             for (int w = 0; w < WAYS; w++) if (fw == (w != 0)) begin
@@ -96,6 +115,7 @@ module k6_tlb
     initial past = 1'b0;
     always_ff @(posedge clk) past <= 1'b1;
     always_comb assume (rst_n == past);
+    always_comb assume (t.sel == '0);
     // Any one page: a hit gives what was filled last, and nothing after a flush or INVLPG
     // Any constant: what an input happens to be during reset
     logic [19:0] f_la;

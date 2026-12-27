@@ -32,7 +32,10 @@ module k6_dcache
     input  logic          m_set, m_put,    // change its state; write the line with m_a
     input  mesi_t         m_new,
     input  logic [255:0]  m_data,
-    input  logic          clear
+    input  logic          clear,
+    // Self-test: data and tags are arrays 3 and 4
+    input  bist_t         t,
+    output logic [1:0]    t_bad
 );
     localparam int S = $clog2(SETS);       // a line's address: tag, set, line of the sector
     mesi_t [1:0][SETS-1:0][1:0] st;
@@ -43,6 +46,17 @@ module k6_dcache
     function automatic logic there(logic w, logic [26:0] a);
         return (st[w][a[S:1]][0] != INV || st[w][a[S:1]][1] != INV) && tag[w][a[S:1]] == a[26:S+1];
     endfunction
+
+    logic                t_w, t_tw;
+    logic [S:0]          t_l;
+    logic [S-1:0]        t_s;
+    logic [255:0]        t_bg;
+    logic [25-S:0]       t_tbg;
+    assign {t_w, t_l}  = t.a[S+1:0];
+    assign {t_tw, t_s} = t.a[S:0];
+    assign t_bg  = {128{t.bg, 1'b0}};
+    assign t_tbg = (26-S)'({16{t.bg, 1'b0}});
+    assign t_bad = {tag[t_tw][t_s] != (t_tbg ^ {(26-S){t.old}}), data[t_w][t_l] != (t_bg ^ {256{t.old}})} & {t.sel[4], t.sel[3]};
 
     logic lw, sw, tw, vw, mw, ml;
     logic [S-1:0] ms;
@@ -71,6 +85,10 @@ module k6_dcache
     assign ms_l = m_put ? m_a[0] : ml;
 
     always_ff @(posedge clk) begin
+        if (t.we) begin
+            if (t.sel[3]) data[t_w][t_l] <= t_bg ^ {256{t.nw}};
+            if (t.sel[4]) tag[t_tw][t_s] <= t_tbg ^ {(26-S){t.nw}};
+        end
         if (s_we) begin
             for (int i = 0; i < 8; i++)
                 if (s_be[i]) data[sw][s_a[S+2:2]][64 * s_a[1:0] + 8 * i +: 8] <= s_data[8 * i +: 8];
@@ -97,6 +115,7 @@ module k6_dcache
     initial past = 1'b0;
     always_ff @(posedge clk) past <= 1'b1;
     always_comb assume (rst_n == past);
+    always_comb assume (t.sel == '0);
     // Any one line: its sector is in one way at most, whatever the memory control does, and
     // it has the state written last since it came in; none if it went with its sector
     // Any constant: what an input happens to be during reset

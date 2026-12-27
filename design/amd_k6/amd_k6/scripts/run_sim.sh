@@ -21,10 +21,19 @@ build decode
 build exec
 build fpu
 build mmx
+# The bench of the self-test makes bits of the arrays stick
+verilator --cc --exe --build -j "$JOBS" -O3 -Wno-fatal -Wno-lint -Wno-style --public-flat-rw -MAKEFLAGS OPT_FAST=-O1 -y src --Mdir work/bist \
+    --top-module tb_bist src/k6_pkg.sv tb/tb_bist.sv tb/bist.cpp > work/build_bist.log 2>&1 || { tail -n 30 work/build_bist.log; exit 1; }
+./work/bist/Vtb_bist "${SEED:-1}" 20
+# The bench of the self-test makes bits of the arrays stick
 build biu
 build core
-build k6
-./work/k6/Vtb_k6
+# Both models of the top level. The bench makes a bit of an array stick, so the state is public
+for m in 6 7; do
+    verilator --cc --exe --build -j "$JOBS" -O3 -Wno-fatal -Wno-lint -Wno-style --public-flat-rw -MAKEFLAGS OPT_FAST=-O1 -y src \
+        --Mdir "work/k6_$m" --top-module tb_k6 -GMODEL=$m -o Vtb_k6 src/k6_pkg.sv tb/tb_k6.sv tb/k6.cpp > "work/build_k6_$m.log" 2>&1 || { tail -n 30 "work/build_k6_$m.log"; exit 1; }
+    "./work/k6_$m/Vtb_k6" "$m"
+done
 export PYTHON
 ./work/mmx/Vtb_mmx "${SEED:-1}" "$((${COUNT:-3000} * 1000))"
 # Four seeds of the bus unit, 200 bus clocks for each random program

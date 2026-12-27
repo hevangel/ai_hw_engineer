@@ -453,6 +453,51 @@ The contract for `src/k6_biu.sv` and `src/k6_pins.sv`. "Edge" is a rising edge o
 
 INIT keeps the caches, x87, MMX, MSRs, and CR0.CD and NW, and drops a pending NMI (DS 7.4).
 
+## Model 7
+
+`MODEL` of `src/k6.sv` is 6 or 7. The core is the same (DS ch. 23).
+
+| Rule | Source |
+| --- | --- |
+| EFER (C0000080h): bit 0, SCE, enables SYSCALL and SYSRET; the other bits read 0. STAR (C0000081h): 64 bits. Both are 0 after RESET, and INIT keeps them. In Model 6 they are exception 13 | DS 24.1, table 65 |
+| SYSCALL (0F 05h): exception 6 if SCE is 0. ECX gets the next EIP, EIP gets STAR[31:0], IF and VM are cleared, CPL is 0. CS gets STAR[47:32], SS that plus 8; both are flat 4-Gbyte 32-bit segments, CS for code, SS writable. No checks, in any mode | SYS |
+| SYSRET (0F 07h): exception 6 if SCE is 0, else 13 with error code 0 if CPL is not 0. EIP gets ECX, IF is set, CPL is 3. CS gets STAR[63:48] with a flat code segment, SS that plus 8 with RPL 3; the rest of SS stays | SYS, A114 |
+| VCC2H/L# is a second output, low and never floated. Model 6 does not drive the pin | DS 26.2 |
+
+## Self-test
+
+The contract for `src/k6_bist.sv` and the test ports of the arrays.
+
+| Rule | Source |
+| --- | --- |
+| It runs after each RESET, not after INIT. The core starts when it has ended, about 295,000 processor clocks later | DS 11.1 |
+| It tests the arrays of both caches (data, tags, predecode bits) and both TLBs (tags and entries of 4-Kbyte pages). The bits that say what is valid are flip-flops that RESET clears, and are not tested | DS 11.1, A111 |
+| EAX is 0 if all arrays are good. Else bit 0 to 6 name the array: code data, code tags, predecode, data, data tags, code TLB, data TLB | DS 11.1, A112 |
+| Each array gets March C- twice, with all zeros and with a checkerboard | A113 |
+| Pins work during the test: inquiries miss, HOLD and BOFF# are answered, and interrupt requests wait | A115 |
+
+## Boundary scan
+
+The contract for `src/k6_tap.sv`, `src/k6_bsr.sv` and the pads of `src/k6.sv`. `spec/bsr.txt` is DS table 38.
+
+| Rule | Source |
+| --- | --- |
+| The TAP of IEEE 1149.1: TMS and TDI are sampled at the rising edge of TCK, TDO changes at the falling one. TRST#, RESET, or TMS high for five clocks reset it | DS 11.3 |
+| IR has 5 bits and captures 00001. EXTEST 00000, SAMPLE/PRELOAD 00001, IDCODE 00010, HIGHZ 00011, every other code is BYPASS. IDCODE after reset | DS table 40 |
+| Boundary-scan register of 281 bits, two for each output and bidirectional pin (value and enable, 1 drives), one for each input, and bit 0 reserved | DS table 38 |
+| SAMPLE/PRELOAD takes the levels of all pins; EXTEST those of inputs and bidirectional pins. Update-DR loads the output register, which EXTEST drives onto the pins | DS 11.3 |
+| Device identification: 0560h as part number (Model 7: 0570h), manufacturer 001h, bit 0 is 1. The version is the stepping | DS table 39, A116 |
+| HIGHZ floats all outputs but VCC2DET, VCC2H/L# and TDO | DS 11.3 |
+| TDO is driven only in Shift-DR and Shift-IR | IEEE 1149.1, A117 |
+
+## Clock control
+
+| Rule | Source |
+| --- | --- |
+| In Halt and Stop Grant the clock of the core stops. Bus unit, pins, time stamp counter and TAP go on | DS 12.1, 12.2 |
+| It runs again for an inquiry, for RESET, in Halt for NMI, INIT, FLUSH#, SMI# and INTR with IF set, and in Stop Grant when STPCLK# is high | DS 12.1 to 12.3 |
+| Stop Clock: CLK may stop in Stop Grant. The design is static; BF is not sampled again | DS 12.4 |
+
 ## Inherited x86 rules
 
 The K5's specification lists the paging, mode-change and x87-error rules with
@@ -489,7 +534,7 @@ comparison with QEMU in `tb/test_levels.py`, "segments" `tb/test_segments.py`, "
 
 | No. | Question | Decision |
 | --- | --- | --- |
-| C1 | DS ch. 24 gives only Model 7 EFER, STAR, SYSCALL and SYSRET. BIOS p. 2 says that Models 6 and 7 have the same six MSRs and that STAR came with Model 8. ID table 19 leaves the SYSCALL bit (11) clear in both but sets bit 10 | **Open.** Proposal: follow the data sheet, the only one that describes the part itself, and return the CPUID values as printed |
+| C1 | DS ch. 24 gives only Model 7 EFER, STAR, SYSCALL and SYSRET. BIOS p. 2 says that Models 6 and 7 have the same six MSRs and that STAR came with Model 8. ID table 19 leaves the SYSCALL bit (11) clear in both but sets bit 10 | Followed the data sheet, the only one that describes the part itself, and return the CPUID values as printed |
 | C2 | OPT describes two multimedia pipes, DS one | One. OPT covers the K6-2 as well |
 | C3 | ADC and SBB: short or long decode in DS table 10, vector in OPT table 6 | **Open.** Proposal: the data sheet, as for C1. It affects clocks, not results |
 | C4 | Encodings misprinted in DS: JB (71h), LMSW (/4), FSTP to 80-bit memory (D9h), PACKSSWB from memory (64h), FDIVR and FSUBR register forms, MOVSD and MOVSW exchanged, MMX shifts by memory printed as register forms | The architectural encodings; found because two instructions shared one encoding, or by comparing with OPT |
@@ -625,6 +670,15 @@ comparison with QEMU in `tb/test_levels.py`, "segments" `tb/test_segments.py`, "
 | A108 | Prediction of microcoded conditional branches | None beyond the ROM's |
 | A109 | Which address bits index the history table and the target cache. PAT says the decode PC | Bits 3:0 and 4:1 of the address behind the branch |
 | A110 | The counters after RESET | They are not reset. Whatever they hold only changes clocks |
+
+| A111 | What the self-test covers of each array | Data, tags and predecode bits in RAM; not the valid, state and replacement bits |
+| A112 | Value of EAX after a failed self-test. DS only says not 0 | One bit for each array |
+| A113 | Algorithm of the self-test | March C- with two backgrounds, then the core waits until 295,000 clocks have passed |
+| A114 | RPL of CS after SYSRET; SYS only names that of SS | 3 |
+| A115 | Pins during the self-test | As in Halt; requests are taken afterwards |
+| A116 | Version field of the device identification | 2 for Model 6, as in CPUID; 0 for Model 7 |
+| A117 | TDO in Tri-State Test mode. DS: "never floated" | Driven while data is shifted, as IEEE 1149.1 asks; else floating |
+| A118 | When the clock of the core stops | 16 clocks after the microcode waits and nothing is under way |
 
 ## Not modelled
 

@@ -5,6 +5,8 @@ module k6_fetch
     import k6_pkg::*;
 (
     input  logic             clk, rst_n,
+    input  bist_t            t_port,            // self-test of the code TLB
+    output logic             t_bad,
     input  logic             pg, user,
     input  logic             a20m,              // clear bit 20 of addresses
     input  logic [31:0]      base,              // of the code segment
@@ -131,7 +133,7 @@ module k6_fetch
 
     // ---- Code TLB: the next address is looked up ahead ----
     assign fa_next = restart ? base + restart_pc : jump ? base + jump_pc + (take ? 32'(b_len) : 32'd0) : fa + 32'(load);
-    k6_tlb #(.SETS(64), .WAYS(1)) itlb (.clk, .rst_n, .use_v(1'b1), .la(fa_next[31:12]), .hit(t_hit), .ent(t_look),
+    k6_tlb #(.SETS(64), .WAYS(1), .SEL(5)) itlb (.t(t_port), .t_bad, .clk, .rst_n, .use_v(1'b1), .la(fa_next[31:12]), .hit(t_hit), .ent(t_look),
         .fill_v(w_done && !w_fault), .fill_la(w_page), .fill_ent(w_ent), .flush(tlb_flush), .inv_v(tlb_inv),
         .inv_la(tlb_la));
     logic walked;                               // a walk has just ended; the look-up comes a clock later

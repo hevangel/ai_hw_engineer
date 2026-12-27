@@ -27,7 +27,10 @@ module k6_chip
     output logic          smiact_n, ferr_n,
     output logic [3:0]    ratio,
     output logic          drive_hi, float_all,
+    input  logic          model7,
     // For tests
+    input  logic          bist_off,
+    output logic          core_stopped,          // the clock of the core does not run
     input  logic          single, stop,
     input  logic          start,
     input  logic [31:0]   start_pc,
@@ -48,7 +51,25 @@ module k6_chip
     logic    p_v, p_ready, ordered, a20m, ignne, ferr, smm;
     logic    nmi_q, init_q, flush_q, smi_q, intr_q, stpclk_q, nmi_ack, init_ack, flush_ack, smi_ack;
 
-    k6_core core (.bus_empty(empty), .*);
+    // ---- Self-test (DS 11.1): the core starts when it has ended ----
+    bist_t      bist;
+    logic [6:0] bist_bad, bist_result;
+    logic       bist_done, core_rst_n;
+    k6_bist selftest (.clk, .rst_n, .off(bist_off), .t(bist), .bad(bist_bad), .done(bist_done), .result(bist_result));
+    assign core_rst_n = rst_n && bist_done;
+
+    // ---- Clock control (DS ch. 12) ----
+    // ASSUMPTION A118: the clock of the core stops when its microcode has only polled for 16 clocks
+    // with nothing under way. An inquiry, RESET or what it waits for starts it in the same clock
+    logic       resting, wake, gclk;
+    logic [4:0] still_n;
+    always_ff @(posedge clk)
+        if (!resting || wake || sn.v || !rst_n) still_n <= '0;
+        else if (!still_n[4]) still_n <= still_n + 5'd1;
+    assign core_stopped = still_n[4] && resting && !wake && !sn.v && rst_n;
+    k6_clkgate gate (.clk, .en(!core_stopped), .gclk);
+
+    k6_core core (.clk(gclk), .rst_n(core_rst_n), .tsc_clk(clk), .tsc_rst_n(rst_n), .bus_empty(empty), .*);
     k6_biu biu (.p(preq), .r(prsp), .cd(core.cd), .*);
     k6_pins pins (.ignne_q(ignne), .a20m_q(a20m), .*);
     // Everything has ended before `smm` changes, and nothing starts before it has

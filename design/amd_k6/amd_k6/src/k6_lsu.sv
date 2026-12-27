@@ -12,6 +12,8 @@ module k6_lsu
     import k6_pkg::*;
 (
     input  logic               clk, rst_n, kill,
+    input  bist_t              t_port,         // self-test of the data TLB
+    output logic               t_bad,
     // A wrong branch discards the younger operations
     input  logic               kl2, klm, ks2,  // the load, the parked load, the store in stage 2
     input  logic               sq_drop, sq_open,
@@ -170,7 +172,7 @@ module k6_lsu
     tlbe_t [1:0]      now;
     logic [1:0]       good;
     assign tla = {su1_go ? sl[31:12] : scur[31:12], lu1_go ? ll[31:12] : lcur[31:12]};
-    k6_tlb #(.SETS(64), .WAYS(2), .PORTS(2)) dtlb (.clk, .rst_n, .use_v({su1_go || s_new_a, lu1_go || l_new} & good),
+    k6_tlb #(.SETS(64), .WAYS(2), .PORTS(2), .SEL(6)) dtlb (.t(t_port), .t_bad, .clk, .rst_n, .use_v({su1_go || s_new_a, lu1_go || l_new} & good),
         .la(tla), .hit(thit), .ent(tent), .fill_v(w_done && !w_fault), .fill_la(w_la), .fill_ent(w_ent),
         .flush(tlb_flush), .inv_v(tlb_inv), .inv_la(tlb_la));
     always_comb begin

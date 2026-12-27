@@ -34,9 +34,19 @@ def sizes(op):
 # ---- Reset ---------------------------------------------------------------------------------------
 r.label("reset")
 r.handler("fault")
-for n in (AX, CX, BX, SP, BP, SI, DI):
+for n in (CX, BX, SP, BP, SI, DI):
     r.k(n, 0)
-r.k(DX, 0x562)
+# The signature, and the result of the self-test (0 after INIT)
+r.k(T5, 0x1D)
+r.wrsr(IDX, T5)
+r.rdsr(AX, DATA)
+r.k(T5, 0x19)
+r.wrsr(IDX, T5)
+r.rdsr(T8, DATA)
+r.k(T9, 0x562)
+r.k(T10, 0x570)
+r.sub(T0, T8, ("i", 0), 4, E)
+r.movcc(ZERO, DX, T10, T9, 4)
 r.k(T3, 0xFFF0)
 r.wrip(T3, 4)
 r.end()

@@ -19,7 +19,10 @@ module k6_icache
     input  logic              m_inv, m_put,   // drop the line; write it
     input  logic [31:0][7:0]  m_data,
     input  pre_t [31:0]       m_pre,
-    input  logic              clear
+    input  logic              clear,
+    // Self-test: data, tags and predecode bits are arrays 0 to 2
+    input  bist_t             t,
+    output logic [2:0]        t_bad
 );
     localparam int S = $clog2(SETS);          // a line's address: tag, set, line of the sector
     logic [1:0][SETS-1:0][1:0] v;
@@ -27,6 +30,21 @@ module k6_icache
     logic [25-S:0]            tag  [2][SETS];
     logic [31:0][7:0]         data [2][2 * SETS];
     pre_t [31:0]              pre  [2][2 * SETS];
+
+    // Way and line, way and set
+    logic                t_w, t_tw;
+    logic [S:0]          t_l;
+    logic [S-1:0]        t_s;
+    logic [255:0]        t_bg;
+    logic [159:0]        t_pbg;
+    logic [25-S:0]       t_tbg;
+    assign {t_w, t_l}  = t.a[S+1:0];
+    assign {t_tw, t_s} = t.a[S:0];
+    assign t_bg  = {128{t.bg, 1'b0}};
+    assign t_pbg = {80{t.bg, 1'b0}};
+    assign t_tbg = (26-S)'({16{t.bg, 1'b0}});
+    assign t_bad = {pre[t_w][t_l] != (t_pbg ^ {160{t.old}}), tag[t_tw][t_s] != (t_tbg ^ {(26-S){t.old}}),
+                    data[t_w][t_l] != (t_bg ^ {256{t.old}})} & t.sel[2:0];
 
     logic [S-1:0] fs, ms;
     logic [1:0] ft, mt;
@@ -49,6 +67,11 @@ module k6_icache
     end
 
     always_ff @(posedge clk) begin
+        if (t.we) begin
+            if (t.sel[0]) data[t_w][t_l] <= t_bg ^ {256{t.nw}};
+            if (t.sel[1]) tag[t_tw][t_s] <= t_tbg ^ {(26-S){t.nw}};
+            if (t.sel[2]) pre[t_w][t_l]  <= t_pbg ^ {160{t.nw}};
+        end
         if (m_put) begin
             tag[mw][ms]        <= m_a[26:S+1];
             data[mw][m_a[S:0]] <= m_data;
@@ -72,6 +95,7 @@ module k6_icache
     initial past = 1'b0;
     always_ff @(posedge clk) past <= 1'b1;
     always_comb assume (rst_n == past);
+    always_comb assume (t.sel == '0);
     // Any one line: its sector is in one way at most, and it is valid only if it was put
     // there since its sector came in, and not dropped since
     // Any constant: what an input happens to be during reset

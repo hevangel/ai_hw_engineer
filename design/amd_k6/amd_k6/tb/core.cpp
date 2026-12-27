@@ -210,6 +210,8 @@ int main(int, char** av) {
         for (int i = 0; i < 8; i++) t.set_regs[i] = regs[i];
         t.set_flags = fl; t.start_pc = P[2]; t.start = 1; t.set = 0; t.f_req = 0;
         t.f_wb = !(flags & 0x400); t.tlb_flush = 0; t.stop = 0; t.taken = 0;
+        t.model7 = flags >> 31 & 1;
+        unsigned stood = 0;                     // processor clocks in which the clock of the core stood
         // One processor clock; t.eval() comes before it, with clk = 0
         auto clock = [&] {
             t.ce = bus.edge();
@@ -297,6 +299,7 @@ int main(int, char** av) {
             t.eval();
             if (t.hlt_v) hlt = t.ipc;
             for (int i = 0; i < EVENTS; i++) events[i] += t.ev >> i & 1;
+            stood += t.core_stopped;
             if (flags & 0x800) {
                 if (t.u_lu) printf("u %x l\n", clocks);
                 if (t.u_su) printf("u %x s\n", clocks);
@@ -347,7 +350,8 @@ int main(int, char** av) {
             if (leave && asked && rest() && parked && !bus.asking()) break;
             if (stop && quiet == settle) for (unsigned a : looks) { t.look = a; t.eval(); printf("l %x %x %x\n", a, t.look_d, t.look_i); }
             // The microcode that waits in Halt and shutdown completes no instruction
-            if (commit && (cn || !(t.hlt || down)) || !t.ads_n || t.exc_v) alive = clocks;
+            // A stopped core shows nothing and waits for a pin: only the limit of the run ends that
+            if (commit && (cn || !(t.hlt || down)) || !t.ads_n || t.exc_v || t.core_stopped) alive = clocks;
             if (clocks > alive + 20000 || clocks > (flags >> 29 & 1 ? 40 : 1000) * count + 100000) { printf("hang\n"); break; }
             if (done > count && !stop) { printf("limit\n"); break; }
         }
@@ -356,6 +360,7 @@ int main(int, char** av) {
             for (int i = 0; i < 32; i++) printf("%02x", mem[(a << 5) + i]);
             printf("\n");
         }
+        if (flags >> 29 & 1 && stood) printf("k %x\n", stood);
         printf(". %x %x %x", clocks, done, t.flags);
         for (int i = 0; i < 8; i++) printf(" %x", t.regs[i]);
         printf("\n");

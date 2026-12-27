@@ -23,6 +23,7 @@ from test_core import poke, simulate                        # noqa: E402
 
 REAL, GO_ON, IDEAL, NO_HALT = 0x1000000, 0x2000000, 0x40, 0x20000000
 A20M, EWBE = 0x2000, 0x4000
+MODEL7 = 0x80000000
 RULES = []
 
 HEAD = """
@@ -104,6 +105,9 @@ def text(r, image, flags, seed):
     out = "P%x %x 8000 %x 0 0 0\nR0 0 0 0 0 0 0 0 0\nS0 0 0 0 0 0 0 0 0 0 0 0\nX2 0 3FF\nV%x\n" % (
         REAL | GO_ON | NO_HALT | r["flags"] | flags, seed, r["limit"], r["vector"])
     for p in r["pins"]:
+        if p[0] == "inquiry":                  # ("inquiry", delay after `go`, address, INV)
+            out += "Jw 90 %x %x %x\n" % (p[2], p[3], p[1])
+            continue
         pin, kind, a, delay, width = p if len(p) == 5 else (p[0], "w", 0x90, p[1], p[2])
         out += "A%s %s %x %x %x\n" % (pin, kind, a, delay, width)
     return out + poke(chunks) + "E\n"
@@ -782,7 +786,7 @@ def pmx(name, source, code, want, pmode, tables, **more):
     for a, b in tables:
         assert tail.count(a) == 1, a
         tail = tail.replace(a, b)
-    rule(name, source, head + code + "\n", want, extra=tail, **more)
+    rule(name, source, head + code + "\n", want, extra=tail + more.pop("extra", ""), **more)
 
 
 # V86 mode: external interrupts look at IF, not at VIF and VIP, and never at the redirection map (GUIDE: virtual mode extensions).
@@ -896,6 +900,121 @@ for i, slow in enumerate((0, 1, 3)):
        " movl %%ebx, 0x9200(,%%ecx,4)\n %s testl $0, %%ebx\n jz 2f\n movl %%eax, %%fs:0x9400\n 2: addl 0x9000(,%%ecx,4), %%edx\n addl 0x9100(,%%ecx,4), %%edx\n addl 0x9200(,%%ecx,4), %%edx\n"
        " addl $5, %%ebx\n decl %%ecx\n jnz 1b\n say %%edx\n" % ("imull $1, %ebx, %ebx\n " * slow),
        [hex(3 * sum(0x5A000000 + 5 * k for k in range(12)) & 0xFFFFFFFF)], seeds=12)
+
+
+# ---- Model 7: EFER, STAR, SYSCALL, SYSRET (DS ch. 24, SYS) ---------------------------------------
+M7 = dict(flags=MODEL7, seeds=2)
+GPF = "h: popw %ax\n movzwl %ax, %eax\n orl $0xD0000, %eax\n outl %eax, $0x80\n done"
+rule("model7.zero", "DS table 65", "msr 0xC0000080\n rdmsr\n outl %eax, $0x80\n say %edx\n msr 0xC0000081\n rdmsr\n outl %eax, $0x80\n say %edx", "0 0 0 0", **M7)
+rule("model7.efer", "DS table 60: SCE alone", "msr 0xC0000080\n movl $-1, %eax\n movl $-1, %edx\n wrmsr\n movl $5, %eax\n movl $5, %edx\n rdmsr\n outl %eax, $0x80\n say %edx", "1 0", **M7)
+rule("model7.star", "DS table 61", "msr 0xC0000081\n movl $0x89ABCDEF, %eax\n movl $0x01234567, %edx\n wrmsr\n movl $0, %eax\n movl $0, %edx\n rdmsr\n outl %eax, $0x80\n say %edx",
+     "0x89ABCDEF 0x01234567", **M7)
+for n in (0xC0000080, 0xC0000081):
+    for op in ("rdmsr", "wrmsr"):
+        rule("model7.not-in-6.%s.%x" % (op, n), "DS ch. 24: Model 7 only", "movw $h, 13 * 4\n msr %d\n movl $0, %%eax\n movl $0, %%edx\n %s\n say $1" % (n, op), "7", seeds=1,
+             extra="h: say $7\n done")
+for flags, name in ((0, "model6"), (MODEL7, "model7")):
+    for op, b in (("syscall", "0x0F, 0x05"), ("sysret", "0x0F, 0x07")):
+        rule("%s.%s-off" % (name, op), "SYS: exception 6 without EFER.SCE", "movw $h, 6 * 4\n .byte %s\n say $1" % b, "6", seeds=1, flags=flags, extra="h: say $6\n done")
+for n, want in (1, 0x570), (0x80000001, 0x670):
+    rule("model7.cpuid.%x" % n, "DS table 65, ID table 19", "movl $%d, %%eax\n cpuid\n outl %%eax, $0x80" % n, hex(want), **M7)
+rule("model7.init", "DS 7.4, table 65: INIT keeps EFER and STAR; EAX is 0", BIG + AT_RESET + "msr 0xC0000080\n movl $1, %eax\n movl $0, %edx\n wrmsr\n msr 0xC0000081\n movl $0x1234, %eax\n movl $0x5678, %edx\n wrmsr\n"
+     " movl $7, %eax\n go\n spin\n say $1", None, [("init", 90, 4)], extra=GDT + "init: movw $0x7000, %sp\n outl %eax, $0x80\n say %edx\n movl $0xC0000080, %ecx\n rdmsr\n outl %eax, $0x80\n"
+     " movl $0xC0000081, %ecx\n rdmsr\n outl %eax, $0x80\n say %edx\n done", check=lambda got, n, m, w: None if got[-5:] == [0, 0x570, 1, 0x1234, 0x5678] else "got %s" % got, flags=MODEL7, seeds=2)
+
+# In protected mode. STAR: SYSCALL to CS 08h, SS 10h at `entry`; SYSRET to CS 1Bh, SS 23h
+def star(entry="entry", back="001B"):
+    return ("    movl $0xC0000080, %%ecx\n    movl $1, %%eax\n    movl $0, %%edx\n    wrmsr\n    movl $0xC0000081, %%ecx\n    movl $%s, %%eax\n    movl $0x%s0008, %%edx\n    wrmsr\n" % (entry, back))
+
+
+def syscall(name, source, code, want, extra, level=3, **more):
+    setup = [("    iretl\nuser:", star() + "    iretl\nuser:")] if level == 3 else \
+        [("    iretl\nuser:", star() + "    jmp user\nuser:")]
+    pmx("model7." + name, source, code, want, setup, [], extra="\n.code32\n" + extra + ".code16\n", limit=0x400, **dict(M7, **more))
+
+
+# What the handler sees: ECX, CS, SS, IF and VM; DS stays, a 4-Gbyte stack
+ENTRY = ("entry: say %ecx\n movl %cs, %eax\n outl %eax, $0x80\n movl %ss, %eax\n outl %eax, $0x80\n pushfl\n popl %eax\n andl $0x20200, %eax\n outl %eax, $0x80\n")
+syscall("syscall", "SYS: ECX, CS, SS, IF", "syscall\n back: say $1\n", None,
+        ENTRY + " movl $0xFFFFFFF0, %esi\n movl %ss:0x7000, %eax\n done2: outb %al, $0xFE\n 1: jmp 1b\n",
+        check=lambda got, n, m, w: None if got[:4] == [n["back"], 8, 0x10, 0] else "got %s" % got)
+syscall("sysret", "SYS: back to level 3 with IF set", "syscall\n back: movl %cs, %eax\n outl %eax, $0x80\n movl %ss, %eax\n outl %eax, $0x80\n pushfl\n popl %eax\n andl $0x200, %eax\n outl %eax, $0x80\n cli\n",
+        None, "entry: sysret\n", check=lambda got, n, m, w: None if got[:4] == [0x1B, 0x23, 0x200, 13 << 16 | 0] or got[:3] == [0x1B, 0x23, 0x200] else "got %s" % got)
+syscall("sysret-level3", "SYS: exception 13 with error code 0 if CPL is not 0", "x: sysret\n say $1\n", None, "entry: nop\n",
+        check=lambda got, n, m, w: None if got[:1] == [13 << 16] else "got %s" % got[:4])
+# CPL is 0 behind SYSCALL: a privileged instruction runs; SYSRET at level 0 is at level 3 again: it does not
+syscall("syscall-cpl", "SYS: CPL 0, then 3", "syscall\n hlt\n say $1\n", None, "entry: movl %cr0, %eax\n say $2\n sysret\n",
+        check=lambda got, n, m, w: None if got[:2] == [2, 13 << 16] else "got %s" % got[:4])
+# The segments are flat whatever the descriptors say; at level 0 already SYSCALL works as well
+syscall("syscall-level0", "SYS: no checks of CPL", "syscall\n back: say $1\n", None, ENTRY + " done3: outb %al, $0xFE\n 1: jmp 1b\n", level=0,
+        check=lambda got, n, m, w: None if got[:4] == [n["back"], 8, 0x10, 0] else "got %s" % got)
+# STAR with a selector of level 0 for SYSRET: it sets RPL 3 itself
+pmx("model7.sysret-rpl", "DS table 63: RPL of the selectors is 3 (A114)", "syscall\n back: movl %cs, %eax\n outl %eax, $0x80\n movl %ss, %eax\n outl %eax, $0x80\n cli\n", None,
+    [("    iretl\nuser:", star(back="0018") + "    iretl\nuser:")], [], extra="\n.code32\n entry: sysret\n .code16\n",
+    check=lambda got, n, m, w: None if got[:2] == [0x1B, 0x23] else "got %s" % got[:4], limit=0x400, **M7)
+# From V86 mode: the handler is not in V86 mode
+pmx("model7.syscall-v86", "SYS: SYSCALL clears VM", "syscall\n say $1\n", None,
+    [("    pushl $0x23\n    pushl $0x6000\n    pushl $0x3202\n    pushl $0x1B\n    pushl $user\n",
+      star() + "    pushl $0\n    pushl $0\n    pushl $0\n    pushl $0\n    pushl $0\n    pushl $0x6000\n    pushl $0x23002\n    pushl $0\n    pushl $user\n"),
+     ("    iretl\nuser:", "    iretl\n.code16\nuser:")], V86, extra="\n.code32\n" + ENTRY + " done4: outb %al, $0xFE\n 1: jmp 1b\n .code16\n",
+    check=lambda got, n, m, w: None if got[1:4] == [8, 0x10, 0] else "got %s" % got[:4], limit=0x400, **M7)
+# A 4-Gbyte code segment: a jump beyond the limit of 1 Mbyte that user code has would fault
+rule("model7.syscall-real", "SYS: also in real mode, to a flat 32-bit segment", "msr 0xC0000080\n movl $1, %eax\n movl $0, %edx\n wrmsr\n msr 0xC0000081\n movl $entry, %eax\n movl $0x00000008, %edx\n wrmsr\n syscall\n back: say $1",
+     None, extra=".org 0x9400\n .code32\n entry: say %ecx\n movl %cs, %eax\n outl %eax, $0x80\n outb %al, $0xFE\n 1: jmp 1b\n .code16", check=lambda got, n, m, w: None if got[:2] == [n["back"], 8] else "got %s" % got, **M7)
+
+# ---- Clock control (DS ch. 12) -------------------------------------------------------------------
+def stood(at_least, then=None):
+    def check(got, n, m, w):
+        k = sum(int(x[1], 16) for x in w if x[0] == "k")
+        if k < at_least:
+            return "the clock of the core stood for %d clocks only" % k
+        return then(got) if then else None
+    return check
+
+
+# Nothing but the clock tells how long it was halted: the time stamp counter goes on
+TSC = "rdtsc\n movl %eax, %esi\n go\n hlt\n rdtsc\n subl %esi, %eax\n cmpl $3000, %eax\n seta %al\n movzbl %al, %eax\n outl %eax, $0x80"
+for pin, kind, extra in (("intr", "halt", "sti\n "), ("nmi", "halt-nmi", ""), ("smi", "halt-smi", "")):
+    rule("clock.%s" % kind, "DS 12.1: the core stops, the TSC goes on, %s wakes it" % pin.upper(), "movw $h, 0x15 * 4\n movw $h, 2 * 4\n " + extra + TSC, None, [(pin, 4000, 4 if pin != "intr" else 100)] + [("nmi", 9000, 4)] * (pin == "smi"),     # RSM halts again
+         extra="h: iretw", check=stood(1000, lambda got: None if 1 in got else "TSC stood too: %s" % got), seeds=3, limit=0x800)
+rule("clock.stop-grant", "DS 12.2: the core stops in stop grant", "rdtsc\n movl %eax, %esi\n go\n movw $200, %cx\n 1: loop 1b\n rdtsc\n subl %esi, %eax\n cmpl $3000, %eax\n seta %al\n movzbl %al, %eax\n outl %eax, $0x80", None,
+     [("stpclk", 20, 4000)], check=stood(1000, lambda got: None if 1 in got else "got %s" % got), seeds=3, limit=0x800)
+rule("clock.runs", "a program that does not halt is never stopped", "movw $2000, %cx\n 1: loop 1b\n say $1", "1", seeds=2,
+     check=lambda got, n, m, w: None if not [x for x in w if x[0] == "k"] else "the clock stood")
+
+
+def answered(hitm, address=0):
+    def then(w):
+        q = [x for x in w if x[0] == "q"]
+        if not q or int(q[0][3], 16) != hitm:
+            return "inquiry answered %s" % q
+        if hitm and not [x for x in w if x[0] == "b" and x[1] == "W" and int(x[2], 16) & ~31 == 0xB40]:
+            return "no write-back"
+        # The line was invalidated, or is shared now: the accesses behind the inquiry go to the bus again
+        if hitm and address:
+            seen = [x[1] for x in w if x[0] == "b" and int(x[2], 16) & ~31 == 0xB40]
+            # After a read inquiry the write goes through (w), after an invalidation the line is filled again (BC)
+            if (address == 1 and "w" not in seen) or (address == 2 and seen.count("BC") < 2):
+                return "the line stayed in the data cache: %s" % seen
+    return then
+
+
+# Halt and stop grant with a modified line: the core runs again for the inquiry and stands again (DS 12.3)
+CACHE_ON = "movl %cr0, %eax\n andl $0x9FFFFFFF, %eax\n movl %eax, %cr0\n movl 0xB40, %eax\n movl $0x55667788, 0xB40\n"
+for inv in 0, 1:
+    for name, wait, pin in (("halt", "hlt", [("nmi", 9000, 4)]), ("grant", "movw $400, %cx\n 1: loop 1b", [("stpclk", 20, 9000)])):
+        for line, hitm in ((0xB40, 1), (0x7000, 0)):
+            rule("clock.inquiry.%s.%x.%d" % (name, line, inv), "DS 12.3: stop grant inquire state", BIG + "movl $h, %eax\n" if False else BIG + CACHE_ON +
+                 "movw $h, 2 * 4\n go\n " + wait + "\n say 0xB40\n movl $1, 0xB40", None, pin + [("inquiry", 3000, line, inv)], extra=GDT + "h: iretw", flags=0x20, seeds=3, limit=0x800,
+                 check=lambda got, n, m, w, hitm=hitm, inv=inv: stood(1000, lambda got: None if 0x55667788 in got else "got %s" % got)(got, n, m, w) or answered(hitm, 1 + inv)(w))
+# A slow bus: a line of code that is under way at HLT must end before the clock stops
+rule("clock.slow-bus", "A118: nothing is under way when the clock stops", BIG + "movw $h, 2 * 4\n go\n jmp 2f\n .balign 32\n 2: hlt\n say $1", "H 1", [("nmi", 9000, 4)], extra=GDT + "h: iretw",
+     latency=(20, 40, 100), flags=0x20, limit=0x800, check=stood(1000))
+# FLUSH# writes the line back out of Halt and halts again (DS 12.1); INIT starts the program at `init`
+rule("clock.flush", "DS 12.1: FLUSH# in Halt", BIG + CACHE_ON + "movw $h, 2 * 4\n go\n hlt\n say $1", None, [("flush", 3000, 4), ("nmi", 9000, 4)], extra=GDT + "h: iretw",
+     flags=0x20, seeds=3, limit=0x800, check=stood(1000, lambda got: None if got.count("H") == 2 and "F" in got and got[-1] == 1 else "got %s" % got))
+rule("clock.init", "DS 12.1: INIT wakes the core", BIG + AT_RESET + "go\n hlt\n say $1", None, [("init", 3000, 4)], extra=GDT + "init: movw $0x7000, %sp\n say $9\n done", seeds=3, limit=0x800,
+     check=stood(1000, lambda got: None if got[-1] == 9 else "got %s" % got))
 
 
 def written_back(got, n, m, w):

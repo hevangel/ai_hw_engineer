@@ -6,6 +6,10 @@ module k6_sys
     import k6_pkg::*;
 (
     input  logic             clk, rst_n,
+    // The time stamp counter goes on while the clock of the core stands
+    input  logic             tsc_clk, tsc_rst_n,
+    input  logic             model7,            // EFER, STAR and their instructions
+    input  logic [6:0]       bist_bad,          // of the self-test after RESET
     // From unit X
     input  logic [4:0]       num,
     output logic [31:0]      rdata,
@@ -57,6 +61,9 @@ module k6_sys
     logic [15:0] gdtl, idtl;
     logic [1:0]  cpl;
     logic [63:0] tsc;
+    logic        sce;                           // EFER bit 0
+    logic [63:0] star;
+    logic        inited;                        // INIT has run: EAX is 0 then, not the result of the self-test
     logic [31:0] tsc_hi;
     logic [7:0]  tr12;
     logic        wcde;                          // WHCR bit 8, without effect
@@ -125,6 +132,11 @@ module k6_sys
                 4'd5: data = smbase;
                 4'd6: data = io;
                 4'd7: data = io_ip;
+                4'd9: data = {31'd0, model7};
+                4'd10: data = {31'd0, sce};
+                4'd11: data = star[31:0];
+                4'd12: data = star[63:32];
+                4'd13: data = inited ? 32'd0 : {25'd0, bist_bad};
                 default: data = trap;
             endcase
             4'd2: data = is.base;
@@ -175,8 +187,14 @@ module k6_sys
         return {a[7], !a[4] || !a[3] || a[1], !a[4] || (!a[3] && a[1]), a[4] && !a[3] && a[2]};
     endfunction
 
+    // ASSUMPTION: the counter starts at RESET, so it counts during the self-test too
+    always_ff @(posedge tsc_clk) begin
+        tsc <= tsc + 64'd1;
+        if (wr && num == SR_TSCL) tsc[31:0] <= wdata;
+        if (wr && num == SR_TSCH) tsc[63:32] <= wdata;
+        if (!tsc_rst_n) tsc <= '0;
+    end
     always_ff @(posedge clk) begin
-        tsc       <= tsc + 64'd1;
         if (num == SR_TSCL) tsc_hi <= tsc[63:32];
         tlb_flush <= 1'b0;
         if (f_done) f_req <= 1'b0;
@@ -219,8 +237,6 @@ module k6_sys
                             acc[i] <= 8'd0;
                         end
             end
-            SR_TSCL:  tsc[31:0] <= wdata;
-            SR_TSCH:  tsc[63:32] <= wdata;
             SR_CACHE: begin
                 f_req <= 1'b1;
                 f_wb  <= wdata[0];
@@ -255,6 +271,9 @@ module k6_sys
                     4'd3: mcar[63:32] <= wdata;
                     4'd4: mctr <= wdata[4:0];
                     4'd5: smbase <= wdata;
+                    4'd10: sce <= wdata[0];
+                    4'd11: star[31:0] <= wdata;
+                    4'd12: star[63:32] <= wdata;
                     default: ;
                 endcase
                 // Attributes from the state map, then the limit
@@ -345,8 +364,11 @@ module k6_sys
             dr6    <= 32'hffff_0ff0;
             tlb_flush <= 1'b1;
         end
+        if (init) inited <= 1'b1;
         if (!rst_n) begin
-            tsc    <= '0;
+            inited <= 1'b0;
+            sce    <= 1'b0;                     // INIT keeps EFER and STAR (DS table 65)
+            star   <= '0;
             {wcde, whcr, tr12} <= '0;
             {mcar, mctr} <= '0;
             smbase <= 32'h0003_0000;

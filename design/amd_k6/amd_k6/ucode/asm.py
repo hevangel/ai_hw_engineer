@@ -26,7 +26,7 @@ BOTH = {ADD, MOV, AND, SUB, XOR, SEXT, ZEXT}    # units X and Y
 (GDTB, GDTL, IDTB, IDTL, CR0, EFL, FPC, CR2, CR3, CR4, CPL, FID, FADDR, TSCL, TSCH, SYNC, CACHE, IDX,
  DATA, EVT, EFLS, EFLI, EFLE) = range(9, 32)
 # Bits of a write of EVT, see k6_pkg
-(EV_NMI, EV_SMI, EV_INIT, EV_FLUSH, EV_SS, EV_HALT, EV_RAN, EV_ENV, EV_RSM, EV_DROP, EV_ENTER, EV_TRAP, EV_IRET, EV_STILL) = range(14)
+(EV_NMI, EV_SMI, EV_INIT, EV_FLUSH, EV_SS, EV_HALT, EV_RAN, EV_ENV, EV_RSM, EV_DROP, EV_ENTER, EV_TRAP, EV_IRET, EV_STILL, EV_WAIT) = range(15)
 EV_IO = 15
 
 # Status groups: C carry, P sign, zero, auxiliary and parity, O overflow, E the two flags of the microcode
