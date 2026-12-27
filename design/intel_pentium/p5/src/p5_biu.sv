@@ -183,8 +183,8 @@ module p5_biu (
                         m_io_n <= 1; d_c_n <= 1; w_r_n <= d_write; cache_n <= !d_cacheable;
                         burst <= d_line && d_write;
                         pcd <= d_pcd; pwt <= d_pwt;
-                        // Only a locked operand that crosses a page can need a
-                        // write-back inside its sequence; LOCK# is high for it.
+                        // Write-backs come before the first locked cycle (p5_mmu.sv CLEAN0,
+                        // p5_dcache.sv lock_hold); only a snoop can add one (go_s).
                         locked <= d_lock;
                     end else if (go_inta) begin
                         // First cycle A31-A3 = 0 and BE4# low, second BE0# low.

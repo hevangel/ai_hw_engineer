@@ -72,7 +72,7 @@ module p5_cpu import p5_pkg::*; #(
     logic mem_walk;
     /* verilator lint_on UNUSEDSIGNAL */
 
-    logic mem_lock, mem_valid, mem_write, mem_word, mem_dword, mem_qword, mem_pcd, mem_pwt, mem_ready;
+    logic mem_clean, mem_lock, mem_valid, mem_write, mem_word, mem_dword, mem_qword, mem_pcd, mem_pwt, mem_ready;
     logic [31:0] mem_addr;
     logic [63:0] mem_out, mem_in;
     logic io_valid, io_write, io_ready;
@@ -183,7 +183,7 @@ module p5_cpu import p5_pkg::*; #(
         .cache_off, .cache_flush_req(flush_req), .cache_flush_wb(flush_wb), .cache_flush_done(flush_done),
         .sp_req, .sp_be_n, .sp_done, .lock_hold,
         .io_valid, .io_write, .port, .io_out, .io_size, .io_ready, .io_in,
-        .mem_lock, .mem_valid, .mem_write, .mem_word, .mem_dword, .mem_qword,
+        .mem_clean, .mem_lock, .mem_valid, .mem_write, .mem_word, .mem_dword, .mem_qword,
         .mem_walk, .mem_split, .mem_pcd, .mem_pwt, .mem_split_index, .mem_split_bytes,
         .mem_addr, .mem_out, .mem_ready, .mem_in,
         .ds, .es, .ss, .cr0, .gdtr_base, .idtr_base, .ldtr_base, .fs_base, .gs_base,
@@ -195,7 +195,7 @@ module p5_cpu import p5_pkg::*; #(
     p5_dcache dcache (
         .clk, .rst_n, .cd(cache_off), .nw(cr0[29]),
         .p_addr, .p_wt, .p_hit, .p_wr_ok, .p_rdata, .p_rhi, .p_use, .p_we, .p_size, .p_wdata, .p_whi,
-        .req(mem_valid && !apic_sel), .req_write(mem_write), .req_lock(mem_lock), .req_pcd(mem_pcd), .req_pwt(mem_pwt),
+        .lock_hold, .req_clean(mem_clean), .req(mem_valid && !apic_sel), .req_write(mem_write), .req_lock(mem_lock), .req_pcd(mem_pcd), .req_pwt(mem_pwt),
         .req_bytes(mem_qword ? 4'd8 : mem_dword ? 4'd4 : mem_word ? 4'd2 : 4'd1),
         .req_addr(mem_addr), .req_wdata(mem_out), .ready(dc_ready), .rdata(dc_rdata),
         .st_valid, .st_line,

@@ -726,9 +726,18 @@ Results do not depend on any of this.
   parity and BUSCHK#. The write-back of a snooped line has its own path. It
   goes before every other cycle, also with AHOLD high, between locked cycles
   and before a cycle that BOFF# aborted (data book sec. 6.3.3.4 and 6.4).
+* No other write-back enters a locked sequence (sec. 6.3.3.4, note). A code miss
+  waits for the lock to end. If the operand is on two pages, both lines leave the
+  data cache before the first locked read (sec. 6.3.3.1.1).
+* Accessed, Dirty and Busy bits are set in a locked read and write. The entry is
+  read again, and only that bit changes (sec. 6.3.3 and 6.3.3.2).
 * Not used or absent: NA# pipelining, SCYC, the cache and TLB test registers
   TR2 to TR11, JTAG, probe mode, self test, functional redundancy checking and
   dual processing (a feature of later parts).
+
+ASSUMPTION: The second read of a descriptor does not repeat the checks of P and the
+type. If S has changed, the byte just read is written back. Page-table entries are
+checked again.
 
 ASSUMPTION: Replacement in the data cache is LRU and prefers invalid ways. HIT#
 answers for a line from the start of its fill, not only after KEN#. A snoop

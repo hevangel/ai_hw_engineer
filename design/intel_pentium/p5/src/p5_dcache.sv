@@ -32,6 +32,7 @@ module p5_dcache (
     input  logic [1:0][31:0] p_wdata,
     input  logic [31:0] p_whi,
     // sequencer port
+    input  logic lock_hold, req_clean,
     input  logic req, req_write, req_lock, req_pcd, req_pwt,
     input  logic [3:0] req_bytes,
     input  logic [31:0] req_addr,
@@ -190,7 +191,7 @@ module p5_dcache (
     assign rdata = acc;
 
     logic s_store;                           // sequencer store commits in this clock
-    assign s_store = state == IDLE && !snp_pending && !snp_valid && !flush_req && !c_dirty && req && req_write;
+    assign s_store = state == IDLE && !snp_pending && !snp_valid && !flush_req && !(c_dirty && !lock_hold) && req && req_write;
     always_comb begin
         st_valid = {s_store, p_we};
         st_line[0] = p_addr[0][31:5];
@@ -230,7 +231,7 @@ module p5_dcache (
             end
             case (state)
                 IDLE: if (snp_valid || snp_pending) ;        // the state changes below
-                else if (c_dirty) start_wb(cd1, cx, W_CODE);
+                else if (c_dirty && !lock_hold) start_wb(cd1, cx, W_CODE);
                 else if (flush_req && !flush_done) begin
                     fx <= 0; fway <= 0;
                     state <= FLUSH;
@@ -244,6 +245,7 @@ module p5_dcache (
                             if (got + n == req_bytes) begin
                                 got <= 0;
                                 clean <= 1;
+                                if (req_clean) state <= DONE;   // no bus cycle: both pages first
                             end else got <= got + n;
                         end
                     end else if (!req_write) begin

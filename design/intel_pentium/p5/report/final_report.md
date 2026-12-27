@@ -792,3 +792,28 @@ differences and the absent test features. The local APIC was tested with one
 processor and a message agent in the bench, not with a second processor. The
 protection cases are independent of the author of the RTL. The tests of the other
 system features were written from the manuals by that author.
+
+## Bus arbitration (2026-12-27, issue #623)
+
+`LOCK#` now stays low from the locked read to the end of the locked write, and only the
+write-back of a snooped line can come between them. Updates of Accessed, Dirty and Busy
+bits are one locked read and write.
+
+| Check | Result |
+| --- | --- |
+| `../../i486_reference/scripts/run_arbitration.sh p5` | 20 of 20 runs pass. Before: 8 failed, one with a lost `LOCK INC` |
+| `scripts/run_core.sh` | all jobs pass |
+| `../../i486_reference/scripts/run_privilege.sh p5` | pass |
+| Lint and synthesis of the 16 modules | pass |
+
+The replay bench compares transfers with a QEMU log, which has one descriptor write and no
+second read. `tb/tb_replay.sv` accepts the locked read and the one-byte write in its place.
+
+Open limits:
+
+- HOLD is not acknowledged while BOFF# is active (241428-003 sec. 6.3.5).
+- A snoop that hits a line already being written back causes a second write-back of it
+  (fig. 6-28). The data is correct.
+- The operating-system and game runs were not repeated.
+
+See the [failure note](../../../../failure_notes/2026-12-27-x86-second-bus-master.md).
