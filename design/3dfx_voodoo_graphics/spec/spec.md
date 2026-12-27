@@ -110,3 +110,19 @@ Use the [DOSBox Pure reset words](https://github.com/libretro/dosbox-pure/blob/e
 for fbiInit0 through fbiInit4. Video remains blank and in reset until
 the driver selects geometry, buffer pages and routing. These are
 emulator reset assumptions pending measurements on Rev A.
+
+## PCI error signals and queued swaps
+
+Use the conventional PCI Command and Status fields in
+[Linux pci_regs.h](https://github.com/torvalds/linux/blob/master/include/uapi/linux/pci_regs.h).
+Assume even parity over AD and C/BE# one cycle later. Check claimed
+addresses and accepted write phases. Latch detected parity in bit 31
+of configuration dword 04 even with reporting disabled. Bit 6 enables
+PERR# for write data. Address parity with bits 6 and 8 set asserts
+the open-drain SERR# and sets bit 30. Bits 31 and 30 are write-one to
+clear. A parity error does not roll back a completed data transfer.
+These are conventional PCI target assumptions pending SST-1 bus traces.
+
+Count each accepted swap until display rotation. Report at most seven
+in the [three-bit status field](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/sst1/incsrc/sst.h#L444-L458).
+The model counts posted commands even while an older draw occupies the FBI.

@@ -58,8 +58,8 @@ The [formal plan](../plans/formal_plan.md) describes the safety properties.
   aliases, unsupported modes, quantization and counters against hardware.
 * Extend live initialization checks into gameplay with RTL readback.
   Direct3D and full MiniGL drivers remain untested.
-* PCI currently supports single data phases, retry and disconnect. Input
-  parity handling, electrical compliance and full bus timing need verification.
+* PCI currently supports single data phases, retry and disconnect.
+  Electrical compliance and full bus timing need verification.
 * Software replay uses the transaction-level ports. EDO timing, addressing
   and pin wiring in the board simulation still require physical validation.
   The display uses an external pixel enable. DAC voltage, PLL behavior,
@@ -74,3 +74,11 @@ and 1,635,474 reads including 2,061 LFB reads. All nine startup frames
 matched the software renderer. The emulator still handles CPU timing,
 PCI enumeration and the rest of the PC. The adapters initialize the BAR,
 forward device-specific PCI controls and use behavioral RAM.
+
+## PCI error injection
+
+Address and write parity injection passed with reporting enabled and
+disabled. The bench checked sticky status, byte-qualified write-one
+clearing, PERR# release and SERR# assertion. Nine swaps posted behind
+a stalled LFB write saturated the status field at seven and retired
+with the correct front buffer. These are synchronous digital checks.

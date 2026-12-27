@@ -9,6 +9,8 @@ module sst1_pci (
     output logic devsel_n, trdy_n, stop_n, target_oe,
     output logic [31:0] ad_out,
     output logic ad_oe, parity_out, parity_oe,
+    input logic parity_in,
+    output logic perr_n, perr_oe, serr_n,
     output logic fault, busy,
     output logic fb_valid,
     output logic [18:0] fb_addr,
@@ -47,7 +49,43 @@ module sst1_pci (
     assign devsel_n = !target_oe || state == RELEASE_BUS;
     assign trdy_n = !(valid && ready);
     assign stop_n = !rst_n || !(state == RETRY || (!frame_n && !trdy_n));
-    assign ad_out = rdata;
+    // Input parity trails its address or data phase by one clock.
+    // Separate the received bits from the registered read parity driver.
+    logic expect_par, check_address, check_data, bad_address, bad_data;
+    logic parity_enable, serr_enable, detected, signalled, release_perr;
+    logic command_write, command_access;
+    assign command_access = cfg && address[7:0] == 4;
+    assign command_write = command_access && valid && ready && wr;
+    assign bad_address = check_address && expect_par != parity_in;
+    assign bad_data = check_data && expect_par != parity_in;
+    assign ad_out = !command_access ? rdata :
+                    rdata | {detected,signalled,21'b0,serr_enable,1'b0,parity_enable,6'b0};
+    assign perr_oe = rst_n && (!perr_n || release_perr);
+
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            parity_enable <= 0; serr_enable <= 0;
+            detected <= 0; signalled <= 0;
+            expect_par <= 0; check_address <= 0; check_data <= 0;
+            perr_n <= 1; serr_n <= 1; release_perr <= 0;
+        end else begin
+            check_address <= address_phase && !frame_n &&
+                             (config_cycle || (memory_cycle && hit));
+            check_data <= valid && ready && wr;
+            expect_par <= ^{ad_in,cbe_n};
+            perr_n <= !(bad_data && parity_enable);
+            release_perr <= !perr_n;
+            serr_n <= !(bad_address && parity_enable && serr_enable);
+            if (command_write) begin
+                if (!cbe_n[0]) parity_enable <= ad_in[6];
+                if (!cbe_n[1]) serr_enable <= ad_in[8];
+                if (!cbe_n[3] && ad_in[31]) detected <= 0;
+                if (!cbe_n[3] && ad_in[30]) signalled <= 0;
+            end
+            if (bad_address || bad_data) detected <= 1;
+            if (bad_address && parity_enable && serr_enable) signalled <= 1;
+        end
+    end
     assign ad_oe = !wr && !trdy_n;
 
     always_ff @(posedge clk) begin

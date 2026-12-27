@@ -8,6 +8,8 @@ module sst1_board (
     output logic devsel_n, trdy_n, stop_n, target_oe,
     output logic [31:0] ad_out,
     output logic ad_oe, parity_out, parity_oe,
+    input logic parity_in,
+    output logic perr_n, perr_oe, serr_n,
     output logic fault, busy, underrun,
     input logic pixel_ce,
     output logic [23:0] rgb,
@@ -32,7 +34,8 @@ module sst1_board (
     sst1_pci pci (
         .clk, .rst_n, .frame_n, .irdy_n, .idsel, .ad_in, .cbe_n,
         .devsel_n, .trdy_n, .stop_n, .target_oe, .ad_out, .ad_oe,
-        .parity_out, .parity_oe, .fault, .busy, .fb_valid, .fb_addr, .fb_we,
+        .parity_out, .parity_oe, .parity_in, .perr_n, .perr_oe, .serr_n,
+        .fault, .busy, .fb_valid, .fb_addr, .fb_we,
         .fb_wdata, .fb_ready, .fb_rdata, .tex_valid, .tex_write, .tex_addr,
         .tex_wdata, .tex_ready, .tex_rdata, .pixel_ce, .refresh, .fetch,
         .fetch_addr, .scan_word, .scan_pixel, .rgb, .de, .hsync, .vsync, .vga_passthrough

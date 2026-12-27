@@ -75,7 +75,7 @@ int main(int argc, char **argv) {
     Board b;
     if (argc==2) { quake(b,argv[1]); return 0; }
     if (argc==3) return replay(b,argv[1],stoul(argv[2]));
-    Board stress; stress.stress(); stress.texture_modes();
+    Board stress; stress.errors(); stress.stress(); stress.texture_modes();
     b.boot(); b.linear(); b.render(); b.video();
     cout << "PCI frame passed, " << b.fb_writes << " writes, " << b.retries
          << " retries, " << b.cycles << " clocks\n";

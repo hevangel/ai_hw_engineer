@@ -96,7 +96,19 @@ module sst1_card (
         .be(host_be), .head_addr(head), .head_data, .head_be(be), .empty, .full, .space
     );
     assign busy = !empty || engine_busy || wait_swap;
-    assign status = {3'b0,wait_swap,16'hffff,displayed,busy,
+    logic [6:0] pending_swaps;
+    logic enqueue_swap;
+    assign enqueue_swap = push && host_addr[23:22] == 0 && host_addr[9:0] == 'h128 &&
+                          (host_addr[13:10] == 0 || host_addr[10]) && &host_be;
+    always_ff @(posedge clk) begin
+        if (!rst_n) pending_swaps <= 0;
+        else case ({enqueue_swap,swap_now})
+            2'b10: pending_swaps <= pending_swaps + 1'b1;
+            2'b01: pending_swaps <= pending_swaps - 1'b1;
+            default: ;
+        endcase
+    end
+    assign status = {1'b0,pending_swaps > 7 ? 3'd7 : pending_swaps[2:0],16'hffff,displayed,busy,
                      pixel_valid && use_texture,engine_busy,vblank,space};
     assign push = !host_cfg && host_write && host_ready;
     assign lfb_read = rst_n && host_valid && host_hit && !host_cfg && !host_write &&

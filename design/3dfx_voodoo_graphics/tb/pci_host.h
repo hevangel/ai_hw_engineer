@@ -61,7 +61,9 @@ struct Board {
                 ++uploads; put(tex,d.tex_addr,d.tex_wdata,15);
             } else ++fetches;
         }
+        unsigned par = __builtin_parity(d.ad_in ^ d.cbe_n);
         d.clk = 1; d.eval();
+        d.parity_in = par;
         d.clk = 0; d.eval();
         ++cycles;
     }
@@ -138,6 +140,46 @@ struct Board {
         wr(0x214,0xa8); wr(0x218,150<<11); wr(0x21c,479u<<22);
         check(rd(0x218) == (150<<11), "page stride");
         transact(7,bar+0x110,0x201,15,true);
+    }
+    void errors() {
+        boot();
+        check(transact(10,4)==2,"spurious parity status");
+        auto inject = [&](bool address, bool enabled) {
+            d.irdy_n=1; d.frame_n=0; d.cbe_n=7; d.ad_in=bar+0x148;
+            tick();
+            if (address) d.parity_in^=1;
+            d.irdy_n=0; d.frame_n=1; d.cbe_n=0; d.ad_in=0x89abcdef;
+            settle();
+            check(!d.trdy_n,"parity test transaction stalled");
+            tick();
+            check(!d.serr_n==(enabled && address) && !d.perr_oe,"address parity");
+            if (!address) d.parity_in^=1;
+            d.irdy_n=1; tick();
+            bool report=enabled && !address;
+            check(d.serr_n && !d.perr_n==report && d.perr_oe==report,"data parity");
+            tick();
+            check(d.perr_n && d.perr_oe==report,"PERR release");
+            tick();
+            check(!d.perr_oe,"PERR tri-state");
+        };
+        inject(false,false);
+        check(transact(10,4)==0x80000002,"disabled parity detection");
+        cfg(4,0x80000142);
+        inject(false,true);
+        check(transact(10,4)==0x80000142,"data parity status");
+        inject(true,true);
+        transact(11,4,0xc0000000,4);
+        check(transact(10,4)==0xc0000142,"masked status clear");
+        transact(11,4,0xc0000000,8);
+        check(transact(10,4)==0x142,"write-one status clear");
+        blocked=true;
+        wr(lfb,0x11223344);
+        for (int i=0;i<9;++i) wr(0x128,0);
+        check((rd(0)>>28)==7,"saturated swap count");
+        blocked=false;
+        fence();
+        check((rd(0)&0x70000c00)==0x400,"pending swaps did not retire");
+        cout<<"PCI parity and posted swap count passed\n";
     }
     void stress() {
         boot();

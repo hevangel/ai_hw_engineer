@@ -20,3 +20,7 @@
 * Run the DOS demo with MMIO reads served by the RTL. Mirror writes to the
   software rasterizer and compare its back buffer at swaps. Check that
   register reads, LFB reads and textured draws occur before claiming a pass.
+* Inject address and write data parity errors, check disabled reporting,
+  command enables, pin release and byte-qualified status clearing.
+  Queue more than seven swaps behind a stalled renderer and check saturation
+  and retirement.

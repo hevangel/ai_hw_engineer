@@ -69,7 +69,9 @@ struct Test {
         d.eval();
         d.fb_dq_in=frame.pins(d.fb_ma,d.fb_ras_n,d.fb_cas_n,d.fb_we_n,d.fb_oe_n,d.fb_dq_oe,d.fb_dq_out);
         d.tex_dq_in=tex.pins(d.tex_ma,d.tex_ras_n,d.tex_cas_n,d.tex_we_n,d.tex_oe_n,d.tex_dq_oe,d.tex_dq_out);
+        unsigned par=__builtin_parity(d.ad_in ^ d.cbe_n);
         d.clk=1; d.eval();
+        d.parity_in=par;
         d.clk=0; d.eval();
         ++cycles;
         check(!d.fault && !d.underrun, "diagnostic fault or missed display fetch");
