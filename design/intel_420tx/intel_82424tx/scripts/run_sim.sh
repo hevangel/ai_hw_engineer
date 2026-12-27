@@ -25,3 +25,12 @@ verilator --cc --exe --build -j 4 $VFLAGS --Mdir work/sim_dram --top-module cdc_
 verilator --cc --exe --build -j 4 $VFLAGS --Mdir work/sim_target --top-module cdc_target \
     -o sim $SRC "$PWD/tb/tb_target.cpp" >work/build_target.log 2>&1 || { cat work/build_target.log; exit 1; }
 ./work/sim_target/sim
+verilator --cc --exe --build -j 4 $VFLAGS --Mdir work/sim_l2 --top-module cdc_l2 \
+    -CFLAGS "-I$PWD/tb" -o sim $SRC "$PWD/tb/tb_l2.cpp" >work/build_l2.log 2>&1 || { cat work/build_l2.log; exit 1; }
+./work/sim_l2/sim
+verilator --cc --exe --build -j 4 $VFLAGS --Mdir work/sim_post --top-module post_top \
+    -o sim $SRC tb/post_top.sv "$PWD/tb/tb_post.cpp" >work/build_post.log 2>&1 || { cat work/build_post.log; exit 1; }
+./work/sim_post/sim
+verilator --cc --exe --build -j 4 $VFLAGS --Mdir work/sim_mpost --top-module mpost_top \
+    -o sim $SRC tb/mpost_top.sv "$PWD/tb/tb_mpost.cpp" >work/build_mpost.log 2>&1 || { cat work/build_mpost.log; exit 1; }
+./work/sim_mpost/sim

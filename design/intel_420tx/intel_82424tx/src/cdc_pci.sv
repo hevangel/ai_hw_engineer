@@ -1,7 +1,9 @@
 `timescale 1ns/1ps
-// PCI master of the 82424TX: one single-dword transaction per request, for
-// memory, I/O, configuration, interrupt acknowledge and special cycles. A
-// retried transaction is run again. Parity is even over AD and C/BE#, one
+// PCI master of the 82424TX, for memory, I/O, configuration, interrupt
+// acknowledge and special cycles. A transaction carries one dword, or a memory
+// write burst while the requester has the next one in sequence (`more`); each
+// transfer is reported with `accept`, after which the requester presents the
+// next. A retried transaction is run again. Parity is even over AD and C/BE#, one
 // clock behind them. Rules: PCI Local Bus Specification 2.0 chapter 3 and the
 // 82434LX data sheet's REQ#/GNT#. In the chipset AD and PAR pass through the
 // 82423TX data path unit, which is not modelled apart from the pins.
@@ -14,6 +16,9 @@ module cdc_pci (
     input  wire logic [31:0] addr,
     input  wire logic [3:0]  be,           // active high
     input  wire logic [31:0] wdata,
+    input  wire logic        more,         // the next dword follows this one
+    output logic             accept,       // this dword transferred
+    input  wire logic [3:0]  mlt,          // 0Dh: latency timer, in 16 clocks
     output logic             done,
     output logic             mabort,
     output logic             tabort,
@@ -39,11 +44,13 @@ module cdc_pci (
     output logic             par_oe
 );
     typedef enum logic [2:0] {
-        PIdle, PReq, PAddr, PData, PTurn, PBackoff, PDone
+        PIdle, PReq, PAddr, PData, PStop, PTurn, PBackoff, PDone
     } state_e;
     state_e      state_q;
     logic [2:0]  count_q;                  // data phase clocks, up to 3
     logic        seen_q;                   // DEVSEL# was asserted
+    logic        last_q;                   // FRAME# is off in this data phase
+    logic [7:0]  timer_q;                  // clocks since FRAME#, saturating
     logic        retry_q, mabort_q, tabort_q;
     logic [31:0] rdata_q;
 
@@ -60,16 +67,27 @@ module cdc_pci (
     assign no_devsel = state_q == PData && !seen && count_q == 3'd3;
     assign abort_t   = state_q == PData && !stop_n_i && devsel_n_i && seen_q;
     assign retry     = state_q == PData && !stop_n_i && !devsel_n_i && trdy_n_i;
+    assign accept    = complete;
+
+    // The data phase is the last if no dword follows, or if the latency timer
+    // has run out and the grant is gone (3.5). FRAME# stays off once off.
+    logic last;
+    assign last = last_q || !more || !write
+                  || (timer_q >= {mlt, 4'h0} && gnt_n);
 
     assign req_n     = state_q != PReq;
-    assign frame_n_o = state_q != PAddr;
-    assign frame_oe  = state_q == PAddr || state_q == PData;
-    assign irdy_n_o  = state_q != PData;
-    assign irdy_oe   = state_q == PData || state_q == PTurn;
-    assign ad_oe     = state_q == PAddr || state_q == PData && write || parked;
-    assign ad_o      = state_q == PAddr ? addr : state_q == PData ? wdata : 32'h0;
-    assign cbe_oe    = state_q == PAddr || state_q == PData || parked;
-    assign cbe_n_o   = state_q == PAddr ? cmd : state_q == PData ? ~be : 4'h0;
+    // PStop: the target ended the transaction with FRAME# still on; FRAME#
+    // goes off with IRDY# on for one clock.
+    logic in_data;
+    assign in_data   = state_q == PData || state_q == PStop;
+    assign frame_n_o = !(state_q == PAddr || state_q == PData && !last);
+    assign frame_oe  = state_q == PAddr || in_data;
+    assign irdy_n_o  = !in_data;
+    assign irdy_oe   = in_data || state_q == PTurn;
+    assign ad_oe     = state_q == PAddr || in_data && write || parked;
+    assign ad_o      = state_q == PAddr ? addr : in_data ? wdata : 32'h0;
+    assign cbe_oe    = state_q == PAddr || in_data || parked;
+    assign cbe_n_o   = state_q == PAddr ? cmd : in_data ? ~be : 4'h0;
 
     assign done   = state_q == PDone;
     assign mabort = done && mabort_q;
@@ -82,33 +100,36 @@ module cdc_pci (
         if (!rst_n) begin
             state_q <= PIdle; count_q <= '0; seen_q <= 1'b0;
             retry_q <= 1'b0; mabort_q <= 1'b0; tabort_q <= 1'b0; rdata_q <= '0;
+            last_q <= 1'b0; timer_q <= '0;
         end else begin
+            if (state_q == PAddr) timer_q <= '0;
+            else if (timer_q != 8'hFF) timer_q <= timer_q + 8'd1;
             unique case (state_q)
                 PIdle: if (req) state_q <= PReq;
                 PReq: if (!gnt_n && idle_bus) state_q <= PAddr;
                 PAddr: begin
-                    count_q <= '0; seen_q <= 1'b0;
+                    count_q <= '0; seen_q <= 1'b0; last_q <= 1'b0;
                     retry_q <= 1'b0; mabort_q <= 1'b0; tabort_q <= 1'b0;
                     state_q <= PData;
                 end
                 PData: begin
                     seen_q <= seen;
                     if (count_q != 3'd3) count_q <= count_q + 3'd1;
+                    last_q <= last;
                     // Disconnect with data (TRDY# and STOP#) is a completion.
                     if (complete) begin
                         rdata_q <= ad_i;
-                        state_q <= PTurn;
-                    end else if (abort_t) begin
-                        tabort_q <= 1'b1;
-                        state_q <= PTurn;
-                    end else if (retry) begin
-                        retry_q <= 1'b1;
-                        state_q <= PTurn;
-                    end else if (no_devsel) begin
-                        mabort_q <= 1'b1;
-                        state_q <= PTurn;
+                        if (last) state_q <= PTurn;
+                        else if (!stop_n_i) state_q <= PStop;
+                        else last_q <= 1'b0;          // the next data phase
+                    end else if (abort_t || retry || no_devsel) begin
+                        tabort_q <= abort_t;
+                        retry_q <= retry;
+                        mabort_q <= no_devsel;
+                        state_q <= last ? PTurn : PStop;
                     end
                 end
+                PStop: state_q <= PTurn;
                 PTurn: begin                 // IRDY# driven high for a clock
                     count_q <= '0;
                     state_q <= retry_q ? PBackoff : PDone;
@@ -130,12 +151,11 @@ module cdc_pci (
 
     always_comb if (rst_n) begin
         if (!frame_n_o) assert (frame_oe && ad_oe && cbe_oe);
-        // One data phase: FRAME# is off once IRDY# is on.
-        assert (frame_n_o || irdy_n_o);
         // A read releases AD after the address phase.
         if (!irdy_n_o && !write) assert (!ad_oe);
         assert (!(mabort_q && tabort_q));
-        if (state_q == PAddr || state_q == PData) assert (req_n);
+        if (state_q == PAddr || in_data) assert (req_n);
+        if (accept) assert (!irdy_n_o);
         if (state_q == PData) assert (!mabort_q && !tabort_q && !retry_q);
     end
 
@@ -147,8 +167,11 @@ module cdc_pci (
         if ($past(ad_oe))
             assert (par_oe && par_o == $past(^{ad_o, cbe_n_o}));
         // IRDY# lasts until the target or the DEVSEL# time-out ends it.
-        if ($past(!irdy_n_o && trdy_n_i && stop_n_i) && $past(seen))
+        if ($past(state_q == PData && trdy_n_i && stop_n_i) && $past(seen))
             assert (!irdy_n_o);
+        // FRAME# goes off only with IRDY# on, and does not come back.
+        if ($past(!frame_n_o) && frame_n_o) assert (!irdy_n_o);
+        if ($past(!irdy_n_o && frame_n_o) && !irdy_n_o) assert (frame_n_o);
         // IRDY# goes high for a clock before it is released.
         if ($past(!irdy_n_o) && irdy_n_o) assert (irdy_oe);
         if ($past(done)) assert (!done);
@@ -156,6 +179,8 @@ module cdc_pci (
         cover (done && tabort);
         cover (done && !mabort && !tabort && !write);
         cover (state_q == PBackoff);
+        cover (accept && !frame_n_o);                  // a burst
+        cover (state_q == PStop);
     end
 `endif
 endmodule

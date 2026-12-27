@@ -13,9 +13,13 @@ static int checks, fails;
     std::printf("FAIL %s:%d %s\n", __func__, __LINE__, what); } } while (0)
 
 #include "dram_model.h"
+#include "sram_model.h"
 static DramModel mem_model;
+static SramModel l2;
 static int pci_starts, frame_was = 1, clocks;
 static uint32_t isa_written;
+static std::vector<std::pair<uint32_t, uint8_t>> isa_mem;   // ISA memory writes
+static int memw_was = 1;
 static uint16_t isa_port;
 // The device on DMA channel 2: it gives bytes while IOR# is active under AEN
 // (ISA to memory) and takes them on IOW#.
@@ -35,14 +39,18 @@ static void tick() {
     iow_was = d->iow_n;
     if (d->rst_n && !d->eads_n) { eads_count++; eads_addr = uint32_t(d->a_o) << 4; }
     d->pit_clk = (clocks++ >> 2) & 1;
-    d->eval();
+    l2.read(*d);
     if (d->rst_n)
         d->md_i = mem_model.clock(d->ras_n, d->cas_n, d->we_n, d->ma, d->md_o);
-    d->eval();
+    l2.read(*d);
+    if (d->rst_n) l2.write(*d);
     d->clk = 1; d->eval(); d->clk = 0; d->eval();
     if (frame_was && !d->frame_n) pci_starts++;
     frame_was = d->frame_n;
     if (!d->iow_n) { isa_port = d->sa; isa_written = d->sd_o; }
+    if (memw_was && !d->memw_n && d->refresh_n)
+        isa_mem.push_back({d->sa, uint8_t(d->sd_o)});
+    memw_was = d->memw_n;
 }
 #define BFM_SMIACT(v) (void)(v)  // tied off in link_top
 #include "bfm486.h"
@@ -157,6 +165,76 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 200; i++) tick();
     for (int i = 0; i < 16; i++)
         CHECK(cycle(MEMRD, 0x13000 + 4 * i, 0xF).data[0] == 0x5C5C5C5C, "DMA block");
+    CHECK(mem_model.errors == 0, "DRAM timing");
+
+    // The second level cache, on as a BIOS would: 512 KB write-back (the strap), flushed
+    // by INVD first (the SRAMs are random), then enabled.
+    auto rd = [](uint32_t a) { return cycle(MEMRD, a, 0xF).data[0]; };
+    auto wr = [](uint32_t a, uint32_t v) { cycle(MEMWR, a, 0xF, v); };
+    outb(0xC052, 0x02);
+    cycle(SPECIAL, 0x0, 0x2);                   // flush: walks every line
+    outb(0xC052, 0x07);
+    outb(0xC050, 0x04);                         // L1 on: line fills allocate
+    CHECK(inb(0xC052) == 0xE7, "L2 on");
+    for (int i = 0; i < 4; i++) wr(0x20000 + 4 * i, 0x100 + i);
+    CHECK(rd(0x20004) == 0x101, "fill and read");
+    int n = mem_model.accesses;
+    CHECK(rd(0x20008) == 0x102 && mem_model.accesses == n, "hit: DRAM idle");
+    wr(0x20000, 0x44332211);
+    CHECK(mem_model.accesses == n, "write-back hit: DRAM idle");
+    // DMA reads the dirty line out of the cache.
+    dev_in.clear();
+    outb(0x0D, 0); outb(0xD6, 0xC0); outb(0xD4, 0x00);
+    auto run_dma = [](uint32_t addr, int count, int mode) {
+        outb(0x0C, 0); outb(0x04, addr & 0xFF); outb(0x04, addr >> 8 & 0xFF);
+        outb(0x05, (count - 1) & 0xFF); outb(0x05, (count - 1) >> 8);
+        outb(0x81, addr >> 16); outb(0x0B, mode | 2); outb(0x0A, 2);
+        d->dreq = 1 << 2;
+        for (int i = 0; i < 3000 && !d->tc; i++) tick();
+        CHECK(d->tc, "terminal count");
+        d->dreq = 0;
+        for (int i = 0; i < 100; i++) tick();
+    };
+    run_dma(0x20000, 4, 0x48);
+    CHECK((dev_in == std::vector<uint8_t>{0x11, 0x22, 0x33, 0x44}), "dirty data");
+    // DMA writes into the dirty line: processor and DRAM both see it.
+    dev_out = {0x9A, 0x9B}; dev_pos = 0;
+    run_dma(0x20004, 2, 0x44);
+    CHECK(rd(0x20004) == 0x00009B9A && rd(0x20000) == 0x44332211, "after DMA");
+    cycle(SPECIAL, 0x0, 0x2);                   // write the line back
+    outb(0xC052, 0x02);                         // L2 off
+    CHECK(rd(0x20000) == 0x44332211 && rd(0x20004) == 0x00009B9A, "in DRAM");
+    CHECK(mem_model.errors == 0, "DRAM timing");
+
+    // Posting and bursts, on as a BIOS would.
+    outb(0xC053, 0x0B); outb(0xC054, 0x03);
+    CHECK(inb(0xC053) == 0x0B && inb(0xC054) == 0x03, "posting on");
+    // Consecutive writes to ISA memory: the CDC bursts them, the SIO takes one
+    // dword at a time, and all arrive in order.
+    isa_mem.clear();
+    for (int i = 0; i < 4; i++) wr(0xA0000 + 4 * i, 0x13121110 + 0x04040404 * i);
+    CHECK(rd(0x20000) == 0x44332211, "DRAM read while the writes drain");
+    d->sd_i = 0x0077;
+    CHECK(inb(0x300) == 0x77, "an I/O read after the posted writes");
+    bool in_order = isa_mem.size() == 16;
+    for (size_t i = 0; in_order && i < isa_mem.size(); i++)
+        in_order = isa_mem[i].first == 0xA0000 + i && isa_mem[i].second == 0x10 + i;
+    CHECK(in_order, "sixteen ISA bytes before the read");
+    // DMA while the processor posts writes and reads them back.
+    block(0x6D, 0x50);
+    int wrong = 0, busy_writes = 0;
+    for (int i = 0; i < 3000 && dev_pos < 64; i++) {
+        const uint32_t at = 0x22000 + 4 * (i % 32);
+        wr(at, i);
+        if (i % 3 == 0) wrong += rd(at) != uint32_t(i);
+        if (i % 5 == 0) wrong += rd(0x1004) != 0x486001;
+        busy_writes += dev_pos > 0 && dev_pos < 64;
+    }
+    CHECK(wrong == 0 && busy_writes > 20, "posted writes beside the DMA");
+    d->dreq = 0;
+    for (int i = 0; i < 300; i++) tick();
+    for (int i = 0; i < 16; i++)
+        CHECK(rd(0x15000 + 4 * i) == 0x6D6D6D6D, "DMA block, posted");
     CHECK(mem_model.errors == 0, "DRAM timing");
 
     d->final();

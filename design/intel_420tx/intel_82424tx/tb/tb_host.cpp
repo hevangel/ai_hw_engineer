@@ -26,12 +26,19 @@ static bool open_;
 static Req held;
 static int inits;
 
+static int flush_left = -1, flushes;
 static int snoop_at = -1;
 static std::function<void()> snoop_hook;
 static void tick() {
     if (snoop_at == 0) d->snoop_req = 1;
     if (snoop_at >= 0) snoop_at--;
     if (snoop_hook) { d->eval(); snoop_hook(); }
+    d->eval();
+    // the flush walk takes a while
+    if (d->flush_req && flush_left < 0) flush_left = std::rand() % 20;
+    d->flush_done = d->flush_req && flush_left == 0;
+    if (flush_left > 0) flush_left--;
+    if (d->flush_done) { flush_left = -1; flushes++; }
     d->dram_done = 0; d->pci_done = 0; d->pci_mabort = 0; d->pci_tabort = 0;
     d->eval();
     CHECK(!(d->dram_req && d->pci_req), "one downstream port at a time");
@@ -203,7 +210,9 @@ static void test_inta_and_special() {
     log_.clear();
     cycle(SPECIAL, 0x0, 0x4);                    // HALT, BE# 1011
     cycle(SPECIAL, 0x10, 0x4);                   // stop grant
+    int flushed = flushes;
     cycle(SPECIAL, 0x0, 0x2);                    // flush, BE# 1101
+    CHECK(flushes == flushed + 1, "flush passed to the cache, BRDY# after it");
     CHECK(log_.empty() && inits == 0 && cr(0x71) == 0, "answered locally");
     pci_mabort = true;                           // special cycles end this way
     cycle(SPECIAL, 0x0, 0x1);                    // shutdown, BE# 1110

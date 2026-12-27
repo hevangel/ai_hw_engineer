@@ -12,8 +12,16 @@ for at every point of memory and I/O cycles and between two transfers, with the
 CPU floating its address.
 
 `tb/tb_target.cpp`: the PCI target against a master model: every memory command,
-MEMCS# one or two clocks after FRAME#, late IRDY#, bursts, byte enables, and
-the cycles it must ignore.
+MEMCS# one or two clocks after FRAME#, late IRDY#, bursts to the line end with
+posting on, off and changed mid-transaction, byte enables, what it tells the
+chip about buffered data, and the cycles it must ignore.
+
+`tb/tb_post.cpp`: the CPU to PCI buffer and the PCI master against a target that
+disconnects, retries and aborts, under a moving grant and latency timer: order,
+bursts, FRAME#/IRDY# rules, and cycles held back for a master's data.
+
+`tb/tb_mpost.cpp`: the CPU to memory buffer and the DRAM arbiter with a second
+master on the same lines: every read sees the last write.
 
 `tb/tb_pci.cpp`: the PCI master against a target model with every DEVSEL#
 speed, wait states, disconnect, retry, target abort and no target, under late
@@ -22,7 +30,14 @@ grants; address, byte enables, parity and result of 4000 transactions.
 `tb/tb_link.cpp`: processor cycles through the CDC and PCI into the
 repository's 82378IB: its ID and a register, an empty slot, both 8259s with an
 interrupt acknowledge, ISA reads and writes, a BIOS fetch, and ISA DMA both ways
-through the 8237A to DRAM, alone and while the processor reads DRAM or the SIO.
+through the 8237A to DRAM, alone and while the processor reads DRAM or the SIO,
+and with a write-back cache over dirty lines; then all of it with posting and
+bursts on.
+
+`tb/tb_l2.cpp`: the cache controller with SRAMs full of random bits and a DRAM
+model: random processor and PCI accesses that collide, in all four sizes, both
+policies and both hit timings, flushes with PCI masters in between, and a flat
+copy of memory to judge every read and the DRAM after a flush.
 
 `tb/tb_dram.cpp`: the DRAM controller against `tb/dram_model.h`, which checks
 70 ns part limits and aliases addresses as parts of 9 to 11 address bits do:

@@ -1,6 +1,9 @@
 // Free pins for the PCI master's FORMAL invariants. The request side keeps its
 // promise to hold a request unchanged until done.
 module pci_props (input logic clk);
+    (* anyseq *) logic        more;
+    (* anyseq *) logic [3:0]  mlt;
+    logic        accept;
     (* anyseq *) logic        req, gnt_n, frame_n_i, irdy_n_i, devsel_n_i,
                               trdy_n_i, stop_n_i;
     (* anyseq *) logic [3:0]  cmd, be;
@@ -18,6 +21,9 @@ module pci_props (input logic clk);
     always @(posedge clk) begin
         rst_n <= 1'b1;
         past  <= rst_n;
-        if (past && $past(req && !done)) assume (req && $stable({cmd, be, addr, wdata}));
+        // A request is held until done; its data changes only after a transfer.
+        if (past && $past(req && !done)) assume (req && $stable(cmd));
+        if (past && $past(req && !done && !accept))
+            assume ($stable({be, addr, wdata}));
     end
 endmodule
