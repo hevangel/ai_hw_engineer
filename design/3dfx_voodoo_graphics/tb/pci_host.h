@@ -280,6 +280,78 @@ struct Board {
         check(rd(lfb)==0x08001000,"depth used TMU W");
         cout<<"Independent FBI and TMU W planes passed\n";
     }
+    void formats() {
+        boot();
+        for (unsigned order=0;order<4;++order) {
+            bool reverse=order&1, last=order&2;
+            // Encode red with alpha and a distinct depth tag. Start each
+            // transfer with known color and auxiliary sentinel words.
+            unsigned red565=reverse ? 31 : 0xf800;
+            unsigned red555=reverse ? 31 : 0x7c00;
+            unsigned red1555=last ? (red555<<1)|1 : red555|0x8000;
+            unsigned red888=reverse ? 255 : 0xff0000;
+            unsigned red8888=last ? (red888<<8)|0x59 : red888|0x59000000;
+            struct Format { unsigned mode, word, color, aux; };
+            for (auto f : vector<Format>{
+                    {0,red565,0xf800,0x6789}, {1,red1555,0xf800,0x6789},
+                    {2,red1555,0xf800,255}, {4,red8888,0xf800,0x6789},
+                    {5,red8888,0xf800,0x59}, {12,0xbadc0000|red565,0xf800,0xbadc},
+                    {13,0xbadc0000|red1555,0xf800,0xbadc},
+                    {14,0xbadc0000|red1555,0xf800,0xbadc},
+                    {15,0x0123badc,0x07e0,0xbadc}}) {
+                wr(0x110,0); wr(0x114,12); wr(lfb,0x678907e0);
+                if (f.mode==2 || f.mode==5) wr(0x110,1<<18);
+                wr(0x114,f.mode|(order<<9)); wr(lfb,f.word);
+                check((rd(lfb)&65535)==f.color,"LFB channel order");
+                wr(0x114,0x80);
+                unsigned depth=rd(lfb);
+                check((depth&65535)==f.aux,"LFB auxiliary lane");
+                if (f.mode==15) check(depth==f.word,"LFB depth pair");
+            }
+        }
+        cout<<"36 framebuffer format and lane combinations passed\n";
+    }
+
+    void display() {
+        boot();
+        wr(0x218,(150<<11)|16);
+        wr(0x114,16);
+        for (unsigned i=1;i<=3;++i) {
+            wr(lfb,0x12340000+i);
+            wr(0x128,0);
+            fence();
+            check(((rd(0)>>10)&3)==i%3 && rd(lfb)==0x12340000+i,"triple swap");
+        }
+        check(get16(fb,614400)==1 && get16(fb,1228800)==2,"color page overlap");
+        // Scan one line covering all 32 red, 64 green and 32 blue codes.
+        wr(0x114,0);
+        auto pixel=[](unsigned x) { return ((x/2)<<11)|(x<<5)|(31-x%32); };
+        for (unsigned x=0;x<64;x+=2) wr(lfb+2*x,pixel(x)|(pixel(x+1)<<16));
+        auto ramp=[](unsigned i) { return (i*7<<16)|((252-i*6)<<8)|(i*i%251); };
+        for (unsigned i=0;i<=32;++i) wr(0x228,(i<<24)|ramp(i));
+        wr(0x208,1<<16); wr(0x20c,(1<<16)|63);
+        wr(0x220,(67<<16)|1); wr(0x224,(2<<16)|1);
+        fence();
+        d.pixel_ce=1;
+        unsigned active=0;
+        for (int n=0;n<70*3;++n) {
+            settle();
+            if (d.de) {
+                auto channel=[&](unsigned value,unsigned shift) {
+                    auto point=[&](unsigned i) { return (ramp(i)>>shift)&255; };
+                    unsigned lo=point(value/8), hi=point(value/8+1);
+                    return ((lo*(8-value%8)+hi*(value%8))/8)<<shift;
+                };
+                unsigned r=active/2, g=active, blue=31-active%32;
+                unsigned rgb=channel(8*r+r/4,16)|channel(4*g+g/16,8)|channel(8*blue+blue/4,0);
+                check(d.rgb==rgb,"interpolated gamma");
+                ++active;
+            } else check(!d.rgb,"blanking RGB");
+            tick();
+        }
+        check(active==64,"scanline width");
+        cout<<"Triple buffering and all RGB565 channel codes through the gamma table passed\n";
+    }
     void linear() {
         wr(0x114,0); wr(lfb,0xf80007e0);
         check(rd(lfb) == 0xf80007e0, "RGB565 pair");

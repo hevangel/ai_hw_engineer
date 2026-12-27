@@ -98,6 +98,7 @@ int main(int argc, char **argv) {
     if (argc==3) return replay(b,argv[1],stoul(argv[2]));
     Board stress; stress.errors(); stress.stress(); stress.texture_modes();
     Board independent; independent.distinct_w();
+    Board display; display.formats(); display.display();
     b.boot(); b.linear(); b.render(); b.video();
     cout << "PCI frame passed, " << b.fb_writes << " writes, " << b.retries
          << " retries, " << b.cycles << " clocks\n";
