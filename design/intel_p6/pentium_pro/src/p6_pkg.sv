@@ -134,6 +134,8 @@ package p6_pkg;
     // vector, or one of these
     localparam logic [9:0] V_SYS = 10'h100, V_HLT = 10'h200, V_SOFT = 10'h300;   // V_SYS alone: not implemented yet
     localparam logic [3:0] SY_IRET = 1, SY_MOVTCR = 2, SY_MOVFCR = 3, SY_LGDT = 4, SY_LIDT = 5, SY_INVLPG = 6, SY_LTR = 7, SY_CLI = 8, SY_STI = 9;
+    // With the operation 0 and a field: more of them
+    localparam logic [2:0] SX_POPF = 1;
     // Segment loads and far transfers. The operand is in T0, a selector also in
     // T1; `d.sz` of the micro-op is the operand size
     localparam logic [3:0] SY_MOVSR = 10, SY_POPSR = 11, SY_LSEG = 12, SY_JMPF = 13, SY_CALLF = 14, SY_RETF = 15;

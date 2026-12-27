@@ -60,6 +60,7 @@ module p6_xlat
             8'h98: l = x.os ? L_CWDE : L_CBW;
             8'h99: l = L_CDQ;
             8'h9c: l = L_PUSHF;
+            8'h9d: begin l = L_POPF; flt = sy(SX_POPF, 0); end
             8'h9e: l = L_SAHF;
             8'h9f: l = L_LAHF;
             8'ha0, 8'ha1: l = L_LDA;
@@ -81,7 +82,7 @@ module p6_xlat
             8'hc9: l = L_LEAVE;
             8'hcc: flt = V_SOFT | 10'd3;
             8'hcd: flt = V_SOFT | {2'b0, x.imm[7:0]};
-            8'hcf: if (x.os) begin l = L_SYS; flt = sy(0, SY_IRET); end else flt = V_NOTYET;
+            8'hcf: begin l = L_SYS; flt = sy(0, SY_IRET); end
             8'hfa: begin l = L_SYS; flt = sy(0, SY_CLI); end
             8'hfb: begin l = L_SYS; flt = sy(0, SY_STI); end
             8'hd4: l = L_AAM;

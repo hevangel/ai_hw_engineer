@@ -1,7 +1,9 @@
 // System state and the sequences that change it: exception and interrupt
 // delivery through interrupt and trap gates, IRET, MOV CR, LGDT, LIDT, LTR,
 // INVLPG, CLI and STI, segment register loads, far jumps, calls and returns
-// (V3 chapters 2 to 6). The last group also works without CR0.PE.
+// (V3 chapters 2 to 6). The last group also works without CR0.PE, and so do
+// POPF and, with a 16-bit code segment (real mode), interrupts through the
+// vector table and IRET (V3 chapter 17).
 //
 // A state machine and not microcode (ASSUMPTION P21). It starts when the
 // oldest micro-op reports an exception or is a system instruction. By then
@@ -91,7 +93,7 @@ module p6_sys
         GATE, GATEC, CSC, TSSR, TSSC, SSC, ACC1, ACC2, PUSH, COMMIT,
         POPC, RCS, ROUT, RSS, RACC1, RACC2, RET,
         DTR, TRD, DONE, SHUT, HALT, RSSC,
-        SEG, SEGD, SEGC, FAR, FARD, FARP, FARC
+        SEG, SEGD, SEGC, FAR, FARD, FARP, FARC, RINT, RPUSH, RDONE
     } st_t;
     st_t st, ret;
 
@@ -148,9 +150,11 @@ module p6_sys
     // NMI is taken on its edge, and then not again until an IRET
     logic nmi_q, nmi_pend, nmi_blk, sti_shadow;
     logic nmi_req, intr_req;
+    logic real_;                                 // real mode: interrupts through the vector table
+    assign real_ = !cr0[0] && !cs32;
     assign nmi_req = nmi_pend && !nmi_blk;
     assign intr_req = intr && ifl;
-    assign hold = cr0[0] && st == IDLE && !sti_shadow && (intr_req || nmi_req);
+    assign hold = (cr0[0] || real_) && st == IDLE && !sti_shadow && (intr_req || nmi_req);
     assign shadow = sti_shadow;
     logic accept;                                // the interrupt is taken in this clock
     assign accept = (st == IDLE && take) || (st == HALT && (intr_req || nmi_req));
@@ -256,8 +260,12 @@ module p6_sys
     always_comb begin
         reg_we = 0; reg_w16 = 0; reg_r = 5'd4; reg_d = nesp; fl_we = 0;
         fl = {nfl[11], nfl[7], nfl[6], nfl[4], nfl[2], nfl[0]}; df_d = nfl[10];
-        if (done_int || done_ret) reg_we = 1;
+        if (done_int || done_ret || st == RDONE) reg_we = 1;
         if (done_ret && sop == SY_IRET && !hw) fl_we = 1;
+        if (st == SEGC && sop == 0) begin
+            reg_we = 1; reg_d = spv(osize); fl_we = 1;
+            fl = {t0[11], t0[7], t0[6], t0[4], t0[2], t0[0]}; df_d = t0[10];
+        end
         if (st == SEGC && sop == SY_POPSR) begin reg_we = 1; reg_d = spv(osize); end
         if (st == SEGC && sop == SY_LSEG) begin reg_we = 1; reg_r = rdst; reg_d = t0; reg_w16 = !wide; end
         if (st == FARC && sop == SY_CALLF) reg_we = 1;
@@ -282,7 +290,7 @@ module p6_sys
                     if (dlv && !swi && !hw && ((contributory(vec) && contributory(v)) || (vec == 14 && (contributory(v) || (v) == 8'd14)))) \
                         begin vec <= 8; err <= 0; end \
                     else begin vec <= v; err <= e; end \
-                    swi <= 0; hw <= 0; dlv <= 1; st <= GATE; \
+                    swi <= 0; hw <= 0; dlv <= 1; st <= real_ ? RINT : GATE; \
                 end \
             end
         nmi_q <= nmi;
@@ -295,23 +303,24 @@ module p6_sys
                 if (nmi_req) begin vec <= 8'd2; nmi_pend <= 0; nmi_blk <= 1; end
                 else vec <= intr_vec;
                 err <= 0; rcode <= 10'h3ff;
-            end else if (fault && (cr0[0] || (code[9:8] == 2'b01 && code[3:0] != 0))) begin
+            end else if (fault && (cr0[0] || real_ || (code[9:8] == 2'b01 && code[6:0] != 0))) begin
                 sti_shadow <= 0; hw <= 0;
                 rcode <= code; reip <= eip; rnext <= next; rdst <= dst; wide <= osz == 2; dlv <= 0; swi <= 0; st <= DRAIN;
                 if (code == {2'b0, 8'd14}) begin cr2 <= f_cr2; pf_err <= f_err; end
             end
             DRAIN: if (sb_empty) begin st <= START; forget <= 1; end
-            START: if (hw) st <= GATE;
+            START: if (hw) st <= real_ ? RINT : GATE;
                    else case (rcode[9:8])
                 2'b00: begin                     // an exception
-                    vec <= rcode[7:0]; dlv <= 1; st <= GATE;
+                    vec <= rcode[7:0]; dlv <= 1; st <= real_ ? RINT : GATE;
                     err <= rcode[7:0] == 14 ? {28'b0, pf_err} : 32'd0;
                 end
-                2'b11: begin vec <= rcode[7:0]; swi <= 1; dlv <= 1; err <= 0; st <= GATE; end
+                2'b11: begin vec <= rcode[7:0]; swi <= 1; dlv <= 1; err <= 0; st <= real_ ? RINT : GATE; end
                 2'b10: if (cpl != 0) `RAISE(8'd13, 32'd0) else st <= HALT;
                 default: begin                   // system instructions
                     st <= DONE; go_la <= base[1] + rnext; ev <= 1; ev_eip <= reip;
-                    if (sop == 0) begin st <= SHUT; stop_vector <= 32'h100; ev <= 0; end
+                    if (sop == 0 && sf == SX_POPF) begin st <= SEGC; ev <= 0; end
+                    else if (sop == 0) begin st <= SHUT; stop_vector <= 32'h100; ev <= 0; end
                     else if (sop inside {SY_CLI, SY_STI}) begin
                         if (cpl > iopl) begin ev <= 0; `RAISE(8'd13, 32'd0) end
                         else begin ifl <= sop == SY_STI; if (sop == SY_STI && !ifl) sti_shadow <= 1; end
@@ -319,7 +328,8 @@ module p6_sys
                     else case (sop)
                         SY_IRET: begin
                             ev <= 0; dlv <= 0;
-                            if (!cr0[0] || eflags[14]) begin st <= SHUT; stop_vector <= 32'h100; end
+                            if (!cr0[0] ? !real_ : eflags[14] || !wide) begin st <= SHUT; stop_vector <= 32'h100; end
+                            else if (real_) `ACCESS(stk(32'd0), wide ? 4'd8 : 4'd4, 1'b0, 64'b0, 1'b0, POPC)
                             else `ACCESS(stk(32'd0), 4'd8, 1'b0, 64'b0, cpl != 3, POPC)
                         end
                         SY_RETF: begin ev <= 0; `ACCESS(stk(32'd0), wide ? 4'd8 : 4'd4, 1'b0, 64'b0, cpl != 3, POPC) end
@@ -349,7 +359,7 @@ module p6_sys
             endcase
 
             HALT: if (intr_req || nmi_req) begin
-                reip <= rnext; dlv <= 1; swi <= 0; hw <= 1; err <= 0; st <= GATE;
+                reip <= rnext; dlv <= 1; swi <= 0; hw <= 1; err <= 0; st <= real_ ? RINT : GATE;
                 if (nmi_req) begin vec <= 8'd2; nmi_pend <= 0; nmi_blk <= 1; end
                 else vec <= intr_vec;
             end
@@ -434,16 +444,30 @@ module p6_sys
             end
 
             // --------------------------------------------------------------
+            // Real mode: offset and segment from the table, three words pushed
+            RINT: if ({22'b0, vec, 2'b11} > {16'b0, idt_limit}) begin st <= SHUT; stop_vector <= 32'h100; end
+                  else `ACCESS(idt_base + {22'b0, vec, 2'b0}, 4'd4, 1'b0, 64'b0, 1'b0, RPUSH)
+            RPUSH: begin
+                gate <= mrd; nesp <= spv(32'hfffffffa);
+                `ACCESS(stk(32'hfffffffa), 4'd6, 1'b1, {16'b0, eflags[15:0], sel[1], swi ? rnext[15:0] : reip[15:0]}, 1'b0, RDONE)
+            end
+            RDONE: begin
+                sel[1] <= gate[31:16]; base[1] <= {12'b0, gate[31:16], 4'b0};
+                tf <= 0; ifl <= 0; eflh[4] <= 0;
+                go_la <= {12'b0, gate[31:16], 4'b0} + {16'b0, gate[15:0]}; st <= DONE; dlv <= 0;
+                ev <= hw ? 2'd3 : 2'd2; ev_vec <= vec; ev_err <= 0; ev_eip <= swi ? rnext : reip;
+            end
+
             // IRET and RETF
             POPC: begin
-                neip <= wide || sop == SY_IRET ? mrd[31:0] : {16'b0, mrd[15:0]};
-                nsel <= wide || sop == SY_IRET ? mrd[47:32] : mrd[31:16];
-                if (sop == SY_IRET) `ACCESS(stk(32'd8), 4'd4, 1'b0, 64'b0, cpl != 3, RCS)
+                neip <= wide ? mrd[31:0] : {16'b0, mrd[15:0]};
+                nsel <= wide ? mrd[47:32] : mrd[31:16];
+                if (sop == SY_IRET) `ACCESS(stk(osize + osize), wide ? 4'd4 : 4'd2, 1'b0, 64'b0, cpl != 3, RCS)
                 else st <= RCS;
             end
             RCS: begin
                 nfl <= mrd[31:0]; ncpl <= cr0[0] ? nsel[1:0] : 2'd0; outer <= cr0[0] && nsel[1:0] > cpl;
-                if (!cr0[0]) begin nesp <= spv(osize + osize + rimm); st <= RET; end
+                if (!cr0[0]) begin nesp <= spv(osize + osize + (sop == SY_IRET ? osize : rimm)); st <= RET; end
                 else if (sop == SY_IRET && mrd[17] && cpl == 0) begin st <= SHUT; stop_vector <= 32'h100; end
                 else if (nsel[15:2] == 0) `RAISE(8'd13, 32'd0)
                 else if (nsel[2]) begin st <= SHUT; stop_vector <= 32'h100; end
@@ -495,6 +519,7 @@ module p6_sys
                     tf <= nfl[8]; eflh[0] <= nfl[14]; eflh[2] <= 0; eflh[4] <= nfl[18]; eflh[7] <= nfl[21];
                     if (cpl <= iopl) ifl <= nfl[9];
                     if (cpl == 0) begin iopl <= nfl[13:12]; eflh[5] <= nfl[19]; eflh[6] <= nfl[20]; end
+                    if (!wide) begin eflh[4] <= eflh[4]; eflh[7] <= eflh[7]; eflh[5] <= eflh[5]; eflh[6] <= eflh[6]; end
                 end
                 go_la <= (cr0[0] ? dbase(csd) : {12'b0, nsel, 4'b0}) + neip; st <= DONE; ev <= 1; ev_eip <= reip;
             end
@@ -516,7 +541,13 @@ module p6_sys
                 else if (!mrd[40]) `ACCESS(gsel + 32'd5, 4'd1, 1'b1, {56'b0, mrd[47:41], 1'b1}, 1'b1, SEGC)
                 else st <= SEGC;
             end
-            SEGC: begin
+            SEGC: if (sop == 0) begin        // POPF: the flags that the level may change
+                tf <= t0[8]; eflh[0] <= t0[14];
+                if (wide) begin eflh[4] <= t0[18]; eflh[7] <= t0[21]; end
+                if (cpl <= iopl) ifl <= t0[9];
+                if (cpl == 0) iopl <= t0[13:12];
+                go_la <= base[1] + rnext; st <= DONE; ev <= 1; ev_eip <= reip;
+            end else begin
                 sel[tgt] <= nsel;
                 if (!cr0[0]) base[tgt] <= {12'b0, nsel, 4'b0};
                 else if (nsel[15:2] == 0) begin base[tgt] <= 0; sdpl[tgt] <= 0; sconf[tgt] <= 0; slim[tgt] <= 0; sattr[tgt] <= 0; end
@@ -583,7 +614,7 @@ module p6_sys
             cpl <= rst_sys.user ? 2'd3 : 2'd0;
             sel <= rst_sys.sel; sconf <= '0; slim <= rst_sys.limit; sattr <= rst_sys.attr;
             for (int s = 0; s < 6; s++) sdpl[s] <= rst_sys.sel[s][1:0];
-            gdt_base <= 0; idt_base <= 0; tr_base <= 0; gdt_limit <= 0; idt_limit <= 0; tr_limit <= 0;
+            gdt_base <= 0; idt_base <= 0; tr_base <= 0; gdt_limit <= 0; idt_limit <= rst_sys.cs32 ? 16'h0 : 16'h3ff; tr_limit <= 0;
         end
         `undef ACCESS
         `undef RAISE

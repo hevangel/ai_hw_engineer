@@ -70,6 +70,12 @@ limit and rights; Unicorn checks neither, so those faults are listed by the test
 on IRET or far transfers, so the bench does. On an outward
 return it keeps the RPL bits of a null FS or GS but not of DS or ES; the core gives selector 0 to all four (ASSUMPTION P23).
 
+## Real mode
+
+The real-mode programs also raise software interrupts, divide errors and invalid opcodes, use POPF and IRET, and half
+of them take INTR and NMI. Registers, flags and memory agree with Unicorn; the bench builds the interrupt frame.
+DOS itself has not been run.
+
 ## Pipeline
 
 The core has the twelve stages of the P6 ([specification](../spec/spec.md)). It had nine: the predictor's answer and the cache

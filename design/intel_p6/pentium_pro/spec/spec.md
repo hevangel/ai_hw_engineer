@@ -151,9 +151,16 @@ null, read-only and execute-only. A violation raises #GP(0), or #SS(0) through S
 address addition and replaces the translation. Not checked: the fetch and jump targets against the CS limit, and
 the accesses of `p6_sys` itself (delivery, IRET, far transfers and its memory operands).
 
+## Real mode and POPF
+
+With CR0.PE clear and a 16-bit code segment, interrupts and exceptions go through the vector table (IDTR, at reset
+0 with limit 3FFh): FLAGS, CS and IP are pushed, IF and TF cleared. IRET returns, with either operand size. POPF
+loads the flags the privilege level may change; TF is stored but no debug exception follows. With CR0.PE clear and
+a 32-bit code segment, which only the test benches set up, an exception stops the core.
+
 Not there: the CS limit, task
 gates, call gates and task switches, 16-bit gates and IRET, LDT, virtual-8086 mode, the debug
-exception of TF, POPF. Where one of these is met the core stops with vector 100h or ignores it.
+exception of TF. Where one of these is met the core stops with vector 100h or ignores it.
 
 ## Architecture beyond the Pentium
 

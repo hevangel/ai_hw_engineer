@@ -29,8 +29,8 @@ repository; its own clocks have not changed since, and the comparison was not ru
 
 ## Remaining, in the suggested order
 
-1. **Rest of step 6**: the CS limit on fetches and jumps and the checks of `p6_sys`'s own accesses; POPF, 16-bit gates
-   and IRET and real-mode interrupts for DOS, call gates, task switches, virtual-8086 mode and the MTRRs.
+1. **Rest of step 6**: the CS limit on fetches and jumps and the checks of `p6_sys`'s own accesses; 16-bit gates and IRET
+   in protected mode, call gates, task switches, virtual-8086 mode, the debug exception and the MTRRs.
 2. **x87** (rest of step 3): start from the pipelined unit in `design/intel_pentium/p5` with P6 latencies; FCMOV, FCOMI; FXCH only in the alias table.
    The register numbers from 8 up and 80-bit data paths are already in the engine.
 3. **Step 7, `p6_l2` and `p6_bus`**: private L2, bus in phases, snoops, deferred replies, and coherence of the instruction cache with stores.

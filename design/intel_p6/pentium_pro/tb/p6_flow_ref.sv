@@ -278,7 +278,8 @@ module p6_flow_ref
             8'hca, 8'hcb: begin put(I(P_01, X_MOV, T(0, 2), no, im, 2, 0, 0)); put(F(sy(1, 15))); end
             8'hcc: put(F(V_SOFT | 3));
             8'hcd: put(F(V_SOFT | {24'b0, im[7:0]}));
-            8'hcf: if (x.os) put(F(sy(0, 1))); else put(F(V_NOTYET));    // IRETD
+            8'hcf: put(F(sy(0, 1)));                                     // IRET
+            8'h9d: begin put(RA(P_LD, T(0, v), v, R(ESP, sw), 0, 3'd2)); put(F(sy(1, 0))); end   // POPF
             8'hfa: put(F(sy(0, 8)));                                     // CLI
             8'hfb: put(F(sy(0, 9)));                                     // STI
             8'hd4: begin                         // AAM

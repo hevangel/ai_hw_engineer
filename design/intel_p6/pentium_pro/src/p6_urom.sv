@@ -156,7 +156,7 @@ module p6_urom
             L_SX8: t = W(A(P_01, X_SX8, O_, RGV, NO0, '{RM, Z0}));
             L_SX16: t = W(A(P_01, X_SX16, O_, RGV, NO0, '{RM, Z1}));
             L_BSWAP: t = W(A(P_01, X_BSWAP, O_, '{RO, Z2}, '{RO, Z2}, NO0));
-            L_SYS: begin t = W(A(P_NONE, X_ADD, O_, NO0, NO0, NO0)); t[0].n = N_FLT; end
+            L_SYS: begin t = W(A(P_NONE, X_ADD, O_, NOV, NO0, NO0)); t[0].n = N_FLT; end   // d.sz: the operand size
             L_SYSD: begin t = W(A(P_NONE, X_ADD, O_, '{RM, Z2}, NO0, NO0)); t[0].n = N_FLT; end
             L_MOVSEG: t = W(I(P_01, X_MOV, O_, RMV, NO0, N_SEL));
             default: begin t = W(A(P_NONE, X_ADD, O_, NO0, NO0, NO0)); t[0].n = N_FLT; end   // L_FAULT
@@ -304,6 +304,7 @@ module p6_urom
             L_MOVSEG_M: begin c = 1; t = W(EA(P_STA, NO0, Z1), SI(N_SEL)); end
             L_PUSHSR: begin c = 2; t = W(PSH, SI(N_SELO), SPD); end
             L_POPSYS: begin c = 1; t = W(RA(P_LD, T0V, ZV, SPS, M_SS), A(P_NONE, X_ADD, O_, NOV, NO0, NO0)); t[1].n = N_FLT; end
+            L_POPF: begin c = 1; t = W(RA(P_LD, T0V, ZV, SPS, M_SS), A(P_NONE, X_ADD, O_, NOV, NO0, NO0)); t[1].n = N_FLT; end
             // A far pointer in memory: the offset into T0, the selector into T1
             L_FARLD: begin c = 2; t = W(EA(P_LD, T0V, ZV), EA(P_LD, '{T1, Z1}, Z1, N_DISPS), A(P_NONE, X_ADD, O_, RGV, NO0, NO0)); t[2].n = N_FLT; end
             L_FARIMM: begin c = 2; t = W(I(P_01, X_MOV, O_, T0V, NO0, N_IM), I(P_01, X_MOV, O_, '{T1, Z2}, NO0, N_SELI), A(P_NONE, X_ADD, O_, NOV, NO0, NO0)); t[2].n = N_FLT; end

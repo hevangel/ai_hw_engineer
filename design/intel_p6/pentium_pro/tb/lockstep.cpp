@@ -165,7 +165,8 @@ int main(int argc, char **argv) {
     // Unicorn 2.1.4 overwrites CR2 when it starts with paging on: the bench holds it
     uint32_t ref_cr2 = 0;
     struct Ev { uint32_t raised, delivered, err, addr; }; std::vector<Ev> expected; size_t events = 0;
-    const bool irq_image = exc_image && (ctl & 64);
+    const bool irq_image = ctl & 64, real_image = mode == 16;
+    if (real_image) { uint32_t cnt = 0; memcpy(&cnt, &mem[0x300000], 4); if (cnt < 100000) { expected.resize(cnt); memcpy(expected.data(), &mem[0x300004], 16 * cnt); } }
     bool irq_on = false, intr = false, nmi = false, in_nmi = false, sti_shadow = false; int vec = 0, acked = -1, waited = 0, waited_nmi = 0; size_t ints = 0, nmis = 0;
     std::mt19937 irng(seed + 7);
     auto if_set = [&] { uint32_t f = 0; uc_reg_read(uc, UC_X86_REG_EFLAGS, &f); return (f & 0x200) != 0; };
@@ -221,9 +222,10 @@ int main(int argc, char **argv) {
                 else {
                     uint8_t at[16]; code(base + upc, at);
                     sti_shadow = false;
+                    if (real_image && irq_image) irq_on = true;
                     if (at[0] == 0xfb && !if_set()) { sti_shadow = true; irq_on = irq_image; }
                     if ((at[0] == 0x8e && (at[1] >> 3 & 7) == 2) || at[0] == 0x17 || (at[0] == 0x0f && at[1] == 0xb2)) sti_shadow = true;
-                    if (at[0] == 0xcf) in_nmi = false;
+                    if (at[0] == 0xcf || (at[0] == 0x66 && at[1] == 0xcf)) in_nmi = false;
                     uint32_t cpl_before = 0; uc_reg_read(uc, UC_X86_REG_CS, &cpl_before); cpl_before &= 3;
                     uc_err e = UC_ERR_OK;
                     if (at[0] == 0x0f && at[1] == 0x20 && (at[2] >> 3 & 7) == 2) {          // MOV r, CR2
@@ -246,6 +248,8 @@ int main(int argc, char **argv) {
                     }
                     // A far transfer moves the code segment
                     if (mode == 16) { uint32_t cs = 0; uc_reg_read(uc, UC_X86_REG_CS, &cs); base = cs << 4; }
+                    // Unicorn keeps RF after IRET
+                    { uint32_t f = 0; uc_reg_read(uc, UC_X86_REG_EFLAGS, &f); f &= ~0x10000u; uc_reg_write(uc, UC_X86_REG_EFLAGS, &f); }
                     // Unicorn keeps RF after IRET and PUSHF then shows it; the processor
                     // clears it after an instruction (V3 2.3)
                     uc_reg_read(uc, UC_X86_REG_EFLAGS, &uf); uf &= ~0x10000u; uc_reg_write(uc, UC_X86_REG_EFLAGS, &uf);
@@ -273,6 +277,15 @@ int main(int argc, char **argv) {
                     }
                 }
                 if (!hard) x = expected[events++];
+                if (real_image) {
+                    if (t->s_vec != x.delivered || t->s_eip != x.addr) { printf("event %zu: core delivers %d at %08x, expected %d at %08x\n", events, t->s_vec, t->s_eip, x.delivered, x.addr); bad = true; }
+                    uint32_t ss = 0, sp = 0, cs = 0, f = 0; uc_reg_read(uc, UC_X86_REG_SS, &ss); uc_reg_read(uc, UC_X86_REG_ESP, &sp); uc_reg_read(uc, UC_X86_REG_CS, &cs); uc_reg_read(uc, UC_X86_REG_EFLAGS, &f);
+                    for (uint32_t d : {f, cs, x.addr}) { sp = (sp & 0xffff0000) | ((sp - 2) & 0xffff); um[((ss << 4) + (sp & 0xffff)) & (SIZE - 1)] = d; um[((ss << 4) + ((sp + 1) & 0xffff)) & (SIZE - 1)] = d >> 8; }
+                    uint32_t ip = um[4 * x.delivered] | um[4 * x.delivered + 1] << 8, sel = um[4 * x.delivered + 2] | um[4 * x.delivered + 3] << 8;
+                    f &= ~(0x200u | 0x100 | 0x40000);
+                    uc_reg_write(uc, UC_X86_REG_CS, &sel); uc_reg_write(uc, UC_X86_REG_ESP, &sp); uc_reg_write(uc, UC_X86_REG_EFLAGS, &f);
+                    base = sel << 4; upc = ip; sti_shadow = false;
+                } else {
                 sti_shadow = false;
                 auto has_err = [&](uint32_t n) { return t->s_ev != 3 && (n == 8 || (n >= 10 && n <= 14)); };
                 if (t->s_vec != x.delivered || t->s_eip != x.addr || (has_err(x.delivered) && t->s_err != x.err)) {
@@ -325,6 +338,7 @@ int main(int argc, char **argv) {
                         upc = target;
                     }
                     uc_close(w);
+                }
                 }
             }
             if (!bad) {

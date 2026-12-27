@@ -17,6 +17,7 @@
 | Exceptions | Random order of faults, software interrupts, gate and privilege errors, demand paging, self-remapping and IRET, at levels 0 and 3, flat and paged (`tb/test_exc.sh`) | Vectors and error codes worked out in `tb/gen_exc.py` from V3 chapter 5; Unicorn raises each exception and runs the handlers and IRET; the bench builds the stack frame |
 | Hardware interrupts | The exception programs with INTR and NMI at random clocks, STI shadow, HLT, interrupted string instructions (`tb/test_exc.sh`); random take and shadow in `tb/tb_ooo.sv` | The bench builds the frame from V3 chapter 5; Unicorn runs the handlers |
 | Segment registers | Protected mode: loads through every form, bad descriptors, far transfers and returns to outer level in the exception programs. Real mode: random loads, stack changes and far transfers (`tb/test_real.sh`) | Unicorn |
+| Real-mode interrupts, IRET, POPF | INT n, INT3, divide error, invalid opcode, INTR and NMI through a vector table, in the real-mode programs (`tb/test_real.sh`) | The bench builds the frame; Unicorn runs the handlers, IRET and POPF |
 | System | Directed programs and the shared protection cases | V3 |
 | New instructions, PAE, MTRR, machine check | Directed programs | V2, V3 |
 | Bus | Protocol monitor, random wait, snoop, retry and defer | V1 chapters 3 to 5 |
