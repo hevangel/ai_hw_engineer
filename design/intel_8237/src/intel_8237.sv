@@ -35,7 +35,10 @@ module intel_8237 #(
     input  logic [3:0]  by_bytes,       // 16-bit device, address and count in bytes
     output logic        single_byte,    // this by-bytes transfer moves one byte
     input  logic        preempt,        // end a demand or block service
-    input  logic        cascade_access  // registers usable while cascading
+    input  logic        cascade_access, // registers usable while cascading
+    input  logic [3:0]  req_hide,       // DREQ not yet seen by the arbiter
+    output logic [3:0]  req_active,     // DREQ after the sense bit
+    output logic [3:0]  req_pending     // unmasked DREQs the arbiter sees
 );
     typedef enum logic [3:0] {
         IDLE, GRANT, S1, S2, S3, SW, S4, RELEASE, CASCADE
@@ -64,6 +67,9 @@ module intel_8237 #(
 
     assign hardware_request = dreq ^ {4{command_q[6]}};
     assign raw_request = hardware_request | software_q;
+    assign req_active = hardware_request;
+    assign req_pending = command_q[2] ? 4'h0
+                         : hardware_request & ~req_hide & ~mask_q;
     assign cpu_select = rst_n && !cs_n &&
                         // Intel DMA OPERATION: S0 still accepts programming
                         // until HLDA. A pending refresh must not drop CPU I/O.
@@ -99,7 +105,8 @@ module intel_8237 #(
         eligible = '0;
         for (int i = 0; i < 4; i++) begin
             if (mode_q[i][1:0] != 2'b11 || mode_q[i][5:4] == 2'b11) begin
-                eligible[i] = ((hardware_request[i] || resume_q[i]) && !mask_q[i]) ||
+                eligible[i] = ((hardware_request[i] && !req_hide[i] || resume_q[i])
+                               && !mask_q[i]) ||
                               (software_q[i] && mode_q[i][5:4] == 2'b10);
             end
         end

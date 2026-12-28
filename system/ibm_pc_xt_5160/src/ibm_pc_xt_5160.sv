@@ -183,7 +183,7 @@ module ibm_pc_xt_5160 (
     assign disk_step=(|fdc_step) ? (4'b0001<<floppy_dor[1:0]):4'b0;
     assign disk_direction={4{|(fdc_step & fdc_direction)}};
     // ASSUMPTION A3: static storage retains bytes; real refresh DMA still runs.
-    intel_8237 dma(.by_bytes(4'h0), /* verilator lint_off PINCONNECTEMPTY */ .single_byte(), /* verilator lint_on PINCONNECTEMPTY */ .preempt(1'b0), .cascade_access(1'b0), .clk(clk),.rst_n(rst_n),.cs_n(!dma_select),
+    intel_8237 dma(.by_bytes(4'h0), /* verilator lint_off PINCONNECTEMPTY */ .single_byte(), /* verilator lint_on PINCONNECTEMPTY */ .preempt(1'b0), .cascade_access(1'b0), .req_hide(4'h0), /* verilator lint_off PINCONNECTEMPTY */ .req_active(), .req_pending(), /* verilator lint_on PINCONNECTEMPTY */ .clk(clk),.rst_n(rst_n),.cs_n(!dma_select),
         .ior_n(!io_read),.iow_n(!io_write),.reg_addr(bus_addr[3:0]),.data_i(bus_data),
         .data_o(dma_data),.data_oe(dma_oe),.dreq({hd_drq,fdc_drq && floppy_dor[3],1'b0,refresh_pending}),
         .dack(dma_dack),.hrq(dma_hrq),.hlda(hlda && dma_hrq),.ready(1'b1),.eop_n(1'b1),

@@ -81,8 +81,8 @@ it (82420 PCIset data book, 4.2.6). Verified in that design's pin testbench.
 
 ## Chip set extensions
 
-The 82378IB's DMA controllers reuse this core and need four things the 8237A
-does not have. With the inputs low the core behaves as an 8237A.
+The 82378IB's DMA controllers reuse this core and need a few things the
+8237A does not have. With the inputs low the core behaves as an 8237A.
 
 | Port | Function |
 |---|---|
@@ -90,5 +90,8 @@ does not have. With the inputs low the core behaves as an 8237A.
 | `single_byte` | Output: the transfer under way moves one byte |
 | `preempt` | A demand or block service ends after the transfer in progress; a block service resumes later without DREQ |
 | `cascade_access` | The registers answer while the controller cascades, for the bus master to program |
+| `req_hide[3:0]` | A hardware DREQ the arbiter must not see yet, for a minimum request-to-DACK delay |
+| `req_active[3:0]` | Output: DREQ after the command register's sense bit |
+| `req_pending[3:0]` | Output: unmasked hardware requests the arbiter sees |
 
 They are checked by the [82378IB](../intel_420tx/intel_82378ib/) tests.

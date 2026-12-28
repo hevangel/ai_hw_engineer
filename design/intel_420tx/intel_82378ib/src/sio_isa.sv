@@ -35,6 +35,7 @@ module sio_isa (
     output logic             preempt,      // end a type A, B or F service
     input  wire logic        xref,         // an ISA master asks for refresh
     output logic             refreshing,
+    output logic             sysclk_tick,  // last PCICLK of each SYSCLK
 
     // DMA controllers
     input  wire logic        mem_ack,      // posted write buffers are flushed
@@ -87,6 +88,7 @@ module sio_isa (
     logic       tick;                       // last PCICLK of a SYSCLK
     assign last   = icd[2:0] == 3'b001 ? 2'd2 : 2'd3;
     assign tick   = phase >= last;
+    assign sysclk_tick = tick;
     assign sysclk = phase < 2'd2;
     always_ff @(posedge clk)
         phase <= (!rst_n || tick) ? 2'd0 : phase + 2'd1;

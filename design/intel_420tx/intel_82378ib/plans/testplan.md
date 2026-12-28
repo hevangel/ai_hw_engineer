@@ -29,8 +29,8 @@ buffer, an ISA master (memory, registers, byte lanes, swapping), PAR, the
 MEMACK# handshake and UBUSOE#. Also retry masking and the master retry timer,
 both lock modes, the external arbiter strap, idle bus parking, guaranteed
 access time, ISA preemption and rotation, counting by bytes, an ISA master
-programming the DMA controllers and pulling REFRESH#, and the encoded chip
-selects.
+programming the DMA controllers and pulling REFRESH#, the encoded chip
+selects and the eight SYSCLK request delay.
 
 `run_oracle.sh` compares configuration registers, reset values, the page and
 high page registers, random DMA register programming, port 92h and the BIOS

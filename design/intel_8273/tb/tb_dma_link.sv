@@ -33,7 +33,7 @@ module tb_dma_link;
         end
     end
     intel_8237 dma (
-        .by_bytes(4'h0), /* verilator lint_off PINCONNECTEMPTY */ .single_byte(), /* verilator lint_on PINCONNECTEMPTY */ .preempt(1'b0), .cascade_access(1'b0), .clk(clk),.rst_n(rst_n),.cs_n(dma_cs),.ior_n(dma_rd),.iow_n(dma_wr),
+        .by_bytes(4'h0), /* verilator lint_off PINCONNECTEMPTY */ .single_byte(), /* verilator lint_on PINCONNECTEMPTY */ .preempt(1'b0), .cascade_access(1'b0), .req_hide(4'h0), /* verilator lint_off PINCONNECTEMPTY */ .req_active(), .req_pending(), /* verilator lint_on PINCONNECTEMPTY */ .clk(clk),.rst_n(rst_n),.cs_n(dma_cs),.ior_n(dma_rd),.iow_n(dma_wr),
         .reg_addr(reg_addr),.data_i(dma_di),.data_o(dma_do),.data_oe(dma_oe),
         .dreq(dreq),.dack(dack),.hrq(hrq),.hlda(hlda),.ready(1'b1),
         .eop_n(1'b1),.eop_out_n(eop_n),.dma_addr(dma_addr),.addr_oe(addr_oe),

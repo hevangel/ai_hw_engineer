@@ -8,9 +8,9 @@ Yices, Yosys 0.72).
 | Lint (`-Wall`; DECLFILENAME, and PINCONNECTEMPTY and TIMESCALEMOD for the reused cores, waived) | pass |
 | Formal | arbiter, BIOS timer, PCI target, PCI master, ISA controller, scatter/gather, line buffer, posted write buffer, ISA slave side and encoded chip selects: prove and cover pass |
 | Simulation, block level | 847 checks, 0 failures |
-| Simulation, from the chip pins | 473 checks, 0 failures |
+| Simulation, from the chip pins | 490 checks, 0 failures |
 | Register comparison with 86Box (b9fb279) | 4083 values, 89 explained differences |
-| Generic synthesis (`-nofsm`, Yosys asserts while re-encoding the master) | 21758 cells, no latches |
+| Generic synthesis (`-nofsm`, Yosys asserts while re-encoding the master) | 22046 cells, no latches |
 
 Deliberate bugs inserted to see the tests fail, all caught: an off-by-one in
 the ISA top of memory, a rotation that toggles every bank, a low page write
@@ -39,6 +39,15 @@ inverted, preempted block not resumed, odd start address ignored, no
 preemption, RTCALE# too long, registers closed to an ISA master). The pin-level
 tests catch all eight; the grant-hold test was tightened after it first missed
 one.
+
+The request delay has its own test: the latency of compatible timing is eight
+SYSCLKs more than type F's on channels 0, 2 and 5. Six injected bugs (no
+delay, half a delay, the count not restarted, every timing delayed, software
+requests delayed, a masked request preempting) are each caught.
+
+Before this change any DREQ pin preempted a type A, B or F service, masked or
+not and whatever the sense bit; only unmasked requests the arbiter sees do
+now.
 
 ## Comparison with 86Box
 

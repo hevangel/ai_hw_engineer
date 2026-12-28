@@ -69,5 +69,9 @@ for the 82378IB. With the inputs tied low, bounded model checking passes and
 the Verilator testbench passes (350723 checks). The unbounded ABC PDR task
 returned UNKNOWN with the tools used here, both with and without the change,
 so it was not re-established. The cover task did not finish within ten
-minutes and was stopped. Xezim and UVM were not rerun. The lint script's
+minutes and was stopped. Xezim and UVM were not rerun.
+
+`req_hide`, `req_active` and `req_pending` were added the same day for the
+82378IB's request delay. Bounded model checking and the Verilator testbench
+pass again with `req_hide` tied low (350723 checks). The lint script's
 testbench step needs a newer Verilator than 5.020.

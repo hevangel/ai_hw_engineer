@@ -24,6 +24,7 @@ Section and table numbers are from the data book of March 1993
 | DMA controllers, low and high page registers | `sio_at` | 4.2 |
 | Interrupt controllers, timer, ports 61h, 70h, 92h, F0h, IRQ12/M, coprocessor error, NMI | `sio_at` | 4.3-4.5, 5.7-5.9 |
 | ISA cycles: SYSCLK, sizing and byte assembly, wait states, recovery, refresh | `sio_isa` | 4.1.17, 4.1.18, 5.3, 5.4.9 |
+| Compatible timing: a hardware DREQ reaches the arbiter after eight SYSCLKs; software requests are not delayed | `sio_at`, `intel_8237` | 5.4.4.5 |
 | Mask registers read back at 0Fh and DEh | `intel_8237` with `MASK_READ` | 4.2.6 |
 | DMA cycles in compatible and type A, B, F timing, DACK#, TC, byte swap, ISA or PCI memory | `sio_isa` | 4.2.3, 5.3.5, 5.4, Table 5-6 |
 | Extended mode registers (40Bh, 4D6h): 8-bit or shifted 16-bit device, timing, EOP as input; 32-bit address carry after a high page write; 16-bit device counted by bytes | `sio_at`, `intel_8237` | 4.2.3, 5.4.6 |
@@ -68,7 +69,6 @@ not in 86Box's IB.
 
 ## Not modelled
 
-- The DREQ-to-DACK# delay of compatible timing.
 - The EOP pulse after a scatter/gather stop command.
 - Scatter/gather tables in ISA memory (they are read over PCI).
 - DSKCHG on SD7, the UBUSOE# cases that depend on it, and the power-up strap
@@ -108,6 +108,7 @@ Behaviour the data book does not state, or that the scan leaves unclear. None ha
 | A20 | A master holding LOCK# has highest priority with resource lock too | 5.2.2.3 says so without naming a mode; 5.2.6 lets a higher priority master intervene |
 | A21 | The bus waits 64 PCICLKs for a retried PCI master that is ahead of DMA in the rotation | How the ISA arbiter sees a retried master is not stated |
 | A22 | Counting down by bytes, the address is taken as even | Only the odd start counting up is described |
+| A23 | The eight SYSCLKs apply by the programmed timing, cascade channels included; a DREQ withdrawn is forgotten at once and the next one waits again | 5.4.4.5 names compatible timing channels and describes only the assertion |
 
 Cases where the scan is hard to read, taken as follows: the LPT2 range is
 378h-37Fh, and configuration RAM is 800h-8FFh (Table 5-19 gives the bits).

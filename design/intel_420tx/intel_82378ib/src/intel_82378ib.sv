@@ -98,6 +98,8 @@ module intel_82378ib #(
     logic [15:0] isa_wdata, isa_rdata;
     logic        pci_busy, at_snoop, refresh_req, refresh_done;
     logic        dma_hrq, dma_hlda, dma_ready, dma_done, dma_word, dma_eop;
+    logic        sysclk_tick;
+    logic [7:0]  dma_pending;
     logic        dma_memr_n, dma_memw_n, dma_ior_n, dma_iow_n;
     logic        dma_eop_input, sg_we, sg_busy, sg_quiet, sg_irq;
     logic        sg_m_req, isa_m_req, op_req, op_stop, op_unmask, op_done;
@@ -258,7 +260,7 @@ module intel_82378ib #(
         .wdata(isa_master ? mst_at_wdata : byte_wdata), .rdata(at_rdata),
         .inta_start, .inta_done, .inta_vector, .pit_clk, .irq, .irq8_n,
         .ferr_irq13, .fdc_dma_en, .ignne_n, .intr, .nmi, .serr_n, .iochk_n, .spkr,
-        .alt_a20, .alt_rst_n, .dreq, .dack_n(dma_dack_n), .dma_hrq, .dma_hlda,
+        .alt_a20, .alt_rst_n, .dreq, .dack_n(dma_dack_n), .sysclk_tick, .dma_pending, .dma_hrq, .dma_hlda,
         .dma_ready, .dma_addr, .dma_memr_n, .dma_memw_n, .dma_ior_n,
         .dma_iow_n, .dma_done, .dma_word, .dma_half, .preempt,
         .cascade_access(mst_own), .dma_eop, .dma_timing, .dma_eop_input, .eop_i,
@@ -340,7 +342,7 @@ module intel_82378ib #(
         .word(isa_word), .addr(isa_addr), .wdata(isa_wdata), .ack(isa_ack),
         .rdata(isa_rdata), .pci_busy(pci_busy || pwb_full), .refresh_req, .refresh_done,
         .pci_want(want_isa), .pci_served(served), .nmi,
-        .other_dreq(|(dreq & dma_dack_n & 8'hEF)), .preempt,
+        .other_dreq(|(dma_pending & dma_dack_n & 8'hEF)), .preempt, .sysclk_tick,
         .xref(mst_own && !refresh_n_i), .refreshing,
         .mem_ack(bus_ok), .hrq(dma_hrq), .hlda(dma_hlda), .dma_memr_n, .dma_memw_n, .dma_ior_n,
         .dma_iow_n, .dma_word, .dma_half, .dma_timing,

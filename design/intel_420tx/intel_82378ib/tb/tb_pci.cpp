@@ -1225,6 +1225,70 @@ static void test_isa_arbitration() {                          // 5.4.5
     CHECK(pci_bytes(0x4000, 400) == std::string(400, 'p'), "DMA complete");
 }
 
+static void test_request_latency() {                          // 5.4.4.5
+    // PCICLKs from DREQ to DACK#; SYSCLK is four of them
+    auto latency = [](int ch, int timing, int phase) {
+        reset(); dma_init();
+        iowr(ch < 4 ? 0x40b : 0x4d6,
+             timing << 4 | (ch < 4 ? 0 : 1) << 2 | (ch & 3));
+        dma_setup(ch, 0x4000, 4, WRITE_MEM & ~3 | (ch & 3));
+        run(phase);
+        dma_dreq_channel = ch; tc_seen = 0; d->dreq = 1 << ch;
+        int n = 0;
+        while (n < 300 && (d->dack_n >> ch & 1)) { tick(); n++; }
+        for (int i = 0; i < 4000 && !tc_seen; i++) tick();
+        d->dreq = 0; run(60);
+        return n;
+    };
+    for (int ch : {0, 2, 5})
+        for (int phase = 0; phase < 4; phase++) {
+            const int slow = latency(ch, 0, phase), fast = latency(ch, 3, phase);
+            CHECK(slow - fast >= 32 && slow - fast <= 36,
+                  "channel %d phase %d: %d against %d", ch, phase, slow, fast);
+        }
+    for (int timing : {1, 2})
+        CHECK(latency(2, timing, 0) < 32, "type %d is not held back", timing);
+
+    // a request withdrawn early is forgotten, and the count starts again
+    reset(); dma_init();
+    dma_setup(2, 0x4000, 4, WRITE_MEM);
+    dma_dreq_channel = -1;
+    bool acked = false;
+    for (int i = 0; i < 6; i++) {
+        d->dreq = 1 << 2;
+        for (int j = 0; j < 28; j++) { tick(); acked |= d->dack_n != 0xff; }
+        d->dreq = 0; run(4);
+    }
+    CHECK(!acked, "no DACK# for short requests");
+
+    // a software request is not delayed
+    reset(); dma_init();
+    dma_setup(2, 0x4000, 4, 0x84 | 2);
+    dma_dreq_channel = -1; tc_seen = 0;
+    iowr(0x09, 0x04 | 2);
+    int n = 0;
+    while (n < 300 && (d->dack_n >> 2 & 1)) { tick(); n++; }
+    CHECK(n < 16, "software request after %d", n);
+    for (int i = 0; i < 4000 && !tc_seen; i++) tick();
+    run(60);
+
+    // a masked channel's DREQ does not preempt another service
+    reset(); dma_init();
+    iowr(0x40b, 3 << 4 | 2);
+    feed(std::string(100, 'm'));
+    dma_setup(2, 0x4000, 100, 0x04 | 2);
+    dma_dreq_channel = 2; d->dreq = 1 << 2; run(100);
+    dma_dreq_channel = -1; d->dreq |= 1;          // channel 0 stays masked
+    int gaps = 0; bool held = true;
+    for (int i = 0; i < 20000 && !tc_seen; i++) {
+        tick();
+        const bool h = !(d->dack_n >> 2 & 1);
+        gaps += held && !h; held = h;
+    }
+    CHECK(tc_seen && gaps <= 1, "not preempted: %d", gaps);
+    d->dreq = 0; run(60);
+}
+
 static void test_count_by_bytes() {                           // 4.2.3, 5.4.6.2
     for (int start : {0, 1})
         for (int len = 1; len <= 6; len++) {
@@ -1596,6 +1660,7 @@ int main(int argc, char **argv) {
     test_external_arbiter_and_park();
     test_guaranteed_access();
     test_isa_arbitration();
+    test_request_latency();
     test_count_by_bytes();
     test_isa_master_registers();
     test_chip_selects();

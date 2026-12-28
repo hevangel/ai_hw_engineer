@@ -15,6 +15,7 @@ module sio_isa_props (input logic clk);
 
     logic        rst_n = 1'b0, past = 1'b0;
     logic        preempt, refreshing;
+    logic        sysclk_tick;
     logic        ack, refresh_done, hlda, dma_ready, m_req, m_we;
     logic [15:0] rdata, sd_o;
     logic [31:0] m_addr, m_wdata;

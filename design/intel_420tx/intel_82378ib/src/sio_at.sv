@@ -49,6 +49,8 @@ module sio_at (
     input  wire logic [7:0]  dreq,         // channel 4 is the cascade
     // verilator lint_on UNUSEDSIGNAL
     output logic [7:0]       dack_n,
+    input  wire logic        sysclk_tick,  // one per SYSCLK
+    output logic [7:0]       dma_pending,  // requests the arbiter sees
     output logic             dma_hrq,
     input  wire logic        dma_hlda,
     input  wire logic        dma_ready,
@@ -319,7 +321,8 @@ module sio_at (
         .addr_oe(), .adstb(), .aen(aen1), .memr_n(mr1), .memw_n(mw1),
         .dma_ior_n(ir1), .dma_iow_n(iw1), .transfer_valid(tv1),
         .transfer_channel(ch1), .by_bytes(bytes1), .single_byte(sb1), .preempt,
-        .cascade_access
+        .cascade_access, .req_hide(hide[3:0]), .req_active(active[3:0]),
+        .req_pending(dma_pending[3:0])
     );
     intel_8237 #(.MASK_READ(1'b1)) u_dma2 (
         .clk, .rst_n, .cs_n(!c2_cs), .ior_n(!c_rd), .iow_n(!c_wr),
@@ -330,8 +333,22 @@ module sio_at (
         .addr_oe(), .adstb(), .aen(), .memr_n(mr2), .memw_n(mw2),
         .dma_ior_n(ir2), .dma_iow_n(iw2), .transfer_valid(tv2),
         .transfer_channel(ch2), .by_bytes(bytes2), .single_byte(sb2), .preempt,
-        .cascade_access
+        .cascade_access, .req_hide(hide[7:4]), .req_active(active[7:4]),
+        .req_pending(dma_pending[7:4])
     );
+    // Compatible timing (5.4.4.5): the arbiter sees a DREQ only after eight
+    // whole SYSCLKs. A request withdrawn earlier is forgotten. Channel 4 is
+    // the first controller's own request and is not delayed again.
+    logic [7:0] active, hide;
+    logic [3:0] age [0:7];
+    always_comb
+        for (int c = 0; c < 8; c++)
+            hide[c] = c != 4 && ext[c][5:4] == 2'b00 && age[c] != 4'd9;
+    always_ff @(posedge clk)
+        for (int c = 0; c < 8; c++) begin
+            if (!rst_n || !active[c]) age[c] <= 4'd0;
+            else if (sysclk_tick && age[c] != 4'd9) age[c] <= age[c] + 4'd1;
+        end
     // extended mode size 11: a 16-bit device counted by bytes
     logic [3:0] bytes1, bytes2;
     logic       sb1, sb2;
