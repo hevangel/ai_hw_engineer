@@ -48,6 +48,11 @@ module sio_pci_target (
     input  wire logic [7:0]  at_rdata,
     input  wire logic        cs_bios_timer,
     input  wire logic        cs_sg,
+    output logic             sg_we,        // scatter/gather, dword access
+    output logic [7:2]       sg_offset,
+    output logic [3:0]       sg_be,
+    output logic [31:0]      sg_wdata,
+    input  wire logic [31:0] sg_rdata,
     output logic [1:0]       timer_we,
     output logic [15:0]      timer_wdata,
     input  wire logic [15:0] timer_count,
@@ -146,6 +151,11 @@ module sio_pci_target (
                          && addr[31:16] == 16'h0 && cs_bios_timer
                          ? be_in[1:0] : 2'b00;
     assign timer_wdata = ad_i[15:0];
+    assign sg_we     = state == T_DATA && is_io_cmd && cmd[0] && !irdy_n_i
+                       && !dma_active && addr[31:16] == 16'h0 && cs_sg;
+    assign sg_offset = addr[7:2];
+    assign sg_be     = be_in;
+    assign sg_wdata  = ad_i;
 
     assign isa_req   = state == T_ISA && be[lane];
     assign isa_we    = cmd[0];
@@ -216,9 +226,9 @@ module sio_pci_target (
                     end else if (abort) begin
                         state <= T_ABORT;
                     end else if (is_io_cmd && (cs_bios_timer || cs_sg)) begin
-                        // scatter/gather is not implemented and reads zero
                         if (!cmd[0])
-                            data <= {16'h0, cs_bios_timer ? timer_count : 16'h0};
+                            data <= cs_bios_timer ? {16'h0, timer_count}
+                                                  : sg_rdata;
                         state <= T_XFER;
                     end else begin
                         if (!cmd[0]) data <= 32'hFFFF_FFFF;

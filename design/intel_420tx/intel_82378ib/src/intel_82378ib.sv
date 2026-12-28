@@ -43,7 +43,8 @@ module intel_82378ib #(
     input  wire logic [15:0] sd_i,
     input  wire logic        memcs16_n, iocs16_n, iochrdy, zerows_n,
     output logic             refresh_n,
-    output logic             tc,
+    output logic             tc,           // EOP out, terminal count
+    input  wire logic        eop_i,        // EOP in, where a channel asks
     output logic             bios_cs,      // BIOSCS#, active high
     // utility bus chip selects, during I/O cycles
     output logic             cs_rtc, cs_kbc, cs_ide, cs_fdc, cs_com_a,
@@ -74,6 +75,16 @@ module intel_82378ib #(
     logic        pci_busy, at_snoop, refresh_req, refresh_done;
     logic        dma_hrq, dma_hlda, dma_ready, dma_done, dma_word, dma_eop;
     logic        dma_memr_n, dma_memw_n, dma_ior_n, dma_iow_n;
+    logic        dma_eop_input, sg_we, sg_busy, sg_quiet, sg_irq;
+    logic        sg_m_req, isa_m_req, op_req, op_stop, op_unmask, op_done;
+    logic [2:0]  dma_ch, op_ch;
+    logic [3:0]  sg_be;
+    logic [7:2]  sg_offset;
+    logic [15:0] op_count;
+    logic [31:0] sg_wdata, sg_rdata, sg_m_addr, isa_m_addr, op_addr;
+    logic        isa_m_we;
+    logic [3:0]  isa_m_be;
+    logic [1:0]  dma_timing;
     logic [31:0] dma_addr;
     logic [7:0]  dma_dack_n, icrt;
     logic        m_req, m_we, m_done, m_active, m_ad_oe, bus_req, t_ad_oe;
@@ -116,7 +127,9 @@ module intel_82378ib #(
     sio_pci_target u_pci (
         .clk, .rst_n, .idsel, .frame_n_i, .irdy_n_i, .devsel_n_i, .ad_i,
         .cbe_n_i, .devsel_n_o, .trdy_n_o, .stop_n_o, .ad_o(t_ad_o),
-        .ad_oe(t_ad_oe), .pcicon, .own_cycle(m_active), .dma_active(dma_hlda),
+        .ad_oe(t_ad_oe), .pcicon, .own_cycle(m_active),
+        .dma_active(dma_hlda || sg_busy), .sg_we, .sg_offset, .sg_be,
+        .sg_wdata, .sg_rdata,
         .busy(pci_busy), .at_snoop, .isa_word,
         .set_stabort, .cfg_we, .cfg_addr, .cfg_be, .cfg_wdata, .cfg_rdata,
         .mem_addr, .mem_first, .is_write, .bios_hit, .bios_positive,
@@ -135,16 +148,33 @@ module intel_82378ib #(
         .ferr_irq13, .ignne_n, .intr, .nmi, .serr_n, .iochk_n, .spkr,
         .alt_a20, .alt_rst_n, .dreq, .dack_n(dma_dack_n), .dma_hrq, .dma_hlda,
         .dma_ready, .dma_addr, .dma_memr_n, .dma_memw_n, .dma_ior_n,
-        .dma_iow_n, .dma_done, .dma_word, .dma_eop
+        .dma_iow_n, .dma_done, .dma_word, .dma_eop, .dma_timing, .dma_eop_input, .eop_i,
+        .dma_ch, .op_req, .op_stop, .op_unmask, .op_ch, .op_addr, .op_count,
+        .op_done, .sg_irq
     );
+    // Descriptor fetches and DMA data share the PCI master; the two never
+    // run at once, because a fetch needs the DMA controllers off the bus.
+    sio_sg u_sg (
+        .clk, .rst_n, .we(sg_we), .offset(sg_offset), .be(sg_be),
+        .wdata(sg_wdata), .rdata(sg_rdata), .ch(dma_ch), .xfer_done(dma_done),
+        .xfer_tc(dma_eop), .hlda(dma_hlda), .pci_busy, .busy(sg_busy),
+        .quiet(sg_quiet), .irq(sg_irq), .m_req(sg_m_req), .m_addr(sg_m_addr),
+        .m_done, .m_rdata, .op_req, .op_stop, .op_unmask, .op_ch, .op_addr,
+        .op_count, .op_done
+    );
+    assign m_req   = isa_m_req || sg_m_req;
+    assign m_we    = isa_m_req && isa_m_we;
+    assign m_addr  = sg_m_req ? sg_m_addr : isa_m_addr;
+    assign m_be    = sg_m_req ? 4'hF : isa_m_be;
     sio_isa u_isa (
         .clk, .rst_n, .icd, .icrt, .req(isa_req), .we(isa_we), .mem(isa_mem),
         .word(isa_word), .addr(isa_addr), .wdata(isa_wdata), .ack(isa_ack),
         .rdata(isa_rdata), .pci_busy, .refresh_req, .refresh_done,
         .hrq(dma_hrq), .hlda(dma_hlda), .dma_memr_n, .dma_memw_n, .dma_ior_n,
-        .dma_iow_n, .dma_word, .dma_addr, .dma_to_pci(isa_to_pci),
-        .dma_dack_n, .dma_eop, .dma_done, .dma_ready, .m_req, .m_we, .m_addr,
-        .m_be, .m_wdata, .m_done, .m_rdata, .sysclk, .bale, .aen, .sa,
+        .dma_iow_n, .dma_word, .dma_timing,
+        .dma_quiet(dma_eop_input || sg_quiet), .sg_busy, .dma_addr, .dma_to_pci(isa_to_pci),
+        .dma_dack_n, .dma_eop, .dma_done, .dma_ready, .m_req(isa_m_req),
+        .m_we(isa_m_we), .m_addr(isa_m_addr), .m_be(isa_m_be), .m_wdata, .m_done, .m_rdata, .sysclk, .bale, .aen, .sa,
         .sbhe_n, .memr_n, .memw_n, .smemr_n, .smemw_n, .ior_n, .iow_n, .sd_o,
         .sd_oe, .sd_i, .memcs16_n, .iocs16_n, .iochrdy, .zerows_n, .refresh_n,
         .dack_n, .tc

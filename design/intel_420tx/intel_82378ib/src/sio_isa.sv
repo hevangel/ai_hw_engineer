@@ -34,6 +34,9 @@ module sio_isa (
     input  wire logic        dma_memr_n, dma_memw_n, dma_ior_n, dma_iow_n,
     // verilator lint_on UNUSEDSIGNAL
     input  wire logic        dma_word,
+    input  wire logic [1:0]  dma_timing,   // 0 compatible, then types A, B, F
+    input  wire logic        dma_quiet,    // no EOP out for this channel now
+    input  wire logic        sg_busy,      // scatter/gather wants the chip
     input  wire logic [31:0] dma_addr,
     input  wire logic        dma_to_pci,   // address decode of dma_addr
     input  wire logic [7:0]  dma_dack_n,
@@ -100,6 +103,8 @@ module sio_isa (
 
     // DMA cycle
     logic        to_mem, to_pci, d_word, mem16, got_done;
+    logic [3:0]  d_len;                     // command SYSCLKs, this one too
+    logic        d_quiet;
     logic [31:0] d_addr;
     logic [15:0] d_data;
     logic [7:0]  d_dack_n;
@@ -151,7 +156,7 @@ module sio_isa (
             c_word <= 1'b0; c_addr <= 24'h0; c_wdata <= 16'h0; is16 <= 1'b0;
             sub <= 1'b0; n <= 4'd0; to_mem <= 1'b0; to_pci <= 1'b0;
             d_word <= 1'b0; d_addr <= 32'h0; d_data <= 16'h0; d_tc <= 1'b0;
-            d_dack_n <= 8'hFF; mem16 <= 1'b0; got_done <= 1'b0;
+            d_quiet <= 1'b0; d_len <= 4'd6; d_dack_n <= 8'hFF; mem16 <= 1'b0; got_done <= 1'b0;
         end else begin
             if (refresh_req) ref_pend <= 1'b1;
             if (tick && recover != 4'd0) recover <= recover - 4'd1;
@@ -162,15 +167,25 @@ module sio_isa (
                         to_mem <= !dma_ior_n;
                         to_pci <= dma_to_pci;
                         d_word <= dma_word;
+                        // Compatible timing is 8 SYSCLKs a transfer, types A,
+                        // B and F 6, 5 and 3; ISA memory gets compatible
+                        // timing whatever the channel says (4.2.3).
+                        unique case (dma_to_pci ? dma_timing : 2'b00)
+                            2'b00: d_len <= 4'd6;
+                            2'b01: d_len <= 4'd4;
+                            2'b10: d_len <= 4'd3;
+                            default: d_len <= 4'd1;
+                        endcase
                         d_addr <= dma_addr;
                         d_dack_n <= dma_dack_n;
+                        d_quiet <= dma_quiet;
                         d_tc <= 1'b0; got_done <= 1'b0;
                         state <= D_SETUP;
                     end else if (tick && !hlda) begin
                         if (ref_pend) begin
                             n <= 4'd0;
                             state <= S_REF;
-                        end else if (hrq && !pci_busy) begin
+                        end else if (hrq && !pci_busy && !sg_busy) begin
                             hlda <= 1'b1;
                         end else if (req && !ack && (mem || recover == 4'd0)) begin
                             c_we <= we; c_mem <= mem; c_word <= word;
@@ -223,8 +238,7 @@ module sio_isa (
                         state <= D_END;
                 end
                 D_CMD: if (tick) begin
-                    // compatible timing: 8 SYSCLKs a transfer (5.4.4.1)
-                    if (n >= 4'd6 && iochrdy) begin
+                    if (n >= d_len && iochrdy) begin
                         if (to_mem) d_data <= swap ? {2{sd_i[7:0]}} : sd_i;
                         state <= to_pci && to_mem ? D_PCI : D_END;
                     end else if (n != 4'd15) n <= n + 4'd1;
@@ -270,7 +284,8 @@ module sio_isa (
                            : !(c_addr[0] || c_word && !sub);
     assign refresh_n = state != S_REF;
     assign dack_n = is_dma ? d_dack_n : dma_dack_n;
-    assign tc     = is_dma ? d_tc || dma_done && dma_eop : dma_eop;
+    assign tc     = is_dma ? !d_quiet && (d_tc || dma_done && dma_eop)
+                           : !dma_quiet && dma_eop;
 
     logic writing;
     assign writing = (state == S_ALE || state == S_CMD) && c_we;

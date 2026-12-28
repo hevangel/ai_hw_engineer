@@ -53,9 +53,10 @@ module sio_iodec (
     assign cs_cfg_ram  = b[7] && addr[15:8] == 8'h08;
 
     assign cs_bios_timer = timer_base[0] && addr[15:2] == timer_base[15:2];
-    // Scatter/gather command, status and descriptor pointer registers, at
-    // xx10h-xx3Fh with xx from register 57h.
+    // Scatter/gather interrupt status at xx0Ah, then command, status and
+    // descriptor pointer registers at xx10h-xx3Fh, xx from register 57h.
     assign cs_sg = addr[15:8] == cfg[8*'h57 +: 8]
-                   && addr[7:6] == 2'b00 && addr[5:4] != 2'b00;
+                   && (addr[7:0] == 8'h0A
+                       || addr[7:6] == 2'b00 && addr[5:4] != 2'b00);
 endmodule
 `default_nettype wire

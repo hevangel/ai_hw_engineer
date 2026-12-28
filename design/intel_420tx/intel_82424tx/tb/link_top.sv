@@ -84,7 +84,7 @@ module link_top (
         .stop_n_i(stop_n), .frame_n_o(s_frame), .irdy_n_o(s_irdy),
         .master_oe(s_master), .cbe_n_o(s_cbe), .devsel_n_o(s_devsel),
         .trdy_n_o(s_trdy), .stop_n_o(s_stop), .ad_o(s_ad), .ad_oe(s_ad_oe),
-        .serr_n(1'b1), .memcs_n, .aen, .refresh_n, .tc, .dack_n, .req0_n(1'b1), .req1_n(1'b1),
+        .serr_n(1'b1), .memcs_n, .aen, .refresh_n, .tc, .eop_i(1'b0), .dack_n, .req0_n(1'b1), .req1_n(1'b1),
         .cpureq_n(req_n), .cpugnt_n(gnt_n), .sa, .memr_n, .memw_n, .ior_n,
         .iow_n, .sd_o, .sd_i, .memcs16_n(1'b1), .iocs16_n(1'b1),
         .iochrdy(1'b1), .zerows_n(1'b1), .bios_cs, .pit_clk, .irq,

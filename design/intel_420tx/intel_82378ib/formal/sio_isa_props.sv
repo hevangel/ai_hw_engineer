@@ -6,8 +6,10 @@ module sio_isa_props (input logic clk);
     (* anyseq *) logic [15:0] wdata, sd_i;
     (* anyseq *) logic        dma_memr_n, dma_memw_n, dma_ior_n, dma_iow_n,
                               dma_word, dma_to_pci, dma_eop, dma_done, m_done,
+                              dma_quiet, sg_busy,
                               memcs16_n, iocs16_n, iochrdy, zerows_n;
     (* anyseq *) logic [31:0] dma_addr, m_rdata;
+    (* anyseq *) logic [1:0]  dma_timing;
 
     logic        rst_n = 1'b0, past = 1'b0;
     logic        ack, refresh_done, hlda, dma_ready, m_req, m_we;
@@ -43,7 +45,7 @@ module sio_isa_props (input logic clk);
         end
         if (past) begin
             if ($past(hlda && hrq)) assert (hlda);  // never taken away
-            if ($rose(hlda)) assert ($past(!pci_busy));
+            if ($rose(hlda)) assert ($past(!pci_busy && !sg_busy));
             // the master request is held until it completes
             if ($past(m_req && !m_done)) assert (m_req && $stable(m_addr));
         end

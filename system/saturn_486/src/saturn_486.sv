@@ -130,7 +130,7 @@ module saturn_486 (
         .cpureq_n(req_n), .gnt0_n(), .gnt1_n(), .cpugnt_n(gnt_n), .siognt_n(),
         .sysclk(), .bale(), .aen, .sa, .sbhe_n, .memr_n, .memw_n, .smemr_n(),
         .smemw_n(), .ior_n, .iow_n, .sd_o, .sd_oe(), .sd_i, .memcs16_n(1'b1),
-        .iocs16_n, .iochrdy(1'b1), .zerows_n(1'b1), .refresh_n, .tc,
+        .iocs16_n, .iochrdy(1'b1), .zerows_n(1'b1), .refresh_n, .tc, .eop_i(1'b0),
         .bios_cs, .cs_rtc(), .cs_kbc(), .cs_ide(), .cs_fdc(), .cs_com_a(),
         .cs_com_b(), .cs_lpt(), .cs_port92(), .cs_cfg_page(), .cs_cfg_ram(),
         .rstdrv(), .pit_clk, .irq, .irq8_n, .ferr_irq13(1'b0), .ignne_n,

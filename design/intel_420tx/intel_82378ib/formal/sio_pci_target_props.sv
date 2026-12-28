@@ -10,6 +10,11 @@ module sio_pci_target_props (input logic clk);
                               at_local_rd, cs_bios_timer, cs_sg, inta_done,
                               isa_ack;
     (* anyseq *) logic [15:0] timer_count;
+    (* anyseq *) logic [31:0] sg_rdata;
+    logic        sg_we;
+    logic [7:2]  sg_offset;
+    logic [3:0]  sg_be;
+    logic [31:0] sg_wdata;
 
     logic        rst_n = 1'b0, past = 1'b0;
     logic        devsel_n_o, trdy_n_o, stop_n_o, ad_oe, set_stabort, cfg_we;
@@ -39,6 +44,7 @@ module sio_pci_target_props (input logic clk);
             if (ad_oe) assert (!trdy_n_o && !is_write);
             if (cfg_we) assert (!irdy_n_i && is_write && !devsel_n_o);
             assert (!(isa_req && cfg_we));
+            if (sg_we) assert (!irdy_n_i && is_write && !dma_active);
             if (isa_req) assert (busy);
             if (isa_req && isa_word) assert (!isa_addr[0]);
         end

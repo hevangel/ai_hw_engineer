@@ -34,6 +34,8 @@ static bool zerows;
 static std::vector<uint16_t> dev_out, dev_in;
 static size_t dev_pos;
 static int tc_seen, refresh_cycles, dma_dreq_channel = -1;
+static bool swapped_width;   // the device is not the width its channel number says
+static bool dev_wide() { return (dma_dreq_channel >= 4) != swapped_width; }
 static int tc_bad, dma_cmd_bad, smem_bad, smemw_clocks, tc_pulses;
 // PCI memory target
 static int pci_wait, pci_retries, pci_reads, pci_writes;
@@ -69,7 +71,7 @@ static void isa_bus() {
         if (dma) dev = dev_pos < dev_out.size() ? dev_out[dev_pos] : 0xffff;
         else if (i16) dev = get(isa_io, a & ~1u) | get(isa_io, a | 1) << 8;
         else dev = 0xff00 | get(isa_io, a);
-        if (dma && dma_dreq_channel < 4) dev |= 0xff00;
+        if (dma && !dev_wide()) dev |= 0xff00;
     }
     if (!d->memr_n && d->refresh_n) {
         if (m16) dev = get(isa_memory, a & ~1u) | get(isa_memory, a | 1) << 8;
@@ -89,7 +91,7 @@ static void end_strobe(int k) {
     const bool dma = c.aen;
     const uint16_t v = c.data;
     if (dma && !c.mem) {                       // the DMA device
-        if (c.we) dev_in.push_back(dma_dreq_channel < 4 ? v & 0xff : v);
+        if (c.we) dev_in.push_back(dev_wide() ? v : v & 0xff);
         else dev_pos++;
     } else if (c.we) {
         auto &m = c.mem ? isa_memory : isa_io;
@@ -196,7 +198,7 @@ static void reset() {
     mem16_lo = mem16_hi = io16_lo = io16_hi = 0; chrdy_low = 0; zerows = false;
     dev_out.clear(); dev_in.clear(); dev_pos = 0; tc_seen = refresh_cycles = 0;
     tc_bad = dma_cmd_bad = smem_bad = smemw_clocks = tc_pulses = 0;
-    dma_dreq_channel = -1; pci_retries = pci_reads = pci_writes = 0;
+    dma_dreq_channel = -1; swapped_width = false; pci_retries = pci_reads = pci_writes = 0;
     pci_busy_cycle = pci_absent = host_claims = false;
     for (auto &s : strobes) s.active = false;
     d->frame_n_i = d->irdy_n_i = d->devsel_n_i = 1;
@@ -216,6 +218,8 @@ struct Pci { Result result; uint32_t data; int devsel; };   // clocks to DEVSEL#
 static Pci pci(int cmd, uint32_t addr, uint32_t wdata = 0, int be = 0xf,
                bool idsel = false) {
     Pci r{MASTER_ABORT, 0xffffffffu, 0};
+    // wait for the bus: the SIO may own it for DMA or a descriptor
+    for (int i = 0; i < 200 && (d->master_oe || !d->siognt_n); i++) tick();
     d->frame_n_i = 0; d->ad_i = addr; d->cbe_n_i = cmd; d->idsel = idsel;
     tick();
     d->frame_n_i = 1; d->irdy_n_i = 0; d->idsel = 0;
@@ -240,11 +244,17 @@ static Pci pci(int cmd, uint32_t addr, uint32_t wdata = 0, int be = 0xf,
     return r;
 }
 // naturally aligned I/O access of n bytes
+// The target retries while DMA or a descriptor fetch has the chip.
+static Pci io_retried(int cmd, int a, uint32_t v, int be) {
+    Pci r = pci(cmd, a, v, be);
+    for (int i = 0; i < 100 && r.result == RETRY; i++) r = pci(cmd, a, v, be);
+    return r;
+}
 static Pci iowr(int a, uint32_t v, int n = 1) {
-    return pci(3, a, v << 8 * (a & 3), ((1 << n) - 1) << (a & 3));
+    return io_retried(3, a, v << 8 * (a & 3), ((1 << n) - 1) << (a & 3));
 }
 static uint32_t iord(int a, int n = 1) {
-    const Pci r = pci(2, a, 0, ((1 << n) - 1) << (a & 3));
+    const Pci r = io_retried(2, a, 0, ((1 << n) - 1) << (a & 3));
     return (r.data >> 8 * (a & 3)) & (uint32_t)((1ull << 8 * n) - 1);
 }
 static void cfgwr(int off, uint32_t v, int n = 1) {
@@ -527,6 +537,191 @@ static void test_dma_bus_rules() {
           cfgrd(0x06, 2));
 }
 
+static void pic_init();
+static void eoi();
+// Compatibility-mode setup: the high page is never written.
+static void dma_low(int ch, uint32_t addr, int count, int mode) {
+    const int page[8] = {0x87, 0x83, 0x81, 0x82, 0, 0x8b, 0x89, 0x8a};
+    dma_setup(ch, addr, count, mode);
+    iowr(page[ch], addr >> 16 & 0xff);          // clears the high page again
+}
+static std::string pci_bytes(uint32_t a, int n) {
+    std::string r;
+    for (int i = 0; i < n; i++) r += char(get(pci_mem, a + i));
+    return r;
+}
+static void feed(const std::string &bytes) {
+    dev_out.clear(); dev_pos = 0;
+    for (char c : bytes) dev_out.push_back(uint8_t(c));
+}
+
+static void test_extended_addressing() {                      // 5.4.6.1
+    reset(); dma_init();
+    feed("abcd");
+    dma_setup(2, 0x0100fffe, 4, WRITE_MEM);                  // high page last
+    dma_run(2);
+    CHECK(pci_bytes(0x0100fffe, 4) == "abcd", "carry through 64 KB");
+    CHECK(iord(0x81) == 0x01 && iord(0x481) == 0x01, "page registers moved");
+    feed("efgh");
+    dma_low(2, 0x0001fffe, 4, WRITE_MEM);
+    dma_run(2);
+    CHECK(pci_bytes(0x0001fffe, 2) == "ef" && pci_bytes(0x00010000, 2) == "gh"
+          && get(pci_mem, 0x00020000) == 0xff, "compatibility mode wraps");
+    feed("ij");                                    // decrement through 64 KB
+    dma_setup(2, 0x01010000, 2, WRITE_MEM | 0x20);
+    dma_run(2);
+    CHECK(pci_mem[0x01010000] == 'i' && pci_mem[0x0100ffff] == 'j', "borrow");
+    // 16-bit channel: 128 KB
+    dev_out = {0x3231, 0x3433}; dev_pos = 0;
+    dma_setup(5, 0x0101fffe, 2, WRITE_MEM);
+    dma_run(5);
+    CHECK(pci_bytes(0x0101fffe, 4) == "1234", "carry through 128 KB");
+    // autoinitialise restores the pages
+    feed("klmn");
+    dma_setup(2, 0x0300ffff, 2, WRITE_MEM | 0x10);
+    dma_run(2);
+    CHECK(iord(0x81) == 0x00 && iord(0x481) == 0x03, "pages restored");
+    dma_run(2);
+    CHECK(pci_bytes(0x0300ffff, 2) == "mn", "second pass at the same address");
+}
+
+static void test_extended_modes() {                           // 4.2.3
+    // PCICLKs from one IOR# to the next in a demand transfer
+    auto period = [](int ext, uint32_t addr) {
+        reset(); dma_init();
+        iowr(0x40b, ext | 3);
+        dev_out.assign(8, 0x5c);
+        dma_setup(3, addr, 8, 0x04);
+        isa.clear();
+        dma_run(3);
+        std::vector<int> starts;
+        for (auto &c : isa)
+            if (c.aen && !c.mem) starts.push_back(c.at - c.width);
+        CHECK(starts.size() == 8 && get(pci_mem, addr + 7) == (addr < 0x100000 && addr >= 0xa0000 ? 0xff : 0x5c),
+              "ext %02x: %zu cycles", ext, starts.size());
+        return starts.size() == 8 ? starts[6] - starts[5] : -1;
+    };
+    const int compat = period(0x00, 0x20000), a = period(0x10, 0x20000),
+              b = period(0x20, 0x20000), f = period(0x30, 0x20000);
+    CHECK(a < compat && b < a && f < b, "periods %d %d %d %d", compat, a, b, f);
+    CHECK(period(0x30, 0xa0000) == 32, "ISA memory keeps compatible timing");
+
+    // an 8-bit device on channel 5, a 16-bit one on channel 2
+    reset(); dma_init();
+    iowr(0x4d6, 0x00 | 1);
+    feed("pqr");
+    dma_setup(1, 0, 1, WRITE_MEM);                     // any controller 1 use
+    iowr(0xd8, 0); iowr(0xc4, 0x01); iowr(0xc4, 0x00);
+    iowr(0xc6, 2); iowr(0xc6, 0); iowr(0x8b, 0x04);
+    iowr(0xd6, WRITE_MEM | 1); iowr(0xd4, 1);
+    dma_run(5);
+    CHECK(pci_bytes(0x040001, 3) == "pqr", "byte transfers on channel 5");
+    reset(); dma_init();
+    iowr(0x40b, 0x04 | 2);
+    dev_out = {0x7473}; dev_pos = 0;
+    dma_setup(2, 0x0a, 1, WRITE_MEM);                  // address shifted
+    iowr(0x0c, 0); iowr(0x04, 0x05); iowr(0x04, 0x00);
+    iowr(0x81, 0x05);
+    swapped_width = true;
+    dma_run(2);
+    // the low page's bit 0 is not used when the address is shifted
+    CHECK(pci_bytes(0x04000a, 2) == "st", "word transfer on channel 2: %zu %x",
+          pci_mem.size(), pci_mem.empty() ? 0 : pci_mem.begin()->first);
+
+    // EOP as an input ends the transfer and is not driven
+    reset(); dma_init();
+    iowr(0x40b, 0x40 | 2);
+    dev_out.assign(64, 0x66);
+    dma_setup(2, 0x30000, 64, 0x04);                   // demand
+    dma_dreq_channel = 2; d->dreq = 1 << 2;
+    for (int i = 0; i < 2000 && pci_writes < 3; i++) tick();
+    d->eop_i = 1;
+    for (int i = 0; i < 400 && pci_writes < 8; i++) tick();
+    d->eop_i = 0; d->dreq = 0; run(60);
+    CHECK(pci_writes >= 3 && pci_writes <= 5 && (iord(0x0f) & 4) && !tc_seen,
+          "EOP in: %d writes, mask %02x, tc %d", pci_writes, iord(0x0f), tc_seen);
+}
+
+// A descriptor table in PCI memory (5.4.10).
+static void sg_table(uint32_t at, const std::vector<std::pair<uint32_t, uint32_t>> &e) {
+    for (const auto &d_ : e) {
+        for (int i = 0; i < 4; i++) {
+            pci_mem[at + i] = d_.first >> 8 * i;
+            pci_mem[at + 4 + i] = d_.second >> 8 * i;
+        }
+        at += 8;
+    }
+}
+static const uint32_t EOL = 0x80000000u;
+static void sg_start(int ch, uint32_t table, int mode, int command,
+                     int base = 0x400) {
+    iowr(base + 0x20 + 4 * ch, table, 4);
+    iowr(ch < 4 ? 0x0b : 0xd6, mode | (ch & 3));
+    iowr(base + 0x10 + ch, command);
+    iowr(ch < 4 ? 0x0a : 0xd4, ch & 3);
+}
+
+static void test_scatter_gather() {                   // 4.2.15-4.2.18, 5.4.10
+    reset(); dma_init(); pic_init();
+    d->ferr_irq13 = 0; run(2); eoi();                  // IRQ13 input idle
+    sg_table(0x3000, {{0x020000, 2}, {0x03000100, 0}, {0x00040000, EOL | 3}});
+    feed("ABCDEFGH");
+    sg_start(2, 0x3000, WRITE_MEM, 0x01);
+    CHECK((iord(0x41a) & 0x05) == 0x05, "active, buffer loaded %02x", iord(0x41a));
+    dma_run(2, 8000);
+    CHECK(pci_bytes(0x020000, 3) == "ABC" && pci_bytes(0x03000100, 1) == "D"
+          && pci_bytes(0x040000, 4) == "EFGH", "three buffers");
+    CHECK(tc_pulses == 1 && !tc_bad, "one TC, at the end of the list: %d",
+          tc_pulses);
+    CHECK(iord(0x41a) == 0x80, "status %02x", iord(0x41a));
+    CHECK((iord(0x0f) & 4) && iord(0x428, 4) == 0x3018 && iord(0x40a) == 0,
+          "masked, pointer %x", iord(0x428, 4));
+
+    // IRQ13 instead of EOP, for a memory-to-device transfer
+    for (int i = 0; i < 4; i++) pci_mem[0x50000 + i] = 0x90 + i;
+    sg_table(0x3100, {{0x050000, 1}, {0x050002, EOL | 1}});
+    dev_in.clear(); tc_pulses = 0;
+    sg_start(1, 0x3100, READ_MEM, 0xc1 ^ 0x80);        // bit 6, bit 7 clear
+    dma_run(1, 3000);
+    CHECK((dev_in == std::vector<uint16_t>{0x90, 0x91, 0x92, 0x93}),
+          "device got %zu", dev_in.size());
+    CHECK(tc_pulses == 0 && iord(0x40a) == 0x02 && iord(0x419) == 0xa0,
+          "IRQ13 %02x %02x, tc %d", iord(0x40a), iord(0x419), tc_pulses);
+    { const bool up = d->intr; const int v = inta();
+      CHECK(up && v == 0x75, "interrupt 13: %d %02x", up, v); }
+    iowr(0x411, 0x00);                                 // no operation
+    CHECK(iord(0x40a) == 0x02, "still pending");
+    iowr(0x411, 0x02);                                 // stop
+    CHECK(iord(0x40a) == 0 && !(iord(0x419) & 1), "cleared");
+    eoi();
+
+    // 16-bit channel, at the relocated registers; stop part way
+    cfgwr(0x57, 0x0c);
+    sg_table(0x3200, {{0x060000, 1}, {0x070000, EOL | 63}});
+    dev_out = {0x3130, 0x3332}; dev_out.resize(66, 0x2e2e); dev_pos = 0;
+    tc_pulses = 0;
+    sg_start(5, 0x3200, WRITE_MEM, 0x41 | 0x80, 0xc00);
+    dma_dreq_channel = 5; d->dreq = 1 << 5;
+    for (int i = 0; i < 6000 && get(pci_mem, 0x070004) == 0xff; i++) tick();
+    CHECK(pci_bytes(0x060000, 4) == "0123", "first buffer of words");
+    d->dreq = 0; run(100);
+    iowr(0xc15, 0x02);
+    CHECK(!(iord(0xc1d) & 0x0d) && (iord(0xde) & 2), "stopped and masked %02x",
+          iord(0xc1d));
+    CHECK(get(pci_mem, 0x070070) == 0xff && !tc_pulses, "did not finish");
+
+    // software's byte pointer survives a reload
+    reset(); dma_init();
+    iowr(0x0c, 0); iowr(0x00, 0x34);                    // low byte only
+    sg_table(0x3300, {{0x080000, EOL | 1}});
+    iowr(0x42c, 0x3300, 4); iowr(0x413, 0x01);
+    run(200);
+    CHECK((iord(0x41b) & 0x04) != 0, "loaded");
+    iowr(0x00, 0x12);                                   // high byte of channel 0
+    iowr(0x0c, 0);
+    CHECK(iord(0x00) == 0x34 && iord(0x00) == 0x12, "pointer preserved");
+}
+
 static void test_isa_timing() {                               // 5.3.2, 4.1.17
     reset();
     auto width = [](int port, int n) {
@@ -761,6 +956,9 @@ int main(int argc, char **argv) {
     test_dma_to_pci();
     test_dma_to_isa();
     test_dma_bus_rules();
+    test_extended_addressing();
+    test_extended_modes();
+    test_scatter_gather();
     test_isa_timing();
     test_refresh();
     test_interrupts();
