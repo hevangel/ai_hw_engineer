@@ -1,6 +1,6 @@
 // Intel 82378IB System I/O: PCI target and master, ISA bus controller,
-// AT-compatible blocks, decoders, arbiter and BIOS timer. ISA masters, the
-// line and posted write buffers and scatter/gather DMA are not modelled.
+// AT-compatible blocks with extended and scatter/gather DMA, ISA bus masters,
+// the line and posted write buffers, decoders, arbiter and BIOS timer.
 `default_nettype none
 module intel_82378ib #(
     parameter logic [7:0] REVISION = 8'h00

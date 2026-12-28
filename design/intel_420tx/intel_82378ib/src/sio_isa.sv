@@ -116,7 +116,7 @@ module sio_isa (
     assign is_dma = state == D_SETUP || state == D_PCI || state == D_CMD
                     || state == D_END;
 
-    // ASSUMPTION A11: bus priority is refresh, then DMA, then PCI; the data
+    // ASSUMPTION A9: bus priority is refresh, then DMA, then PCI; the data
     // book's three-way rotation is not modelled.
     logic start_dma;
     assign start_dma = state == S_IDLE && hlda && hrq

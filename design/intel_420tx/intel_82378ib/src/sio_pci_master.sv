@@ -1,6 +1,5 @@
 // PCI memory read and write cycles for DMA (data book 5.1): one dword per
-// transaction, retried after a target retry. Parity and the line buffer are
-// not modelled.
+// transaction, retried after a target retry. Parity is added at the top.
 `default_nettype none
 module sio_pci_master (
     input  wire logic        clk,

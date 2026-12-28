@@ -15,28 +15,31 @@ and interrupt controllers, the ISA address decoder and the utility bus decode.
 
 ## Status
 
-Third milestone. [`intel_82378ib`](src/intel_82378ib.sv) is a PCI target and
-master and drives an ISA bus:
+[`intel_82378ib`](src/intel_82378ib.sv) is a PCI target and master and drives
+an ISA bus:
 
 - **PCI:** configuration, I/O, memory and interrupt acknowledge; positive or
-  subtractive decode; retry while DMA owns ISA; a master for DMA memory.
+  subtractive decode; retry while DMA or an ISA master owns ISA; a master for
+  DMA memory; parity generation; the arbiter.
 - **ISA:** SYSCLK, 8 and 16-bit cycles with byte assembly, IOCHRDY, ZEROWS#,
-  I/O recovery, refresh, and DMA cycles with DACK#, TC and byte swap, to ISA
-  memory or across PCI.
-- **AT blocks:** two 8237 DMA controllers with page registers, two 8259
-  interrupt controllers and the 8254 timer (the repository's
-  [8237](../../intel_8237/), [8259](../../intel_8259/) and
+  I/O recovery, refresh, ISA bus masters and the utility bus decode.
+- **DMA:** two 8237 controllers with page registers, the extended modes (32-bit
+  addresses, type A, B and F timing, EOP input) and scatter/gather.
+- **Buffers:** the 8-byte DMA/ISA master line buffer and the PCI master posted
+  write buffer.
+- **AT blocks:** two 8259 interrupt controllers and the 8254 timer (the
+  repository's [8237](../../intel_8237/), [8259](../../intel_8259/) and
   [8253/8254](../../intel_8253_8254/) designs), ports 61h, 70h, 92h and F0h,
-  the IRQ12/M and coprocessor error logic, NMI, the BIOS timer and the PCI
-  arbiter.
+  the IRQ12/M and coprocessor error logic, NMI and the BIOS timer.
 
-Its registers have been [compared with 86Box](oracle/expected_diffs.txt); bus
-cycles and DMA transfers have not.
-
-It has **not run software**: ISA masters, the line and posted write buffers,
-scatter/gather and the type A, B and F DMA timings are missing, and no BIOS has
-been executed against it. Cycle lengths are whole SYSCLKs, not checked edge by
-edge against the data book's waveforms.
+It runs in [saturn_486](../../../system/saturn_486/README.md), where a BIOS and
+FreeDOS boot through it. That software does not use the DMA extensions, the
+buffers' optional modes or an ISA master; those are checked only by this
+design's tests and proofs. Its registers have been
+[compared with 86Box](oracle/expected_diffs.txt); bus cycles and DMA transfers
+have not. Cycle lengths are whole SYSCLKs, not checked edge by edge against the
+data book's waveforms. What is left out is listed in the
+[specification](spec/spec.md).
 
 ## Documents
 
