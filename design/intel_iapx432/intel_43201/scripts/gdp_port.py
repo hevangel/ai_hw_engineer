@@ -212,10 +212,10 @@ class Ports:
         self.events.add("port full")
         return False
 
-    def receive_common(self, port_ad=None, carrier_ad=None):
+    def receive_common(self, port_ad=None, carrier_ad=None, surrogate=None):
         """S8 the port, S9 the current carrier. Without carrier_ad the receive is conditional. Returns
         the message, or None."""
-        surrogate = carrier_ad is not None
+        surrogate = carrier_ad is not None if surrogate is None else surrogate
         try:
             self.port_lock(8, PORT_LOCK)
         except adr.Fault as f:
@@ -224,10 +224,10 @@ class Ports:
             raise
         waiter = self.ad_in(8, 0)
         if not self.field(8, 6):                       # empty; waiters here are receivers (D2)
-            if surrogate:
+            if carrier_ad is not None:                 # not a conditional receive
                 self.set_field(9, 2, self.field(9, 2) & ~(RECEIVED | UNBLOCKED))
                 self.enqueue_carrier(port_ad, carrier_ad)
-                self.events.add("surrogate waits")
+                self.events.add("surrogate waits" if surrogate else "carrier waits")
             self.port_unlock(8)
             self.events.add("port empty")
             return None

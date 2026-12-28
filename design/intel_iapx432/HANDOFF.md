@@ -1,6 +1,6 @@
 # Handoff: iAPX 432 family, 2026-12-26
 
-For the agent that continues this work. State: stages 0 to 8 of the [joint plan](intel_43201/plans/implementation_plan.md) for the 43201 and 43202 are done. **Stage 9 is started:** `SET_PRCS_MODE` and `READ_PRCS_CLOCK` work. The conditional and surrogate port operators work on FIFO and priority ports. **Next: the operators that suspend.** Work so far is on branch `claude/modest-cannon-w4988r`.
+For the agent that continues this work. State: stages 0 to 8 of the [joint plan](intel_43201/plans/implementation_plan.md) for the 43201 and 43202 are done. **Stage 9 is started:** `SET_PRCS_MODE` and `READ_PRCS_CLOCK` work. The conditional and surrogate port operators work on FIFO and priority ports. `SEND`, `RECEIVE` and `SEND_PRCS`, with suspension, selection and binding, have a reference model in [`gdp_switch.py`](intel_43201/scripts/gdp_switch.py), compared with AdaPX by [`check_switch.py`](intel_43201/scripts/check_switch.py). **Next: their microprogram.** Work so far is on branch `claude/modest-cannon-w4988r`.
 
 ## Done
 
@@ -18,7 +18,8 @@ Last complete runs, 2026-12-26 (UTC): `run_all.sh` of the 43201 and the 43202 pa
 **43201 and 43202**
 
 2. **Stage 9** (4 operators left): `SEND`, `RECEIVE`, `DELAY_PRCS`, `SEND_PRCS`; carriers, dispatching, timeout, process-level faults. Order:
-   - Suspension and dispatching for `SEND`, `RECEIVE`, `SEND_PRCS`, `DELAY_PRCS`. Send Common and Receive Common are in `port.uc` and `gdp_port.py`; a blocking operator differs in what follows them.
+   - Microprogram of `SEND`, `RECEIVE` and `SEND_PRCS` from the model. Send Common and Receive Common are in `port.uc`. Binding writes S0 to S6, the pointers and both status words, much as `RET` does in `context.uc`; the model leaves loading the environments and the instruction object to the processor. The images need a second process, the testbench an end of the run when the processor idles.
+   - `DELAY_PRCS` needs the delay port and the clock of stage 10.
    - Deadline and delay ports need the processor clock of stage 10.
 3. **Stage 10** (2 operators): `SEND_PSOR`, `READ_PSOR_STATUS`; initialization, interprocessor messages, timers, processor-level faults. Third milestone: start from INIT.
 4. **Stage 11**: two chips with pads, BOUT, master and checker.
@@ -37,7 +38,7 @@ Last complete runs, 2026-12-26 (UTC): `run_all.sh` of the 43201 and the 43202 pa
 
 The order used so far, which kept the reference model independent of the RTL:
 
-1. Read the algorithms in the manual (pp.10-89 to 10-101 and chapter 5), [`object_operators.md`](intel_43202/spec/object_operators.md) and section 6.1 of the [43202 specification](intel_43202/spec/spec.md). Put every gap in its ledger (next number B76), with `ASSUMPTION:` there and in the code.
+1. Read the algorithms in the manual (pp.10-89 to 10-101 and chapter 5), [`object_operators.md`](intel_43202/spec/object_operators.md) and section 6.1 of the [43202 specification](intel_43202/spec/spec.md). Put every gap in its ledger (next number B79), with `ASSUMPTION:` there and in the code.
 2. Write the reference model from the manual, as [`gdp_create.py`](intel_43201/scripts/gdp_create.py) does for creation. `core.OBJECT` and `built()` in `gdp_core.py` control which operators count as built.
 3. Compare the model with AdaPX before writing any RTL: `check_programs.py`.
 4. Write the microprogram. [`create.uc`](intel_43201/microcode/create.uc) shows object locking and checks before the first store. `gen_microcode.py` builds `intel_43201_rom.sv`; `--check` compares it. 2,255 of 4,096 words are used.

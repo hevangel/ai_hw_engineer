@@ -1162,6 +1162,21 @@ the manual while its top element is in the register; the tests leave it out.
 - **B75 — Port Lock in a surrogate operator.** ASSUMPTION: if the first port
   cannot be locked, the surrogate carrier is unlocked again, so that the
   instruction can be repeated. **Open.**
+- **B76 — Carrier lock in SEND PROCESS.** The operator sets First Port Done
+  and Null Surrogate Destination [p.10-100], so Send Common unlocks the current
+  carrier [p.10-91]. That is followed. AdaPX leaves it locked. **Open.**
+- **B77 — Suspension, selection and binding.** The manual names the states and
+  their faults [pp.9-31, 12-30] and describes dispatching in prose [pp.5-6 to
+  5-8, 9-58], without an algorithm. ASSUMPTION, in the order of AdaPX: the
+  context status, SP, DAI and IP go to the context; the process status gets
+  Unbound; the process is unlocked and the processor's current carrier nulled.
+  The processor carrier takes the next process carrier from the dispatching
+  port. The process is locked, its restart area applied, a waited-for message
+  moved to context AD 13, the second port of its carrier set to the saved port
+  or the dispatching port, and the processor state set to execution. **Open.**
+- **B78 — Idling.** With nothing to dispatch the processor carrier waits at the
+  dispatching port and the processor state is idle. Waking up, a stopped
+  processor, processes at the delay port and service periods need stage 10.
 - **D4 — Negate and absolute value. Corrected.** Section 6.2 used to say
   that they do not check their operand, against the fault table of this same
   specification. The comparison with AdaPX exposed it.
