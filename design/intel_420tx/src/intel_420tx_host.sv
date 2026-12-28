@@ -1,9 +1,10 @@
 `timescale 1ns/1ps
 // The 420TX's host bridge as its two chips: the 82424TX (addresses and
-// control) and the 82423TX (data paths). The ports are the 82424TX model's;
-// HD, AD and the control wires between the chips are joined here. The
-// processor's data to and from PCI passes through the 82423TX; memory and
-// cache data, and a PCI master's, still pass through the 82424TX.
+// control) and the 82423TX (all data paths). HD, AD and the control wires
+// between the chips are joined here; the cache's data SRAMs sit on HD (cd_i
+// from them, cd_o to them).
+// ASSUMPTION: A23 (82424TX spec): while a PCI master makes the SRAMs write a
+// line back, the processor is off HD (BOFF# is not modelled).
 module intel_420tx_host #(
     parameter logic [2:0] CPU_TYPE = 3'b010,
     parameter logic [2:0] L2_STRAP = 3'b111
@@ -83,8 +84,9 @@ module intel_420tx_host #(
 );
     logic        hstb_n, hm_p_n, hw_r_n, mstb_n, mh_p_n, mr_w_n;
     logic        pstb_n, pm_h_n, pw_r_n, pcidp;
-    logic [31:0] c_d_o, c_ad_o, h_d_o, h_ad_o;
-    logic        c_ad_oe, h_d_oe, h_ad_oe, irdy_bus_n;
+    logic [31:0] c_d_o, c_ad_o, h_d_o, h_ad_o, hd;
+    logic        c_ad_oe, h_d_oe, h_ad_oe, irdy_bus_n, trdy_bus_n,
+                 devsel_bus_n;
 
     intel_82424tx #(.CPU_TYPE(CPU_TYPE), .L2_STRAP(L2_STRAP)) u_cdc (
         .clk(clk), .rst_n(rst_n), .ads_n(ads_n), .m_io_n(m_io_n),
@@ -92,8 +94,8 @@ module intel_420tx_host #(
         .d_o(c_d_o), .blast_n(blast_n), .smiact_n(smiact_n), .brdy_n(brdy_n),
         .ken_n(ken_n), .cpurst_req(cpurst_req), .init_req(init_req),
         .deturbo(deturbo), .ras_n(ras_n), .cas_n(cas_n), .we_n(we_n), .ma(ma),
-        .md_i(md_i), .md_o(md_o), .md_oe(md_oe), .c_idx(c_idx), .c_dw(c_dw),
-        .cd_o(cd_o), .cd_i(cd_i), .cwe_n(cwe_n), .coe_n(coe_n), .ta_o(ta_o),
+        .c_idx(c_idx), .c_dw(c_dw),
+        .cwe_n(cwe_n), .coe_n(coe_n), .ta_o(ta_o),
         .ta_i(ta_i), .valid_o(valid_o), .valid_i(valid_i), .twe_n(twe_n),
         .dirty_o(dirty_o), .dirty_i(dirty_i), .dwe_n(dwe_n), .ahold(ahold),
         .eads_n(eads_n), .a_o(a_o), .a_oe(a_oe), .memcs_n(memcs_n),
@@ -107,18 +109,24 @@ module intel_420tx_host #(
         .pci_mem_access_en(pci_mem_access_en), .hstb_n, .hm_p_n, .hw_r_n,
         .mstb_n, .mh_p_n, .mr_w_n, .pstb_n, .pm_h_n, .pw_r_n, .pcidp);
 
-    assign irdy_bus_n = irdy_oe ? irdy_n_o : irdy_n_i;
+    assign irdy_bus_n   = irdy_oe ? irdy_n_o : irdy_n_i;
+    assign trdy_bus_n   = tgt_oe ? trdy_n_o : trdy_n_i;
+    assign devsel_bus_n = tgt_oe ? devsel_n_o : devsel_n_i;
 
-    // memory side idle: see the 82424TX's port comment
+    // HD: the SRAMs, the 82423TX, or else the processor (or, for its own
+    // registers, the 82424TX)
+    assign hd   = !coe_n ? cd_i : h_d_oe ? h_d_o : d_i;
+    assign cd_o = hd;
+    assign d_o  = !coe_n ? cd_i : h_d_oe ? h_d_o : c_d_o;
+
     intel_82423tx u_dpu (
-        .clk, .rst_n, .hd_i(d_i), .hdp_i(4'h0), .hd_o(h_d_o), .hdp_o(),
-        .hd_oe(h_d_oe), .md_i(32'h0), .mdp_i(4'h0), .md_o(), .mdp_o(),
-        .md_oe(), .ad_i, .ad_o(h_ad_o), .ad_oe(h_ad_oe), .irdy_n(irdy_bus_n),
-        .trdy_n(trdy_n_i), .devsel_n(devsel_n_i), .hstb_n, .hm_p_n, .hw_r_n,
-        .mstb_n, .mh_p_n, .mr_w_n, .pstb_n, .pm_h_n, .pw_r_n, .fpe(1'b0),
-        .pmode(1'b0), .dpupe_n(), .pcidp);
+        .clk, .rst_n, .hd_i(hd), .hdp_i(4'h0), .hd_o(h_d_o), .hdp_o(),
+        .hd_oe(h_d_oe), .md_i, .mdp_i(4'h0), .md_o, .mdp_o(), .md_oe,
+        .ad_i, .ad_o(h_ad_o), .ad_oe(h_ad_oe), .irdy_n(irdy_bus_n),
+        .trdy_n(trdy_bus_n), .devsel_n(devsel_bus_n), .hstb_n, .hm_p_n,
+        .hw_r_n, .mstb_n, .mh_p_n, .mr_w_n, .pstb_n, .pm_h_n, .pw_r_n,
+        .fpe(1'b0), .pmode(1'b0), .dpupe_n(), .pcidp);
 
-    assign d_o   = h_d_oe ? h_d_o : c_d_o;
     assign ad_o  = h_ad_oe ? h_ad_o : c_ad_o;
     assign ad_oe = c_ad_oe || h_ad_oe;
 

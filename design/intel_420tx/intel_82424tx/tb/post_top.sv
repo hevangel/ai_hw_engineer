@@ -6,6 +6,7 @@ module post_top (
     input  wire logic        post_en,
     input  wire logic        burst_en,
     input  wire logic        hold,
+    input  wire logic        hd_busy,      // a cache line written back is on HD
     input  wire logic [3:0]  mlt,
     input  wire logic        h_req,
     input  wire logic [3:0]  h_cmd,
@@ -47,7 +48,7 @@ module post_top (
     assign ad_oe   = c_ad_oe || h_ad_oe;
 
     intel_82423tx u_dpu (
-        .clk, .rst_n, .hd_i(h_wdata), .hdp_i(4'h0), .hd_o(h_rdata), .hdp_o(),
+        .clk, .rst_n, .hd_i(hd_busy ? 32'hBAD0_BAD0 : h_wdata), .hdp_i(4'h0), .hd_o(h_rdata), .hdp_o(),
         .hd_oe(), .md_i(32'h0), .mdp_i(4'h0), .md_o(), .mdp_o(), .md_oe(),
         .ad_i, .ad_o(h_ad_o), .ad_oe(h_ad_oe),
         .irdy_n(irdy_oe ? irdy_n_o : irdy_n_i), .trdy_n(trdy_n_i),

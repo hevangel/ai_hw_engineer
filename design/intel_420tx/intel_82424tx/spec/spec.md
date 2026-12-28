@@ -96,8 +96,8 @@ hold a request, unchanged, until a one-clock done.
 | PAR even over AD and C/BE#, one clock later, when driving AD | L; A11 |
 | A granted idle master drives AD, C/BE# and PAR | A11 |
 
-The CPU clock and PCICLK are one clock here. In the chipset AD and PAR belong to
-the 82423TX data path unit; only the pins are modelled.
+The CPU clock and PCICLK are one clock here. The data on AD is the 82423TX's;
+this chip drives addresses, its own messages and PAR.
 
 ## DRAM controller
 
@@ -211,6 +211,7 @@ cache disabled and write-through selected, which only invalidates.
 | A20 | The CPU to PCI buffer is four dwords; only memory writes are posted; a burst needs rising consecutive addresses, and ends at STOP#; an abort of a posted write only sets the status bit | L names the buffer and the enables, not these details |
 | A21 | The memory buffer is four dwords; read around write compares 16-byte lines; a master's access is never posted or read around, and waits for it to empty | Own design |
 | A22 | One line of PCI write data is buffered and invalidated once; bursts stop at the line, and at once unless AD[1:0] is 00; 54h bit 0 is taken as it was at the address phase; bit 1 does not concern the target | L for the line boundary (STOP#); the rest own design |
+| A23 | The processor is off HD while a PCI master makes the SRAMs write a line back | BOFF# is not modelled; see The 82423TX |
 
 ## Interface notes
 
@@ -220,13 +221,26 @@ straps. In `intel_82424tx_core`, `io_req` is a one-clock byte access.
 
 ## The 82423TX
 
-The processor's data to and from PCI is not held here: this chip keeps the
-addresses and byte enables of posted writes and drives the 82423TX's host and
-PCI pins (HSTB#, HW/R#, HM/P#, PSTB#, PW/R#, PM/H#) as its
-[assumed protocol](../../intel_82423tx/spec/spec.md#assumed-protocol) says,
-folding PCIDP into PAR. After an abort, PSTB# with IRDY# off drops the dead
-entry. The memory control pins are idle; MD, the cache's data and a PCI
-master's data still pass through this chip.
+This chip has no memory or cache data pins. The 82423TX holds all of it, under
+its [assumed protocol](../../intel_82423tx/spec/spec.md#assumed-protocol):
+
+| Data | Way |
+|---|---|
+| Processor write to DRAM, and a line written back | HD into the memory post buffer (HSTB#) as the write is queued or starts; to MD while MR/W# (the DRAM's WE#) is low; MSTB# removes it |
+| DRAM read for the processor or a line fill | MSTB# takes MD; HSTB# drives it on HD, where the cache SRAMs take a fill |
+| Processor to and from PCI | HD through the PCI post buffer and the read register (PSTB#, HSTB#). After an abort, PSTB# with IRDY# off drops the dead entry |
+| PCI master to and from DRAM | AD through the two PCI-side buffers (PSTB#, MSTB#); a dword without a byte enabled is not kept |
+| Cache SRAMs | On HD. They drive a hit, and hold it a clock for the processor's BRDY# |
+
+Only one of these may use HD or HSTB# in a clock. While a line is written back
+for a PCI master, no processor write data is taken and no read is finished,
+and a processor request does not start in the clock a hit's data is held.
+PCIDP is folded into PAR.
+
+ASSUMPTION A23: a PCI master may make the SRAMs write a line back while the
+processor is in a write cycle and drives HD itself. A board needs BOFF# (or
+data transceivers) there; this model keeps the two apart logically but does not
+drive BOFF#.
 
 ## Not modelled
 

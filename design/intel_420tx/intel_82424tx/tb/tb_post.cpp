@@ -132,6 +132,7 @@ static void tick() {
     if (hold_for > 0) hold_for--;
     else if (!no_hold && std::rand() % 40 == 0) hold_for = std::rand() % 30;
     d->hold = hold_for > 0;
+    d->hd_busy = std::rand() % 8 == 0;    // cache lines written back
 }
 
 // One processor cycle. Returns the clocks until done.

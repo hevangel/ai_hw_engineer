@@ -2,7 +2,7 @@
 // one or two clocks after FRAME# or never, late IRDY#, bursts that resume after
 // a disconnect, byte enables, with posting on and off, and DRAM, decoder and
 // snoop models answering after random waits.
-#include "Vcdc_target.h"
+#include "Vtarget_top.h"
 #include "verilated.h"
 #include <cstdint>
 #include <cstdio>
@@ -12,7 +12,7 @@
 #include <set>
 #include <vector>
 
-static std::unique_ptr<Vcdc_target> d;
+static std::unique_ptr<Vtarget_top> d;
 static int checks, fails;
 #define CHECK(c, what) do { checks++; if (!(c)) { fails++; \
     if (fails < 20) std::printf("FAIL %s:%d %s\n", __func__, __LINE__, what); } \
@@ -154,7 +154,7 @@ static void settle() {
 
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
-    d = std::make_unique<Vcdc_target>();
+    d = std::make_unique<Vtarget_top>();
     d->rst_n = 0; d->frame_n_i = 1; d->irdy_n_i = 1; d->memcs_n = 1; d->enable = 1;
     for (int i = 0; i < 2; i++) { d->clk = 1; d->eval(); d->clk = 0; d->eval(); }
     d->rst_n = 1;

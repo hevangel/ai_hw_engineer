@@ -3,6 +3,29 @@
 `scripts/run_all.sh` passed on 2026-12-26 (Verilator 5.020, SymbiYosys with
 Yices and Yosys 0.72).
 
+## 2026-12-28: all data through the 82423TX
+
+The controller has no memory or cache data pins. The 82423TX holds posted
+write data, DRAM read data and PCI masters' data; the cache SRAMs sit on HD
+(spec, The 82423TX).
+
+Lint, synthesis (7243 cells; the 82423TX 2855) and the formal blocks of both
+chips pass. The cache coherence and posting buffer proofs now model HD and the
+82423TX's buffer outside the block. Simulation: core 360, processor bus 36938,
+PCI master 145918, end to end 1713, DRAM controller 24014, PCI target 790617,
+L2 5578233, CPU to PCI buffer 430406, arbiter, cache and memory buffer 905072
+checks, and the 82423TX 2000000 clocks; 0 failures. In saturn_486 the set-up
+firmware, BIOS self test and cached FreeDOS boot pass.
+
+Seven injected bugs are each caught: an unposted write's data not taken, a PCI
+post during a line written back, a request starting while a hit's data is
+held, an empty dword buffered for a PCI master, its data taken as the
+processor's, a line fill taken from the PCI read register, and a PCI write
+buffered only on TRDY#.
+
+Not covered: BOFF# for a line written back while the processor drives HD
+(A23), and parity on HD and MD.
+
 ## 2026-12-28: cache in front of the memory posting buffer
 
 The path to DRAM is now arbiter, second level cache, posting buffer, DRAM

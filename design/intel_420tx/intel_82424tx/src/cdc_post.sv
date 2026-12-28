@@ -15,6 +15,8 @@ module cdc_post (
     // a PCI master's data is not yet visible: the processor's own cycle, which
     // may be a read of the device that wrote it, does not end until it is
     input  wire logic        hold,
+    // HD is taken by a cache line written back: no write data can be taken
+    input  wire logic        hd_busy,
     // processor side, held until done
     input  wire logic        h_req,
     input  wire logic [3:0]  h_cmd,
@@ -48,11 +50,12 @@ module cdc_post (
 
     logic posted, push, pop, direct;
     assign posted = post_en && h_req && h_cmd == CmdMemWrite;
-    assign push   = posted && count_q != 3'd4;
+    assign push   = posted && count_q != 3'd4 && !hd_busy;
     // The master carries the processor's own cycle only when nothing is queued.
     assign direct = busy_q ? direct_q : count_q == 3'd0;
     logic ran_q, ran_mabort_q, ran_tabort_q;   // direct cycle done, waiting
-    assign m_req  = busy_q || count_q != 3'd0 || (h_req && !posted && !ran_q);
+    assign m_req  = busy_q || count_q != 3'd0
+                    || (h_req && !posted && !ran_q && !(hd_busy && h_cmd[0]));
     assign pop    = !direct && (m_accept || (m_done && (m_mabort || m_tabort)));
 
     assign m_cmd   = direct ? h_cmd : CmdMemWrite;

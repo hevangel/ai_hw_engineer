@@ -1,5 +1,5 @@
-// The processor side with the 82423TX: what the PCI port read is put on the
-// processor's data bus by the data path unit.
+// The processor side with the 82423TX: what the PCI port read, and what DRAM
+// read, is put on the processor's data bus by the data path unit.
 module host_top #(
     parameter logic [2:0] CPU_TYPE = 3'b010,
     parameter logic [2:0] L2_STRAP = 3'b111
@@ -65,7 +65,9 @@ module host_top #(
     output logic             a_oe,
     output logic [5:0]       dram_mode
 );
-    logic        hd_take, hd_oe, take_ad;
+    logic        hd_take, hd_mem, hd_oe, take_ad, hit_hold, wb_busy;
+    assign hit_hold = 1'b0;              // no cache SRAMs here
+    assign wb_busy  = 1'b0;
     logic [31:0] c_d_o, h_d_o;
 
     cdc_bridge #(.CPU_TYPE(CPU_TYPE), .L2_STRAP(L2_STRAP)) u_bridge (
@@ -75,13 +77,15 @@ module host_top #(
     assign take_ad   = pci_req && pci_done && !pci_mabort && !pci_tabort
                        && !pci_cmd[0];
     assign pci_wdata = d_i;
+    assign dram_wdata = d_i;             // HD holds the data of a write
 
     intel_82423tx u_dpu (
         .clk, .rst_n, .hd_i(d_i), .hdp_i(4'h0), .hd_o(h_d_o), .hdp_o(), .hd_oe,
-        .md_i(32'h0), .mdp_i(4'h0), .md_o(), .mdp_o(), .md_oe(),
+        .md_i(dram_rdata), .mdp_i(4'h0), .md_o(), .mdp_o(), .md_oe(),
         .ad_i(pci_rdata), .ad_o(), .ad_oe(), .irdy_n(!take_ad),
-        .trdy_n(!take_ad), .devsel_n(!take_ad), .hstb_n(!hd_take),
-        .hm_p_n(1'b0), .hw_r_n(1'b0), .mstb_n(1'b1), .mh_p_n(1'b1),
+        .trdy_n(!take_ad), .devsel_n(!take_ad), .hstb_n(!(hd_take || hd_mem)),
+        .hm_p_n(hd_mem), .hw_r_n(1'b0),
+        .mstb_n(!(dram_req && dram_done && !dram_we)), .mh_p_n(1'b1),
         .mr_w_n(1'b1), .pstb_n(!take_ad), .pm_h_n(1'b0), .pw_r_n(1'b0),
         .fpe(1'b0), .pmode(1'b0), .dpupe_n(), .pcidp());
 

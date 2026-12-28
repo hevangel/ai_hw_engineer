@@ -53,3 +53,7 @@ BIOS-style sizing.
 those from installed memory) and random attribute map programming with 86Box.
 The write masks were taken from 86Box, so agreement on them is not independent
 evidence. SMRAM, row decode and I/O ports are not compared.
+
+Data: the controller has no data pins. `tb/tb_host.cpp`, `tb/tb_post.cpp`,
+`tb/tb_target.cpp`, `tb/tb_mpost.cpp` and `tb/tb_link.cpp` put the real 82423TX
+beside it; `tb/tb_l2.cpp` and `tb/tb_dram.cpp` model HD and MD themselves.

@@ -47,13 +47,16 @@ static int thru_checks;
 
 // One clock; says who finished.
 static void clock_(bool &h, bool &t, bool &f) {
-    sram->read(*d);
+    static uint32_t hit_data;
+    static bool hit_before;
+    auto srams = [&] { sram->read(*d); };
+    srams();
     d->v_ok = 1;
     d->v_row = d->v_addr >> 4 & 7;
     d->done = 0;
-    sram->read(*d);
+    srams();
     if (d->req) {
-        if (wait_ < 0) wait_ = 1 + std::rand() % 5;
+        if (wait_ < 0) wait_ = 2 + std::rand() % 5;       // DRAM takes clocks
         if (--wait_ <= 0) {
             d->done = 1;
             d->m_rdata = mem[d->addr];
@@ -63,9 +66,12 @@ static void clock_(bool &h, bool &t, bool &f) {
             wait_ = -1;
         }
     }
-    sram->read(*d);
+    srams();
     h = d->h_done; t = d->t_done; f = d->flush_done;
     read_data = d->rdata;
+    if (hit_before) CHECK(!d->coe_n && d->cd_o == hit_data, "a hit stays on HD a clock");
+    hit_before = h && !d->h_we && !d->coe_n;
+    hit_data = d->cd_o;
     sram->write(*d);
 }
 static void edge() { d->clk = 1; d->eval(); d->clk = 0; d->eval(); }

@@ -11,8 +11,9 @@
 3. Done: the cache moved in front of the memory post buffer, and PCI masters
    no longer take data from or put it into the cache SRAMs, so no transfer now
    needs a path this chip lacks.
-4. Memory data through this chip: the controller's cache and posting blocks
-   keep only addresses; the cache SRAMs' data sits on HD; the DRAM controller
-   loses its data pins. The processor's reads of the controller's own
-   registers also need a way to HD, or the controller keeps driving it.
-5. PCI masters' memory data through this chip's two PCI-side buffers.
+4. Done: memory data through this chip. The controller's cache, posting and
+   DRAM blocks keep only addresses, the cache SRAMs sit on HD, and PCI masters'
+   data goes through the two PCI-side buffers.
+5. Left: BOFF# for a line written back while the processor drives HD
+   (controller spec A23), and byte parity on MD and HD, which the chip set
+   model ties off.

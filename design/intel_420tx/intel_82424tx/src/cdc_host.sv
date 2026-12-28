@@ -45,9 +45,11 @@ module cdc_host (
     output logic [31:2]      dram_addr,
     output logic [2:0]       dram_row,
     output logic [3:0]       dram_be,
-    output logic [31:0]      dram_wdata,
     input  wire logic        dram_done,
-    input  wire logic [31:0] dram_rdata,
+    // HD: the SRAMs are still driving a hit; they are writing a line back
+    input  wire logic        hit_hold,
+    input  wire logic        wb_busy,
+    output logic             hd_mem,     // HSTB#: the data read from DRAM
     // second level cache flush
     output logic             flush_req,
     input  wire logic        flush_done,
@@ -135,7 +137,6 @@ module cdc_host (
     assign dram_addr  = a_q;
     assign dram_row   = mem_row;
     assign dram_be    = fill ? 4'hF : be_q;
-    assign dram_wdata = data_q;
 
     logic [3:0]  cmd_q;
     logic [31:0] pci_ad_q;
@@ -144,7 +145,11 @@ module cdc_host (
     assign pci_cmd   = cmd_q;
     assign pci_ad    = pci_ad_q;
     assign pci_be    = be_q;
-    assign hd_take   = state_q == StReady && pci_data_q;
+    logic        mem_data_q;               // the data on HD is memory's
+    logic        wait_hd;                  // for HD to be free
+    assign wait_hd = wb_busy && (pci_data_q || mem_data_q && !hit_hold);
+    assign hd_take = state_q == StReady && pci_data_q && !wait_hd;
+    assign hd_mem  = state_q == StReady && mem_data_q && !hit_hold && !wait_hd;
 
     // A special cycle that ends in master abort is not an error (82434LX
     // 3.2.5).
@@ -178,7 +183,7 @@ module cdc_host (
         endcase
     end
 
-    assign brdy_n = state_q != StReady;
+    assign brdy_n = state_q != StReady || wait_hd;
     assign d_o = data_q;
 
     always_ff @(posedge clk) begin
@@ -187,6 +192,7 @@ module cdc_host (
             mio_q <= 1'b0; dc_q <= 1'b0; wr_q <= 1'b0; smm_q <= 1'b0;
             a_q <= '0; be_q <= '0; data_q <= '0; lane_q <= '0;
             cmd_q <= '0; pci_ad_q <= '0; pci_data_q <= 1'b0;
+            mem_data_q <= 1'b0;
         end else begin
             unique case (state_q)
                 StIdle: if (!ads_n) begin
@@ -202,6 +208,7 @@ module cdc_host (
                 StDecode: begin
                     lane_q <= '0;
                     pci_data_q <= 1'b0;
+                    mem_data_q <= 1'b0;
                     data_q <= wr_q ? d_i : 32'h0;
                     if (is_mem) begin
                         cmd_q <= wr_q ? CmdMemWrite : CmdMemRead;
@@ -243,7 +250,7 @@ module cdc_host (
                     if (lane_q == 2'd3) state_q <= StReady;
                 end
                 StDram: if (dram_done) begin
-                    if (!wr_q) data_q <= dram_rdata;
+                    mem_data_q <= !wr_q;
                     state_q <= StReady;
                 end
                 StPci: if (pci_done) begin
@@ -255,7 +262,7 @@ module cdc_host (
                     state_q <= StReady;
                 end
                 StFlush: if (flush_done) state_q <= StReady;
-                StReady: state_q <= blast_n ? StNext : StIdle;
+                StReady: if (!wait_hd) state_q <= blast_n ? StNext : StIdle;
                 default: state_q <= StIdle;
             endcase
         end
@@ -276,6 +283,14 @@ module cdc_host (
         if (dram_req) assert (is_mem && mem_to_dram && (!fill || dram_be == 4'hF));
         if (io_we) assert (is_io && wr_q);
         if (hd_take) assert (!brdy_n && !wr_q);
+        if (hd_mem) assert (!brdy_n && !wr_q && !hd_take);
+        if (mem_data_q && state_q != StIdle && state_q != StNext
+            && state_q != StDecode) assert (state_q == StReady && !wr_q);
+        // one source: both flags are cleared in StDecode, and a cycle then goes
+        // to DRAM or to PCI
+        assert (!(mem_data_q && pci_data_q));
+        if (state_q == StDram || state_q == StPci)
+            assert (!mem_data_q && !pci_data_q);
         // the flag is set only as a PCI read finishes, and cleared in StDecode
         if (pci_data_q && state_q != StIdle && state_q != StNext
             && state_q != StDecode) assert (state_q == StReady && !wr_q);
@@ -287,7 +302,7 @@ module cdc_host (
         // A request stays, unchanged, until it is done
         if ($past(dram_req && !dram_done))
             assert (dram_req && $stable({dram_we, dram_code, dram_addr, dram_row,
-                                         dram_be, dram_wdata}));
+                                         dram_be}));
         if ($past(flush_req && !flush_done)) assert (flush_req);
         if ($past(pci_req && !pci_done))
             assert (pci_req && $stable({pci_cmd, pci_ad, pci_be}));

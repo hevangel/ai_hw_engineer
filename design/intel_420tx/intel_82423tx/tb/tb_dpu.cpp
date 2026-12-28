@@ -106,7 +106,7 @@ int main(int argc, char **argv) {
         Word hw{d.hd_i, uint8_t(d.pmode ? d.hdp_i : par(d.hd_i))};
         hm.step(false, h_write && d.hm_p_n, m_write && d.mh_p_n, hw, "hm");
         hp.step(false, h_write && !d.hm_p_n, ph_write && (xfer || d.irdy_n), hw, "hp");
-        pm.step(false, on && d.pm_h_n && d.pw_r_n && xfer, m_write && !d.mh_p_n,
+        pm.step(false, on && d.pm_h_n && d.pw_r_n, m_write && !d.mh_p_n,
                 Word{d.ad_i, par(d.ad_i)}, "pm");
         mp.step(!d.pm_h_n, m_read && !d.mh_p_n, pm_read && xfer,
                 Word{d.md_i, uint8_t(d.mdp_i)}, "mp");

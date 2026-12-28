@@ -49,3 +49,6 @@ invalid cache: every processor or PCI read of it returns the value last
 written. Invariants tie the tag, valid, dirty and data bits to DRAM through
 fills, write-backs and flushes, and a PCI master never writes the data SRAMs.
 Not proved: that a flush ends.
+
+The two data proofs model what is outside the block: HD and the SRAMs for the
+cache, and the 82423TX's memory post buffer for the posting buffer.

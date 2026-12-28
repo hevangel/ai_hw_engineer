@@ -14,7 +14,7 @@ controller, which then needed only addresses and control.
 Intel's full data sheet was not located. The pins and features follow its
 one-page summary; the control protocol is assumed. In
 [`intel_420tx_host`](../src/intel_420tx_host.sv) it carries the processor's
-data to and from PCI; the memory paths are not yet connected.
+data: processor, cache and PCI, both ways.
 
 - [Specification](spec/spec.md)
 - [Implementation plan](plans/implementation_plan.md)

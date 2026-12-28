@@ -10,14 +10,15 @@ static std::unique_ptr<Vcdc_dram> d;
 static DramModel m;
 static int checks, fails;
 static long clocks;
+static uint32_t md_write, md_read;       // what MD is driven with; what MSTB# took
 #define CHECK(c, what) do { checks++; if (!(c)) { fails++; \
     std::printf("FAIL %s:%d %s\n", __func__, __LINE__, what); } } while (0)
 
 static void tick() {
     d->eval();
-    d->md_i = m.clock(d->ras_n, d->cas_n, d->we_n, d->ma,
-                      d->md_oe ? uint32_t(d->md_o) : 0xFFFFFFFFu);
-    d->eval();
+    const uint32_t md = m.clock(d->ras_n, d->cas_n, d->we_n, d->ma,
+                                d->we_n ? 0xFFFFFFFFu : md_write);
+    if (!d->mstb_n && d->we_n) md_read = md;
     d->clk = 1; d->eval(); d->clk = 0; d->eval();
     clocks++;
 }
@@ -25,7 +26,7 @@ struct Acc { uint32_t data; int clocks; };
 static Acc access(bool we, uint32_t addr, int row, unsigned be = 0xF,
                   uint32_t v = 0, bool code = false) {
     d->req = 1; d->we = we; d->code = code; d->addr = addr >> 2; d->row = row;
-    d->be = be; d->wdata = v;
+    d->be = be; md_write = v;
     int n = 0;
     for (;; n++) {
         d->eval();
@@ -33,7 +34,7 @@ static Acc access(bool we, uint32_t addr, int row, unsigned be = 0xF,
         if (n > 40) { CHECK(false, "request hangs"); break; }
         tick();
     }
-    Acc r{d->rdata, n};
+    Acc r{md_read, n};
     tick();
     d->req = 0;
     return r;

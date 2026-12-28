@@ -4,13 +4,14 @@ module host_props (input logic clk);
                               dram_done, pci_done, pci_mabort, pci_tabort;
     (* anyseq *) logic [31:2] a;
     (* anyseq *) logic [3:0]  be_n;
-    (* anyseq *) logic [31:0] d_i, dram_rdata;
-    logic        hd_take;
+    (* anyseq *) logic [31:0] d_i;
+    (* anyseq *) logic        hit_hold, wb_busy;
+    logic        hd_take, hd_mem;
 
     logic        rst_n = 1'b0;
     logic        brdy_n, ken_n, cpurst_req, init_req, deturbo, dram_req,
                  dram_we, pci_req, pci_mem_access_en;
-    logic [31:0] d_o, dram_wdata, pci_ad;
+    logic [31:0] d_o, pci_ad;
     logic [31:2] dram_addr;
     logic [2:0]  dram_row;
     logic [3:0]  dram_be, pci_cmd, pci_be;
