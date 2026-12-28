@@ -53,7 +53,14 @@ These were first left open and were fixed the same day.
 - **The Cyrix 5x86 had no `LOCK#` either.** It uses the 80486DX pipeline with its own cache. Its cache also answered snoops only when idle, so a master that owned the bus could wait for ever. Both are fixed. No bench had snooped while a transfer was waiting.
 - **Rule:** when a finding names one member of a family, check the others for it, and check each one's own manual before changing it.
 
+## Finding 3 on the 80286 (2026-12-28)
+
+- **No descriptor update had `LOCK#`.** Against the second master, the CPU undid about 1490 Accessed and 1600 Busy updates in a run. IRET was the worst case: it read the outgoing access byte before the 14-word save and wrote it back after it.
+- **A processor-extension word had no lock either.** HOLD came between its two halves about 1000 times in a run.
+- **Fix:** each read, check and write is one locked group. IRET and JMP read the byte again just before they clear Busy. Removing any one of eight locks makes the new cases fail.
+- **An 80286 test had to change.** It required `LOCK#` to stay high after a LOCK prefix that raises #GP. It now allows the locked gate and descriptor reads of that exception.
+
 ## Left open
 
 - P and the type of a descriptor are not checked again after the locked read.
-- 80286 descriptor updates and processor-extension transfers have no lock.
+- On the 80286, HOLD can come between the INTA cycles and the gate read. Intel's table 3-5 locks them together. The data does not change.

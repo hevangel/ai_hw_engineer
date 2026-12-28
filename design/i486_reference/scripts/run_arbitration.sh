@@ -26,6 +26,9 @@ for gen in 386 486 586; do program "pm$gen" pm "$gen" 1500 0 0; done
 program pm586cross pm 586 300 0 1
 for gen in 386 486 586; do program "tss$gen" tss "$gen" 300 0 0; done
 program inta inta 286 0 0 0
+program pm286 pm286 286 1500 0 0
+program tss286 tss286 286 300 0 0
+program pe286 pe286 286 300 0 0
 
 i386=$root/intel_80386/intel_80386dx/src
 x87=$root/intel_8087/src
@@ -92,7 +95,11 @@ cases() { # model: one run per line, program and plusargs
                 echo "pm486 +ops=c00 +gap=12 +modes=$mode"; echo "tss486 +ops=400 +gap=12 +tss +modes=$mode"
             done
             echo "arb486 +modes=3 +gap=15 +waits=0" ;;
-        286) echo "arb286 +gap=30"; echo "arb286 +gap=30 +waits=0 +seed=2"; echo "inta +inta" ;;
+        286) echo "arb286 +gap=30"; echo "arb286 +gap=30 +waits=0 +seed=2"; echo "inta +inta"
+            for mode in 1 2; do
+                echo "pm286 +ops=400 +gap=12 +seed=$mode"; echo "tss286 +ops=400 +gap=12 +tss +seed=$mode"
+                echo "pe286 +pe +ops=10 +gap=10 +seed=$mode"
+            done ;;
         p5)
             echo "arb586smc +n=60 +smc=1 +modes=1"; echo "arb586smc +n=60 +smc=1 +modes=2"
             echo "arb586smc +n=60 +smc=1 +modes=7 +waits=5"; echo "pm586cross +ops=600 +gap=40 +modes=1"

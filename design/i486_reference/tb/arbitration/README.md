@@ -20,6 +20,8 @@ Models: `8086`, `8088`, `286`, `386dx`, `386sx`, `dlc` and `slc` (Cx486), `ref`
 | `arb.s` | Locked counters, an `XCHG` spin lock, ordered mailboxes and words at odd addresses |
 | `pm.s` | The CPU sets Accessed and Dirty bits while the master changes other bits of the same entry |
 | `tss.s` | Task switches and LTR set and clear the Busy bit while the master changes the DPL of the same descriptor |
+| `pm286.s`, `tss286.s` | The same for the 80286: Accessed on segment loads, and Busy on JMP, CALL, IRET, LTR and a task gate |
+| `pe286.s` | 80286: words for a processor extension, at even and odd addresses |
 | `inta.s` | 80286: Ti states between the two INTA cycles |
 | `master.svh` | The second master and the final checks |
 | `tb86.sv` to `tbp5.sv`, `tbcx5.sv` | One bench for each bus |
@@ -33,8 +35,9 @@ What a run detects:
 - **386 family:** a code fetch with `LOCK#` low. **Pentium:** `LOCK#` high, or a
   write-back that no snoop asked for, between a locked read and its write.
 
-Three buses have checks of their own:
+Four buses have checks of their own:
 
+- **80286 (`+pe`):** inside a processor-extension word there is no HLDA, and `LOCK#` stays low.
 - **386DX (`+split`):** HOLD is granted between the two cycles of a misaligned transfer.
 - **Pentium (`+pins`):** an inquiry during a write-back causes no second one, and HLDA
   follows HOLD while BOFF# is low.
@@ -53,4 +56,4 @@ text of Intel's and AMD's manuals. The programs were translated from NASM to GNU
 
 - A locked read of a dirty line in the Cyrix 5x86. Its cache bench covers it.
 - The AMD K5, which has its own cache and bus benches.
-- 80286 descriptor updates and processor-extension transfers.
+- 80286: the Accessed bit of a code segment. Only the formal check covers its lock.
