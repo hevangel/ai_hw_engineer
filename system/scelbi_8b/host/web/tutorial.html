@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SCELBI 8B · Tutorial</title>
+<style>
+body {margin:0 auto; padding:5vh 6vw; max-width:42rem; background:#faf8f1; color:#172c34; font:1.12rem/1.6 system-ui}
+h1 {font: bold clamp(2rem,5vw,3rem)/1.12 Georgia}
+header,h2 {font:bold 1rem monospace; color:#00685e; letter-spacing:.05em; text-transform:uppercase}
+h2 {margin-top:2rem}
+section {margin:2rem 0; padding:1.4rem; border-left:4px solid #007568; background:#e2efe9}
+section h2 {margin:0}
+summary {cursor:pointer; font-weight:bold; color:#005951}
+</style>
+<header>Computer architecture · SCELBI 8B</header>
+<main>
+<h1>How does BASIC fit on an 8008?</h1>
+<h2>What changed</h2>
+<p>The 8B paired up to 16 KiB with a serial terminal. SCELBAL turns a small machine into an interactive programming environment.</p>
+<h2>How it works</h2>
+<p>A 14-bit address selects 16,384 bytes shared by interpreter, program and data. Serial I/O is bit-banged. Software samples or emits one bit at a time, so even printing a prompt consumes processor time.</p>
+<section>
+<h2>Try it on paper or at the panel</h2>
+<p>At the SCELBAL prompt compare PRINT 7 with PRINT 12345. At 110 bits per second and 11 bits per character, how much extra line time do four digits require?</p>
+<details><summary>Check your reasoning</summary>
+<p>Four characters cost 44 bits, or 0.4 seconds, before any formatting overhead. Increasing CPU speed alone cannot shorten the terminal bit period.</p></details>
+</section>
+</main>
+<a href="./" onclick="if (history.length === 1) window.close()">Return to the front panel</a>
+</html>

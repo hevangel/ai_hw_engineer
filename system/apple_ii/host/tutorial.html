@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Apple II · Tutorial</title>
+<style>
+body {margin:0 auto; padding:5vh 6vw; max-width:42rem; background:#faf8f1; color:#172c34; font:1.12rem/1.6 system-ui}
+h1 {font: bold clamp(2rem,5vw,3rem)/1.12 Georgia}
+header,h2 {font:bold 1rem monospace; color:#00685e; letter-spacing:.05em; text-transform:uppercase}
+h2 {margin-top:2rem}
+section {margin:2rem 0; padding:1.4rem; border-left:4px solid #007568; background:#e2efe9}
+section h2 {margin:0}
+summary {cursor:pointer; font-weight:bold; color:#005951}
+</style>
+<header>Computer architecture · Apple II</header>
+<main>
+<h1>Why can a screen cost so little hardware?</h1>
+<h2>What changed</h2>
+<p>The Apple II shared main RAM between video and the 6502. A character on the screen is also a byte your program can edit.</p>
+<h2>How it works</h2>
+<p>Video fetches and CPU accesses occupy different clock phases. In text page one the address of column zero in row r is 1024 + 128 × (r mod 8) + 40 × floor(r / 8). The wiring saves counters but complicates software.</p>
+<section>
+<h2>Try it on paper or at the panel</h2>
+<p>In BASIC try POKE 1024,193 and POKE 1152,194. Predict the location of the B. Where would POKE 1064,195 put a C?</p>
+<details><summary>Check your reasoning</summary>
+<p>B is one row below A. C is eight rows below A. Adding 40 advances to the next block of interleaved rows.</p></details>
+</section>
+</main>
+<a href="./" onclick="if (history.length === 1) window.close()">Return to the front panel</a>
+</html>

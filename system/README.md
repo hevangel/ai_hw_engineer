@@ -48,6 +48,22 @@ and a host bridge for external storage, media and user input.
 | IBM System/360 Model 195 (2195 flagship functional RTL system) | 1971 | Shared S/360 CPU + High-Speed Buffer Storage (`ibm_s360_cache`) + Tomasulo OOO FP (`ibm_s360_tomasulo_fp`), 128 KiB sim core, 3 channels, 2702/2741 | [ibm_s360_model195/](ibm_s360_model195/) |
 | Intel486 on the 420TX PCI chipset (test board; boots FreeDOS with the Bochs BIOS) | 1992 | 486 reference model, 82424TX, 82378IB | [saturn_486/](saturn_486/) |
 
+Each web front panel includes a **Tutorial** link. Open it alongside the
+machine for an architecture lesson, an exercise and a worked answer.
+
+## Configurable x86 labs
+
+Run with `--rtl` for the repository CPU and ISA designs, diagnostic ROM
+and downloadable VCD bus trace. The same panel offers a QEMU engine with
+SeaBIOS and floppy boot. Dates identify the CPU family debut.
+
+| CPU family | First year | Board profile | System |
+|---|---|---|---|
+| 486 | 1989 | Socket 3, ISA, 16 MiB | [Generic 486](generic_486/) |
+| Pentium | 1993 | Socket 4 RTL with ISA or Socket 7 QEMU with ISA and PCI, 32 MiB | [Generic Pentium](generic_pentium/) |
+
+## Historical references
+
 The requested Atari 2600 reconstruction is tracked in the
 [MOS series ledger](../plans/mos_historical_series.md); the Commodore 64,
 Nintendo NES and Super Nintendo are implemented (the C64 overview is below).

@@ -699,6 +699,8 @@ static void handle_client(int fd)
          strncmp(path, "/waveform.fst", plen) == 0)) {
         if (plen == 1 && path[0] == '/') {
             respond_file(fd, "index.html", CT_HTML);
+        } else if (plen == 14 && strncmp(path, "/tutorial.html", plen) == 0) {
+            respond_file(fd, "tutorial.html", CT_HTML);
         } else if (plen == 11 && strncmp(path, "/state.json", plen) == 0) {
             respond_state(fd);
         } else if (plen == 13 && strncmp(path, "/waveform.fst", plen) == 0) {
