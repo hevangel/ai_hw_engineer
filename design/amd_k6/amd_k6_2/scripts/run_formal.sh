@@ -6,6 +6,7 @@ set -eu
 cd "$(dirname "$0")/../.."                        # some builds of Yosys see nothing outside of the current folder
 . amd_k6/scripts/common.sh
 WORK=amd_k6_2/work
+export LIMIT=${LIMIT:-7200}                          # seconds for each proof. `sched` takes more than half an hour
 PKG=amd_k6/src/k6_pkg.sv
 mkdir -p "$WORK/formal"
 . amd_k6/scripts/prove.sh

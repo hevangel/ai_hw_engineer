@@ -130,6 +130,8 @@ module k6_tlb
     logic  f_ok, f_big, f_two, f_g;
     tlbe_t f_e;
     logic  f_new;
+    logic  f_stay;                             // a global page was there when CR3 was written
+    always_ff @(posedge clk) f_stay <= rst_n && hit[0] && f_g && flush && keep && !inv_v;
     logic  f_page;
     always_ff @(posedge clk) if (!rst_n) f_page <= fill_v;
     assign f_new = fill_v && (fill_ent.big ? fill_la[19:10] == f_la[19:10] : fill_la == f_la);
@@ -161,7 +163,8 @@ module k6_tlb
         for (int w = 0; w < WAYS; w++) if (v[w][f_la[S-1:0]]) assert (!e[w][f_la[S-1:0]].big);
         for (int i = 0; i < BIG; i++) if (bv[i]) assert (be[i].big);
         if (hit[0]) assert (f_ok && ent[0] == f_e && ent[0].big == f_big);
-        // A global page stays until it is removed on purpose or replaced
+        assert (!f_stay || hit[0]);
+        // What the bit G of an entry says is that of the page
         for (int w = 0; w < WAYS; w++) if (v[w][f_la[S-1:0]] && tag[w][f_la[S-1:0]] == f_la[19:S]) assert (g[w][f_la[S-1:0]] == f_g);
         for (int i = 0; i < BIG; i++) if (bv[i] && btag[i] == f_la[19:10]) assert (bg[i] == f_g);
     end

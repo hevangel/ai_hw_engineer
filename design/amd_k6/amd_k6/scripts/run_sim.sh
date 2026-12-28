@@ -32,8 +32,11 @@ build core
 for m in 6 7; do
     verilator --cc --exe --build -j "$JOBS" -O3 -Wno-fatal -Wno-lint -Wno-style --public-flat-rw -MAKEFLAGS OPT_FAST=-O1 -y src \
         --Mdir "work/k6_$m" --top-module tb_k6 -GMODEL=$m -o Vtb_k6 src/k6_pkg.sv tb/tb_k6.sv tb/k6.cpp > "work/build_k6_$m.log" 2>&1 || { tail -n 30 "work/build_k6_$m.log"; exit 1; }
-    "./work/k6_$m/Vtb_k6" "$m"
 done
+# They take the longest and run next to the other tests
+tops=()
+for m in 6 7; do "./work/k6_$m/Vtb_k6" "$m" > "work/k6_$m.log" 2>&1 & tops+=($!); done
+trap 'kill "${tops[@]}" 2> /dev/null || true' EXIT
 export PYTHON
 ./work/mmx/Vtb_mmx "${SEED:-1}" "$((${COUNT:-3000} * 1000))"
 # Four seeds of the bus unit, 200 bus clocks for each random program
@@ -55,4 +58,8 @@ done | xargs -P "$JOBS" -L 1 bash -c \
         sys | segments | protect | switch | pins) exec "$PYTHON" "tb/test_$2.py" work/core/Vtb_core ;;
     esac
     "$PYTHON" "tb/test_$2.py" "work/$2/Vtb_$2" "$0" "$([ "$2" = core ] && echo $(($1 / 3)) || echo "$1")" "$3"' "${SEED:-1}" "${COUNT:-3000}"
+for m in 6 7; do
+    wait "${tops[$((m - 6))]}" || { tail -n 20 "work/k6_$m.log"; exit 1; }
+    tail -n 2 "work/k6_$m.log"
+done
 echo "PASS: simulation"

@@ -29,12 +29,23 @@ do not fit its comments; the test uses the offsets that the comments mean.
 | The shared MMX units also took an operand from unit Y when Y had no operation, and results were partly 0 | Random MMX programs against the host | They look at the valid bit |
 | PREFETCH asked for the start of the line instead of the addressed quadword | Rule from DS2 on the bus | The first transfer is the addressed one |
 | INVLPG lost against a CR3 write in the same clock, so that a global page stayed. The microcode never does both at once | Proof `tlb` | INVLPG wins |
+| After `k6_mmx` was split, its multiplier and shifter ignored the bit for a 32-bit source. The decoder sets it for MOVD only, so no program could show it | Unit bench of the K6 | `k6_mmx` works as before |
 
-None of these faults is in the K6: it has neither the prefetching nor the buffer, nor two multimedia units.
+None of these faults is in the K6 as it was: it has neither the prefetching nor the buffer, nor two multimedia units.
 
 ## Planted faults
 
-@@MUTANTS@@
+Each of 17 single faults was put into a copy, and the check for that unit had to fail; the unchanged copies pass.
+
+| Unit | Check | Faults, all found |
+| --- | --- | --- |
+| Write merge buffer | Proof `wmb` | Merging into another quadword; merging while the buffer goes out; byte enables of the last contents; a load that overtakes; order reported too early; no limit of 16 clocks |
+| TLB | Proof `tlb` | CR3 removes global pages, or keeps all pages; bit G not stored |
+| 3DNow! adder | `tb_3dnow` | PFSUBR as PFSUB; no sticky bit; maximum of -0; PF2ID saturates one binade late |
+| 3DNow! multiplier | `tb_3dnow` | Ties not to even; overflow at 256; no bias in PFRCPIT2; first step of the square root as that of the reciprocal |
+
+The first version of the TLB proof missed one of them, a CR3 write that removes global pages too: that loses time but gives no wrong
+translation. The property that they stay was added.
 
 ## Limits
 

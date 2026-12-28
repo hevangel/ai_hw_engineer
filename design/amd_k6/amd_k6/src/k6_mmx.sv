@@ -11,9 +11,11 @@ module k6_mmx
     output logic [63:0] res,            // of everything but the multiplications, in the same clock
     output logic [63:0] mul_res         // of those, one clock later
 );
-    logic [63:0] alu, shifted;
+    logic [63:0] alu, shifted, b;
+    // Own (see k6_pkg): bit 25 takes a 32-bit source. The decoder sets it for MOVD only
+    assign b = op[25] ? {32'd0, src2[31:0]} : src2;
     k6_mmx_alu u_alu (.op, .src1, .src2, .res(alu));
-    k6_mmx_shift u_shift (.op, .a(src1), .b(src2), .res(shifted));
-    k6_mmx_mul u_mul (.clk, .code(op[33:26]), .a(src1), .b(src2), .res(mul_res));
+    k6_mmx_shift u_shift (.op, .a(src1), .b, .res(shifted));
+    k6_mmx_mul u_mul (.clk, .code(op[33:26]), .a(src1), .b, .res(mul_res));
     assign res = mm_unit(op) == MM_SHIFT ? shifted : alu;
 endmodule

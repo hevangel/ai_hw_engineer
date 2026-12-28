@@ -29,6 +29,7 @@ module k6_mmx2
     assign x_res = x_u == MM_SHIFT ? shifted : x_alu;
     assign y_res = y_u == MM_SHIFT ? shifted : y_alu;
 
+    // Bit 25 of an operation (a 32-bit source) counts in the ALUs only: the decoder sets it for MOVD and nothing else
     logic [7:0]  mul_c, td_c;
     logic [63:0] mul_a, mul_b;
     logic        whole;
