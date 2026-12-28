@@ -2133,6 +2133,7 @@ first-shipment month is asserted.
 | 1996 | 3dfx Voodoo Graphics (SST-1) FBI | Frame Buffer Interface for the PCI 3D accelerator. Interpolated triangles, depth, fog, alpha blending and RGB565 dithering | [3dfx_voodoo_graphics/fbi](3dfx_voodoo_graphics/fbi/) |
 | 1996 | 3dfx Voodoo Graphics (SST-1) TMU | Perspective texture mapping, mip addressing, format conversion and filtering | [3dfx_voodoo_graphics/tmu](3dfx_voodoo_graphics/tmu/) |
 | 1996 (*Microprocessor Report*, Mar 25, 1996) | AMD K5 (AMD-K5, 5K86) | Four-way superscalar out-of-order x86 with a 16-entry reorder buffer, predecoded 16 KB instruction and 8 KB MESI data caches, pipelined x87 and the Pentium-compatible 64-bit bus; Models 0 to 3 | [amd_k5](amd_k5/amd_k5/) |
+| 1997 (AMD data sheet 20695) | AMD K6 (Models 6 and 7) | Out-of-order x86 from NexGen's Nx686: 24-operation scheduler, six issues per clock, 32+32 KB sectored caches, MMX, Socket 7 bus. **In progress: the instruction decoder, the integer core, the caches, the bus unit, the microcode with real, protected and V86 mode, SMM, debugging, the floating-point unit, MMX, branch prediction, Model 7, the self-test, boundary scan, clock control and the top module exist, and Doom and Quake run on it** | [amd_k6](amd_k6/amd_k6/) |
 | 1993* (Pub. # 09075 Rev. E, Feb 1993) | AMD Am29005 | Cost-reduced 32-bit three-bus 29K RISC processor: Am29000 core without MMU/TLB or BTC (`mpgm_o` forced `00`); 4-stage oracle + 1997 G11 boot ROM simulation PASS, SBY bmc/prove/cover PASS, Yosys synthesis clean | [amd_am29005](amd_am29xxx/members/am29005/) |
 | 1991* (29K Programming Guide; Pub. # 18150 Rev. A, Aug 1993) | AMD Am29030 | Two-bus 32-bit 29K RISC processor: 8 KB 2-way synchronous-SRAM instruction cache, 8/16/32-bit dynamic bus sizing, IEEE 1149.1 JTAG (`IDCODE=0x00029030`); 3-stage oracle + cache benchmark + G11 boot ROM PASS, SBY PASS, Yosys synthesis clean | [amd_am29030](amd_am29xxx/members/am29030/) |
 | 1991* (29K Programming Guide; Pub. # 18150 Rev. A, Aug 1993) | AMD Am29035 | Two-bus 32-bit 29K RISC processor: 4 KB direct-mapped instruction cache (`CFG.PRL=0x60`), 8/16/32-bit bus sizing, IEEE 1149.1 JTAG (`IDCODE=0x00029035`); 3-stage oracle + cache benchmark + G11 boot ROM PASS, SBY PASS, Yosys synthesis clean | [amd_am29035](amd_am29xxx/members/am29035/) |
@@ -3702,6 +3703,7 @@ Family issues own the corresponding root folder; physical chips use member sub-i
 - [amd_am486](amd_am486/README.md)
 - [amd_am5x86](amd_am5x86/README.md)
 - [amd_k5](amd_k5/README.md)
+- [amd_k6](amd_k6/README.md)
 - [intel_8086_8088](intel_8086_8088/README.md)
 - [intel_80386](intel_80386/README.md)
 - [intel_80387](intel_80387/README.md)
