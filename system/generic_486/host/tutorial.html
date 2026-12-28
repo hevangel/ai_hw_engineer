@@ -20,7 +20,13 @@ summary {cursor:pointer; font-weight:bold; color:#005951}
 <h2>How it works</h2>
 <p>A cache hit can supply an instruction without another external memory transaction. A DX2 can run its core at twice the external clock, so repeated hits matter. ISA cards still operate on the slower peripheral bus. This lab exposes feature differences through CPUID, without simulating those timings.</p>
 <section>
-<h2>Try it on paper or at the panel</h2>
+<h2>Trace the RTL board</h2>
+<p>Power off, choose Repository RTL and Cyrix Cx486DX, then power on. The first line shows the value in DX at reset. Why read that value before probing the cards?</p>
+<details><summary>Check the register and bus</summary>
+<p>This model starts with DX equal to 0x041A. The ROM saves it before loading port addresses into DX for IN and OUT. Save 256 clocks and look for valid I/O reads of port 0x64. They repeat because the monitor polls keyboard status while waiting for a character.</p></details>
+</section>
+<section>
+<h2>Compare QEMU profiles</h2>
 <p>Boot the Intel 486DX. Record Family, Model and x87 FPU. Power off, choose the SX and add a Sound Blaster. Boot again. Which change explains the FPU result?</p>
 <details><summary>Check your reasoning</summary>
 <p>Family stays 4 and the model changes. The SX profile clears bit 0 of CPUID leaf 1 EDX. An ISA sound card cannot change CPU flags. Early physical 486 chips could lack CPUID altogether.</p></details>

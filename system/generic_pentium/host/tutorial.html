@@ -20,7 +20,13 @@ summary {cursor:pointer; font-weight:bold; color:#005951}
 <h2>How it works</h2>
 <p>The U pipeline accepts more instruction types than V. Two simple independent operations may pair, but a second operation that needs the first result generally waits. Later MMX chips added packed integer operations that apply one instruction to several lanes. This emulator exposes feature flags without modeling issue timing.</p>
 <section>
-<h2>Try it on paper or at the panel</h2>
+<h2>Trace the RTL board</h2>
+<p>Power off, choose Repository RTL and Intel Pentium P5, then power on. The first line shows the value in DX at reset. Why read that value before probing the cards?</p>
+<details><summary>Check the register and bus</summary>
+<p>This model starts with DX equal to 0x0517. The ROM saves it before loading port addresses into DX for IN and OUT. Save 256 clocks and look for valid I/O reads of port 0x64. They repeat because the monitor polls keyboard status while waiting for a character.</p></details>
+</section>
+<section>
+<h2>Compare QEMU profiles</h2>
 <p>Boot a P54C with ISA VGA. Power off and select Pentium MMX with PCI VGA. Compare CPUID output. Then change only the display. What tells software it may use packed instructions?</p>
 <details><summary>Check your reasoning</summary>
 <p>Both processors report family 5. MMX sets bit 23 in EDX for CPUID leaf 1. Changing the display bus leaves that bit unchanged. PCI devices have a separate configuration space.</p></details>

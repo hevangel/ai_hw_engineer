@@ -53,15 +53,14 @@ machine for an architecture lesson, an exercise and a worked answer.
 
 ## Configurable x86 labs
 
-These two functional systems use QEMU and SeaBIOS. They share a
-[hardware catalog and diagnostic floppy](./_socket_pc/) and have no RTL
-waveform. Dates below identify the CPU family debut, including systems that
-use a later socket.
+Run with `--rtl` for the repository CPU and ISA designs, diagnostic ROM
+and downloadable VCD bus trace. The same panel offers a QEMU engine with
+SeaBIOS and floppy boot. Dates identify the CPU family debut.
 
 | CPU family | First year | Board profile | System |
 |---|---|---|---|
 | 486 | 1989 | Socket 3, ISA, 16 MiB | [Generic 486](generic_486/) |
-| Pentium | 1993 | Socket 7, ISA and PCI, 32 MiB | [Generic Pentium](generic_pentium/) |
+| Pentium | 1993 | Socket 4 RTL with ISA or Socket 7 QEMU with ISA and PCI, 32 MiB | [Generic Pentium](generic_pentium/) |
 
 ## Historical references
 

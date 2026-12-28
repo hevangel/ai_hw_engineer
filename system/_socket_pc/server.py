@@ -8,6 +8,8 @@ import subprocess
 import tempfile
 from threading import Lock
 
+import rtl_backend as rtl
+
 ROOT = Path(__file__).resolve().parent
 # Socket profiles describe guest-visible CPU features, not electrical adapters.
 BOARDS = {
@@ -76,20 +78,38 @@ def prepare_disk(directory, floppy):
 class PC:
     def __init__(self, family, directory, floppy=None):
         self.family = family
-        self.board = BOARDS[family]
-        self.choices = options(self.board)
-        self.selected = {k: v[0] for k, v in self.choices.items()}
         self.directory = directory
-        self.disk = prepare_disk(directory, floppy)
-        self.media = floppy.name if floppy else 'CPUID diagnostic'
+        self.floppy = floppy
         self.process = None
+        self.set_engine('qemu')
+
+    def set_engine(self, engine):
+        if self.process:
+            raise ValueError('Power off before changing execution engines')
+        if engine == 'rtl':
+            cpus = rtl.processors(self.family)
+            if not cpus:
+                raise ValueError('Start run_system.sh with --rtl to build the RTL cores')
+            self.board = dict(socket=3 if self.family == '486' else 4, buses=['ISA'],
+                              ram=BOARDS[self.family]['ram'])
+            self.choices = {'CPU': cpus, **rtl.SLOTS}
+            self.media = 'RTL monitor ROM'
+        elif engine == 'qemu':
+            self.board = BOARDS[self.family]
+            self.choices = options(self.board)
+            self.media = self.floppy.name if self.floppy else 'CPUID diagnostic'
+        else:
+            raise ValueError('Unknown execution engine')
+        self.engine = engine
+        self.selected = {k: v[0] for k, v in self.choices.items()}
 
     def state(self):
         if self.process and self.process.poll() is not None:
             self.stop()
-        return dict(family=self.family, **self.board, media=self.media,
+        return dict(family=self.family, engine=self.engine, **self.board, media=self.media,
                     choices=self.choices, selected=self.selected, on=bool(self.process),
-                    card_bus={name: bus for cards in CARDS.values()
+                    card_bus={name: 'ISA' for v in rtl.SLOTS.values() for name in v if name != 'Empty'}
+                    if self.engine == 'rtl' else {name: bus for cards in CARDS.values()
                            for name, (bus, _) in cards.items()})
 
     def receive(self):
@@ -118,6 +138,18 @@ class PC:
         if (not isinstance(selected, dict) or selected.keys() != self.choices.keys()
                 or any(selected[k] not in v for k, v in self.choices.items())):
             raise ValueError('Incompatible processor or card selection')
+        if self.engine == 'rtl':
+            self.process = rtl.start(self, selected)
+            try:
+                frame = rtl.advance(self, 50000)
+                if 'Keyboard test >' not in frame['text']:
+                    raise RuntimeError('RTL diagnostic failed to reach the keyboard test')
+            except Exception:
+                self.stop()
+                raise
+            self.selected = selected.copy()
+            return
+        prepare_disk(self.directory, self.floppy)
         args = ['qemu-system-i386', '-accel', 'tcg', '-machine', self.board['machine'],
                 '-cpu', CPUS[selected['CPU']][1], '-m', str(self.board['ram']),
                 '-nodefaults', '-display', 'none', '-qmp', 'stdio', '-nic', 'none',
@@ -179,7 +211,10 @@ class Panel(BaseHTTPRequestHandler):
             self.reply(json.dumps(pc.state()).encode())
         elif self.path == '/frame':
             try:
-                self.reply(pc.frame(), 'image/png')
+                if pc.engine == 'rtl':
+                    self.reply(json.dumps(rtl.advance(pc, 2048)).encode())
+                else:
+                    self.reply(pc.frame(), 'image/png')
             except (RuntimeError, ValueError, OSError) as err:
                 self.send_error(409, str(err))
         else:
@@ -196,18 +231,32 @@ class Panel(BaseHTTPRequestHandler):
             if self.headers.get('Content-Type') != 'application/json' or not 0 < size <= 2048:
                 raise ValueError('Expected a small JSON request')
             data = json.loads(self.rfile.read(size))
-            if self.path == '/on':
+            if self.path == '/engine':
+                pc.set_engine(data)
+            elif self.path == '/trace':
+                rtl.advance(pc, 256, capture=True)
+                return self.reply((pc.directory / 'bus.vcd').read_bytes(), 'text/plain')
+            elif self.path == '/on':
                 pc.start(data)
             elif self.path == '/off':
                 pc.stop()
             elif self.path == '/reset':
-                pc.command('system_reset')
+                if pc.engine == 'rtl':
+                    if not pc.process:
+                        raise ValueError('Power is off')
+                    pc.stop()
+                    pc.start(pc.selected)
+                else:
+                    pc.command('system_reset')
             elif self.path == '/key' and isinstance(data, str):
-                pc.command('send-key', keys=[dict(type='qcode', data=data)])
+                if pc.engine == 'rtl':
+                    rtl.type_key(pc, data)
+                else:
+                    pc.command('send-key', keys=[dict(type='qcode', data=data)])
             else:
                 raise ValueError('Unknown operation')
             self.reply(json.dumps(pc.state()).encode())
-        except (ValueError, RuntimeError, OSError) as err:
+        except (ValueError, RuntimeError, OSError, subprocess.CalledProcessError) as err:
             self.reply(json.dumps(dict(error=str(err))).encode(), status=409)
 
     def log_request(self, code='-', size='-'):
@@ -219,10 +268,16 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('family', choices=BOARDS)
     parser.add_argument('--port', type=int, required=True)
-    parser.add_argument('--floppy', type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--floppy', type=Path)
+    mode.add_argument('--rtl', action='store_true', help='Build and start with repository RTL')
     args = parser.parse_args()
+    if args.rtl:
+        subprocess.run([ROOT / 'build_rtl.sh', *rtl.MODELS[args.family].values()], check=True)
     with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(('127.0.0.1', args.port), Panel) as server:
         server.pc = PC(args.family, Path(tmp), args.floppy)
+        if args.rtl:
+            server.pc.set_engine('rtl')
         print(f'Open http://127.0.0.1:{args.port}/')
         try:
             server.serve_forever()

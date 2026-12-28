@@ -13,6 +13,10 @@ small,legend,output {font:bold 14px monospace;text-transform:uppercase;letter-sp
 h1 {margin:0;font-size:clamp(28px,4vw,44px);letter-spacing:-.04em}
 a {color:#005c52;font-weight:bold}
 article {display:grid;grid-template-columns:2.3fr 1fr;gap:28px;margin:30px 0}
+section {min-width:0}
+.monitor {container-type:inline-size}
+#display pre {font:1.99cqw/1.08 monospace;margin:0;color:#adeace}
+#counters {font:14px/1.5 monospace;color:#006354}
 .monitor {padding:20px;background:#344347;border-radius:12px;box-shadow:inset 0 -5px #202e33}
 #display {display:grid;place-items:center;aspect-ratio:1.8;background:#080e10;color:#90d9b7;border:5px solid #1c2628;border-radius:6px;overflow:hidden}
 #display:focus {outline:3px solid #8fdfbf}
@@ -48,22 +52,31 @@ p {max-width:74ch;color:#49575a;font-size:15px}
 </div>
 <div class="controls">
 <button id="power" disabled>Power on</button><button id="reset" disabled>Reset</button>
+<button hidden id="trace">Save 256 clocks</button>
 <span id="note"></span>
 </div>
+<p id="counters"></p>
 <p role="alert"></p>
 </section>
 <aside>
+<label>Execution engine
+<select id="engine" disabled>
+<option value="rtl">Repository RTL</option>
+<option value="qemu">QEMU</option>
+</select></label>
+<br>
 <fieldset disabled><legend>Installed hardware</legend></fieldset>
 <p id="guide"></p>
 </aside>
 </article>
 <hr>
-<p>QEMU emulates the processor family and selected devices. Profiles set CPU identity and instruction features. Clock speeds, voltage and cache timing are outside this model. Sound is muted and network cards are disconnected.</p>
+<p hidden id="rtlInfo">The selected processor runs a real-mode test ROM in Verilator. It writes directly to text memory and probes the ISA cards. Reading the display advances the clock. The trace records the next 256 clocks. AdLib audio is muted.</p>
+<p id="qemuInfo">QEMU emulates the processor family and selected devices. Profiles set CPU identity and instruction features. Clock speeds, voltage and cache timing are outside this model. Sound is muted and network cards are disconnected.</p>
 </main>
 <script>
 const $ = selector => document.querySelector(selector);
 const panel = $('fieldset'), display = $('#display'), power = $('#power');
-let on = false, busy = false, generation = 0;
+let rtl = false, on = false, busy = false, generation = 0;
 async function request(path, data) {
   const response = await fetch(path, data === undefined ? {} : {
     method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)
@@ -74,6 +87,14 @@ async function request(path, data) {
 }
 function render(state) {
   on = state.on;
+  rtl = state.engine === 'rtl';
+  $('#engine').value = state.engine;
+  $('#engine').disabled = on;
+  $('#rtlInfo').hidden = !rtl;
+  $('#qemuInfo').hidden = rtl;
+  $('#trace').hidden = !(rtl && on);
+  $('#counters').textContent = '';
+  panel.querySelectorAll('label').forEach(label => label.remove());
   document.body.classList.toggle('running',on);
   document.title = $('h1').textContent = 'Generic ' + (state.family === '486' ? '486' : 'Pentium');
   $('#board').textContent = 'Socket ' + state.socket + ' · ' + state.buses.join(' + ') + ' · ' + state.ram + ' MiB';
@@ -98,7 +119,7 @@ function render(state) {
   power.textContent = on ? 'Power off' : 'Power on';
   $('#reset').disabled = !on;
   $('output').textContent = on ? 'Running' : 'Off';
-  $('#guide').textContent = on ? 'Power off to change the CPU or cards.' : 'Choose compatible parts, then power on to boot the floppy.';
+  $('#guide').textContent = on ? 'Power off to change the CPU or cards.' : rtl ? 'Choose the CPU and ISA cards, then power on to run the ROM.' : 'Choose compatible parts, then power on to boot the floppy.';
   $('#note').textContent = on ? 'Click the screen to type.' : '';
   generation++;
   if (on) {
@@ -108,15 +129,25 @@ function render(state) {
 }
 async function refresh(id) {
   if (generation !== id) return;
-  const img = new Image();
-  img.alt = 'Guest VGA output';
   try {
     const response = await fetch('/frame',{cache:'no-store'});
     if (!response.ok) throw Error('Display unavailable');
-    img.src = URL.createObjectURL(await response.blob());
-    await img.decode();
-    URL.revokeObjectURL(img.src);
-    if (generation === id) display.replaceChildren(img);
+    if (rtl) {
+      const frame = await response.json();
+      if (id !== generation) return;
+      const screen = document.createElement('pre');
+      screen.textContent = frame.text;
+      display.replaceChildren(screen);
+      $('#counters').textContent = frame.clocks.toLocaleString() + ' clocks · ' +
+        frame.reads.toLocaleString() + ' memory reads · ' + frame.writes.toLocaleString() + ' writes';
+    } else {
+      const img = new Image();
+      img.alt = 'Guest VGA output';
+      img.src = URL.createObjectURL(await response.blob());
+      await img.decode();
+      URL.revokeObjectURL(img.src);
+      if (generation === id) display.replaceChildren(img);
+    }
     setTimeout(() => refresh(id), 200);
   } catch {
     if (generation === id) {
@@ -128,7 +159,7 @@ async function refresh(id) {
 async function control(path, data) {
   if (busy) return;
   busy = true;
-  power.disabled = panel.disabled = $('#reset').disabled = true;
+  $('#engine').disabled = power.disabled = panel.disabled = $('#reset').disabled = true;
   try {
     render(await request(path, data));
     $('[role=alert]').textContent = '';
@@ -137,17 +168,31 @@ async function control(path, data) {
     try { render(await request('/state')); } catch { power.disabled = false; }
   } finally { busy = false; }
 }
+$('#engine').onchange = event => control('/engine',event.target.value);
+$('#trace').onclick = async () => {
+  try {
+    const response = await fetch('/trace', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
+    if (!response.ok) throw Error('Could not capture the bus');
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(await response.blob());
+    link.download = 'socket-pc.vcd';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  } catch (err) { $('[role=alert]').textContent = err.message; }
+};
 power.onclick = () => control(on ? '/off' : '/on',
   Object.fromEntries(Array.from(panel.elements, el => [el.name,el.value])));
 $('#reset').onclick = () => control('/reset',{});
+let input = Promise.resolve();
 display.onkeydown = event => {
   if (!on || event.ctrlKey || event.metaKey || event.altKey) return;
   const code = event.code.replace(/^(Key|Digit)/,'').toLowerCase();
   const key = {enter:'ret',arrowleft:'left',arrowright:'right',arrowup:'up',
                arrowdown:'down',escape:'esc'}[code] || code;
   if (!/^([a-z0-9]|f[1-9]|f1[0-2]|ret|esc|backspace|space|left|right|up|down)$/.test(key)) return;
+  if (rtl && !/^([a-z0-9]|ret|space)$/.test(key)) return;
   event.preventDefault();
-  request('/key',key).catch(err => $('[role=alert]').textContent = err.message);
+  input = input.then(() => request('/key',key)).catch(err => $('[role=alert]').textContent = err.message);
 };
 control('/state');
 </script>
