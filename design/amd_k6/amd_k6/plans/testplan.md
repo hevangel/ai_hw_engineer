@@ -43,7 +43,7 @@
 | Boundary scan: controller, instructions, identification, all 281 bits in SAMPLE, EXTEST and HIGHZ, TRST#, when pins and TDO change | DS 11.3, tables 36 to 39, in `tb/k6.cpp`, which reads `spec/bsr.txt` |
 | Model 7: EFER, STAR, SYSCALL and SYSRET, CPUID, reset values; Model 6 without them | DS ch. 24 and SYS, rules `model6.*` and `model7.*` in `tb/test_pins.py` |
 | Clock control: the clock stands in Halt and stop grant, the TSC runs, events and inquiries are served | DS ch. 12, rules `clock.*` in `tb/test_pins.py` |
-| Real software | Doom and Quake against QEMU |
+| Real software: PC DOS 3.30 with Doom and Quake on a PC around the pins, with the bus monitor and inquiries | QEMU, frame by frame, `scripts/run_games.sh` |
 
 Rules taken from the K5's escaped defects:
 

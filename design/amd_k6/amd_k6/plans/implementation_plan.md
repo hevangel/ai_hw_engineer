@@ -5,7 +5,7 @@ caches, load and store path, x87 timing and microcode differ in structure.
 Test programs, the PC board and the reference comparisons of the K5 are reused.
 These were not derived from the K5's RTL.
 
-**State:** steps 1 to 9 are done. Results are in the [report](../report/final_report.md).
+**State:** steps 1 to 10 are done. Results are in the [report](../report/final_report.md).
 
 | Step | Content | Done when |
 | --- | --- | --- |

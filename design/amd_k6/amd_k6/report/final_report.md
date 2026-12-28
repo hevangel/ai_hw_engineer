@@ -1,6 +1,6 @@
 # Verification report: AMD-K6
 
-Interim report of 27 December 2026, for steps 1 to 9 of the
+Interim report of 27 December 2026, for steps 1 to 10 of the
 [plan](../plans/implementation_plan.md): the instruction decoder; the integer core of
 scheduler, units X and Y, branch unit and registers; the caches, TLBs, load and
 store units, store queue and memory control; the bus unit with its pins; and the microcode
@@ -322,6 +322,30 @@ also with the RTL of step 8, and each was a limit of a test or of its reference:
 | Self-modifying code, C6h/C7h behind a prefix | The test looked for the opcode before the prefix | Fixed |
 
 The test of the tasks also stopped with an index error on an instruction of prefixes only; fixed.
+
+## Doom and Quake
+
+The RTL runs on a simulated PC (`tb/pc_board.cpp`) with the device models of the K5's board: 16 MB of memory, interrupt controllers, timer,
+keyboard controller, VGA and an ATA disk. PC DOS 3.30 boots from the disk and runs the shareware game. Each frame that the chip draws is compared
+with those that QEMU draws from the same disk. The bus protocol monitor checks the pins in every clock, and another master makes an inquiry every
+1,024 clocks. Command: `scripts/run_games.sh doom|quake DIRECTORY`; the game files and ROMs are not in the repository.
+
+| Run | Result |
+| --- | --- |
+| Doom 1.9 shareware `demo1` | PASS: 150 of 150 frames identical to QEMU, 207 million CLK, 246 million instructions |
+| Quake 1.06 shareware `demo1` | PASS: 30 of 30 frames identical to QEMU, 219 million CLK, 189 million instructions |
+
+![Doom drawn by the RTL](assets/doom.png)
+![Quake drawn by the RTL](assets/quake.png)
+
+*Frame 27 of the Doom run, during the screen melt, and frame 29 of the Quake run.*
+
+The processor ran at twice the bus clock (BF = 110b) and the memory answered without wait states, so the instructions per clock of these runs
+say little about a real K6.
+
+Doom found the first fault that the design's own tests had missed: FSETPM raised exception 6, as assumption A93 then said
+([post-mortem](../../../../failure_notes/2026-12-28-amd-k6-fsetpm.md)). `run_all.sh` does not run the games, because their files cannot be
+in the repository.
 
 ## Planted faults
 
