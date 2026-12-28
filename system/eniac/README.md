@@ -31,10 +31,28 @@ C1 A 1 1
 
 Choose **Connect and clear**, deposit 2 at location 1, then run. Each pass adds velocity from accumulator 1 to position in accumulator 2, then increments velocity. After ten transmissions the position is 20 and the next velocity is 7. This is a teaching exercise. The program editor also accepts S for subtraction and comma-separated receivers for a shared broadcast.
 
+## Multiply two ten-digit numbers
+
+![ENIAC multiplier showing the twenty-digit result for card 82](assets/multiplier.jpg)
+
+Choose **Multiplier card** 82 and press **Load multiplier**. This clears the bank and loads 9,999,999,999 into both accumulators 9 and 10. The exercise follows §2.3 of the [operating manual](https://bitsavers.trailing-edge.com/pdf/univOfPennsylvania/eniac/ENIAC_Operating_Manual_Jun46.pdf#page=11) and the accumulator connections in drawing PX-6-311.
+
+1. Press **Step** once. Each 9 × 9 contributes eight tens to accumulators 11–12 and one unit to 13–14.
+2. Press **Run** to process the remaining digits and combine the two pairs. Read 99,999,999,980,000,000,001 across 11–12. The signed readout preserves all twenty digits.
+3. Try card 83 to see a negative result. We interpret M fields as complement counter readings, so M 11111 11111 represents −8,888,888,889.
+
+For your own factors, open **Wire the program**, enter two signed card values and set Passes to 1. Use the following three stages, then **Connect and clear** and **Run**.
+
+```text
+C1 A 9 1
+C2 A 10 1
+MUL
+```
+
 ## Verification and boundaries
 
 Run `system/eniac/scripts/run_all.sh --capture` with Chromium and Python Playwright to reproduce the checks and screenshot. [The independent test](tb/accumulators.py) checks all twenty readings after every transmission.
 
-The [SystemVerilog](src/system_top.sv) implements a restricted stepper and signed decimal accumulator bank. Each step covers a whole transmission. The two constants stand in for card input. The physical reader, independent concurrent chains, multiplier, divider, function tables and pulse timing remain open. The panel is an interpretation of the accumulator front view.
+The [SystemVerilog](src/system_top.sv) implements a restricted stepper, signed decimal accumulator bank and full-precision multiplier. A broadcast takes one step. Multiplication takes ten digit steps and one combination step. The two constants stand in for card input. The physical reader, independent concurrent chains, product rounding, divider, function tables and pulse timing remain open. The panel is an interpretation of the accumulator front view.
 
 [Specification](spec/spec.md) · [Implementation plan](plans/implementation_plan.md) · [Test plan](plans/testplan.md) · [Results](report/final_report.md) · [Shared host](../_shared/early/README.md)

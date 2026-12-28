@@ -396,3 +396,21 @@ footer {
   display: block;
   font: 15px monospace;
 }
+
+#multiplierForm {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  margin: 0 0 16px;
+  gap: 16px;
+}
+#multiplierForm label {
+  min-width: 128px;
+  max-width: 150px;
+}
+#productPanel {
+  font: 13px monospace;
+}
+#product {
+  font-size: 20px;
+  color: var(--red);
+}

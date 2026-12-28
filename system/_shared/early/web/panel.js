@@ -166,6 +166,53 @@ if (c.fmt === "film") {
     request("PUT", { address: 126, word: raw.toString(16) });
   };
 }
+function multiplierActive(s) {
+  return (number(memory[24 + s.pc]) & (1n << 34n)) !== 0n;
+}
+function productDigits(location) {
+  const high = memory[location].padStart(11, "0");
+  return (
+    (high[0] === "1" ? "M" : "P") +
+    " " +
+    high.slice(1) +
+    " " +
+    memory[location + 1].padStart(10, "0")
+  );
+}
+function drawMultiplier(s) {
+  const step = Number(number(s.acc) >> 41n) & 127;
+  const done = step === 11;
+  for (let i = 0; i < 2; i++) {
+    const x = 28 + i * 300;
+    box(x, 18, 285, 76, "#414840");
+    label(i ? "10   /   MULTIPLICAND" : "09   /   MULTIPLIER", x + 142, 41, 14);
+    const field = memory[9 + i].padStart(11, "0");
+    label(
+      (field[0] === "1" ? "M" : "P") +
+        " " +
+        field.slice(1, 6) +
+        " " +
+        field.slice(6),
+      x + 142,
+      77,
+      23,
+      "#ffcc7e",
+    );
+  }
+  for (let i = 0; i < 10; i++) {
+    lamp(60 + 40 * i, 121, i < step, 7);
+    label(i + 1, 60 + 40 * i, 147, 12);
+  }
+  label(done ? "COMBINED" : "DIGIT " + step + " / 10", 522, 129, 17, "#f4d388");
+  for (let i = 0; i < 2; i++) {
+    const y = 160 + 60 * i;
+    box(28, y, 585, 54, "#343e39");
+    label(i ? "13 + 14" : "11 + 12", 101, y + 23, 14);
+    label(i ? "UNITS" : done ? "PRODUCT" : "TENS", 101, y + 41, 13, "#d2b887");
+    box(176, y + 6, 429, 42, "#121c17");
+    label(productDigits(11 + 2 * i), 391, y + 35, 24, "#ffca75");
+  }
+}
 let patchState;
 if (c.fmt === "patch") {
   $("eniac").hidden = $("patchLesson").hidden = false;
@@ -173,6 +220,10 @@ if (c.fmt === "patch") {
   $("inspectAcc").value = "2";
   $("inspectAcc").onchange = () => {
     if (patchState) updatePatch(patchState);
+  };
+  $("multiplierForm").onsubmit = (e) => {
+    e.preventDefault();
+    request("MULTIPLIER", { card: $("multiplierCard").valueAsNumber });
   };
   $("firstCard").onclick = () => request("CHECKPOINT");
   $("wireForm").onsubmit = (e) => {
@@ -191,6 +242,30 @@ function updatePatch(s) {
   const value = Number(memory[index]);
   $("watch").firstChild.data = "Acc. " + index;
   put("answer", value >= 1e10 ? value - 2e10 : value);
+  const mul = multiplierActive(s);
+  $("productPanel").hidden = !mul;
+  if (mul) {
+    put("kind", "Operating manual · §2.3");
+    put("task", "Build a twenty-digit product");
+    put(
+      "lesson",
+      "Step advances one multiplier digit. The upper pair collects tens and the lower pair collects units. After ten digits, one more step combines both pairs. Run finishes the calculation.",
+    );
+    const high = BigInt(memory[11]);
+    const signed = high >= 10000000000n ? high - 20000000000n : high;
+    const value = signed * 10000000000n + BigInt(memory[12]);
+    put(
+      "product",
+      s.fault
+        ? "Fault"
+        : ((number(s.acc) >> 41n) & 127n) === 11n
+          ? value.toString()
+          : "In progress",
+    );
+    if (s.fault) put("error", "Check multiplier wiring and product range.");
+    draw(s);
+    return;
+  }
   const original = Object.entries(c.image).every(([a, v]) => memory[a] === v);
   put("kind", original ? "Operating manual · §2.2" : "Operator wiring");
   put("task", original ? c.task : "Follow the broadcast");
@@ -332,8 +407,13 @@ async function request(action, fields = {}) {
     });
     const s = await r.json();
     if (!r.ok) throw Error(s.error);
+    if (action === "MULTIPLIER") {
+      $("inspectAcc").value = "11";
+      $("address").value = 9;
+    }
     if (c.fmt === "patch" && ["RESET", "CHECKPOINT"].includes(action)) {
       $("wireForm").reset();
+      $("address").value = 2;
       $("inspectAcc").value = "2";
     }
     if (c.tape && action === "RESET") $("source").value = c.tape.join(" ");
@@ -695,6 +775,10 @@ function draw(s) {
       label("FRAMES READ    " + format(s.acc), 320, 256, 21);
       break;
     case "patch": {
+      if (multiplierActive(s)) {
+        drawMultiplier(s);
+        break;
+      }
       const index = Number($("inspectAcc").value);
       const digits = memory[index].padStart(11, "0");
       const stage = Number(number(memory[24 + s.pc]));

@@ -16,3 +16,11 @@ system/_shared/early/check_rtl.sh eniac
 ```
 
 Icarus executed the manual program. Chromium captured [the first checkpoint](../assets/web-interface-waveform.jpg) and exercised the two-stage motion wiring at phone width. Verilator lint and Yosys coarse synthesis passed. The tests establish the numerical readings at transmission boundaries. They do not establish individual pulse timing or complete ENIAC compatibility.
+
+## High-speed multiplier
+
+Section 2.3 on pages 8–9 gives 85 card settings and a choice of ten- or twenty-digit comparison. We used full precision and compared each result with Python integer multiplication. The simulation preloads the factor accumulators and reads the product pair directly. It interprets M fields using the accumulator complement convention.
+
+All 85 settings passed. The [card 82 capture](../assets/multiplier.jpg) shows the largest positive pair. The regression also checks the first partial products, zero, the unrepresentable positive overflow, 100 seeded random signed pairs, consecutive MUL stages and transmission of the low half to a later stage. Browser checks cover card 82 at desktop width and negative card 83 at phone width.
+
+The model uses ten digit steps and one combination step. These are functional boundaries. Timing, rounding and mechanical card handling remain unverified.

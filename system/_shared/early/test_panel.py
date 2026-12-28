@@ -287,6 +287,19 @@ def capture(root, browser):
         page.screenshot(
             path=root / "assets/web-interface-waveform.jpg", quality=92, full_page=True
         )
+        if c["id"] == "eniac":
+            page.click("#multiplierForm button")
+            wait("#count", "0")
+            page.click("#step")
+            wait("#count", "1")
+            wait("#answer", "8")
+            page.click("#run")
+            wait("#status", "Stopped")
+            wait("#product", "99999999980000000001")
+            page.mouse.move(0, 0)
+            page.screenshot(
+                path=root / "assets/multiplier.jpg", quality=92, full_page=True
+            )
         if c["id"] == "ibm_650":
             page.click("#deck")
             wait("#task", "Punch a table")
@@ -318,6 +331,15 @@ def capture(root, browser):
             page.click("#reset")
             wait("#frames", "0 / 348")
         if c["id"] == "eniac":
+            page.fill("#multiplierCard", "83")
+            page.click("#multiplierForm button")
+            wait("#product", "In progress")
+            page.click("#run")
+            wait("#status", "Stopped")
+            wait("#product", str(1111111111 * -8888888889))
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            page.click("#reset")
+            wait("#count", "0")
             page.click("#wiring summary")
             page.fill("#card21", "1")
             page.fill("#passes", "5")

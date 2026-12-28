@@ -34,3 +34,45 @@ def check(panel):
             continue
         raise AssertionError(stages)
     print("ENIAC §2.2, selectable receivers, signed transfers and stepping passed")
+
+    def product(state):
+        assert state["halted"] and not state["fault"]
+        high, low, r1, r2 = map(int, state["memory"][11:15])
+        assert low < 10**10 and r1 == r2 == 0
+        return (high - (2 * 10**10 if high >= 10**10 else 0)) * 10**10 + low
+
+    one = 1111111111
+    minus = one - 10**10
+    cards = [(0, one)] + [
+        (one * i, one * j) for i in range(1, 10) for j in range(1, 10)
+    ]
+    cards += [(one, minus), (minus, one), (minus, minus)]
+    for index, (a, b) in enumerate(cards, 1):
+        s = panel.runner.act(
+            panel.control(dict(action="MULTIPLIER", card=index)) + ["RUN 11"]
+        )
+        assert s["cycles"] == 11 and product(s) == a * b, (index, a, b, s)
+    # After the first nine of card 82, each 9 × 9 yields 8 tens and 1 unit.
+    s = panel.runner.act(panel.control(dict(action="MULTIPLIER", card=82)) + ["RUN 1"])
+    assert s["memory"][11:15] == ["8", "8888888880", "0", "1111111111"]
+    import random
+
+    rng = random.Random(503)
+    for a, b in [(0, -1), (-one, one), (-one, -one)] + [
+        (rng.randint(-9999999999, 9999999999), rng.randint(-9999999999, 9999999999))
+        for _ in range(100)
+    ]:
+        s = panel.runner.act(
+            patch("C1 A 9 1\nC2 A 10 1\nMUL\nMUL\n12 A 2 1", card1=a, card2=b)
+            + ["RUN 30"]
+        )
+        assert (
+            s["cycles"] == 25
+            and product(s) == a * b
+            and s["memory"][2] == s["memory"][12]
+        )
+    s = panel.runner.act(
+        patch("MUL") + ["PUT 9 10000000000", "PUT 10 10000000000", "RUN 1"]
+    )
+    assert s["fault"]
+    print("ENIAC §2.3 all 85 cards, partial products and chained multiplication passed")

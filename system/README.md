@@ -115,7 +115,7 @@ These standalone RTL studies use no processor chips. Each folder includes an ope
 | [Zuse Z3](zuse_z3/) | 1941 | Rojas polynomial film | [zuse_z3/](zuse_z3/) |
 | [Colossus](colossus/) | 1944 | Tape transport only | [colossus/](colossus/) |
 | [Harvard Mark I / IBM ASCC](harvard_mark_i/) | 1944 | Teaching example | [harvard_mark_i/](harvard_mark_i/) |
-| [ENIAC](eniac/) | 1945 | 1946 accumulator test | [eniac/](eniac/) |
+| [ENIAC](eniac/) | 1945 | 1946 accumulator and multiplier tests | [eniac/](eniac/) |
 | [Manchester Baby / SSEM](manchester_baby/) | 1948 | Revised factor program | [manchester_baby/](manchester_baby/) |
 | [EDSAC](edsac/) | 1949 | Initial Orders 1 and Squares tape | [edsac/](edsac/) |
 | [Manchester Mark 1](manchester_mark_1/) | 1949 | Teaching example | [manchester_mark_1/](manchester_mark_1/) |

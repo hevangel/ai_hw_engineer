@@ -24,6 +24,10 @@ def eniac_patch(body):
     lines = stages.strip().splitlines()
     for i, line in enumerate(lines):
         fields = line.upper().split()
+        if fields == ["MUL"]:
+            word = (1 << 34) | ((i == len(lines) - 1) << 33)
+            commands.append(f"PUT {24+i} {word:x}")
+            continue
         if len(fields) != 4 or fields[1] not in ("A", "S"):
             raise ValueError(f"Stage {i} needs source, A or S, receivers and count")
         src, mode, dest, n = fields
@@ -175,6 +179,24 @@ class Panel:
                     commands.append(f"PUT {1024+i} {code:x}")
                 commands.append(f"PUT {1024+len(symbols)} 20")
             return commands
+        if action == "MULTIPLIER" and c["fmt"] == "patch":
+            # Burks & Huskey §2.3, card fields in P/M counter notation.
+            card = int_field(body, "card", 1, 85)
+            if card == 1:
+                a, b = "0", "1111111111"
+            elif card <= 82:
+                row, col = divmod(card - 2, 9)
+                a, b = str(row + 1) * 10, str(col + 1) * 10
+            else:
+                a = "1" * 10 if card == 83 else "1" * 11
+                b = "1" * 10 if card == 84 else "1" * 11
+            return [
+                "RESET",
+                f"PUT 9 {a}",
+                f"PUT 10 {b}",
+                "PUT 23 1",
+                "PUT 24 600000000",
+            ]
         if action == "PATCH" and c["fmt"] == "patch":
             return eniac_patch(body)
         if action == "CHECKPOINT" and c["fmt"] == "patch":

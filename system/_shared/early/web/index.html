@@ -66,13 +66,29 @@
             <select id="inspectAcc"></select
           ></label>
         </div>
+        <form id="multiplierForm">
+          <label
+            >Multiplier card<input
+              type="number"
+              min="1"
+              max="85"
+              required
+              id="multiplierCard"
+              value="82"
+          /></label>
+          <button>Load multiplier</button>
+          <div id="productPanel" hidden>
+            Signed product<output id="product"></output>
+          </div>
+        </form>
         <details id="wiring">
           <summary>Wire the program</summary>
           <p>
             Each line gives a sender, its A (add) or S (subtract) jack,
             receivers and a repetition count. Use C1 or C2 for a card and 1–20
             for an accumulator. Separate receivers with commas or use * for all
-            twenty.
+            twenty. A line containing only MUL multiplies accumulators 9 and 10
+            into 11 and 12.
           </p>
           <form id="wireForm">
             <label
@@ -274,6 +290,26 @@ C1 A * 18&#10;C2 A * 2</textarea>
           manual uses this to test carry propagation. First card restores the
           test and runs the first 18 transmissions. Step twice to see −1 and
           then zero.
+        </p>
+        <h2>Multiply from a test card</h2>
+        <p>
+          Section 2.3 of the manual lists 85 cards. Choose card 82 and press
+          Load multiplier. This clears the bank and loads ten nines into each
+          factor. Step once. Each 9 × 9 contributes 8 tens to the upper pair and
+          1 unit to the lower pair. Ten lamps track the multiplier digits from
+          left to right.
+        </p>
+        <p>
+          Run to combine both pairs. Read the 20 digits across accumulators 11
+          and 12. The product is 99,999,999,980,000,000,001. Try card 83 for a
+          negative result. The signed readout converts the paired M field by
+          subtracting ten to the twentieth power.
+        </p>
+        <p>
+          For your own example, set the two card values in Wire the program.
+          Enter three lines, <code>C1 A 9 1</code>, <code>C2 A 10 1</code> and
+          <code>MUL</code>. Connect and clear, then Run. Keep the factors fixed
+          until all eleven multiplication steps finish.
         </p>
         <h2>Wire a moving object</h2>
         <p>
