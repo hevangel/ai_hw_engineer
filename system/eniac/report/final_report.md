@@ -27,9 +27,9 @@ The model uses ten digit steps and one combination step. These are functional bo
 
 ## Function table
 
-The §2.4 scan produced 104 readings on each of banks A and B. The test compared every bank, row and value against the expected order, including the alternating final eight reads. Separate programs exercised offsets −2 through +2, signed six-digit switches and forwarding a table result to another accumulator.
+The §2.4 scan produced 104 readings per bank on all three tables. All 624 uniquely labelled switch settings matched the integer reference. The test compared every bank, row and value against the expected order, including the alternating final eight reads. Separate programs exercised offsets −2 through +2, signed six-digit switches and forwarding a table result to another accumulator.
 
-The [desktop capture](../assets/function-table.jpg) shows the last square. The narrow browser test changed row 101 to −25, checked the first square and verified the changed final result and deck length. The host renders a simplified output card and retains the last 200 records. No physical punch timing is claimed.
+The [desktop capture](../assets/function-table.jpg) shows the last square. The narrow browser test changed row 101 to −25, checked the first square and verified the changed final result and deck length. The [three-table comparison](../assets/three-tables.jpg) read 4, 5 and 2 at the same row. A phone-width edit produced 4, −17 and 2. A separate test returned to table 3 after reading tables 1 and 2, checking the card labels across stage transitions. Reserved selector 3, invalid switch addresses and malformed images were rejected. The host renders a simplified output card and retains the last 200 records. No physical punch timing is claimed.
 
 ## Fractional division and square root
 

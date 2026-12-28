@@ -8,10 +8,10 @@
   "why": "Computing firing tables required thousands of small changes in position and velocity. Cables connected decimal accumulators into a calculation that could repeat.",
   "instrument": "Accumulator bank",
   "lesson": "Choose First card to send 1,111,111,111 eighteen times. Each accumulator should read M 99999 99998 (−2). Press Run to send 1 twice. All twenty should return to zero.",
-  "limits": "The 1946 manual test uses two preloaded card constants. A simplified stepper controls one broadcast at a time. The multiplier forms full twenty-digit products. One function table has two editable banks. Division and square root use fractional inputs. Multiplier rounding, physical card handling and pulse timing remain open.",
+  "limits": "The 1946 manual test uses two preloaded card constants. A simplified stepper controls one broadcast at a time. The multiplier forms full twenty-digit products. Three function tables each have two editable banks. Division and square root use fractional inputs. Multiplier rounding, physical card handling and pulse timing remain open.",
   "link": "https://github.com/hevangel/ai_engineer/issues/503",
   "width": 41,
-  "depth": 240,
+  "depth": 656,
   "image": {
     "21": "1111111111",
     "22": "1",

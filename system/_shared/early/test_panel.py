@@ -301,7 +301,7 @@ def capture(root, browser):
                 path=root / "assets/multiplier.jpg", quality=92, full_page=True
             )
             page.click("#switchPanel summary")
-            page.click("#scanForm button")
+            page.click("#scanForm button:first-of-type")
             wait("#kind", "Operating manual · §2.4")
             page.click("#switchPanel summary")
             page.click("#run")
@@ -311,6 +311,19 @@ def capture(root, browser):
             page.screenshot(
                 path=root / "assets/function-table.jpg", quality=92, full_page=True
             )
+            page.click("#switchPanel summary")
+            page.click("#compareTables")
+            wait("#kind", "Operator table program")
+            page.click("#run")
+            wait("#status", "Stopped")
+            assert [
+                line.split()[-1] for line in page.inner_text("#tableDeck").splitlines()
+            ] == ["4", "5", "2"]
+            page.mouse.move(0, 0)
+            page.screenshot(
+                path=root / "assets/three-tables.jpg", quality=92, full_page=True
+            )
+            page.click("#switchPanel summary")
             page.click("#dividePanel summary")
             page.click("#divideForm button")
             wait("#task", "Build the quotient")
@@ -380,7 +393,7 @@ def capture(root, browser):
             page.click("#switchPanel summary")
             page.select_option("#switchRow", "101")
             page.fill("#bankA", "-25")
-            page.click("#scanForm button")
+            page.click("#scanForm button:first-of-type")
             wait("#kind", "Operating manual · §2.4")
             page.click("#step")
             wait("#answer", "4")
@@ -388,6 +401,21 @@ def capture(root, browser):
             wait("#status", "Stopped")
             wait("#answer", "-25")
             assert len(page.inner_text("#tableDeck").splitlines()) == 104
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            page.select_option("#switchUnit", "2")
+            page.select_option("#switchRow", "2")
+            page.fill("#bankA", "-17")
+            page.select_option("#switchUnit", "3")
+            assert page.input_value("#bankA") == "2"
+            page.click("#compareTables")
+            wait("#kind", "Operator table program")
+            page.click("#run")
+            wait("#status", "Stopped")
+            assert [
+                line.split() for line in page.inner_text("#tableDeck").splitlines()
+            ] == [["1", "1A", "2", "4"], ["2", "2A", "2", "-17"], ["3", "3A", "2", "2"]]
+            page.select_option("#switchUnit", "2")
+            assert page.input_value("#bankA") == "-17"
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
             page.click("#reset")
             wait("#count", "0")
