@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IBM System/360 Model 44 · Tutorial</title>
+<style>
+body {margin:0 auto; padding:5vh 6vw; max-width:42rem; background:#faf8f1; color:#172c34; font:1.12rem/1.6 system-ui}
+h1 {font: bold clamp(2rem,5vw,3rem)/1.12 Georgia}
+header,h2 {font:bold 1rem monospace; color:#00685e; letter-spacing:.05em; text-transform:uppercase}
+h2 {margin-top:2rem}
+section {margin:2rem 0; padding:1.4rem; border-left:4px solid #007568; background:#e2efe9}
+section h2 {margin:0}
+summary {cursor:pointer; font-weight:bold; color:#005951}
+</style>
+<header>Computer architecture · IBM System/360 Model 44</header>
+<main>
+<h1>Why specialize a processor for experiments?</h1>
+<h2>What changed</h2>
+<p>The Model 44 targeted scientific calculation and real-time data acquisition. Hardwired floating-point control reduced the work needed to start common arithmetic operations.</p>
+<h2>How it works</h2>
+<p>Dedicated control logic sequences exponent comparison, fraction alignment and normalization. IBM hexadecimal floating point changes the exponent in powers of sixteen, so a one-step alignment shifts four bits.</p>
+<section>
+<h2>Try it on paper or at the panel</h2>
+<p>Inspect the floating-point registers. In a paper addition, one operand has a hexadecimal exponent two steps below the other. How far must its fraction move before addition?</p>
+<details><summary>Check your reasoning</summary>
+<p>Shift the smaller fraction right by eight bits. If the retained field is limited, low bits can be lost even when neither input overflows.</p></details>
+</section>
+</main>
+<a href="./" onclick="if (history.length === 1) window.close()">Return to the front panel</a>
+</html>

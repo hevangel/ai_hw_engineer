@@ -9,7 +9,9 @@ systems = Path(__file__).resolve().parents[1] / 'system'
 
 def panels():
     for index in sorted(systems.glob('*/host/**/index.html')):
-        yield systems / index.relative_to(systems).parts[0], index, index.with_name('tutorial.html')
+        name = index.relative_to(systems).parts[0]
+        if name != '_template':
+            yield systems / name, index, index.with_name('tutorial.html')
     for root in sorted(systems.glob('generic_*')):
         yield root, systems / '_socket_pc/index.html', root / 'host/tutorial.html'
 

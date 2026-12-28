@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IBM System/360 Model 22 · Tutorial</title>
+<style>
+body {margin:0 auto; padding:5vh 6vw; max-width:42rem; background:#faf8f1; color:#172c34; font:1.12rem/1.6 system-ui}
+h1 {font: bold clamp(2rem,5vw,3rem)/1.12 Georgia}
+header,h2 {font:bold 1rem monospace; color:#00685e; letter-spacing:.05em; text-transform:uppercase}
+h2 {margin-top:2rem}
+section {margin:2rem 0; padding:1.4rem; border-left:4px solid #007568; background:#e2efe9}
+section h2 {margin:0}
+summary {cursor:pointer; font-weight:bold; color:#005951}
+</style>
+<header>Computer architecture · IBM System/360 Model 22</header>
+<main>
+<h1>How does a small system keep slow devices busy?</h1>
+<h2>What changed</h2>
+<p>The cost-reduced Model 22 retained the channel model of larger machines. This configuration fits the processor and its I/O workload into 32 KiB of core.</p>
+<h2>How it works</h2>
+<p>Channel 0 multiplexes slower devices. Selector channel 1 can service a faster transfer. A channel command word gives a device operation, a memory address and a byte count.</p>
+<section>
+<h2>Try it on paper or at the panel</h2>
+<p>Run the card IPL. Device 00C is the reader and 00E the printer. Which channel handles those addresses? Why is a selector useful for a disk?</p>
+<details><summary>Check your reasoning</summary>
+<p>Both addresses begin with zero, selecting the multiplexer. A disk can occupy its own selector for a block transfer while the slower devices share channel 0.</p></details>
+</section>
+</main>
+<a href="./" onclick="if (history.length === 1) window.close()">Return to the front panel</a>
+</html>

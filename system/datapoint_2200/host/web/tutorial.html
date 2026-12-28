@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Datapoint 2200 · Tutorial</title>
+<style>
+body {margin:0 auto; padding:5vh 6vw; max-width:42rem; background:#faf8f1; color:#172c34; font:1.12rem/1.6 system-ui}
+h1 {font: bold clamp(2rem,5vw,3rem)/1.12 Georgia}
+header,h2 {font:bold 1rem monospace; color:#00685e; letter-spacing:.05em; text-transform:uppercase}
+h2 {margin-top:2rem}
+section {margin:2rem 0; padding:1.4rem; border-left:4px solid #007568; background:#e2efe9}
+section h2 {margin:0}
+summary {cursor:pointer; font-weight:bold; color:#005951}
+</style>
+<header>Computer architecture · Datapoint 2200</header>
+<main>
+<h1>Can two machines run the same bytes with different hardware?</h1>
+<h2>What changed</h2>
+<p>The Version I terminal implemented the instruction set later used by the Intel 8008. Its processor used individual TTL chips and operated on one bit at a time.</p>
+<h2>How it works</h2>
+<p>For an addition the carry left by one bit feeds the next bit time. The main memory circulates bits through shift registers. An address selects when a byte passes the read point, so latency depends on the current position.</p>
+<section>
+<h2>Try it on paper or at the panel</h2>
+<p>Add 00001111 and 00000001, starting on the right. For how many bit positions must the carry be remembered? Would a parallel processor need to produce a different result?</p>
+<details><summary>Check your reasoning</summary>
+<p>The carry passes from bit zero through bit three into bit four. Both machines return 00010000. A program can agree on results while taking a very different number of clocks.</p></details>
+</section>
+</main>
+<a href="./" onclick="if (history.length === 1) window.close()">Return to the front panel</a>
+</html>
