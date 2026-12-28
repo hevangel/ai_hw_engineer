@@ -679,6 +679,7 @@ comparison with QEMU in `tb/test_levels.py`, "segments" `tb/test_segments.py`, "
 | A116 | Version field of the device identification | 2 for Model 6, as in CPUID; 0 for Model 7 |
 | A117 | TDO in Tri-State Test mode. DS: "never floated" | Driven while data is shifted, as IEEE 1149.1 asks; else floating |
 | A118 | When the clock of the core stops | 16 clocks after the microcode waits and nothing is under way |
+| A119 | An undefined opcode extension (8Fh, C6h, C7h) in an instruction that runs past the code limit: exception 6 or 13 | 13, the length is looked at first |
 
 ## Not modelled
 

@@ -306,6 +306,23 @@ the meaning of a result other than 0 (A111 to A113). The core is tested with the
 while its microcode only polls in Halt or stop grant; the time stamp counter and the bus unit keep their clock. Synthesis checks the gate, but no
 timing analysis was run on it.
 
+## New seeds after step 9
+
+Ten new seeds (9101 to 9110) of 700 programs each of `real`, `levels`, `tasks`, `stream`, `vector`, `smc`, `x87` and `branch`. Eight programs differed, all
+also with the RTL of step 8, and each was a limit of a test or of its reference:
+
+| Difference | Cause | Now |
+| --- | --- | --- |
+| Real mode, ENTER, and a 32-bit RETF, with SP at the end of the segment | Unicorn wraps an access that crosses the limit | Modelled in `tb/test_real.py` |
+| Real mode, an x87 instruction beyond the limit | Exception 7 comes first (CR0.EM); Unicorn has 13 | Modelled |
+| Real mode, C7h with an undefined extension at the end of the segment | Either 6 or 13 | Assumption A119 |
+| Real mode after step 8, seed 9007 | The same | A119 |
+| Protected mode, flags after an IN | QEMU 8.2.2 reads 0 from a word port at an odd address; the board gives all ones | Left out if results differ |
+| Tasks, CF after RCL with a page fault | QEMU 8.2.2 changes CF although the instruction faults | Left out if results differ |
+| Self-modifying code, C6h/C7h behind a prefix | The test looked for the opcode before the prefix | Fixed |
+
+The test of the tasks also stopped with an index error on an instruction of prefixes only; fixed.
+
 ## Planted faults
 
 Decoder: 12, all found after tests were added for four. Integer core: 16. One

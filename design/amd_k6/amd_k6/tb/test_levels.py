@@ -502,7 +502,9 @@ def blind(image, lines):
             return True                         # the start of the handler of the fault before
         if code == 8 and op[0] != 0xFF and struct.pack("<H", int(w[2], 16) & 0xFFFF) != op[1:3]:
             return True                         # the address came from a gate
-        if code in (3, 7) and op[0] in (0x01, 0x0F, 0x87) and int(w[2], 16) & 0xFFF > 0xFFC:
+        if code < 8 and len(op) > 1 and op[0] in (0xC0, 0xC1, 0xD0, 0xD1, 0xD2, 0xD3) and op[1] < 0xC0 and op[1] >> 3 & 7 in (2, 3):
+            return True                         # RCL and RCR with a page fault: QEMU 8.2.2 has changed CF
+        if code in (3, 7) and op and op[0] in (0x01, 0x0F, 0x87) and int(w[2], 16) & 0xFFF > 0xFFC:
             return True                         # both pages may have faults; QEMU reads the second before it writes the first
         if code == 0x20 and int(w[2], 16) & 0x1F == 11 and (op[0] == 0xEA or op[0] == 0xFF and op[1] >> 3 & 7 == 5):
             return True                         # code behind a call gate is not present: QEMU has exception 13 for JMP
@@ -525,6 +527,16 @@ def wild(image, lines):
             if old is not None and pc >= CODE and image[pc:pc + 2] == b"\0\0" and old >= 1 << 20:
                 return True
             old = int(w[4], 16)
+    return False
+
+
+def odd_port(lines):
+    """A word or a dword from a port that is not a multiple of its size: QEMU 8.2.2 reads 0 there, the board all ones"""
+    for w in lines:
+        if w[0] == "i" and int(w[2], 16):
+            be = int(w[2], 16)
+            if ((be & -be).bit_length() - 1) % bin(be).count("1"):
+                return True
     return False
 
 
@@ -611,7 +623,7 @@ def compare(image, lines, memory, code, conforming, extends=()):
     # OF after DAA and DAS is undefined; programs come to them only in the middle of another instruction
     if at and any(w[0] == "c" and int(w[2], 16) < len(image) and image[int(w[2], 16)] in (0x27, 0x2F) for w in lines):
         at = [a for a in at if mine[a] ^ theirs[a] != 8]
-    if at and wild(image, lines):
+    if at and (wild(image, lines) or odd_port(lines)):
         return "left"
     if at:
         return "memory: " + ", ".join("%x: %02x %02x" % (a, mine[a], theirs[a]) for a in at[:24]) + (" ..." if len(at) > 24 else "")

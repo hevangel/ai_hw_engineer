@@ -336,7 +336,7 @@ def compare(ref, case, lines, stats):
             if not ins and at and ref.uc.mem_read(at[0] % SPACE, 1)[0] == 0xF0:
                 got = "interrupt 6"                     # LOCK where it is not allowed: Unicorn does not mind
             if ins and ins.mnemonic in ("pop", "mov") and invalid_ext(ins) or \
-                    not ins and at and ref.uc.mem_read(at[0] % SPACE, 1)[0] in (0x8F, 0xC6, 0xC7):
+                    not ins and at and bytes(ref.uc.mem_read(at[0] % SPACE, 15)).lstrip(b"\x26\x2e\x36\x3e\x64\x65\x66\x67\xf2\xf3")[0] in (0x8F, 0xC6, 0xC7):
                 if v[0] != pc or v[1] & 31 != 6:
                     return "%s: exception 6 expected" % " ".join(w)
                 stats["left"] += 1                      # code changed to it, and Unicorn has run it

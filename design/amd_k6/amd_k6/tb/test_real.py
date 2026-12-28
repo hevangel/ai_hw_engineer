@@ -129,7 +129,14 @@ class Machine:
             return {GP, SS_} if 0x36 in head(ins.bytes) else {GP}
         if ins.mnemonic == "enter":                     # Unicorn reads the frames before without a wrap
             size, bp = 4 if 0x66 in head(ins.bytes) else 2, self.get(ux.UC_X86_REG_BP)
-            return {SS_ for i in range(1, ins.operands[1].imm & 31) if (bp - size * i & 0xFFFF) + size > 0x10000}
+            sp, level = self.get(ux.UC_X86_REG_SP), ins.operands[1].imm & 31
+            out = {SS_ for i in range(1, level) if (bp - size * i & 0xFFFF) + size > 0x10000}
+            # Unicorn wraps a push that crosses the limit, too
+            return out | {SS_ for i in range(1, level + 2 if level else 2) if (sp - size * i & 0xFFFF) + size > 0x10000}
+        if ins.bytes[len(head(ins.bytes))] in (0xCB, 0xCA, 0xCF) and 0x66 in head(ins.bytes):
+            sp = self.get(ux.UC_X86_REG_SP)             # 32-bit RETF and IRET: Unicorn wraps within the items
+            if any((sp + 4 * i & 0xFFFF) + 4 > 0x10000 for i in range(3 if ins.bytes[len(head(ins.bytes))] == 0xCF else 2)):
+                return {SS_}
         for o in ins.operands:
             if o.type == capstone.x86.X86_OP_MEM:
                 reg = lambda n: self.get(getattr(ux, "UC_X86_REG_" + ins.reg_name(n).upper())) if n else 0
@@ -172,6 +179,11 @@ class Machine:
         if self.sel and (name[:5] == "lock " and not lockable(ins) or name in ("pop", "mov") and invalid_ext(ins) or name == "arpl") or \
                 LOCK in start and not (ins and lockable(ins)) or not ins and code[len(start)] in (0x8F, 0xC6, 0xC7):
             self.vector = UD                            # Unicorn does not mind
+            # A reg field that is not defined, in an instruction that may run past the limit: which comes first is not said (A119)
+            if not ins and self.pc > 0x10000 - 15:
+                self.over = {UD, GP}
+        elif ins and 0xD8 <= code[len(start)] <= 0xDF and self.pc + ins.size <= 0x10000:
+            self.vector, self.over = 7, set()           # CR0.EM: before any fault of the operand
         elif name == "int1":
             self.vector = 1
         elif not self.over:
@@ -201,7 +213,7 @@ class Machine:
             loaded = self.get(ux.UC_X86_REG_EFLAGS)
             self.uc.reg_write(ux.UC_X86_REG_EFLAGS, loaded & ~TF)
         trap = ins and ins.mnemonic[:3] == "int" and self.vector is not None
-        if self.vector == UD and not trap:
+        if self.vector == UD and not trap and self.over != {UD, GP}:
             self.over = set()
         if self.over or (self.vector is not None and not trap):
             self.loose |= {(self.sel[2] << 4) + x for x in below(ins, before[0][4], 0xFFFF)}

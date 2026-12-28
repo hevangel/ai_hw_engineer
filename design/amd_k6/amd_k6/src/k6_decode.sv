@@ -252,6 +252,7 @@ module k6_decode
                 pfx_next = pfx1;
             end
         end else if (!whole0) begin
+            // ASSUMPTION A119: the limit comes before an opcode extension that does not exist
             if (5'({1'b0, pfx.n}) + have >= 5'd15) exc = X_LONG;
             else if (limited) exc = X_LIM;
             else if (fetch_fault) exc = X_FETCH;
