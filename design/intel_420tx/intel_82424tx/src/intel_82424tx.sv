@@ -113,7 +113,7 @@ module intel_82424tx #(
     logic        hd_push, hd_take;
 
     logic        c_alloc, sel_b, flush_req, flush_done, v_ok;
-    logic        ram_req, ram_we, ram_code, ram_done;
+    logic        ram_req, ram_we, ram_done;
     logic [31:2] ram_addr;
     logic [2:0]  ram_row, v_row;
     logic [3:0]  ram_be;
@@ -129,7 +129,7 @@ module intel_82424tx #(
     logic [3:0]  x_cmd, x_be;
     logic [31:0] x_ad;
 
-    logic        p_req, p_we, p_done, mp_empty;
+    logic        p_req, p_we, p_code, p_thru, p_done;
     logic [31:2] p_addr;
     logic [2:0]  p_row;
     logic [3:0]  p_be;
@@ -153,36 +153,38 @@ module intel_82424tx #(
         .dram_wdata(t_wdata), .dram_done(t_done), .dram_rdata, .snoop_req,
         .snoop_addr, .snoop_done, .unwritten, .unsnooped);
 
-    // A PCI master sees memory only with the processor's writes in it.
-    cdc_mpost u_mpost (
-        .clk, .rst_n, .post_en(hbc[0]), .raw_en(hbc[3]), .hold(t_req),
-        .hold_all(unwritten),
-        .empty(mp_empty), .h_req(c_req), .h_we(c_we), .h_addr(c_addr),
-        .h_row(c_row), .h_be(c_be), .h_wdata(c_wdata), .h_done(c_done),
-        .d_req(p_req), .d_we(p_we), .d_addr(p_addr), .d_row(p_row),
-        .d_be(p_be), .d_wdata(p_wdata), .d_done(p_done));
-
+    // The processor and PCI masters share one path: the cache, then the
+    // posting buffer, then DRAM. A PCI master's posted data that is not yet in
+    // memory holds new processor accesses back.
     cdc_dram_arb u_arb (
-        .clk, .rst_n, .a_req(p_req), .a_we(p_we), .a_code(c_code),
-        .a_addr(p_addr), .a_row(p_row), .a_be(p_be), .a_wdata(p_wdata),
-        .a_done(p_done), .b_req(t_req && mp_empty), .b_we(t_we), .b_addr(t_addr),
-        .b_row(t_row), .b_be(t_be), .b_wdata(t_wdata), .b_done(t_done),
-        .req(dram_req), .we(dram_we), .code(dram_code), .addr(dram_addr),
-        .row(dram_row), .be(dram_be), .wdata(dram_wdata), .done(dram_done), .sel_b);
+        .clk, .rst_n, .a_req(c_req), .a_we(c_we), .a_code(c_code),
+        .a_hold(unwritten), .a_addr(c_addr), .a_row(c_row), .a_be(c_be),
+        .a_wdata(c_wdata), .a_done(c_done), .b_req(t_req), .b_we(t_we),
+        .b_addr(t_addr), .b_row(t_row), .b_be(t_be), .b_wdata(t_wdata),
+        .b_done(t_done), .req(dram_req), .we(dram_we), .code(dram_code),
+        .addr(dram_addr), .row(dram_row), .be(dram_be), .wdata(dram_wdata),
+        .done(dram_done), .sel_b);
 
     cdc_l2 u_l2 (
         .clk, .rst_n, .scc, .req(dram_req), .we(dram_we), .code(dram_code),
         .alloc(c_alloc && !sel_b && !dram_we), .thru(sel_b), .addr(dram_addr),
         .row(dram_row), .be(dram_be), .wdata(dram_wdata), .done(dram_done),
-        .rdata(dram_rdata), .flush_req(flush_req && mp_empty), .flush_done, .m_req(ram_req),
-        .m_we(ram_we), .m_code(ram_code), .m_addr(ram_addr),
-        .m_row(ram_row), .m_be(ram_be), .m_wdata(ram_wdata),
-        .m_done(ram_done), .m_rdata(ram_rdata), .v_addr, .v_ok, .v_row,
+        .rdata(dram_rdata), .flush_req, .flush_done, .m_req(p_req),
+        .m_thru(p_thru), .m_we(p_we), .m_code(p_code), .m_addr(p_addr),
+        .m_row(p_row), .m_be(p_be), .m_wdata(p_wdata), .m_done(p_done),
+        .m_rdata(ram_rdata), .v_addr, .v_ok, .v_row,
         .c_idx, .c_dw, .cd_o, .cd_i, .cwe_n, .coe_n, .ta_o, .ta_i, .valid_o,
         .valid_i, .twe_n, .dirty_o, .dirty_i, .dwe_n);
 
+    cdc_mpost u_mpost (
+        .clk, .rst_n, .post_en(hbc[0]), .raw_en(hbc[3]), .thru(p_thru),
+        .empty(), .h_req(p_req), .h_we(p_we), .h_addr(p_addr), .h_row(p_row),
+        .h_be(p_be), .h_wdata(p_wdata), .h_done(p_done), .d_req(ram_req),
+        .d_we(ram_we), .d_addr(ram_addr), .d_row(ram_row), .d_be(ram_be),
+        .d_wdata(ram_wdata), .d_done(ram_done));
+
     cdc_dram u_dram (
-        .clk, .rst_n, .req(ram_req), .we(ram_we), .code(ram_code),
+        .clk, .rst_n, .req(ram_req), .we(ram_we), .code(p_code),
         .addr(ram_addr), .row(ram_row), .be(ram_be), .wdata(ram_wdata),
         .done(ram_done), .rdata(ram_rdata), .page_write(dram_mode[0]),
         .page_code(dram_mode[1]), .page_read(dram_mode[2]),

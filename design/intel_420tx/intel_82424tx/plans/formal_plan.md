@@ -47,4 +47,5 @@ The CPU to PCI buffer has no proof of its own.
 Second level cache, for one arbitrary dword, any size and policy, from an
 invalid cache: every processor or PCI read of it returns the value last
 written. Invariants tie the tag, valid, dirty and data bits to DRAM through
-fills, write-backs and flushes. Not proved: that a flush ends.
+fills, write-backs and flushes, and a PCI master never writes the data SRAMs.
+Not proved: that a flush ends.

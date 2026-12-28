@@ -155,7 +155,9 @@ yet invalidated.
 
 `cdc_l2` is direct mapped with 16-byte lines, external data SRAM, a tag SRAM of
 nine tag bits and a valid bit, and a dirty bit SRAM (TA[8:0], VALID, DIRTYD and
-DIRTYQ of the chip's pin list, S).
+DIRTYQ of the chip's pin list, S). It sits in front of the memory posting buffer:
+the processor's writes update the SRAMs as they arrive, and what goes on to DRAM
+(written through, or evicted) queues in the buffer in order.
 
 | 52h SCS | Size | Index | Tag | Cacheable |
 |---|---|---|---|---|
@@ -171,7 +173,7 @@ DIRTYQ of the chip's pin list, S).
 | No allocation on a write miss | L |
 | Write-through: a hit updates the cache and DRAM | L |
 | Write-back: a processor hit updates the cache and sets dirty; a dirty line is written back before its entry is reused | L |
-| A PCI master reads a hit from the cache; its write to a hit updates the cache and DRAM, dirty unchanged | A18 |
+| A PCI master never takes data from or puts data into the SRAMs: a dirty line it hits is written back first, its write invalidates the line, and the access goes to DRAM | A18 |
 | Flush special cycle: every line is read, dirty ones written back in write-back mode, all invalidated | L |
 | SMRAM at A0000-BFFFFh is never cached | A19 |
 
@@ -204,10 +206,10 @@ cache disabled and write-through selected, which only invalidates.
 | A15 | The 82378IB's MEMCS# is asserted for its own DMA cycles too | The data book decodes it from the PCI address and does not except them; DMA has no other way to memory |
 | A16 | Nine tag bits for every size, one 32-bit data bank addressed by the CDC (the chip splits the address over a latch and bank selects) | S gives TA[8:0]; the latch and interleave wiring are not documented |
 | A17 | A fill reads the whole line into the SRAM, then serves the processor from it | Own design; no early restart |
-| A18 | PCI accesses go through the cache instead of snooping it and writing back | Coherent without a snoop sequence, which is not documented for this chip |
+| A18 | PCI accesses look the line up, write it back if dirty, invalidate it on a write, and go to DRAM | No path from the SRAMs to AD through the 82423TX is assumed; what Intel's chip did is not documented |
 | A19 | SMRAM is not cached; a flush walks whether or not the cache is enabled; bit 2 clear adds one clock to a lookup; the clock counts are not Intel's 2-1-1-1 | Own design |
 | A20 | The CPU to PCI buffer is four dwords; only memory writes are posted; a burst needs rising consecutive addresses, and ends at STOP#; an abort of a posted write only sets the status bit | L names the buffer and the enables, not these details |
-| A21 | The memory buffer is four dwords; read around write compares 16-byte lines; a master is let in only when it is empty | Own design |
+| A21 | The memory buffer is four dwords; read around write compares 16-byte lines; a master's access is never posted or read around, and waits for it to empty | Own design |
 | A22 | One line of PCI write data is buffered and invalidated once; bursts stop at the line, and at once unless AD[1:0] is 00; 54h bit 0 is taken as it was at the address phase; bit 1 does not concern the target | L for the line boundary (STOP#); the rest own design |
 
 ## Interface notes

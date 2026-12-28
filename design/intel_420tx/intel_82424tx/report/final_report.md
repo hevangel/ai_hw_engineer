@@ -3,6 +3,24 @@
 `scripts/run_all.sh` passed on 2026-12-26 (Verilator 5.020, SymbiYosys with
 Yices and Yosys 0.72).
 
+## 2026-12-28: cache in front of the memory posting buffer
+
+The path to DRAM is now arbiter, second level cache, posting buffer, DRAM
+controller; before, the buffer sat ahead of the arbiter and the cache behind it.
+PCI masters no longer read or write the SRAMs (spec A18).
+
+Lint and the seven formal blocks pass, the cache's coherence proof with the new
+PCI behaviour among them. Simulation: core 360, processor bus 36938, PCI master
+145918, end to end 1713, DRAM controller 24014, PCI target 790617, L2 459911,
+CPU to PCI buffer 428970, and the arbiter, cache and memory buffer together
+940061 checks (a new testbench: 784 posted writes, 420 reads around them, 21602
+PCI accesses); 0 failures.
+
+Seven injected bugs are each caught: no write back for a PCI master, no
+invalidation on its write, a line fill after writing back for it, its write
+posted, a read passing a queued write to its own line, no hold while its data is
+not in memory, and its write reaching the SRAMs.
+
 ## 2026-12-28: processor to PCI data through the 82423TX
 
 Lint, synthesis (9140 cells for this chip alone, without its PCI data

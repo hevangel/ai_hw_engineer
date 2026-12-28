@@ -8,12 +8,11 @@
    [`intel_420tx_host`](../../src/intel_420tx_host.sv) joins the two chips. The
    controller still drives what it makes itself: the shutdown message, and all
    ones after an abort.
-3. Memory data and the second level cache. The 82424TX's cache controller sits
-   behind its memory post buffer, but this chip's posted data goes only to MD,
-   so it could never reach the cache SRAMs on HD. The cache has to move in
-   front of the buffer: written while the processor drives HD, with evictions
-   draining the buffer first. `cdc_l2`, `cdc_mpost` and `cdc_host` change, and
-   the coherence proof with them. The processor's reads of the controller's own
+3. Done: the cache moved in front of the memory post buffer, and PCI masters
+   no longer take data from or put it into the cache SRAMs, so no transfer now
+   needs a path this chip lacks.
+4. Memory data through this chip: the controller's cache and posting blocks
+   keep only addresses; the cache SRAMs' data sits on HD; the DRAM controller
+   loses its data pins. The processor's reads of the controller's own
    registers also need a way to HD, or the controller keeps driving it.
-4. PCI masters' memory data. A read that hits a dirty cache line has no path
-   from the SRAMs to AD, so the controller must write the line back first.
+5. PCI masters' memory data through this chip's two PCI-side buffers.

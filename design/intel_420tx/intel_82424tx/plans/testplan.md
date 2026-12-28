@@ -37,7 +37,12 @@ bursts on.
 `tb/tb_l2.cpp`: the cache controller with SRAMs full of random bits and a DRAM
 model: random processor and PCI accesses that collide, in all four sizes, both
 policies and both hit timings, flushes with PCI masters in between, and a flat
-copy of memory to judge every read and the DRAM after a flush.
+copy of memory to judge every read and the DRAM after a flush. Directed: PCI
+reads and writes of dirty and clean lines.
+
+`tb/tb_mpost.cpp`: the arbiter, the cache and the memory posting buffer wired as
+in the chip, with a processor and a PCI master, every size and policy, posting
+and read around write.
 
 `tb/tb_dram.cpp`: the DRAM controller against `tb/dram_model.h`, which checks
 70 ns part limits and aliases addresses as parts of 9 to 11 address bits do:

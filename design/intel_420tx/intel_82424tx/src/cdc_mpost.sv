@@ -1,19 +1,17 @@
 `timescale 1ns/1ps
 // CPU to main memory posted write buffer (82434LX data sheet 3.2.15): four
-// dwords between the processor and the DRAM port. With posting on (53h bit 0) a
-// write ends at once. A read waits until the buffer is empty, or, with
-// read-around-write (bit 3), goes ahead of writes to other lines. A PCI master
-// is let in only when the buffer is empty, and no write is taken while one
-// waits. While a master's posted data is not yet in memory (hold_all) no new
-// processor access starts, so nothing reads or overwrites it early.
+// dwords between the second level cache and the DRAM port, so evicted lines
+// queue behind the processor's writes. With posting on (53h bit 0) a write ends
+// at once. A read waits until the buffer is empty, or, with read-around-write
+// (bit 3), goes ahead of writes to other lines. A PCI master's access (thru)
+// is never posted and waits until the buffer is empty.
 // ASSUMPTION: A21 (spec): depth, line-wide matching and the PCI rule.
 module cdc_mpost (
     input  wire logic        clk,
     input  wire logic        rst_n,
     input  wire logic        post_en,
     input  wire logic        raw_en,       // read around write
-    input  wire logic        hold,         // a PCI master waits for DRAM
-    input  wire logic        hold_all,     // PCI data is not yet in DRAM
+    input  wire logic        thru,         // the access is a PCI master's
     output logic             empty,
     // processor side, held until done
     input  wire logic        h_req,
@@ -47,10 +45,11 @@ module cdc_mpost (
     end
 
     logic postable, push, direct_ok, direct, pop;
-    assign postable  = post_en && h_req && h_we;
-    assign push      = postable && !hold && !hold_all && count_q != 3'd4;
-    assign direct_ok = h_req && !postable && !hold_all
-                       && (count_q == 3'd0 || (raw_en && !h_we && !match));
+    assign postable  = post_en && h_req && h_we && !thru;
+    assign push      = postable && count_q != 3'd4;
+    assign direct_ok = h_req && !postable
+                       && (count_q == 3'd0
+                           || (raw_en && !h_we && !thru && !match));
     assign direct    = busy_q ? direct_q : direct_ok;
     assign empty     = count_q == 3'd0;
 
@@ -136,7 +135,8 @@ module cdc_mpost (
         // the settings are changed by a processor cycle of their own
         if ($past(h_req && !h_done)) assume ($stable({post_en, raw_en}));
         if ($past(h_req && !h_done))
-            assume (h_req && $stable({h_we, h_addr, h_row, h_be, h_wdata}));
+            assume (h_req && $stable({thru, h_we, h_addr, h_row, h_be,
+                                      h_wdata}));
     end
 
     always_comb if (rst_n) begin
@@ -145,9 +145,12 @@ module cdc_mpost (
         if (busy_q && !direct_q) assert (!empty);
         if (busy_q && direct_q) begin
             assert (h_req);
-            if (h_we) assert (empty && !post_en);
+            if (h_we) assert (empty && (!post_en || thru));
             else assert (!match);
+            if (thru) assert (empty);
         end
+        // a PCI master's access ends with everything before it in memory
+        if (h_done && thru) assert (empty);
         // a read sees the last value written
         if (h_done && !h_we && h_addr == f_w) assert (f_mem == f_ref);
     end

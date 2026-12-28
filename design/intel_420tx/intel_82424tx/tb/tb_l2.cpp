@@ -81,7 +81,12 @@ static void access(const Acc &a) {
     uint32_t got = 0, w = a.addr >> 2;
     run(a, &got);
     if (a.we) mem(flat, w) = merge(mem(flat, w), a.wdata, a.be);
-    else CHECK(got == mem(flat, w), "read returns the last value written");
+    if (a.we && a.pci) {
+        unsigned m = 0;
+        for (int i = 0; i < 4; i++) if (a.be >> i & 1) m |= 0xFFu << 8 * i;
+        CHECK((mem(dram, w) & m) == (a.wdata & m), "a PCI write is in DRAM");
+    }
+    if (!a.we) CHECK(got == mem(flat, w), "read returns the last value written");
     for (int i = std::rand() % 3; i > 0; i--) tick();
 }
 
@@ -173,6 +178,27 @@ int main(int argc, char **argv) {
     run({false, false, true, 0xB0000, 0xF, 0}, &got);
     run({false, false, true, 0xB0000, 0xF, 0}, &got);
     CHECK(m_reads == r0 + 2, "SMRAM is not cached");
+    // a PCI master and a dirty line: written back, never read from the SRAMs
+    d->scc = 0x20 | 0x80 | 2; flush(false); d->scc |= 1;
+    run({false, false, true, 0x3000, 0xF, 0}, &got);
+    run({false, true, false, 0x3004, 0xF, 0x1234}, &got);
+    mem(flat, 0x3004 >> 2) = 0x1234;
+    w0 = m_writes; r0 = m_reads;
+    run({true, false, false, 0x3004, 0xF, 0}, &got);
+    CHECK(got == 0x1234 && m_writes == w0 + 4 && m_reads == r0 + 1,
+          "PCI read of a dirty line: write back, then DRAM");
+    w0 = m_writes; r0 = m_reads;
+    run({false, false, true, 0x3004, 0xF, 0}, &got);
+    CHECK(got == 0x1234 && m_reads == r0, "the line stays, clean");
+    run({true, false, false, 0x3004, 0xF, 0}, &got);
+    CHECK(m_writes == w0 && m_reads == r0 + 1, "a clean line costs one read");
+    run({true, true, false, 0x3008, 0xF, 0x5678}, &got);
+    mem(flat, 0x3008 >> 2) = 0x5678;
+    CHECK(m_writes == w0 + 1, "PCI write of a clean line");
+    r0 = m_reads;
+    run({false, false, true, 0x3008, 0xF, 0}, &got);
+    CHECK(got == 0x5678 && m_reads == r0 + 4, "which was invalidated");
+
     d->scc = 0x80; r0 = m_reads;                              // not present
     run({false, false, true, 0x2000, 0xF, 0}, &got);
     CHECK(m_reads == r0 + 1, "no SRAM, straight to DRAM");

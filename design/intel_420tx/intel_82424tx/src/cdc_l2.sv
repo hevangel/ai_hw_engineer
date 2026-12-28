@@ -1,8 +1,10 @@
 `timescale 1ns/1ps
 // Second level cache controller of the 82424TX: direct mapped, 64 to 512 KB,
 // 16 byte lines, write-through or write-back, a 9 bit tag with a valid bit and
-// a separate dirty bit in external SRAM. It sits on the DRAM port, so the
-// processor and PCI masters see one memory and no snoop has to write back.
+// a separate dirty bit in external SRAM. It sits in front of the memory posting
+// buffer, where the processor's data is on HD. A PCI master never takes data
+// from or puts data into the SRAMs: a dirty line it hits is written back first,
+// and a line it writes is invalidated.
 // ASSUMPTION: A16-A19 (spec): organisation, when lines are allocated, PCI
 // accesses, the flush walk and the SRAM timing.
 module cdc_l2 (
@@ -17,7 +19,7 @@ module cdc_l2 (
     input  wire logic        we,
     input  wire logic        code,
     input  wire logic        alloc,        // a line fill of the processor
-    input  wire logic        thru,         // a PCI master: writes go to DRAM too
+    input  wire logic        thru,         // a PCI master: not cached
     input  wire logic [31:2] addr,
     input  wire logic [2:0]  row,
     input  wire logic [3:0]  be,
@@ -29,6 +31,7 @@ module cdc_l2 (
     output logic             flush_done,
     // DRAM controller
     output logic             m_req,
+    output logic             m_thru,       // the access is the PCI master's
     output logic             m_we,
     output logic             m_code,
     output logic [31:2]      m_addr,
@@ -58,7 +61,8 @@ module cdc_l2 (
     output logic             dwe_n
 );
     typedef enum logic [3:0] {
-        LIdle, LWait, LLook, LThru, LWbRd, LWbWr, LFill, LTag, LFlLook, LInval
+        LIdle, LWait, LLook, LThru, LWbRd, LWbWr, LFill, LTag, LFlLook, LInval,
+        LPurge
     } state_e;
     state_e      state_q;
     logic [1:0]  word_q;
@@ -100,9 +104,9 @@ module cdc_l2 (
 
     logic last_line, rd_hit, wr_hit, wr_local;
     assign last_line = (walk_q & mask) == mask;
-    assign rd_hit    = state_q == LLook && hit && !we;
-    assign wr_hit    = state_q == LLook && hit && we;
-    assign wr_local  = wr_hit && wback && !thru;
+    assign rd_hit    = state_q == LLook && hit && !we && !thru;
+    assign wr_hit    = state_q == LLook && hit && we && !thru;
+    assign wr_local  = wr_hit && wback;
 
     assign c_idx = idx;
     assign c_dw  = state_q == LWbRd || state_q == LFill ? word_q : addr[3:2];
@@ -112,7 +116,7 @@ module cdc_l2 (
 
     assign ta_o    = tag;
     assign valid_o = state_q == LTag;
-    assign twe_n   = !(state_q == LTag || state_q == LInval
+    assign twe_n   = !(state_q == LTag || state_q == LInval || state_q == LPurge
                        || (state_q == LFlLook && !victim));
     assign dirty_o = wr_local;
     assign dwe_n   = !(wr_local || state_q == LTag);
@@ -121,6 +125,7 @@ module cdc_l2 (
     assign pass = state_q == LThru || (state_q == LIdle && req && !active);
 
     assign m_req   = pass || state_q == LWbWr || state_q == LFill;
+    assign m_thru  = pass && thru;
     assign m_we    = state_q == LWbWr || (pass && we);
     assign m_code  = code && state_q != LWbWr;
     assign m_addr  = state_q == LWbWr ? {v_addr[31:4], word_q}
@@ -153,7 +158,10 @@ module cdc_l2 (
                 LLook: begin
                     word_q <= '0;
                     vtag_q <= ta_i;
-                    if (hit) state_q <= !we || wr_local ? LIdle : LThru;
+                    if (thru) begin           // a PCI master
+                        if (hit && victim) state_q <= LWbRd;
+                        else state_q <= hit && we ? LPurge : LThru;
+                    end else if (hit) state_q <= !we || wr_local ? LIdle : LThru;
                     else if (we || !alloc) state_q <= LThru;
                     else state_q <= victim ? LWbRd : LFill;
                 end
@@ -165,13 +173,15 @@ module cdc_l2 (
                 LWbWr: if (m_done) begin
                     word_q <= word_q + 2'd1;
                     if (word_q != 2'd3) state_q <= LWbRd;
-                    else state_q <= flushing_q ? LInval : LFill;
+                    // written back for a PCI master: clean, then look again
+                    else state_q <= flushing_q ? LInval : thru ? LTag : LFill;
                 end
                 LFill: if (m_done) begin
                     word_q <= word_q + 2'd1;
                     if (word_q == 2'd3) state_q <= LTag;
                 end
                 LTag: state_q <= LLook;      // and hit
+                LPurge: state_q <= LThru;
                 LFlLook: begin
                     word_q <= '0;
                     vtag_q <= ta_i;
@@ -277,7 +287,7 @@ module cdc_l2 (
         if (done && !we && f_mine) assert (rdata == f_ref);
 
         // what must hold for that
-        assert (state_q <= LInval);
+        assert (state_q <= LPurge);
         if (!f_res) assert (f_dram == f_ref);
         if (f_res && !(f_filling && f_at)) begin
             assert (f_data == (f_wrthru ? f_merge(f_ref, wdata, be) : f_ref));
@@ -285,13 +295,21 @@ module cdc_l2 (
         end
         if (state_q == LWait || state_q == LLook) assert (req && active);
         if (state_q == LThru) assert (req);
-        if (state_q == LThru && f_mine && !we) assert (!f_res);
-        if (f_wrthru && f_res) assert (thru || !wback);
+        // past the cache only when the dword is not in it, or for a PCI read
+        // of a line that memory agrees with
+        if (state_q == LThru && f_mine && !we && f_res)
+            assert (thru && f_dram == f_ref);
+        if (f_wrthru && f_res) assert (!thru && !wback);
+        if (state_q == LPurge) assert (req && we && thru && active);
+        if (state_q == LPurge && f_at && f_line) assert (f_dram == f_ref);
+        // a PCI master never writes the data SRAMs
+        if (state_q != LFill && state_q != LLook) assert (cwe_n == 4'hF);
+        if (thru && state_q == LLook) assert (cwe_n == 4'hF && !done);
         if (flushing_q) assert (flush_req && (f_wb || state_q == LInval));
         if (state_q == LInval) assert (flushing_q);
         if (state_q == LFlLook) assert (!flushing_q);
         if ((f_wb || f_filling) && !flushing_q)
-            assert (req && !we && alloc && active);
+            assert (req && active && (thru || (!we && alloc)));
         if (f_filling && !flushing_q && f_at) begin
             assert (f_dram == f_ref);
             if (f_line) begin
@@ -300,7 +318,7 @@ module cdc_l2 (
         end
         if (f_wb && f_at) begin
             assert (f_valid && f_tag == vtag_q);
-            if (!flushing_q) assert (vtag_q != tag);
+            if (!flushing_q) assert (thru == (vtag_q == tag));
             if (vtag_q == f_wtag) begin
                 if (word_q > f_w[3:2]) assert (f_dram == f_ref);
                 else assert (f_dirty && wback && f_data == f_ref);
@@ -315,6 +333,8 @@ module cdc_l2 (
         cover (done && we && f_mine && state_q == LLook);
         cover (state_q == LWbWr && m_done && m_addr == f_w);
         cover (state_q == LInval && f_at);    // a flush wrote a line back
+        cover (state_q == LWbWr && thru && !flushing_q);
+        cover (state_q == LPurge && f_at);
     end
 `endif
 endmodule
