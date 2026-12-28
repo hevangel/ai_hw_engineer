@@ -1,0 +1,28 @@
+{
+  "id": "manchester_mark_1",
+  "title": "Manchester Mark 1",
+  "year": "1949",
+  "issue": 506,
+  "source": "https://curation.cs.manchester.ac.uk/computer50/www.computer50.org/mark1/MM1.html",
+  "summary": "40-bit stored-program computer introducing index registers (B-lines), CRT memory and drum storage",
+  "why": "Searching for primes meant visiting long tables. A B-line changed the address inside an order so a loop could visit another entry without rewriting itself.",
+  "instrument": "B-line store",
+  "lesson": "The first order sets B to 2. The next adds the contents of line 12 even though the order names 10. Compare line 10 with line 12 and read 37 on the accumulator and line 13.",
+  "limits": "Teaching 20-bit halves with opcode, modifier flag and ten-bit address. Set B, add, store and stop only. One modifier, no drum.",
+  "link": "https://github.com/hevangel/ai_engineer/issues/506",
+  "width": 40,
+  "depth": 1024,
+  "image": {
+    "0": "2800a10002",
+    "1": "3000d",
+    "10": "8",
+    "12": "25"
+  },
+  "watch": 13,
+  "expected": "25",
+  "end": 3,
+  "fmt": "bline",
+  "start": 0,
+  "task": "Index a table",
+  "experiment": "Put 29 at location 12. The selected table entry now contributes 41."
+}
