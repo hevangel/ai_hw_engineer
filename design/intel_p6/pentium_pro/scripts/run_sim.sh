@@ -13,6 +13,10 @@ for v in "mob" "mob_mshr1 -GMSHR=1" "mob_nofwd -GFORWARD=0"; do
     set -- $v; d=$1; shift
     verilator $opt --top-module tb_mob --Mdir work/$d "$@" $engine src/p6_mob.sv tb/tb_mob.sv > work/build_$d.log 2>&1 & pids="${pids:-} $!"
 done
+# The second-level cache, also with two sets, which are always full
+verilator $opt --top-module tb_l2 --Mdir work/l2 src/p6_l2.sv tb/tb_l2.sv > work/build_l2.log 2>&1
+verilator $opt --top-module tb_l2 --Mdir work/l2_small -GSETS=2 src/p6_l2.sv tb/tb_l2.sv > work/build_l2_small.log 2>&1
+seq 1 "${SEEDS:-9}" | xargs -P 3 -I{} sh -c 'for d in l2 l2_small; do work/$d/Vtb_l2 +seed={} > work/${d}_{}.log; r=$?; grep "PASS\|FAIL" work/${d}_{}.log; [ $r = 0 ] || exit 1; done'
 # The x87 unit against vectors from the processor this runs on
 gcc -O1 -w -o work/fp_vectors tb/fp_vectors.c
 verilator $opt --top-module tb_fpx --Mdir work/fpx src/p6_pkg.sv ../../intel_pentium/p5/src/p5_fpu_pkg.sv src/p6_fpx.sv tb/tb_fpx.sv > work/build_fpx.log 2>&1

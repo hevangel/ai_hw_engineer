@@ -171,6 +171,22 @@ kept: they are stored as zero and ignored on a load.
 Not there: BCD, transcendentals, unmasked exceptions, #NM and #MF, CR0.EM and TS. The core stops on the missing
 instructions.
 
+## Second-level cache
+
+`p6_l2`: 256 KB, 4-way, 32-byte lines, unified, between the first-level caches and the bus unit. Misses are kept in five
+records (four for the data cache, one for instructions), so hits and further misses go on. A line from the bus is passed
+up as it arrives. Hits follow each other, four clocks for a line. A separate unit writes evicted lines into the array
+while reads go on. Modified victims wait in a one-line write-back buffer, which snoops see; the line is not read from
+memory before it has been written.
+
+It does not include the data cache, so every bus snoop is passed on to it. It does include the instruction cache for
+invalidation: an instruction fetch first snoops the data cache for newer data, and a data request that wants to own a
+line the instruction cache has, or the eviction of such a line, invalidates it there. A snoop that takes the data of a
+pending eviction cancels the eviction.
+
+Not there: the external bus protocol (`p6_l2` asks for whole lines), memory types, and a restart of the pipeline when
+a store changes instructions that are already in it. Self-modifying code is therefore not supported yet.
+
 ## Real mode and POPF
 
 With CR0.PE clear and a 16-bit code segment, interrupts and exceptions go through the vector table (IDTR, at reset
@@ -230,6 +246,7 @@ The RTL marks each with `ASSUMPTION Pn`.
 | P20 | A read-modify-write of a missing page reports a read (W/R = 0), because its load faults first | Not checked against a processor |
 | P21 | Delivery, IRET and the system instructions are sequenced by `p6_sys` and not by microcode | A design choice; only the clock counts differ |
 | P22 | The interrupt vector is on `intr_vec` in the clock of `inta` | The acknowledge cycles belong to the bus unit, which is missing |
+| P27 | The second-level cache replaces by a tree of three bits per set | Not published for the second level |
 | P26 | A fault in the middle of FRSTOR leaves the registers already read; the environment is taken over at the end | V2 does not describe the partial state |
 | P25 | FCMOVcc is one micro-op with two registers and the flags | The P6 takes two. Only the count differs |
 | P24 | The x87 unit answers every exception as if masked; flags come with each result | Unmasked responses and the deferred #MF are still to do |

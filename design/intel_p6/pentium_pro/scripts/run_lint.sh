@@ -13,4 +13,5 @@ verilator --lint-only -Wall -Wno-UNUSEDPARAM --top-module p6_core $engine src/p6
 verilator --lint-only -Wall -Wno-UNUSEDPARAM --top-module p6_mmu src/p6_pkg.sv src/p6_tlb.sv src/p6_mmu.sv
 # The arithmetic of the Pentium's x87 unit, which has its own lint settings
 verilator --lint-only -Wall -Wno-UNUSEDPARAM --top-module p6_fpx src/p6_pkg.sv ../../intel_pentium/p5/src/p5_fpu_pkg.sv src/p6_fpx.sv
+verilator --lint-only -Wall -Wno-UNUSEDPARAM --top-module p6_l2 src/p6_l2.sv
 echo "PASS: lint"

@@ -1,8 +1,9 @@
 # Report: Pentium Pro
 
-**State: in progress.** The core runs 16- and 32-bit integer programs: fetch, decoders, microcode sequencer,
-out-of-order engine and data cache together, with paging and exception delivery in 32-bit protected mode. x87, segment
-loads, hardware interrupts, task switches, the L2 cache and the bus are missing. An instruction that needs them stops the core and reports it.
+**State: in progress.** The core runs 16- and 32-bit programs: fetch, decoders, microcode sequencer,
+out-of-order engine and data cache together, with paging, exceptions, interrupts, segments, the common x87
+instructions and the second-level cache. The external bus protocol, task switches and the APIC are missing. An
+instruction that needs a missing part stops the core and reports it.
 
 | Block | Tests |
 |---|---|
@@ -12,6 +13,7 @@ loads, hardware interrupts, task switches, the L2 cache and the bus are missing.
 | Memory order buffer and data cache (`p6_mob`) | 18 random runs of 200,000 micro-ops, half of them with a second processor that writes the same lines |
 | Paging unit (`p6_mmu`, `p6_tlb`) | 9 random runs of about 120,000 translations and 33,000 faults against a page walk written from V3, and directed races |
 | Exceptions and system instructions (`p6_sys`) | 200 programs with faults, software interrupts and demand paging at levels 0 and 3, against the vectors and error codes of V3 and against Unicorn |
+| Second-level cache (`p6_l2`) | 18 random runs with the first-level caches, instruction fetches and a second processor, half with two sets |
 | Integer units (`p6_port0`, `p6_port1`) | 1,000,000 vectors taken from a real x86 processor |
 | Core (`p6_core`) | 360 random programs with every integer instruction the decoders know, and ten C programs, compared with Unicorn after every instruction: registers, flags, next address; memory at the end |
 | Paging in the core | 180 random programs behind 4 KB, 4 MB, PAE and 2 MB tables, 40 of them ending in a page fault, and 30 programs that map pages and use them at once, against Unicorn |
@@ -86,6 +88,28 @@ signaling NaN on a load, and it changes the condition codes on FSQRT of a negati
 
 Not measured: the longest path through `p6_fpx` and port 0, and clocks of floating-point programs. The arithmetic is
 that of the Pentium's unit in stages that have not been balanced for timing.
+
+## Second-level cache
+
+Clocks of the C programs with and without `p6_l2` (`lockstep -l N`, where N is the clocks until memory answers):
+
+| Program | 20, without | 20, with | 50, without | 50, with | 100, without | 100, with |
+|---|---|---|---|---|---|---|
+| WALK (64 KB) | 51,600 | 54,403 | 97,980 | 69,931 | 175,280 | 95,811 |
+| SORT | 186,796 | 186,865 | 188,684 | 188,955 | 193,784 | 194,016 |
+| LZ | 111,006 | 111,092 | 112,338 | 112,505 | 116,864 | 117,093 |
+
+The other programs behave like SORT and LZ: their data fits the first level, and the second adds its time to the few
+misses, at most 0.6%. On WALK the second level loses 5% when memory answers after 20 clocks and saves 29% at 50 and 45%
+at 100. The bench memory takes any number of requests and accepts write backs at once, which flatters the case without
+a second level. A P6 on its 60 or 66 MHz bus waits longer than 20 core clocks for memory.
+
+Two things were needed to get there. The first version handled one hit every several clocks and wrote lines through the
+read port, and WALK took 70,849 clocks at 20. Hits now follow each other and a separate unit writes lines.
+
+Writing the bench found a fault between the two cache levels: a snoop that only reads a line took the data of a pending
+eviction, and the eviction was still sent afterwards. The second level then held the line as modified while the other
+processor had a copy. `p6_mob` now drops the eviction on any snoop that takes its data.
 
 ## Pipeline
 
@@ -203,6 +227,10 @@ for the twelve-stage pipeline 6 in the selection of the reservation station
 and 19 in paging.
 Errors that escaped at first led to stronger tests or to the removal of logic that did nothing.
 
+`tb/deliberate_errors.py` now holds 134 errors and a control that changes nothing. All errors are caught and the control
+passes. With the second-level cache, two of its conditions turned out to do nothing and were removed, and one x87 error
+needed more integer multiplies in the x87 programs to be caught again.
+
 In the front end they also led to a flaw in the design. The return stack repaired only its position after a misprediction,
 so a call on the wrong path destroyed a return address. It also had four entries where the P6 has 16 (FOG 3).
 Both are corrected and tested.
@@ -211,7 +239,8 @@ Both are corrected and tested.
 
 - No formal proofs yet.
 - `p6_mob` has the longest path measured inside a unit, 113 gates. Neither it nor the paths between units have been worked on.
-- Code that was changed in the data cache is not seen by the instruction cache. This comes with the L2 cache and the bus (step 7).
+- Self-modifying code is not supported: the instruction cache is invalidated, but instructions already in the pipeline are not thrown away.
+- The external bus is missing: the second-level cache asks the test bench for whole lines. Its longest path is not measured.
 - Unicorn 2.1.4 computes wrong SF and PF for a locked NEG and rejects F6 /1; the bench runs the first without its prefix,
   and the second is not tested.
 - Stores and loads in the same cache bank share it, and loads go first (P8): 200 pairs take 364 clocks

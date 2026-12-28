@@ -116,6 +116,12 @@ module tb_mob;
             if (beat != 0) begin
                 rs_v = 1; rs_id = cur.id; rs_chunk = cur.pa[4:3] ^ 2'(4 - beat); rs_d = curd[64*rs_chunk +: 64]; rs_shared = cursh;
                 beat--;
+            end else if (agent && ev_v && $urandom_range(3) == 0) begin
+                // It also reads lines on their way out, which takes their data over
+                sn_v = 1; sn_inv = 0; sn_pa = ev_pa; snoops++;
+                #0.1;
+                if (!sn_hitm) fail($sformatf("line %h is being written back and the snoop says clean", sn_pa));
+                mem[sn_pa] = sn_d; hitms++; other[sn_pa] = 1;
             end else if (agent && $urandom_range(12) == 0) begin
                 sn_v = 1; sn_inv = $urandom_range(3) != 0; sn_pa = 31'(phys(turn == 0 ? XLA : YLA) >> 5);
                 snoops++;
@@ -132,6 +138,7 @@ module tb_mob;
     end
     always @(posedge clk) if (rst_n) begin
         if (mob.cneed && other.exists(mob.cpa)) fail($sformatf("write to line %h, which is shared", mob.cpa));
+        if (ev_v && ev_ready && other.exists(ev_pa)) fail($sformatf("write back of line %h, which the other processor holds", ev_pa));
         if (ev_v && ev_ready) begin mem[ev_pa] = ev_d; evs++; end
         if (rq_v && rq_ready) begin rq_t r; r = '{id: rq_id, pa: rq_pa, own: rq_own, due: now + (mode == 0 ? $urandom_range(15, 1) : l2lat)}; rqs.push_back(r); misses++; end
     end

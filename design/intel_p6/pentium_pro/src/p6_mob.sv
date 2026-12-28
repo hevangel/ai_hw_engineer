@@ -496,8 +496,9 @@ module p6_mob
             if (rs_shared) fb[rs_id].shared <= 1;
         end
         if (ew && ev_ready) ew <= 0;
-        // The snooper has taken the line: writing it back later would undo its change
-        if (sn_v && sn_inv && ew && ewa == sn_pa) ew <= 0;
+        // The snooper has taken the data. Writing it back later would undo its change,
+        // or mark the line as modified below although another processor holds it
+        if (sn_v && ew && ewa == sn_pa) ew <= 0;
         if (fgo) begin
             fb[fi].v <= 0;
             if (!fb[fi].dead) begin

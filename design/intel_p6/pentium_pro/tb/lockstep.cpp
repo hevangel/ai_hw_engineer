@@ -24,6 +24,7 @@
 #include <fstream>
 #include <map>
 #include <random>
+#include <set>
 #include <string>
 #include <vector>
 #include <unicorn/unicorn.h>
@@ -201,6 +202,7 @@ int main(int argc, char **argv) {
     struct Pr { uint64_t clk, n, bad; }; std::map<uint32_t, Pr> pr;
     uint32_t gpr[8] = {}, fl = 0; bool newins = true, bad = false; std::string hist[16];
     auto wait = [&] { return rnd ? rng() % 20 + 1 : (unsigned)lat; };
+    std::set<uint64_t> touched;                  // lines that the caches have asked for
     auto tick = [&] {                             // memory side at the falling edge, then one clock
         t->clk = 0; t->rs_v = 0; t->irs_v = 0;
         if (!db && !dq.empty() && dq.front().due <= clk) { dc = dq.front(); dq.pop_front(); db = 4; }
@@ -210,7 +212,7 @@ int main(int argc, char **argv) {
         t->rq_ready = !rnd || rng() % 4; t->irq_ready = !rnd || rng() % 4; t->ev_ready = !rnd || rng() % 4;
         t->eval();
         if (t->rst_n) {
-            if (t->rq_v && t->rq_ready) { dq.push_back({t->rq_id, t->rq_pa, clk + wait()}); miss++; }
+            if (t->rq_v && t->rq_ready) { dq.push_back({t->rq_id, t->rq_pa, clk + wait()}); miss++; touched.insert(t->rq_pa >> 5); }
             if (t->irq_v && t->irq_ready) { iq.push_back({0, t->irq_pa, clk + wait()}); imiss++; }
             if (t->ev_v && t->ev_ready) memcpy(&mem[t->ev_pa & (SIZE - 1)], &t->ev_d, 32);
         }
@@ -218,7 +220,9 @@ int main(int argc, char **argv) {
     auto edge = [&] { t->clk = 1; t->eval(); clk++; };
     t->rst_n = 0; t->mode32 = mode == 32; t->base = base; t->rst_eip = upc; t->sn_v = 0; t->cr3 = cr3; t->paging = ctl & 63; t->intr = 0; t->nmi = 0;
     for (int i = 0; i < 3; i++) { tick(); edge(); }
-    t->rst_n = 1; clk = 0;
+    t->rst_n = 1; t->eval();
+    while (!t->l2_ready) { tick(); edge(); }     // the second-level cache clears its tags first
+    clk = 0;
     while (!t->halted && clk < limit && !bad) {
         if (irq_on) {
             if (!intr && irng() % 300 == 0) { intr = true; vec = irng() % 6 == 0 ? (irng() % 2 ? 10 : 17) : 0x20 + irng() % 8; waited = 0; }
@@ -436,7 +440,7 @@ int main(int argc, char **argv) {
         if (ack) intr = false;
     }
     if (!free_ && events != expected.size()) { printf("%zu of %zu expected exceptions; halted %d vector %x at %08x\n", events, expected.size(), t->halted, t->vector, t->vector_eip); bad = true; }
-    if (!bad && !free_ && fp_image) { tick(); edge(); tick(); if (!check_fp()) bad = true; }
+    if (!bad && !free_ && fp_image) { tick(); edge(); if (!check_fp()) bad = true; }      // a tick without an edge would lose a chunk
     uint64_t c1 = clk;
     t->clk = 0; t->eval();
     if (!bad && !free_ && (ctl & 1) && t->halted && t->vector == 14) {
@@ -466,10 +470,19 @@ int main(int argc, char **argv) {
         return 1;
     }
     for (int i = 0; i < 200 || !t->sb_empty || db || !dq.empty(); i++) { if (i > 100000) { puts("FAIL: the store buffer does not drain"); return 1; } tick(); edge(); }
-    for (size_t a = 0; a < SIZE; a += 32) {       // read the modified lines out with snoops
-        tick(); t->sn_v = 1; t->sn_inv = 1; t->sn_pa = a; t->eval();
-        if (t->sn_hitm) memcpy(&mem[a], &t->sn_d, 32);
-        edge(); t->sn_v = 0;
+    // Read the modified lines out with snoops. Only a line that has been asked for can be in a cache
+    for (uint64_t line : touched) {
+        bool taken = false;
+        for (int k = 0; ; k++) {
+            if (k > 1000) { puts("FAIL: a snoop is not answered"); return 1; }
+            tick(); t->sn_v = !taken; t->sn_inv = 1; t->sn_pa = line << 5; t->eval();
+            if (t->sn_ready) taken = true;
+            const bool done = t->sn_done;
+            if (done && t->sn_hitm) memcpy(&mem[(line << 5) & (SIZE - 1)], &t->sn_d, 32);
+            edge();
+            if (done) break;
+        }
+        t->sn_v = 0;
     }
     for (auto &q : pr) printf("%08x %8lu %8lu %8lu\n", q.first, (unsigned long)q.second.clk, (unsigned long)q.second.n, (unsigned long)q.second.bad);
     int diff = 0;

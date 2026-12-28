@@ -44,7 +44,10 @@ module p6_core
     input  logic          irq_ready,
     input  logic          irs_v,
     input  logic [1:0]    irs_chunk,
-    input  logic [63:0]   irs_d
+    input  logic [63:0]   irs_d,
+    // A line that the instruction cache must give up
+    input  logic          iinv_v,
+    input  logic [35:5]   iinv_pa
 );
     // System state and the sequences of p6_sys
     sys_t sys;
@@ -92,7 +95,7 @@ module p6_core
         .bp_req, .bp_use, .bp_la, .bp_hit, .bp_off, .bp_tgt, .bp_known, .bp_rsp, .bp_rsp_b,
         .t_v(it_v), .t_la(it_la), .t_hit(it_hit), .t_fault(it_fault), .t_pa(it_pa), .ic_v, .ic_pa, .ic_hit, .ic_d, .x, .x_n, .x_room, .empty(fetch_empty));
     p6_icache u_icache (.clk, .rst_n, .v(ic_v), .pa(ic_pa), .hit(ic_hit), .d(ic_d), .rq_v(irq_v), .rq_pa(irq_pa), .rq_ready(irq_ready),
-        .rs_v(irs_v), .rs_chunk(irs_chunk), .rs_d(irs_d), .inv(sn_v && sn_inv), .inv_pa(sn_pa));
+        .rs_v(irs_v), .rs_chunk(irs_chunk), .rs_d(irs_d), .inv((sn_v && sn_inv) || iinv_v), .inv_pa(iinv_v ? iinv_pa : sn_pa));
 
     uop_t [2:0] q; logic [1:0] q_n, q_pop;
     p6_front #(.DECODERS(DECODERS)) u_front (.clk, .rst_n, .sys, .x, .x_n, .x_room, .go(go || fault || at_boundary || stopped || sbusy), .go_df, .go_fps, .dgo, .dgo_la, .dgo_rsp,

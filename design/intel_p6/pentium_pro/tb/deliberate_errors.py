@@ -13,7 +13,7 @@ from pathlib import Path
 P = Path(__file__).resolve().parent.parent
 VB = "verilator --binary -j 1 -O3 --timing -Wno-fatal -Wno-lint -Wno-style --timescale 1ns/1ps "
 ENGINE = "src/p6_pkg.sv src/p6_rat.sv src/p6_rob.sv src/p6_rs.sv src/p6_ooo.sv tb/tb_ooo.sv"
-# Tests: B tb_mob; F tb_fetch; O tb_ooo, then the core; S tb_ooo with five station entries; C the core; M tb_mmu; P programs with paging; E programs with exceptions; R real-mode segment programs; X x87 programs; T tb_fpx.  File, old text, new text, meaning
+# Tests: B tb_mob; F tb_fetch; O tb_ooo, then the core; S tb_ooo with five station entries; C the core; M tb_mmu; P programs with paging; E programs with exceptions; R real-mode segment programs; X x87 programs; T tb_fpx; L tb_l2.  File, old text, new text, meaning
 ERRORS = [
     ('F', 'p6_fetch', '(!v2 || go3);', "1'b1;", 'chunk overwritten in IFU1'),
     ('F', 'p6_fetch', 'v1 && !go2 ? la1 : pc', 'pc', 'predictor answers for the next chunk while waiting'),
@@ -139,6 +139,16 @@ ERRORS = [
     ('X', 'p6_sys', "(wide ? 32'd28 : 32'd14)", "32'd28", '16-bit state has the 32-bit layout'),
     ('X', 'p6_pkg', "FA_INC: n.top = s.top + 3'd1;", 'FA_INC: ;', 'FINCSTP does nothing'),
     ('X', 'p6_pkg', 'FA_FREE: n.empty[o] = 1;', 'FA_FREE: ;', 'FFREE does nothing'),
+    ('L', 'p6_l2', '!(wbv && wbpa == mh[m].pa[35:5])', "1'b1", 'read passes the write back of its line'),
+    ('L', 'p6_l2', 'if (sn_hitm) begin merge <= 1; line <= sn_d; end', '', 'instructions fetched past newer data'),
+    ('L', 'p6_l2', 'else if (own && code[set][hw]) begin', 'else if (0) begin', 'owned line stays in the instruction cache'),
+    ('L', 'p6_l2', 'if (vs != I && code[set][vw]) begin', 'if (0) begin', 'evicted code stays in the instruction cache'),
+    ('L', 'p6_l2', 'if (wbv && wbpa == a[35:5]) wbv <= 0;', '', 'stale write back after a snoop'),
+    ('L', 'p6_l2', 'assign clash_hw = wv && wset == set && wway == hw;', 'assign clash_hw = 0;', 'hit reads a line that is being written'),
+    ('L', 'p6_l2', 'assign clash_vw = wv && wset == set && wway == vw;', 'assign clash_vw = 0;', 'place given away while it is written'),
+    ('L', 'p6_l2', 'RDV: if (!stall && !clash_way)', 'RDV: if (!clash_way)', 'victim read over a waiting chunk'),
+    ('L', 'p6_l2', 'assign rs_shared = fdata ? brs_shared && !mh[brs_id].own : sv_shared;', "assign rs_shared = fdata ? 1'b0 : sv_shared;", 'shared line filled as exclusive'),
+    ('B', 'p6_mob', 'if (sn_v && ew && ewa == sn_pa) ew <= 0;', 'if (sn_v && sn_inv && ew && ewa == sn_pa) ew <= 0;', 'eviction stays after a snoop took its data'),
     ("C", "p6_core", "module p6_core", "module p6_core", "CONTROL, nothing changed"),
 ]
 
@@ -173,7 +183,9 @@ def one(i):
         for k in range(1, 17):
             if sh(f"python tb/gen_p6.py {k} 1500 {32 if k % 2 else 16} p.bin && timeout 60 work/core/lockstep {'-r 3' if k % 4 < 2 else ''} p.bin").returncode:
                 return f"caught by program {k}"
-        r = sh("python tb/test_front.py work/core/lockstep work/front")
+        if sh("JOBS=2 bash scripts/build_core.sh nol2 -GL2=0").returncode:
+            return "DOES NOT BUILD"
+        r = sh("python tb/test_front.py work/nol2/lockstep work/front")
         if r.returncode:
             return "caught by test_front: " + "; ".join(l for l in r.stdout.splitlines() if "FAIL" in l)[:200]
         return None
@@ -189,6 +201,8 @@ def one(i):
     if unit == "B":
         r = block("--top-module tb_mob --Mdir work/mob src/p6_pkg.sv src/p6_rat.sv src/p6_rob.sv src/p6_rs.sv src/p6_ooo.sv src/p6_mob.sv tb/tb_mob.sv",
                   "timeout 100 work/mob/Vtb_mob +seed={} +n=200000", 4)
+        r = r or block("--top-module tb_mob --Mdir work/mob src/p6_pkg.sv src/p6_rat.sv src/p6_rob.sv src/p6_rs.sv src/p6_ooo.sv src/p6_mob.sv tb/tb_mob.sv",
+                       "timeout 100 work/mob/Vtb_mob +seed={} +n=200000 +agent", 4)
     if unit == "P":
         if sh("JOBS=2 bash scripts/build_core.sh core").returncode:
             r = "DOES NOT BUILD"
@@ -204,6 +218,9 @@ def one(i):
             r = "DOES NOT BUILD"
         elif sh("JOBS=1 bash tb/test_real.sh work/core/lockstep 16").returncode:
             r = "caught by test_real"
+    if unit == "L":
+        for sets in ("4", "2"):
+            r = r or block(f"--top-module tb_l2 --Mdir work/l2_{sets} -GSETS={sets} src/p6_l2.sv tb/tb_l2.sv", "timeout 100 work/l2_%s/Vtb_l2 +seed={}" % sets, 3)
     if unit == "T":
         r = block("--top-module tb_fpx --Mdir work/fpx src/p6_pkg.sv ../../intel_pentium/p5/src/p5_fpu_pkg.sv src/p6_fpx.sv tb/tb_fpx.sv",
                   "mkdir -p work; gcc -O1 -w -o work/v{0} tb/fp_vectors.c && work/v{0} 100000 > work/fp.txt && timeout 100 work/fpx/Vtb_fpx +seed={0}", 2)

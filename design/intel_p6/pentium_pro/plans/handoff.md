@@ -34,8 +34,9 @@ repository; its own clocks have not changed since, and the comparison was not ru
 2. **x87** (rest of step 3): the common instructions run in the core (spec, section x87). Missing: unmasked exceptions
    with #MF, #NM for CR0.EM and TS, the instruction and operand pointers, BCD and the transcendentals (`p5_fpu_trans`). FXCH takes a micro-op
    and a clock of the sequencer; the P6 has it for free.
-3. **Step 7, `p6_l2` and `p6_bus`**: private L2, bus in phases, snoops, deferred replies, and coherence of the instruction cache with stores.
-   Changed code is not seen by the instruction cache today.
+3. **Step 7**: `p6_l2` is in (all lockstep programs run through it; `tb_core` `L2=0` leaves it out). Missing: `p6_bus`
+   with the phases of the external bus, memory types, and **self-modifying code**: the instruction cache is now
+   invalidated, but instructions already in the pipeline are not thrown away.
 4. **Step 8**: local APIC (from the Pentium), machine check, performance counters, RDPMC.
 5. **Formal proofs** for step 2. `plans/formal_plan.md` is still the empty template, there is no `formal/` folder, and `run_formal.sh` stops with an error.
 6. **Step 9 and 10**: speed table against the other processors again, DOS, Doom and Quake, final synthesis, report.
@@ -74,7 +75,7 @@ The manuals are linked in the specification; keep them out of the repository.
 | `tb/test_exc.sh work/core/lockstep 100` | Programs with exceptions | about 1 min |
 | `tb/test_real.sh work/core/lockstep 200` | Real-mode segment programs | about 1 min |
 | `tb/test_fp.sh work/core/lockstep 200` | x87 programs | about 1 min |
-| `python tb/test_front.py work/core/lockstep work/front` | Micro-op counts, clocks, the twelve stages | about 1 min |
+| `python tb/test_front.py work/nol2/lockstep work/front` | Micro-op counts, clocks, the twelve stages | about 1 min |
 | `scripts/run_sim.sh` | Block tests | 5 min |
 | `scripts/run_core.sh` | Decoders, random and C programs, feature table | 8 min |
 | `scripts/run_synth.sh` | Synthesis of every unit | 30 s |

@@ -194,6 +194,9 @@ def step():
             pop()
     else:
         work()
+    if rng.random() < .1:                          # integer multiplies on the port of the x87 unit
+        for _ in range(rng.randrange(1, 5)):
+            emit(rng.choice([b"\x6b\xcb\x07", b"\x6b\xd3\x0b"]))     # IMUL ECX, EBX, 7; IMUL EDX, EBX, 11
     if rng.random() < .3:
         emit(rng.choice([b"\x41", b"\x01\xca", b"\x31\xd1", b"\x0f\xaf\xd1", b"\x29\xcb", b"\xc1\xc2\x05"]))
 

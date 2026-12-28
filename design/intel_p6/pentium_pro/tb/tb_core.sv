@@ -1,7 +1,7 @@
 // The core with its retirement trace, for lockstep.cpp
 module tb_core
     import p6_pkg::*;
-#(parameter bit BP = 1, parameter int DECODERS = 3, parameter bit INORDER = 0, parameter int MSHR = 4, parameter bit FORWARD = 1) (
+#(parameter bit BP = 1, parameter int DECODERS = 3, parameter bit INORDER = 0, parameter int MSHR = 4, parameter bit FORWARD = 1, parameter bit L2 = 1) (
     input  logic          clk, rst_n,
     input  logic          mode32,
     input  logic [31:0]   base, rst_eip,
@@ -22,11 +22,14 @@ module tb_core
     output logic          halted,
     output logic [31:0]   vector, vector_eip,
     output logic          rq_v, rq_own, ev_v, sn_hitm, irq_v, sb_empty,
-    output logic [1:0]    rq_id,
+    output logic [2:0]    rq_id,
     output logic [35:0]   rq_pa, ev_pa, irq_pa,
     output logic [255:0]  ev_d, sn_d,
     input  logic          rq_ready, rs_v, ev_ready, sn_v, sn_inv, irq_ready, irs_v,
-    input  logic [1:0]    rs_id, rs_chunk, irs_chunk,
+    input  logic [2:0]    rs_id,
+    input  logic [1:0]    rs_chunk, irs_chunk,
+    output logic          l2_on, l2_ready,       // there is a second-level cache; its tags are cleared
+    output logic          sn_ready, sn_done,     // a snoop is taken; answered
     input  logic [63:0]   rs_d, irs_d,
     input  logic [35:0]   sn_pa,
     // Retired micro-ops
@@ -57,9 +60,47 @@ module tb_core
         // Different segments in 16-bit programs, as lockstep.cpp sets them
         if (!mode32) begin rst_sys.base[0] = base + 32'h100; rst_sys.base[2] = base + 32'h200; rst_sys.base[4] = base + 32'h300; rst_sys.base[5] = base + 32'h400; end
     end
-    logic sn_hit;
-    p6_core #(.BP(BP), .DECODERS(DECODERS), .INORDER(INORDER), .MSHR(MSHR), .FORWARD(FORWARD)) dut (.*, .rq_pa(rq_pa[35:3]), .ev_pa(ev_pa[35:5]), .irq_pa(irq_pa[35:3]),
-        .sn_pa(sn_pa[35:5]), .rs_shared(1'b0));
+    // Between the core and the second-level cache
+    logic c_rq_v, c_rq_own, c_rq_ready, c_rs_v, c_rs_shared, c_ev_v, c_ev_ready, c_sn_v, c_sn_inv, c_sn_hit, c_sn_hitm, c_irq_v, c_irq_ready, c_irs_v, c_iinv_v;
+    logic [1:0] c_rq_id, c_rs_id, c_rs_chunk, c_irs_chunk; logic [35:3] c_rq_pa, c_irq_pa; logic [63:0] c_rs_d, c_irs_d;
+    logic [35:5] c_ev_pa, c_sn_pa, c_iinv_pa; logic [255:0] c_ev_d, c_sn_d;
+    logic core_rst_n;
+    assign l2_on = L2;
+    assign core_rst_n = rst_n && l2_ready;
+    p6_core #(.BP(BP), .DECODERS(DECODERS), .INORDER(INORDER), .MSHR(MSHR), .FORWARD(FORWARD)) dut (.*, .rst_n(core_rst_n),
+        .rq_v(c_rq_v), .rq_id(c_rq_id), .rq_pa(c_rq_pa), .rq_own(c_rq_own), .rq_ready(c_rq_ready),
+        .rs_v(c_rs_v), .rs_id(c_rs_id), .rs_chunk(c_rs_chunk), .rs_d(c_rs_d), .rs_shared(c_rs_shared),
+        .ev_v(c_ev_v), .ev_pa(c_ev_pa), .ev_d(c_ev_d), .ev_ready(c_ev_ready),
+        .sn_v(c_sn_v), .sn_inv(c_sn_inv), .sn_pa(c_sn_pa), .sn_hit(c_sn_hit), .sn_hitm(c_sn_hitm), .sn_d(c_sn_d),
+        .irq_v(c_irq_v), .irq_pa(c_irq_pa), .irq_ready(c_irq_ready), .irs_v(c_irs_v), .irs_chunk(c_irs_chunk), .irs_d(c_irs_d),
+        .iinv_v(c_iinv_v), .iinv_pa(c_iinv_pa));
+    logic unused_sn;
+    assign unused_sn = c_sn_hit;
+    if (L2) begin : g_l2
+        p6_l2 u_l2 (.clk, .rst_n, .ready(l2_ready),
+            .rq_v(c_rq_v), .rq_id(c_rq_id), .rq_pa(c_rq_pa), .rq_own(c_rq_own), .rq_ready(c_rq_ready),
+            .rs_v(c_rs_v), .rs_id(c_rs_id), .rs_chunk(c_rs_chunk), .rs_d(c_rs_d), .rs_shared(c_rs_shared),
+            .ev_v(c_ev_v), .ev_pa(c_ev_pa), .ev_d(c_ev_d), .ev_ready(c_ev_ready),
+            .sn_v(c_sn_v), .sn_inv(c_sn_inv), .sn_pa(c_sn_pa), .sn_hitm(c_sn_hitm), .sn_d(c_sn_d),
+            .irq_v(c_irq_v), .irq_pa(c_irq_pa), .irq_ready(c_irq_ready), .irs_v(c_irs_v), .irs_chunk(c_irs_chunk), .irs_d(c_irs_d),
+            .iinv_v(c_iinv_v), .iinv_pa(c_iinv_pa),
+            .brq_v(rq_v), .brq_id(rq_id), .brq_pa(rq_pa[35:3]), .brq_own(rq_own), .brq_ready(rq_ready),
+            .brs_v(rs_v), .brs_id(rs_id), .brs_chunk(rs_chunk), .brs_d(rs_d), .brs_shared(1'b0),
+            .bwb_v(ev_v), .bwb_pa(ev_pa[35:5]), .bwb_d(ev_d), .bwb_ready(ev_ready),
+            .bsn_v(sn_v), .bsn_inv(sn_inv), .bsn_pa(sn_pa[35:5]), .bsn_ready(sn_ready),
+            .bsr_v(sn_done), .bsr_hit(), .bsr_hitm(sn_hitm), .bsr_d(sn_d));
+        assign irq_v = 0; assign irq_pa[35:3] = 0;
+    end else begin : g_no_l2
+        assign l2_ready = 1;
+        assign rq_v = c_rq_v; assign rq_id = {1'b0, c_rq_id}; assign rq_pa[35:3] = c_rq_pa; assign rq_own = c_rq_own; assign c_rq_ready = rq_ready;
+        assign c_rs_v = rs_v; assign c_rs_id = rs_id[1:0]; assign c_rs_chunk = rs_chunk; assign c_rs_d = rs_d; assign c_rs_shared = 0;
+        assign ev_v = c_ev_v; assign ev_pa[35:5] = c_ev_pa; assign ev_d = c_ev_d; assign c_ev_ready = ev_ready;
+        assign c_sn_v = sn_v; assign c_sn_inv = sn_inv; assign c_sn_pa = sn_pa[35:5]; assign sn_hitm = c_sn_hitm; assign sn_d = c_sn_d;
+        assign irq_v = c_irq_v; assign irq_pa[35:3] = c_irq_pa; assign c_irq_ready = irq_ready;
+        assign c_irs_v = irs_v; assign c_irs_chunk = irs_chunk; assign c_irs_d = irs_d;
+        assign c_iinv_v = 0; assign c_iinv_pa = 0;
+        assign sn_ready = sn_v; assign sn_done = sn_v;
+    end
     assign rq_pa[2:0] = 0; assign ev_pa[4:0] = 0; assign irq_pa[2:0] = 0;
     assign sb_empty = dut.u_mob.sb_empty; assign t_df = dut.df;
     assign t_top = dut.fps.top, t_empty = dut.fps.empty;
