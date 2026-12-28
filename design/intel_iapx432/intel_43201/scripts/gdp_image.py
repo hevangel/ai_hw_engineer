@@ -85,12 +85,14 @@ SYSTEM_OBJECT = {
     # Ports, the carriers that wait at them and the communication object of another processor
     "PORT": (46, 0x6E20, 48, 24, 7), "PORT2": (47, 0x6E70, 48, 24, 7), "W0": (48, 0x6EC8, 12, 36, 8),
     "W1": (49, 0x6F00, 12, 36, 8), "W2": (50, 0x6F38, 12, 36, 8), "W3": (51, 0x6F70, 12, 36, 8),
-    "PCO2": (52, 0x6F80, 10, 0, 16),
+    "PCO2": (52, 0x6F80, 10, 0, 16), "SC1": (53, 0x6FB8, 12, 36, 8), "SC2": (54, 0x6FE8, 12, 36, 8),
+    "PORT3": (56, 0x6C80, 48, 24, 7),
     "SRO1": (30, 0x5F80, 4, 12, 9),                 # its claim is no storage claim object
     "SUB1": (22, 0x6000, 512, 0, 3), "SUB2": (23, 0x6200, 512, 0, 3),
 }
 # name: segment index, base object, offset and length of the access part and of the data part, system type
-REFINEMENT = {"DOMAIN3R": (8, "DOMAIN3", 16, 64, 0, 0, 2), "TYPED1R": (15, "TYPED1", 4, 16, 8, 16, 12)}
+REFINEMENT = {"DOMAIN3R": (8, "DOMAIN3", 16, 64, 0, 0, 2), "TYPED1R": (15, "TYPED1", 4, 16, 8, 16, 12),
+              "SC2R": (55, "SC2", 0, 36, 0, 12, 8)}
 
 # Interconnect objects, in the same table: name: segment index, interconnect address, bytes
 INTERCONNECT = {"ICT": (24, 0x100, 32), "ICT_ODD": (25, 0x201, 16)}
@@ -203,6 +205,17 @@ class Image:
         self.put(other + 4, rng.choice([0, 0, 1]), 2)              # perhaps busy
         for offset, value in ((6, 1), (8, 2)):                     # one response; processor 2
             self.put(other + offset, value, 2)
+
+    def add_surrogates(self, rng):
+        """Two surrogate carriers that wait nowhere. SC2 also has a refinement."""
+        for name in ("SC1", "SC2"):
+            at = SYSTEM_OBJECT[name][1]
+            self.put(at, rng.choice([0] * 9 + [0x0201]), 2)            # perhaps locked
+            self.put(at + 2, rng.choice([2] * 9 + [1]), 2)             # perhaps no surrogate carrier
+            self.put(at + 8, rng.randrange(4) << 16, 4)
+            self.slot(at, 1, self.ad("PORT2") if rng.randrange(10) == 0 else 0)
+            self.slot(at, 4, self.ad(rng.choice(["DATA", "OTHER", "GLOBALS", "TDO1", "SC1"])))
+            self.slot(at, 8, self.ad("PCO2"))
 
     def fill_port(self, rng, fence, port, carriers, senders, message):
         """A FIFO or priority port. carriers: (fence, AD) of those that may wait there. senders: may

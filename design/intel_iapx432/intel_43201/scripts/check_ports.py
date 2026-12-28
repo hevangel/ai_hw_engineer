@@ -19,6 +19,7 @@ import check_programs as cp                            # noqa: I001  (sets the p
 import gdp_address as adr
 import gdp_encoder as enc
 import gdp_image as img
+import gdp_objects
 import gdp_port
 import gdp_programs as programs
 
@@ -30,6 +31,7 @@ OBJECTS = {"PORT": (1, 0x8200, 16 + 8 * CAPACITY, 4 * (2 + CAPACITY), 7),
            **{f"W{k}": (3 + k, 0x8400 + 0x100 * k, 12, 64, 8) for k in range(4)},
            **{f"M{k}": (7 + k, 0x8900 + 0x40 * k, 8, 0, 0) for k in range(6)}}
 PORT_SLOT, MESSAGE_SLOT = 24, 25                       # of the context
+SECOND_SLOT, CARRIER_SLOT, WORD_AT = 26, 27, 0x106
 PORT_AT, MESSAGE_AT, RESULT_AT = 0x100, 0x102, 0x104   # in the object DATA
 
 
@@ -73,15 +75,26 @@ def build(rng, name):
     i.put(img.DATA + PORT_AT, PORT_SLOT << 2, 2)
     i.put(img.DATA + MESSAGE_AT, MESSAGE_SLOT << 2, 2)
     i.put(img.DATA + RESULT_AT, 0xEE, 1)
+    i.add_surrogates(rng)
+    second = rng.choice([0, ad("PORT2"), ad("PORT2"), ad("PORT2"), ad("PORT")])
+    if second and rng.randrange(12) == 0:
+        second &= ~2                                   # no Send Rights
+    i.slot(img.CONTEXT, SECOND_SLOT, second)
+    carrier = i.ad(rng.choice(["SC1", "SC1", "SC2", "SC2R"]))
+    i.slot(img.CONTEXT, CARRIER_SLOT, rng.choice([carrier] * 14 + [0, carrier & ~2]))
+    i.put(img.DATA + WORD_AT, SECOND_SLOT << 2 | CARRIER_SLOT << 18, 4)
     row = programs.BY_NAME.get(name) or next(r for r in enc.load() if r["mnemonic"] == name)
-    places = [PORT_AT, MESSAGE_AT, RESULT_AT] if name == "COND_SEND" else [PORT_AT, RESULT_AT]
-    fmt = "0" * len(places) if len(places) == 2 else "0000"
+    places = {"COND_SEND": [PORT_AT, MESSAGE_AT, RESULT_AT], "COND_RECEIVE": [PORT_AT, RESULT_AT],
+              "SUR_SEND": [PORT_AT, MESSAGE_AT, WORD_AT], "SUR_RECEIVE": [PORT_AT, WORD_AT]}[name]
+    fmt = "00" if len(places) == 2 else "0000"
     code, _ = enc.encode(row, fmt, [enc.scalar(img.DATA_SELECTOR, at) for at in places])
     i.put(img.CODE + 8, code, 16)
     return i
 
 
 class Alone(gdp_port.Ports):
+    base_of = gdp_objects.Objects.base_of
+
     def __init__(self, unit):
         self.unit, self.events = unit, set()
 
@@ -89,12 +102,10 @@ class Alone(gdp_port.Ports):
 def comparable(ram):
     r = bytearray(ram)
     for at in [img.DIRECTORY + 16 * d for d in range(16)] + [img.OBJECTS + 16 * k for k in range(16)] + \
-            [AT + 16 * k for k in range(16)] + [img.SYSTEM + 16 * k for k in range(48)] + \
+            [AT + 16 * k for k in range(16)] + [img.SYSTEM + 16 * k for k in range(img.SYSTEM_ENTRIES)] + \
             [img.PROCESSORS + 16]:
         r[at] &= 0x3F
     r[img.CONTEXT:img.CONTEXT + 0x40] = bytes(0x40)
-    for fence in [OBJECTS[f"W{k}"][1] for k in range(4)] + [img.OBJECT["CARRIER"][1]]:
-        r[fence - 8:fence - 4] = bytes(4)              # current port
     for name in ("PORT", "PORT2"):                     # AdaPX writes the time in priority ports too (B72)
         r[OBJECTS[name][1] + 10:OBJECTS[name][1] + 12] = bytes(2)
     return r
@@ -109,16 +120,21 @@ def main():
     kinds, errors = collections.Counter(), []
     for seed in range(count):
         rng = random.Random(seed)
-        name = rng.choice(["COND_SEND", "COND_RECEIVE"])
+        name = rng.choice(["COND_SEND", "COND_RECEIVE", "SUR_SEND", "SUR_RECEIVE"])
         image = build(rng, name)
         unit = programs.make_unit(bytearray(image.ram), image.code, image.context)
         ports, fault, done = Alone(unit), None, None
         try:
             if name == "COND_SEND":
                 done = ports.op_cond_send(PORT_SLOT << 2, MESSAGE_SLOT << 2)
-            else:
+            elif name == "COND_RECEIVE":
                 done = ports.op_cond_receive(PORT_SLOT << 2)
-            unit.memory.put(img.DATA + RESULT_AT, done, 1)
+            elif name == "SUR_SEND":
+                ports.op_sur_send(PORT_SLOT << 2, MESSAGE_SLOT << 2, SECOND_SLOT << 2 | CARRIER_SLOT << 18)
+            else:
+                ports.op_sur_receive(PORT_SLOT << 2, SECOND_SLOT << 2 | CARRIER_SLOT << 18)
+            if done is not None:
+                unit.memory.put(img.DATA + RESULT_AT, done, 1)
         except adr.Fault as f:
             fault = f.code
         other = cp.AdaPX(lib, image, 64)

@@ -69,8 +69,6 @@ def comparable(ram, current):
         sp = int.from_bytes(r[base + 2:base + 4], "little") if base <= current else 0
         r[base + sp:base + room] = bytes(max(room - sp, 0))
     for name, (_, fence, _, _, kind) in {**img.OBJECT, **img.SYSTEM_OBJECT}.items():
-        if kind == 8:
-            r[fence - 8:fence - 4] = bytes(4)          # current port of a carrier, B70
         if kind == 7:
             r[fence + 10:fence + 12] = bytes(2)        # port time, B72
     return bytes(r)
@@ -159,7 +157,8 @@ def compare_area(c, ins, ours, theirs, kinds):
     if code == 0x0020 and mine[5] != other[5]:
         kinds["0020: AdaPX has no memory destination"] += 1
         mine[5] = other[5]
-    if ins["name"] in ("SET_PRCS_MODE", *gdp_port.NAMES) and code in (0x0200, 0x0204, 0x0206, 0x0208):
+    if ins["name"] in ("SET_PRCS_MODE", *gdp_port.NAMES) and \
+            code in (0x005F, 0x0200, 0x0204, 0x0205, 0x0206, 0x0207, 0x0208, 0x0209, 0x020A, 0x020C):
         mine[10:] = other[10:]                         # AdaPX names no selector
     data = code < 4
     if code in (core.DOMAIN_INDEX, 0x0020, 0x0400, 0x7880, 0x3880) or code & 0x8040 == 0x8040:
@@ -277,12 +276,15 @@ def run_program(p, lib, kinds, names, errors, limit):
         if ins["name"] in gdp_port.NAMES and code != theirs and theirs in (0x005F, 0x0201):
             kinds["port operator with a malformed object: AdaPX checks its sizes first"] += 1
             break
-        if ins["name"] in gdp_create.NAMES and code == 0x60E0 and theirs in gdp_create.REPAIRABLE:
-            kinds["destination without write rights: AdaPX looks for storage first"] += 1        # B65
+        if ins["name"] in gdp_create.NAMES and code in (0x0204, 0x60E0) and theirs in gdp_create.REPAIRABLE:
+            kinds["destination that cannot be written: AdaPX looks for storage first"] += 1      # B65
             break
         if ins["name"] == "ADJ_SP" and code == 0x7880 and code == theirs and comparable(flushed(c), c.unit.s[0].data) \
                 != comparable(other.ram, c.unit.s[0].data):
             kinds["7880: AdaPX leaves out the pops"] += 1                     # B35
+            break
+        if ins["name"] in gdp_port.SURROGATES and code != theirs and theirs in (0x0209, 0x020C):
+            kinds["surrogate carrier: AdaPX locks it before the other checks"] += 1          # B74
             break
         if code != theirs:
             if code is None or code != 0x0020 or theirs not in (0x3880, 0x7880):

@@ -1152,6 +1152,16 @@ the manual while its top element is in the register; the tests leave it out.
   another in a circle are followed without end. A fault after the first port
   has been changed (for example a locked second port) does not undo that
   change. **Open.**
+- **B74 — Surrogate Common.** The algorithm locks the carrier and writes its
+  second port before it compares levels [p.10-90]. ASSUMPTION: every check
+  comes before the lock (B46). The carrier must have carrier type "surrogate"
+  (0205). Carrier Queued (020C) is raised if the Current Port of the locked
+  carrier is not null; a carrier that waits at a port is still locked and gives
+  Carrier Lock (0209) first. A null second port is compared with no level.
+  AdaPX locks the carrier before the port and level checks. **Open.**
+- **B75 — Port Lock in a surrogate operator.** ASSUMPTION: if the first port
+  cannot be locked, the surrogate carrier is unlocked again, so that the
+  instruction can be repeated. **Open.**
 - **D4 — Negate and absolute value. Corrected.** Section 6.2 used to say
   that they do not check their operand, against the fault table of this same
   specification. The comparison with AdaPX exposed it.

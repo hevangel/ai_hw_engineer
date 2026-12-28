@@ -207,10 +207,12 @@ class Program:
         i.put(img.CONTEXT, status if not wishes else SHORT if trap else UP, 2)
         i.add_system()
         i.add_ports(rng)
+        i.add_surrogates(rng)
         for k in range(24, 32):                        # the program sees the new objects in its context
             if rng.randrange(3):
                 i.slot(img.CONTEXT, k, self.system_ad())
-        ports = [i.ad(name, img.RIGHTS & ~(3 << 18)) for name in ("PORT", "PORT2")]     # type rights only
+        ports = [i.ad(name, img.RIGHTS & ~(3 << 18)) for name in ("PORT", "PORT2")] + \
+            [i.ad("SC1"), i.ad(rng.choice(["SC2", "SC2R"]))]     # two ports and two surrogate carriers
         for k, value in enumerate(ports):
             i.slot(img.CONTEXT, 16 + k, value)
         for name in ("OTHER", "GLOBALS", "TYPED1"):    # objects that serve as an environment
@@ -229,7 +231,7 @@ class Program:
     def system_ad(self):
         rng = self.rng
         name = rng.choice(["DOMAIN", "DOMAIN2", "DOMAIN3", "DOMAIN3R", "DOMAIN3R", "TCO1", "TCO2", "TCO3", "TDO1", "TYPED1",
-                           "TYPED1R", "TYPED2", "LOCAL2", "GLOBALS", "OTHER", "OTHER", "DATA", "CONTEXT1", "ICT", "ICT", "ICT_ODD", "SRO", "SRO", "SRO0", "TCO1", "TCO2", "PROCESS"])
+                           "TYPED1R", "TYPED2", "LOCAL2", "GLOBALS", "OTHER", "OTHER", "DATA", "CONTEXT1", "ICT", "ICT", "ICT_ODD", "SRO", "SRO", "SRO0", "TCO1", "TCO2", "PROCESS", "SC1", "SC2", "SC2R"])
         return img.Image.ad(name, space.rights(rng) & ~rng.choice([0, 0, 0, 0, img.RIGHTS & 0xE]) | rng.choice([0, 0xE]))
 
     def make_domain(self, handlers, trap):
@@ -501,6 +503,9 @@ class Program:
         if name in gdp_port.NAMES:
             if k == 0:
                 return self.pick(7)
+            if name in gdp_port.SURROGATES and (k == 2 or name == "SUR_RECEIVE"):
+                second = rng.choice([16 << 2, 17 << 2, self.pick(7), self.pick(7), 0])
+                return second | rng.choice([18 << 2, 19 << 2, 19 << 2, self.pick(8)]) << 16
             return self.pick(*range(17))
         if name == "SET_PRCS_MODE":
             if k == 0:

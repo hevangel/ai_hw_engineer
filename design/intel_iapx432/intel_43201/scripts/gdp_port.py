@@ -1,6 +1,6 @@
-"""Reference model of CONDITIONAL SEND and CONDITIONAL RECEIVE with the port sub-operators.
+"""Reference model of the conditional and surrogate port operators with the port sub-operators.
 
-Written from 171860-004 pp.9-33, 9-50 to 9-58 and 10-89 to 10-96 without any RTL. It is a part of
+Written from 171860-004 pp.9-33, 9-50 to 9-58 and 10-89 to 10-98 and 12-33 without any RTL. It is a part of
 gdp_core.Core; check_ports.py also compares it alone with the emulator. Rules that the manual leaves open have B numbers of
 the 43202 ledger. Ports of the deadline and delay disciplines are not modelled: they need the
 processor clock of stage 10.
@@ -19,7 +19,11 @@ RETRIES = 32
 FIFO, PRIORITY = 0, 1
 
 
-NAMES = {"COND_SEND", "COND_RECEIVE"}
+SURROGATES = {"SUR_SEND", "SUR_RECEIVE"}
+NAMES = {"COND_SEND", "COND_RECEIVE"} | SURROGATES
+SURROGATE_RIGHT = 1 << 1                              # of a carrier [p.9-11]
+CARRIER_FAULT, DESTINATION_RIGHTS, CARRIER_LOCK, CARRIER_QUEUED = 0x0205, 0x0207, 0x0209, 0x020C
+SURROGATE_CARRIER = 2                                 # carrier type [p.9-57]
 LIMIT = 64                                             # entries of a queue, carriers that forward one another
 
 
@@ -159,15 +163,25 @@ class Ports:
                 self.events.add("wake-up")
             self.port_unlock(11)
 
+    def release(self):
+        """Unlock the current carrier S9. It is in no queue: no Current Port (B70)."""
+        self.put_ad(9, 1, 0)
+        self.port_unlock(9)
+
     # ------------------------------------------------------- Send and Receive
-    def send_common(self, port_ad, message, queuing, carrier_ad, conditional, depth=0):
+    def send_common(self, port_ad, message, queuing, carrier_ad, conditional, depth=0, surrogate=False):
         """S8 the port, S9 the current carrier. Returns False if a conditional send finds no room."""
-        self.port_lock(8, PORT_LOCK)
+        try:
+            self.port_lock(8, PORT_LOCK)
+        except adr.Fault as f:
+            if surrogate and f.code == PORT_LOCK:      # the surrogate carrier is free again (B75)
+                self.port_unlock(9)
+            raise
         waiter = self.ad_in(8, 0)
         if not self.field(8, 6) and waiter & VALID:
             status = self.pstatus
             if status & (FIRST_DONE | NULL_SECOND):
-                self.port_unlock(9)
+                self.release()
             self.dequeue_carrier()
             self.give(9, 6, message)
             self.set_field(9, 2, self.field(9, 2) | RECEIVED | UNBLOCKED)
@@ -183,7 +197,7 @@ class Ports:
         if self.field(8, 4):
             self.enqueue_message(message, queuing)
             if self.pstatus & (FIRST_DONE | NULL_SECOND):
-                self.port_unlock(9)
+                self.release()
             self.pstatus |= FIRST_DONE
             self.port_unlock(8)
             self.events.add("queued")
@@ -198,18 +212,28 @@ class Ports:
         self.events.add("port full")
         return False
 
-    def receive_common(self):
-        """Conditional only. S8 the port, S9 the current carrier. Returns the message, or None."""
-        self.port_lock(8, PORT_LOCK)
+    def receive_common(self, port_ad=None, carrier_ad=None):
+        """S8 the port, S9 the current carrier. Without carrier_ad the receive is conditional. Returns
+        the message, or None."""
+        surrogate = carrier_ad is not None
+        try:
+            self.port_lock(8, PORT_LOCK)
+        except adr.Fault as f:
+            if surrogate and f.code == PORT_LOCK:
+                self.port_unlock(9)
+            raise
         waiter = self.ad_in(8, 0)
-        if not self.field(8, 6):                        # empty; waiters here are receivers (D2)
+        if not self.field(8, 6):                       # empty; waiters here are receivers (D2)
+            if surrogate:
+                self.set_field(9, 2, self.field(9, 2) & ~(RECEIVED | UNBLOCKED))
+                self.enqueue_carrier(port_ad, carrier_ad)
+                self.events.add("surrogate waits")
             self.port_unlock(8)
             self.events.add("port empty")
             return None
         message = self.dequeue_message()
-        carrier = 9
-        self.give(carrier, 6, message)
-        self.set_field(carrier, 2, self.field(carrier, 2) | RECEIVED | UNBLOCKED)
+        self.give(9, 6, message)
+        self.set_field(9, 2, self.field(9, 2) | RECEIVED | UNBLOCKED)
         self.pstatus |= FIRST_DONE
         if waiter & VALID:                             # a blocked sender: its message gets the room
             waiter = self.dequeue_carrier()
@@ -221,6 +245,69 @@ class Ports:
         else:
             self.port_unlock(8)
         return message
+
+    # -------------------------------------------------------- surrogate carriers
+    def surrogate(self, port, second_selector, carrier_selector, message_selector=None):
+        """Surrogate Common [p.10-90]. Every check comes before the first store, the lock of the
+        carrier included (B74). Returns the carrier's AD and the message."""
+        unit = self.unit
+        ad = unit.select(carrier_selector)
+        if not ad & VALID or not ad & SURROGATE_RIGHT:
+            raise adr.Fault(CARRIER_FAULT, carrier_selector)
+        carrier, offset = self.base_of(ad)             # a refinement stands for its carrier
+        self.resolve_carrier(9, carrier)
+        if self.field(9, 2) & 3 != SURROGATE_CARRIER:
+            raise adr.Fault(CARRIER_FAULT, carrier_selector)
+        second = unit.select(second_selector)
+        if second & VALID:
+            if not second & SEND_RIGHT:
+                raise adr.Fault(DESTINATION_RIGHTS, second_selector)
+            unit.resolve(10, second, kind=PORT)
+            if unit.s[10].level != unit.s[8].level:
+                raise adr.Fault(LEVEL_FAULT, second_selector)
+        if unit.s[9].level != unit.s[8].level:
+            raise adr.Fault(LEVEL_FAULT, carrier_selector)
+        message = None
+        if message_selector is not None:
+            message = self.message(message_selector)
+        self.port_lock(9, CARRIER_LOCK)
+        if self.ad_in(9, 1) & VALID:                   # it names a port: it waits there
+            self.port_unlock(9)
+            raise adr.Fault(CARRIER_QUEUED, carrier_selector)
+        if not second & VALID:
+            self.pstatus |= NULL_SECOND
+        self.put_ad(9, 2, second)
+        if (carrier ^ ad) & INDICES:
+            self.events.add("surrogate through a refinement")
+        return carrier, message
+
+    def forward_surrogate(self, carrier_ad):
+        self.resolve_carrier(9, carrier_ad)
+        self.forward(carrier_ad, 0)
+
+    def message(self, selector):
+        ad = self.unit.select(selector)
+        if not ad & VALID:
+            raise adr.Fault(adr.AD_INVALID, selector)
+        self.unit.resolve(12, ad)
+        if self.unit.s[12].level < self.unit.s[8].level:
+            raise adr.Fault(LEVEL_FAULT, selector)
+        return ad
+
+    def op_sur_send(self, port_selector, message_selector, word):
+        port, _ = self.port_start(port_selector, SEND_RIGHT)
+        carrier, message = self.surrogate(port, word & 0xFFFF, word >> 16, message_selector)
+        self.send_common(port, message, self.field(9, 8, 4), carrier, False, surrogate=True)
+        if self.pstatus & FIRST_DONE and not self.pstatus & NULL_SECOND:
+            self.forward_surrogate(carrier)
+        self.port_done()
+
+    def op_sur_receive(self, port_selector, word):
+        port, _ = self.port_start(port_selector, RECEIVE_RIGHT)
+        carrier, _ = self.surrogate(port, word & 0xFFFF, word >> 16)
+        if self.receive_common(port, carrier) is not None:
+            self.forward_surrogate(carrier)
+        self.port_done()
 
     # --------------------------------------------------------------- operators
     def port_start(self, selector, right):
@@ -243,12 +330,7 @@ class Ports:
 
     def op_cond_send(self, port_selector, message_selector):
         port, carrier = self.port_start(port_selector, SEND_RIGHT)
-        message = self.unit.select(message_selector)
-        if not message & VALID:
-            raise adr.Fault(adr.AD_INVALID, message_selector)
-        self.unit.resolve(10, message)
-        if self.unit.s[10].level < self.unit.s[8].level:
-            raise adr.Fault(LEVEL_FAULT, message_selector)
+        message = self.message(message_selector)
         done = self.send_common(port, message, 0, carrier, conditional=True)
         self.port_done()
         return int(done)

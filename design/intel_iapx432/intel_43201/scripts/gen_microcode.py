@@ -17,7 +17,7 @@ import gdp_encoder as enc                              # noqa: E402
 import gdp_uasm as uasm                                # noqa: E402
 from gen_decode_tables import operator_numbers         # noqa: E402
 
-SOURCES = ["branch.uc", "data.uc", "float.uc", "object.uc", "context.uc", "storage.uc", "create.uc", "process.uc", "port.uc", "fault.uc"]
+SOURCES = ["fault.uc", "branch.uc", "data.uc", "float.uc", "object.uc", "context.uc", "storage.uc", "create.uc", "process.uc", "port.uc"]     # fault.uc first: the sequencer covers assume its page
 # Started by the sequencer itself; TRACE_x instead of TRACE before operator x
 ROUTINES = ["FAULT", "TRACE_RET", "TRACE_RET_FAULT", "TRACE"]
 OUT = os.path.join(HERE, "..", "src", "intel_43201_rom.sv")

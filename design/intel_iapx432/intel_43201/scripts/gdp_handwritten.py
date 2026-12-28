@@ -722,6 +722,8 @@ def locks_and_moves():
     a("MOV_O", S, at(0x3B0))
     # Interconnect: the value that was written comes back
     a("MOV_TO_ICT", word("ict", interconnect), word("four", 4), word("value", 0x1234))
+    a("MOV_TO_ICT", words["ict"], words["four"], words["value"])
+    a("MOV_TO_ICT", words["ict"], words["four"], words["value"])
     a("MOV_FM_ICT", words["ict"], words["four"], at(0x3B4))
     a("MOV_FM_ICT", words["ict"], words["four"], at(0x3B4))
     a("MOV_FM_ICT", words["ict"], words["four"], at(0x3B4))
@@ -852,6 +854,11 @@ def process_mode():
     a.put(0x40, [own, weak, data, 0x2000, 0], 2)
     a.put(0x50, [21 << 2], 2)
     word_of_refinement = at(0x50)
+    a.put(0x60, [0x1234, 2, 0xFFFE], 2)
+    a("MOV_SO", at(0x60), S)                           # in the top-of-stack register
+    a("ADJ_SP", at(0x62), at(0x64 + 2))                # it goes to memory before the pointer moves
+    a("ADJ_SP", at(0x64), at(0x64 + 2))
+    a("MOV_SO", S, at(0x384))
     a("SET_PRCS_MODE", at(0x40), at(0x46))             # an inexact result is a fault from now on
     a("READ_PRCS_CLOCK", at(0x380))
     a("SET_PRCS_MODE", at(0x42), at(0x48))             # 0206: no right to set the mode
@@ -865,7 +872,7 @@ def process_mode():
     h("BR_ISEG_WO_TRACE", area(48))
     faults = [0x0206, 0x8045]
     image, start, out, end, answers = finish(a, [
-        (img.DATA + 0x380, 4, 0x12345678),
+        (img.DATA + 0x380, 4, 0x12345678), (img.DATA + 0x384, 2, 0x1234),
         (img.DATA + 26, 2, len(faults)), *[(img.DATA + 0x3D0 + 2 * k, 2, code) for k, code in enumerate(faults)]])
     system(image)
     h.attach(image, out, FAULT, 0, CLOSED)
@@ -975,6 +982,72 @@ def ports_priority():
     return ports("priority")
 
 
-CONTEXTS = [ports, ports_full, ports_priority, process_mode, creation, locks_and_moves, recursion, type_manager, refined_domain, raised, traced_calls, local_objects, own_environments]
+def surrogates():
+    """SURROGATE SEND and SURROGATE RECEIVE: a surrogate that is forwarded at once, one without a second
+    port, one that waits for a message and is then found by a SEND, and the faults."""
+    a, h = Assembler(), Assembler()
+    words = []
+
+    def word(value, size=2):
+        words.append(0x40 + 4 * len(words))
+        a.put(words[-1], [value], size)
+        return at(words[-1])
+
+    def carrier(second, surrogate):
+        return word(second << 2 | surrogate << 18, 4)
+    port, port2, port3 = word(16 << 2), word(17 << 2), word(18 << 2)
+    message, sc1, sc2, refined, no_right, not_surrogate, queued, none = 19, 20, 21, 22, 23, 24, 27, 26
+    msg = word(message << 2)
+    a("SUR_SEND", port, msg, carrier(none, not_surrogate))             # 0205: a process carrier
+    a("SUR_SEND", port, msg, carrier(none, no_right))                  # 0205: no Surrogate Rights
+    a("SUR_SEND", port, msg, carrier(25, sc1))                      # 0207: no Send Rights at the second
+    a("SUR_SEND", port, msg, carrier(17, sc1))                      # sent, and on to PORT2
+    a("SUR_SEND", port, msg, carrier(none, sc1))                    # sent, no second port
+    a("SUR_SEND", port, msg, carrier(17, sc1))                      # and once more
+    a("SUR_RECEIVE", port3, carrier(17, refined))                   # waits at the empty PORT3
+    a("SUR_RECEIVE", port3, carrier(17, sc2))                       # 0209: it waits, locked
+    a("SUR_RECEIVE", port3, carrier(17, queued))                    # 020C: it names a port
+    a("COND_SEND", port3, msg, at(0x380))                           # goes to the surrogate, on to PORT2
+    a("SUR_RECEIVE", port2, carrier(none, sc1))                        # takes a message
+    a("SUR_RECEIVE", port2, carrier(none, sc1))                        # and the next
+    h("MOV_SO", area(66), element(0x3D0, 26))
+    h("INC_SO", EVENTS, EVENTS)
+    h("BR_ISEG_WO_TRACE", area(48))
+    faults = [0x0205, 0x0205, 0x0207, 0x0209, 0x020C]
+    image, start, out, end, answers = finish(a, [
+        (img.DATA + 0x380, 1, 1), (img.DATA + 26, 2, len(faults)),
+        *[(img.DATA + 0x3D0 + 2 * k, 2, code) for k, code in enumerate(faults)]])
+    system(image)
+    h.attach(image, out, FAULT, 0, CLOSED)
+    place = {name: img.SYSTEM_OBJECT[name][1] for name in ("PORT", "PORT2", "PORT3", "SC1", "SC2", "W1", "W2", "PCO2")}
+    for name in ("PORT", "PORT2", "PORT3"):                          # empty FIFO ports with four entries
+        fence = place[name]
+        image.put(fence + 4, 16, 2)
+        for k in range(4):
+            image.put(fence + 16 + 8 * k, 24 + 8 * k if k < 3 else 0, 2)
+    for name, payload in (("SC1", "OTHER"), ("SC2", "GLOBALS")):
+        image.put(place[name] + 2, 2, 2)                             # a surrogate carrier
+        image.slot(place[name], 4, image.ad(payload))
+        image.slot(place[name], 8, image.ad("PCO2"))
+    image.put(place["SC2"] + 2, 2 | 12, 2)                           # it has received before
+    image.put(place["W2"] + 2, 1, 2)                                 # a process carrier
+    image.put(place["W1"] + 2, 2, 2)                                 # a surrogate that names a port
+    image.slot(place["W1"], 1, image.ad("PORT"))
+    type_rights = img.RIGHTS & ~(3 << 18)
+    for slot, value in ((16, image.ad("PORT", type_rights)), (17, image.ad("PORT2", type_rights)),
+                        (18, image.ad("PORT3", type_rights)), (25, image.ad("PORT2", type_rights & ~2)),
+                        (message, image.ad("DATA")), (sc1, image.ad("SC1")), (sc2, image.ad("SC2")),
+                        (refined, image.ad("SC2R")), (no_right, image.ad("SC1", img.RIGHTS & ~2)),
+                        (not_surrogate, image.ad("W2")), (queued, image.ad("W1")), (none, 0)):
+        image.slot(img.CONTEXT, slot, value)
+    answers += [
+        # SC1 received the first message that it had carried on to PORT2 before: its second message
+        (place["SC1"] - 4 * 7, 4, image.ad("OTHER") | 1 << 16),
+        (place["SC2"] - 4 * 7, 4, image.ad("DATA") | 1 << 16),
+        (place["PORT"] + 6, 2, 16)]                                  # PORT holds both messages
+    return image, start, out, end, answers
+
+
+CONTEXTS = [surrogates, ports, ports_full, ports_priority, process_mode, creation, locks_and_moves, recursion, type_manager, refined_domain, raised, traced_calls, local_objects, own_environments]
 ALL = [total, sort, fibonacci, divisor, expression, checksum, remainder, statistics, saturate, full_trace, flow_trace,
        *CONTEXTS]

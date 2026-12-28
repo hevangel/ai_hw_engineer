@@ -39,7 +39,8 @@ EVENTS = {"spill", "pop from the register", "forward", "backward", "not taken", 
           "object lock refused", "long block", "region beyond one move",
           "object created from the stack", "object created from a heap", "refinement created from the stack",
           "refinement created from a heap", "refinement of a refinement", "block too small", "large object", "queued", "receiver waiting",
-          "sender blocked", "sender released", "forwarded", "wake-up", "port empty", "port full"} | {
+          "sender blocked", "sender released", "forwarded", "wake-up", "port empty", "port full",
+          "surrogate waits", "surrogate through a refinement"} | {
               f"fault {c:04x}" for c in (0, 1, 2, 3, 0x20, 0x400, 0x600, 0x3880, 0x7880, 0x2080, 0x60E0, 0x20C0, 0x5F,
                                          core.DOMAIN_INDEX, 0x8043)}
 
@@ -60,7 +61,9 @@ OWN_FAULTS = {
     "RET": RETURNS, "RET_FAULT": {0x0004},
     "LOCK_OBJ": {0x0206}, "UNLOCK_OBJ": {0x0206, 0x0209}, "MOV_TO_ICT": {0x0205, 0x0206},
     "MOV_FM_ICT": {0x0205, 0x0206}, "BLK_MOV": {0x0001, 0x20C0, 0x60E0}, "COND_SEND": {0x0204, 0x0206, 0x020A},
-    "COND_RECEIVE": {0x0206, 0x020A}, "SET_PRCS_MODE": {0x0206, 0x0208},
+    "COND_RECEIVE": {0x0206, 0x020A},
+    "SUR_SEND": {0x0204, 0x0205, 0x0206, 0x0207, 0x0209, 0x020A, 0x020C},
+    "SUR_RECEIVE": {0x0204, 0x0205, 0x0206, 0x0207, 0x0209, 0x020A, 0x020C}, "SET_PRCS_MODE": {0x0206, 0x0208},
     **{name: {0x7880} for name in sorted(gdp_storage.ATOMIC)},
     "CREATE_OBJ": ALLOCATION | SEGMENTS, "CREATE_TYPED_OBJ": ALLOCATION | SEGMENTS | {0x0206, 0x0204, 0x804E},
     "CREATE_RFN": ALLOCATION | {0x0205, 0x0046, 0x0209, 0x020A, 0x0204},
@@ -247,7 +250,8 @@ class Writer:
             if ins["name"] == "AMPLIFY_RIGHTS":
                 run(snap, intrude={halves[-1]: rng.getrandbits(32)})
             if ins["name"] in gdp_port.NAMES:          # the port, or a later one, is locked by another processor
-                ports = [k for k in halves if log[k - 1][3] in [img.SYSTEM_OBJECT[n][1] for n in ("PORT", "PORT2")]]
+                ports = [k for k in halves
+                         if log[k - 1][3] in [img.SYSTEM_OBJECT[n][1] for n in ("PORT", "PORT2", "SC1", "SC2")]]
                 for k in ports:
                     for tries in (2, 33):
                         run(snap, intrude={k: rng.getrandbits(14) << 2 | 1, k + 2 * tries: 0})
