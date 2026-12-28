@@ -68,12 +68,13 @@ The clock generator (ATI 18811-0) is outside the card. `clk_sel_o` = {B9h bit 1,
 ## 5. Gaps
 
 1. No 28800 datasheet, and no 1990 Wonder+ BIOS or manual.
-2. No ATI DOS or Windows software has been run.
+2. ATI's DOS utilities run on the RTL (`scripts/check_dos.py`: VINSTALL, L43, CLR, VVESA modes 100h, 101h, 103h) on a minimal DOS stub, not under DOS. VESA mode 105h (1024x768x256) is not tried: the Charger BIOS has no mode 64h. No ATI display driver and no Windows software has been run.
 3. No independent full-card model or real card. Expected images are built from the CPU writes under the assumptions below.
 4. Not modelled: 16-bit bus and zero wait states, ROM paging, hi-colour DACs, linear addressing, the A8h/A9h line counter, 3-of-4 scanning, the TTL connector.
 5. Modes 53h and 5Bh are listed by the BIOS and not checked.
 6. No value of EEPROM word 04h's high byte made the Charger BIOS set the B4h emulation bits, so the CGA and Hercules checks write B4h themselves. The CGA check also selects 8-dot characters itself.
 7. Formal proofs cover the register block only.
+8. In 132-column colour text the Charger BIOS leaves the underline row inside the character cell. The IBM VGA core draws underline only in monochrome attribute mode, so none shows; whether a real card underlines blue text there is not confirmed.
 
 ## 6. Assumption ledger
 

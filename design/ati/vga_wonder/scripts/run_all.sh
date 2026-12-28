@@ -8,6 +8,7 @@ PY=${PYTHON:-python3}
 . "$ROOT/scripts/rtl_files.sh"
 mkdir -p "$WORK/formal"
 "$PY" "$ROOT/scripts/get_inputs.py" "$WORK"
+"$PY" "$ROOT/scripts/get_tools.py" "$WORK"
 echo "== lint"
 verilator --lint-only -Wall --top-module ati18800_regs "$ROOT/src/ati18800_regs.sv"
 # many register bytes have unused bits
@@ -39,6 +40,8 @@ sh "$ROOT/scripts/build_cosim.sh" "$WORK"
 echo "== timing and bus mouse on the RTL card"
 "$PY" "$ROOT/scripts/check_timing.py" "$WORK/inputs/vgawonder_v3.bin" "$WORK/cosim/libvgaw.so"
 "$PY" "$ROOT/scripts/check_mouse.py" "$WORK/inputs/vgawonder_v3.bin" "$WORK/cosim/libvgaw.so"
+echo "== ATI DOS utilities on the RTL card"
+"$PY" "$ROOT/scripts/check_dos.py" "$WORK"
 echo "== IBM VGA core tests with ATI_VGA_EXT"
 sh "$ROOT/scripts/check_core_compat.sh" "$WORK" >"$WORK/compat.out" 2>&1 || {
     tail -30 "$WORK/compat.out"; exit 1; }
