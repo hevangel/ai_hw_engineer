@@ -152,6 +152,11 @@ sources are 210498-005 sections 8.4, 11.1 and 11.5, and 210760-002 tables 3-3 an
   6 new ones: about 1490 Accessed and 1600 Busy updates undone in a run, and about 1000 grants of HOLD
   inside a processor-extension word. Eight copies with one lock removed all fail.
 - **Formal:** the core's k-induction proof passes with five new assertions. One requires
-  the lock on every descriptor write. The component jobs pass.
+  the lock on every descriptor write. The component jobs pass, and 52 of 52 core covers are
+  reached. The core's separate bounded check was stopped at step 12 of 24; the induction
+  proof covers the same assertions at every depth.
+- **Regression:** simulation, native bus and CPU tests, vectors, 50,000 hardware captures,
+  the BIOS software replay, protection cases, four mutation suites and synthesis pass. The
+  PCE-286 oracle gives 2974 matches, 45 waived cases and no mismatch.
 - **Bus cycles:** an IRET out of a task makes one more byte read. A JMP moves its read. No other
   instruction changes its bus cycles.
