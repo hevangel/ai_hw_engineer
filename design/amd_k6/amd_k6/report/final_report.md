@@ -318,6 +318,9 @@ also with the RTL of step 8, and each was a limit of a test or of its reference:
 | Real mode, C7h with an undefined extension at the end of the segment | Either 6 or 13 | Assumption A119 |
 | Real mode after step 8, seed 9007 | The same | A119 |
 | Protected mode, flags after an IN | QEMU 8.2.2 reads 0 from a word port at an odd address; the board gives all ones | Left out if results differ |
+| Protected mode, a jump to a task state segment with a limit of 2 GB or more (random bytes as a descriptor) | QEMU 8.2.2 holds the limit in a signed number and finds it too short: exception 10. With one page less than 2 GB both agree | Left out if results differ |
+| Protected mode and tasks, random bytes: F6h or F7h with extension 1; LOCK where it is not allowed | QEMU 8.2.2 has exception 6 for the first (A120), and none for the second | Left out if results differ |
+| Self-modifying code that becomes LOCK with an x87 store | Unicorn executes it, the K6 has exception 6 | Left out behind the exception |
 | Tasks, CF after RCL with a page fault | QEMU 8.2.2 changes CF although the instruction faults | Left out if results differ |
 | Self-modifying code, C6h/C7h behind a prefix | The test looked for the opcode before the prefix | Fixed |
 

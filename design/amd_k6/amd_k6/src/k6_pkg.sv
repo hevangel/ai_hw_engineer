@@ -541,7 +541,7 @@ package k6_pkg;
             8'hc2, 8'hca: return 3'd2;
             8'hc8: return 3'd3;
             8'h9a, 8'hea: return z + 3'd2;
-            8'hf6: return ext < 3'd2 ? 3'd1 : 3'd0;
+            8'hf6: return ext < 3'd2 ? 3'd1 : 3'd0;             // ASSUMPTION A120: extension 1 is TEST, too
             8'hf7: return ext < 3'd2 ? z : 3'd0;
             default: return 3'd0;
         endcase

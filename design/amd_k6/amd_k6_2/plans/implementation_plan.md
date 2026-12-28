@@ -32,5 +32,5 @@ the files that they share live in [`amd_k6/src`](../../amd_k6/src) and take a pa
 
 ## Left for later
 
-A run of real 3DNow! software (the K6's PC board can run it, but this step was outside of the issue's scope), and the
-K6-2 as part of a system.
+A run of games on the PC board of the K6 (`GEN=2 ../amd_k6/scripts/run_games.sh`): the script takes the K6-2, but the disk
+images and ROMs are not in the repository. The K6-2 as part of a system is outside of the issue's scope.

@@ -193,7 +193,7 @@ The rest of this section applies to Model 8/[F:8].
 | A207 | Contents, size and rounding of the reciprocal table | As described above |
 | A208 | Registers after FEMMS | Unchanged |
 | A209 | Whether a PREFETCH with a TLB miss walks the tables | It does, and may set A, as other fetches ahead do (A23) |
-| A210 | "Conditionally". DS (K6) names the code cache and the forward direction only; DS2 names neither. DPE exists only in F:8 | Either direction for data, after a miss that replaced a sector, lowest priority. Always in 7:0. A line that is still to be fetched counts as a cycle under way, so SMIACT#, HALT and stop grant wait for it |
+| A210 | "Conditionally". DS (K6) names the code cache and the forward direction only; DS2 names neither. DPE exists only in F:8 | Either direction for data, after a miss that replaced a sector, lowest priority. Always in 7:0. A line that is still to be fetched counts as a cycle under way, so SMIACT#, HALT and stop grant wait for it. No prefetch starts while a locked read is under way, because its line has to stay out of the caches |
 | A211 | A cached line inside a range that is made uncacheable later | Hits count, as with PCD (DS2 tables 33 to 35). Software flushes the caches first (BIOS) |
 | A212 | When the merge buffer is written out. DS2 only says "conditionally" | As listed above, so that no program or device can see an old value for long |
 | A213 | How a buffer with gaps goes to the bus | One cycle. Pentium bus byte enables may have gaps |

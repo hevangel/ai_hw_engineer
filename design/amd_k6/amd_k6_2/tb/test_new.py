@@ -153,6 +153,24 @@ for name, loop, start, bounds in (("fast", FAST, "movq (%ebx), %mm6\n movq 8(%eb
         extra=".balign 128\nmatrix: .float " + ", ".join(str(x) for row in MATRIX for x in row) + "\n.balign 128\nvertices:\n" +
         "".join(" .float %s\n .balign 128\n" % ", ".join(map(str, v)) for v in VERTICES) + " .fill 256, 1, 0\n")
 
+# A locked instruction behind a line fill or PREFETCH of its own line. Its line must not come back between its flush and its
+# read, or the write stays in the cache and LOCK# stays low for ever
+def locked(got, n, m, w):
+    got = [x for x in got if x not in ("W", "I")]
+    if got != [2, 2, 1]:
+        return "got %s" % got
+    ops = [x[1] for x in w if x[0] == "b" and int(x[2], 16) & ~31 == 0x5B60]
+    # rL, wL: with LOCK#. BOFF# may repeat the read
+    first = ops.index("rL") if "rL" in ops else len(ops)
+    return None if "wL" in ops and "W" not in ops and set(ops[first:ops.index("wL")]) == {"rL"} else "cycles %s" % ops
+
+
+for i, op in enumerate(("movl 0x5B40, %ebx", "prefetch 0x5B60", "prefetchw 0x5B40\n movl 0x7B40, %ebx\n prefetch 0x5B60")):
+    for delay in range(0, 12, 2 if i else 1):
+        rule("lock.prefetch.%d-%d" % (i, delay), "DS2 5: LOCK#; A210", BIG + "movl %cr0, %eax\n andl $0x9FFFFFFF, %eax\n movl %eax, %cr0\n" + ("msr 0xC0000080\n movl $2, %eax\n movl $0, %edx\n wrmsr\n" if GEN == 2 else "") +
+             "movl $1, 0x5B64\n movl $0, 0x5B44\n wbinvd\n movl $1, %%ecx\n movl $1, %%edx\n go\n %s\n %s lock incl 0x5B64\n movl 0x5B64, %%eax\n outl %%eax, $0x80\n wbinvd\n movl 0x5B64, %%eax\n outl %%eax, $0x80\n say $1" %
+             (op, "imull %ecx, %edx\n " * delay), None, extra=GDT, seeds=8, flags=0xA0 if delay & 1 else 0x20, check=locked)
+
 # SMI# around a line fill: the other line of the sector has to come before SMIACT# or not at all. The bug this found
 # (report) is open for one clock, or for longer while other bus masters
 # ask for lines (flag 80h)

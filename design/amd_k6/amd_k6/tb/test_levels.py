@@ -513,6 +513,22 @@ def blind(image, lines):
     return False
 
 
+def odd_code(image, lines):
+    """What only random bytes contain, and where QEMU 8.2.2 is not like a processor"""
+    # A task state segment with a limit of 2 GB or more: QEMU holds it in a signed int and finds it too short, exception 10
+    if any(image[a + 5] & 0x95 == 0x81 and image[a + 6] & 0x88 == 0x88 for a in range(GDT + 8, IDT, 8)):
+        return True
+    for w in lines:
+        if w[0] == "c":                         # F6 /1 and F7 /1 are TEST, too; QEMU has exception 6
+            op = image[int(w[2], 16):][:15].lstrip(b"\x26\x2E\x36\x3E\x64\x65\x66\x67\xF2\xF3")[:2]
+            if len(op) == 2 and op[0] in (0xF6, 0xF7) and op[1] >> 3 & 7 == 1:
+                return True
+        elif w[0] == "x" and w[3] == "20" and w[2] == "6":      # LOCK where it is not allowed; QEMU ignores it
+            if image[int(w[1], 16):][:15].lstrip(b"\x26\x2E\x36\x3E\x64\x65\x66\x67\xF2\xF3")[:1] == b"\xF0":
+                return True
+    return False
+
+
 def wild(image, lines):
     """Zeros executed as ADD [EAX], AL, with an address where the machine of QEMU has no memory: a second one reads what the first one wrote.
     C6, C7 and 8F with a second byte that is not defined: QEMU does not look at its middle field"""
@@ -623,6 +639,9 @@ def compare(image, lines, memory, code, conforming, extends=()):
     # OF after DAA and DAS is undefined; programs come to them only in the middle of another instruction
     if at and any(w[0] == "c" and int(w[2], 16) < len(image) and image[int(w[2], 16)] in (0x27, 0x2F) for w in lines):
         at = [a for a in at if mine[a] ^ theirs[a] != 8]
+    # and so are OF, SF, ZF and PF after AAA and AAS
+    if at and any(w[0] == "c" and int(w[2], 16) < len(image) and image[int(w[2], 16)] in (0x37, 0x3F) for w in lines):
+        at = [a for a in at if mine[a] ^ theirs[a] != 8 and (mine[a] ^ theirs[a]) & ~0xC4]
     if at and (wild(image, lines) or odd_port(lines)):
         return "left"
     if at:
@@ -648,7 +667,7 @@ def main(program=Program, name="levels"):
     vectors = {}
     for i, p in enumerate(programs):
         message = compare(p.m, got[i], *want[i], p.all_conforming(), p.extends)
-        if message and p.blind(got[i]):         # asked only if the results differ
+        if message and (p.blind(got[i]) or odd_code(p.m, got[i])):     # asked only if the results differ
             message = "left"
         down += want[i][1] == 0
         if want[i][1]:

@@ -306,7 +306,7 @@ module k6_core
 
     // ---- Load and store path ----
     logic          d_hit, s_we, s_req, s_pcd, s_pwt, s_nofill, s_done, s_wb, s_denied, l_req, l_pcd, l_pwt, l_v;
-    logic          d_lock, d_rd, fill_v, s_ms, s_last, l_ms, l_lock, l_flush, l_split, l_half, w_user;
+    logic          d_lock, d_rd, fill_v, s_ms, s_last, l_ms, l_lock, l_flush, l_split, l_half, l_alone, w_user;
     logic [63:0]   d_data, s_data, l_data;
     logic [7:0]    s_be, l_be;
     mesi_t         s_state, s_now, s_new, d_state, d_new;
@@ -320,7 +320,7 @@ module k6_core
         .lm_done, .lm_data, .su2_v, .su2_ready, .su2_older, .su2_safe, .su2_data, .su2_none(sd_none && su2_op[35:32] == M_STF), .su2_done,
         .su2_fault, .su2_info, .su2_code, .st_go, .st_adv, .st_a, .idle(lsu_idle), .c2_v, .c2_a, .d_la, .d_hit, .d_data, .s_state,
         .s_we, .s_be, .s_data, .s_new, .d_lock, .d_rd, .s_req, .s_pcd, .s_pwt, .s_nofill, .s_ms, .s_last,
-        .s_done, .s_wb, .s_denied, .l_req, .l_ms, .l_lock, .l_flush, .l_split, .l_half, .tia_v(tlb_inv), .tia_la(tlb_la),
+        .s_done, .s_wb, .s_denied, .l_req, .l_ms, .l_lock, .l_flush, .l_split, .l_half, .l_alone, .tia_v(tlb_inv), .tia_la(tlb_la),
         .l_a, .l_be, .l_pcd, .l_pwt, .l_v, .l_data, .fill_v, .fill_a, .w_req(w_req[0]), .w_wr, .w_user, .w_la(w_la[0]), .w_done(w_done[0]),
         .w_fault, .w_code, .w_ent, .w_glob, .tlb_keep, .pf_req, .pf_a, .pf_pcd, .pf_pwt, .pf_ready, .ordered_c, .tlb_flush, .tlb_inv, .tlb_la);
     k6_dcache dcache (.clk, .rst_n, .t(bist), .t_bad(bist_bad[4:3]), .l_a(d_la), .l_hit(d_hit), .l_data(d_data), .s_a(c2_a), .s_state(s_now), .s_sect, .s_we, .s_be,
@@ -354,7 +354,7 @@ module k6_core
     k6_mem #(.GEN(GEN)) mem (.clk, .rst_n, .cd, .wp, .pse, .ci, .cr3(cr3[31:12]), .cr3_pcd(cr3[4]), .cr3_pwt(cr3[3]), .whcr, .uwccr, .dpe, .s_req(m_req),
         .s_a(m_a), .s_be(m_be), .s_data(m_data), .s_pcd(m_pcd), .s_pwt(m_pwt), .s_nofill(m_nofill), .s_ms(m_ms), .s_last(m_last), .s_state(m_state), .s_sect(m_sect),
         .s_done(m_done), .s_wb(m_wb), .s_denied(m_denied), .s_whole(m_whole), .s_weak(m_weak), .held, .pf_req, .pf_a, .pf_pcd, .pf_pwt, .pf_ready, .l_req(l_req && l_go), .l_a, .l_be,
-        .l_pcd, .l_pwt, .l_ms, .l_lock, .l_flush, .l_split, .l_half, .l_v, .l_data, .fill_v, .fill_a, .c_req(c_req && c_go), .c_a, .c_pcd, .c_pwt, .c_v, .c_va, .c_busy, .rest, .w_req(w_req & {2{w_go}}), .w_la,
+        .l_pcd, .l_pwt, .l_ms, .l_lock, .l_flush, .l_split, .l_half, .l_alone, .l_v, .l_data, .fill_v, .fill_a, .c_req(c_req && c_go), .c_a, .c_pcd, .c_pwt, .c_v, .c_va, .c_busy, .rest, .w_req(w_req & {2{w_go}}), .w_la,
         .w_wr, .w_user({user, w_user}), .w_drop(tlb_flush || tlb_inv), .w_done, .w_fault, .w_code, .w_page, .w_ent, .w_glob, .d_lock, .d_rd, .d_a, .d_vic, .d_idx,
         .d_vl, .d_ix, .d_state, .d_sect, .d_adr, .d_line, .d_set, .d_put, .d_clear, .d_new, .fill, .i_a,
         .i_hit(i_mhit), .i_sect, .i_inv, .i_put, .i_clear, .i_pre(m_pre), .sn, .sr,

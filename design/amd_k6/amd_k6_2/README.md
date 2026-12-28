@@ -29,5 +29,5 @@ global pages.
 design/amd_k6/amd_k6_2/scripts/run_all.sh
 ```
 
-This needs what the K6 needs: Verilator, Python, QEMU, a compiler for 32-bit programs, and a Yosys with `read_slang`, on an x86 host.
+This needs what the K6 needs: Verilator, Python, QEMU, GNU `as` and `ld`, and a Yosys with `read_slang`, on an x86 host.
 The host need not know 3DNow!.

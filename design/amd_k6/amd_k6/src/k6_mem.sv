@@ -44,7 +44,7 @@ module k6_mem
     input  logic [28:0]   l_a,
     input  logic [7:0]    l_be,
     input  logic          l_pcd, l_pwt,
-    input  logic          l_ms, l_lock, l_flush, l_split, l_half,
+    input  logic          l_ms, l_lock, l_flush, l_split, l_half, l_alone,
     output logic          l_v,                 // its quadword
     output logic [63:0]   l_data,
     output logic          fill_v,              // a data line is being filled
@@ -439,7 +439,7 @@ module k6_mem
                     pcd   <= cr3_pcd;
                     pwt   <= cr3_pwt;
                     st    <= MC_FLUSH;
-                end else if (GEN != 0 && av != 2'b00 && !acks) begin
+                end else if (GEN != 0 && av != 2'b00 && !acks && !l_alone) begin
                     job    <= J_PREF;
                     beside <= !av[0];
                     av[!av[0]] <= 1'b0;

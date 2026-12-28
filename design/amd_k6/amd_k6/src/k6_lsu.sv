@@ -73,6 +73,7 @@ module k6_lsu
     output logic               l_pcd, l_pwt, l_ms,
     output logic               l_lock, l_flush, // with LOCK#; the line only leaves the caches
     output logic               l_split, l_half, // operand in two parts; this is not the last
+    output logic               l_alone,         // a locked read is here: no prefetch may bring its line back
     input  logic               l_v,
     input  logic [63:0]        l_data,
     input  logic               fill_v,
@@ -339,6 +340,7 @@ module k6_lsu
     assign l_ms    = lms && !mpark;
     assign l_lock  = llk && !mpark;
     assign l_flush = l_lock && !lread;
+    assign l_alone = llk && lu2_v;
     assign l_split = lcross;
     assign l_half  = lcross && !lpart;
     always_ff @(posedge clk) begin

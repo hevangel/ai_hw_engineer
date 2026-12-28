@@ -13,7 +13,7 @@ W=$N/work
 mkdir -p $W
 export PYTHON SEED=${SEED:-1} COUNT=${COUNT:-3000}
 "$PYTHON" $N/tb/rom.py $W/rom.cpp
-g++ -m32 -static -O2 -I$N/tb -o $W/host3d $N/tb/host3d.cpp $W/rom.cpp
+g++ -O2 -I$N/tb -o $W/host3d $N/tb/host3d.cpp $W/rom.cpp
 build() {   # name of the binary, of the bench, more options
     local out=$1 bench=$2
     shift 2
