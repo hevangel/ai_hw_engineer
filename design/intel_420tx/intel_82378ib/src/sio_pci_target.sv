@@ -66,6 +66,11 @@ module sio_pci_target (
     output logic             busy,         // inside a cycle
     input  wire logic        at_snoop,     // the SIO watches this ISA cycle
 
+    // posted memory writes (40h bit 2)
+    output logic             post,         // one clock
+    output logic [3:0]       post_be,
+    output logic             wrote,        // a memory or I/O write was taken
+
     // cycles for the ISA bus, held until acknowledged
     output logic             isa_req,
     output logic             isa_word,     // two bytes from an even address
@@ -172,6 +177,13 @@ module sio_pci_target (
     logic last_lane;
     assign last_lane = lane == 2'd3 || pair && lane == 2'd2;
 
+    logic postable;
+    assign postable = is_mem_cmd && cmd[0] && pcicon[2];
+    assign post     = state == T_DATA && !irdy_n_i && postable && !dma_active;
+    assign post_be  = be_in;
+    assign wrote    = state == T_DATA && !irdy_n_i && cmd[0] && !dma_active
+                      && (is_io_cmd || is_mem_cmd);
+
     assign busy = !is_cfg_cmd && (state == T_DATA || state == T_REG
                   || state == T_ISA || state == T_GAP || state == T_INTA
                   || state == T_XFER);
@@ -225,6 +237,8 @@ module sio_pci_target (
                         state <= T_INTA;
                     end else if (abort) begin
                         state <= T_ABORT;
+                    end else if (postable) begin
+                        state <= T_XFER;
                     end else if (is_io_cmd && (cs_bios_timer || cs_sg)) begin
                         if (!cmd[0])
                             data <= cs_bios_timer ? {16'h0, timer_count}

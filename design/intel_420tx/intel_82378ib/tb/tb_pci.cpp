@@ -722,6 +722,89 @@ static void test_scatter_gather() {                   // 4.2.15-4.2.18, 5.4.10
     CHECK(iord(0x00) == 0x34 && iord(0x00) == 0x12, "pointer preserved");
 }
 
+static void test_line_buffer() {                              // 5.6.1, 5.6.3
+    // single transaction mode: one PCI cycle a byte
+    reset(); dma_init();
+    feed("0123456789abcdef");
+    dma_setup(2, 0x20000, 16, WRITE_MEM);
+    dma_run(2, 8000);
+    CHECK(pci_bytes(0x20000, 16) == "0123456789abcdef" && pci_writes == 16,
+          "single: %d writes", pci_writes);
+    // 8-byte mode: two dword cycles a line, partial lines at the ends.
+    // Demand mode keeps DACK#: the buffer is flushed when it goes away.
+    cfgwr(0x40, 0x21);
+    pci_writes = 0; feed("ABCDEFGHIJKLMNOP");
+    dma_setup(2, 0x21000, 16, 0x04);
+    dma_run(2, 8000);
+    CHECK(pci_bytes(0x21000, 16) == "ABCDEFGHIJKLMNOP" && pci_writes == 4,
+          "gathered: %d writes", pci_writes);
+    pci_writes = 0; feed("qrstu");
+    dma_setup(2, 0x22006, 5, 0x04);
+    dma_run(2);
+    CHECK(pci_bytes(0x22006, 5) == "qrstu" && pci_writes == 2
+          && get(pci_mem, 0x22005) == 0xff && get(pci_mem, 0x2200b) == 0xff,
+          "unaligned: %d writes", pci_writes);
+    for (int i = 0; i < 16; i++) pci_mem[0x23000 + i] = 'a' + i;
+    pci_reads = 0; dev_in.clear();
+    dma_setup(1, 0x23000, 16, 0x08);
+    dma_run(1, 8000);
+    CHECK(dev_in.size() == 16 && dev_in[0] == 'a' && dev_in[15] == 'p'
+          && pci_reads == 4, "prefetched: %d reads", pci_reads);
+
+    // single mode drops DACK# after each byte, which flushes each byte
+    pci_writes = 0; feed("vwxy");
+    dma_setup(2, 0x22800, 4, WRITE_MEM);
+    dma_run(2);
+    CHECK(pci_bytes(0x22800, 4) == "vwxy" && pci_writes == 4,
+          "single mode: %d writes", pci_writes);
+
+    // a PCI write makes the prefetched bytes stale
+    for (int i = 0; i < 8; i++) pci_mem[0x24000 + i] = '1' + i;
+    dev_in.clear();
+    dma_setup(1, 0x24000, 8, 0x08);                    // demand
+    dma_dreq_channel = 1; d->dreq = 1 << 1;
+    for (int i = 0; i < 2000 && dev_in.size() < 2; i++) tick();
+    d->dreq = 0; run(200);
+    const size_t had = dev_in.size();
+    for (int i = 0; i < 8; i++) pci_mem[0x24000 + i] = 'A' + i;
+    iowr(0x80, 0);
+    dma_run(1);
+    CHECK(had < 6 && dev_in.size() == 8 && dev_in[had - 1] == '0' + had
+          && dev_in[had] == 'A' + had, "refetched after %zu", had);
+}
+
+static void test_posted_write() {                             // 5.6.2
+    reset();
+    mem16_lo = 0xc0000; mem16_hi = 0xd0000; chrdy_low = 120;
+    auto timed = [](uint32_t a, uint32_t v) {
+        const int t = now_clk;
+        const Pci r = pci(7, a, v, 0xf);
+        CHECK(r.result == OK, "write %d", r.result);
+        return now_clk - t;
+    };
+    const int held = timed(0x000c0000, 0x44332211);
+    CHECK(held > 200, "not posted: %d clocks", held);
+    cfgwr(0x40, 0x24);
+    isa.clear();
+    const int posted = timed(0x000c0010, 0x88776655);
+    CHECK(posted < 20 && isa.empty(), "posted: %d clocks", posted);
+    CHECK(pci(6, 0x000c0010, 0, 3).result == RETRY, "retried while full");
+    CHECK(pci(7, 0x000c0020, 0, 0xf).result == RETRY, "one dword deep");
+    CHECK(pci(2, 0x300, 0, 1).result == RETRY, "I/O too");
+    CHECK(cfgrd(0x00, 2) == 0x8086, "configuration answers");
+    run(400);
+    CHECK(isa_memory[0xc0010] == 0x55 && isa_memory[0xc0013] == 0x88
+          && isa.size() == 2, "written: %zu cycles", isa.size());
+    chrdy_low = 0;
+    CHECK(pci(6, 0x000c0010, 0, 0xf).data == 0x88776655u, "read back");
+    // odd bytes of an 8-bit device
+    mem16_lo = mem16_hi = 0;
+    CHECK(pci(7, 0x000c0020, 0x00bb0000 | 0xaa00, 0x6).result == OK, "bytes");
+    run(400);
+    CHECK(isa_memory[0xc0021] == 0xaa && isa_memory[0xc0022] == 0xbb
+          && !isa_memory.count(0xc0020) && !isa_memory.count(0xc0023), "lanes");
+}
+
 static void test_isa_timing() {                               // 5.3.2, 4.1.17
     reset();
     auto width = [](int port, int n) {
@@ -959,6 +1042,8 @@ int main(int argc, char **argv) {
     test_extended_addressing();
     test_extended_modes();
     test_scatter_gather();
+    test_line_buffer();
+    test_posted_write();
     test_isa_timing();
     test_refresh();
     test_interrupts();

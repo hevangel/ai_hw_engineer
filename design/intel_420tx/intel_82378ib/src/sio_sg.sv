@@ -30,6 +30,7 @@ module sio_sg (
     output logic             irq,
 
     // descriptor reads
+    output logic             fetching,     // the PCI master is ours
     output logic             m_req,
     output logic [31:0]      m_addr,
     input  wire logic        m_done,
@@ -72,7 +73,8 @@ module sio_sg (
     logic       drop;                      // a command arrived during the work
 
     assign busy  = state != G_IDLE || want_stop || want_load || want_fetch;
-    assign m_req = (state == G_ADDR || state == G_COUNT) && !m_done;
+    assign fetching = state == G_ADDR || state == G_COUNT;
+    assign m_req = fetching && !m_done;
     // descriptors are dword aligned (5.4.10)
     assign m_addr = {table_ptr[sel][31:2] + 30'(state == G_COUNT), 2'b00};
     assign op_req = state == G_OP && !op_done;

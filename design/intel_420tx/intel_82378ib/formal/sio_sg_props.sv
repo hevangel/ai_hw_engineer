@@ -10,7 +10,7 @@ module sio_sg_props (input logic clk);
 
     logic        rst_n = 1'b0, past = 1'b0;
     logic [31:0] rdata, m_addr, op_addr;
-    logic        busy, quiet, irq, m_req, op_req, op_stop, op_unmask;
+    logic        busy, quiet, irq, fetching, m_req, op_req, op_stop, op_unmask;
     logic [2:0]  op_ch;
     logic [15:0] op_count;
 
