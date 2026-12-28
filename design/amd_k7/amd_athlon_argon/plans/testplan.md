@@ -1,6 +1,7 @@
 # AMD Athlon Model 1: test plan
 
-Nothing here has run yet.
+**State:** decode path, pipe, lengths and MacroOps are tested (`scripts/run_sim.sh`, [report](../report/final_report.md)). Latencies
+and all else here have not run yet.
 
 ## References, all independent of the RTL
 

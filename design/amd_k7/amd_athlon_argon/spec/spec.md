@@ -15,12 +15,13 @@ Scope: the processor chip, CPUID 61Xh, with its system bus and its port to the e
 | EV6 | [Alpha 21264/EV6 Hardware Reference Manual](https://www.zx.net.nz/mirror/download.majix.org/dec/21264ev6_hrm.pdf), ch. 4: the protocol AMD licensed |
 | DIV | [Russinoff, proof of the K7's multiplication, division and square root, 28 January 1998](https://pages.mtu.edu/~struther/Courses/OLD/Other/Older/4610/CodeETC/k7-div-sqrt.pdf): register-transfer description by AMD's verifier |
 | MPR | [*Microprocessor Report* 12-14, 26 October 1998](https://www.cecs.uci.edu/~papers/mpr/MPR/19981026/121401.pdf), from AMD's Forum talk |
+| PAT | [US 5,872,951](https://patents.google.com/patent/US5872951A/en) and [US 5,968,163](https://patents.google.com/patent/US5968163A/en), AMD: start, end and functional bits; scanning and checking them. Patents show embodiments, not necessarily this chip |
 | SP | [sandpile.org, AMD K7, 1999](https://datasheets.chipdb.org/AMD/Amd-NexGen/Athlon/sandpile.org/k7.htm) (secondary) |
 
 If they disagree, AMD's documents of 1999 to 2001 win over MPR and SP; EV6 is used where AMD publishes nothing.
 
 Not found: 21656 (BIOS, Software and Debug Developers Guide: MSRs, SMM layout, L2 set-up), 22557 (revision guide),
-and AMD's bus specification, which was under NDA. Section 9 lists what this leaves open.
+and AMD's bus specification, which was under NDA. Section 10 lists what this leaves open.
 
 ## 2. Structure
 
@@ -238,7 +239,86 @@ termination and analogue pins are not modelled.
 ID says that the processor contains one, enabled by the BIOS; DS says that its pins are not available on Model 1. What remains is
 the timer, self-interrupts and the counter overflow interrupt. It comes last in the plan.
 
-## 7. Assumptions
+## 7. Decoding
+
+### 7.1 Predecode bits
+
+Each instruction byte has three bits (MPR p. 2), made eight bytes per clock while the line is filled. PAT names them:
+
+| Bit | Meaning here | PAT |
+| --- | --- | --- |
+| Start | First byte of an instruction | Same |
+| End | Last byte | Same |
+| Functional | Last byte: 1 for the vector path. Other bytes: 1 for a prefix | Same for direct-path instructions. For the others PAT has the complement: 0 for a prefix, 1 for the rest |
+
+The complement would need the path of an instruction before its mod r/m byte is known, which can lie in the next line (A12).
+The opcode is the first byte whose functional bit does not mark a prefix. The end byte of each branch also gets
+a kind (conditional, jump, call, return, indirect) for the branch predictor of step 10.
+
+The bits can be wrong: the line may have been predecoded from another entry point, with another CS.D, or before the line in
+front of it changed. PAT checks them while scanning. Here ALIGN2 works out length, prefixes and path again from the bytes and compares.
+A difference sends **redo** with the EIP of the instruction: fetch again from there, predecode anew, without a prediction for
+it. So no predecode bits, whatever they are, can produce a wrong MacroOp. The same answer is given to a prediction that ends in the middle of an instruction or on one that is no branch.
+
+### 7.2 Stages (OPT p. 209, 218, 219)
+
+| Clock | Stage | Work |
+| --- | --- | --- |
+| 1 | FETCH | A window of 16 bytes with its predecode bits, the first and last valid byte, and a predicted target |
+| 2 | SCAN | Splits windows into quadwords; two per clock, at most three instructions end in each. A quadword with more ends is sent again with the rest |
+| 3 | ALIGN1 | Three buffers of one quadword; up to three complete instructions leave. MECTL makes the entry point of a vector-path instruction |
+| 4 | ALIGN2 | Prefixes, opcode, mod r/m, SIB, length, check of the predecode bits |
+| 5 | EDEC | MacroOps |
+
+- An instruction that crosses quadwords, windows or lines costs nothing by itself.
+- A line may hold more than one branch that is predicted taken. It carries one target, that of the last such branch. The
+  target of an earlier one is the EIP of the next place.
+- A vector-path instruction leaves ALIGN1 alone (OPT p. 49, 229). Direct-path instructions in front of it leave first.
+- Consequence: three instructions per clock for every mix of lengths up to 16 bytes per three instructions.
+- A fetch fault travels as a mark in the place of the first missing byte, in the window of the bytes before it. It counts
+  only if the instruction in fact needs that byte.
+
+### 7.3 Path
+
+OPT tables 19 to 24 decide. Forms not in the tables: assumption A13. Rules that are easy to miss:
+
+| Instruction | Path |
+| --- | --- |
+| LEA | Direct with a 32-bit, vector with a 16-bit destination |
+| BT | Vector only with a memory operand and a register as bit number |
+| RCL, RCR in memory | Vector unless by 1 |
+| PUSH | Direct for registers and constants, vector for FFh /6 and segment registers. Every POP is vector |
+| CALL, RET, XCHG, all string instructions, LOOP, JCXZ | Vector |
+| MOVD | Direct from and to memory, vector with integer registers |
+| FCMOV, FCOMI, FUCOMI, FXAM, all with integer operands except FILD and FIST | Vector |
+
+The tables contain misprints. They are corrected by name in `tb/read_tables.py`, and only there:
+
+| Printed | Used | Reason |
+| --- | --- | --- |
+| JMP far mem32: EFh /5 | FFh /5 | EFh is OUT, also in this table |
+| CALL mem16:16/32: mod 11 | Memory | A far call has no register form |
+| LMSW: 0Fh 01h /4 | /6 | /4 is SMSW, printed in the same table |
+| XADD: mod r/m 100 and 101 | any register | It has a register operand |
+| FSTP mem80: D9h /7 | DBh /7 | D9h /7 is FSTCW |
+| FDIVR, FSUBR with registers: D8h /6, /4; DCh /7, /5 | D8h /7, /5; DCh /6, /4 | Printed twice for two instructions |
+| FSTP mem32, mem64: FADD/FMUL | FSTORE | FST has FSTORE, OPT p. 213 gives stores to that pipe, and p. 227 counts FSTP as "1 store MacroOP" |
+
+### 7.4 MacroOp
+
+One integer or floating-point operation and one memory operation; `mop_t` in `src/k7_pkg.sv`.
+
+| Field | Rule |
+| --- | --- |
+| Operands A, B; result D | A is the left operand. If the result is 8 or 16 bits, A also holds the old register, whose other bits stay. B may be a constant |
+| Memory | Address from segment, base, index, scale, displacement. Load, store, both, LEA, prefetch. The loaded value replaces A or B |
+| PUSH | A store whose address unit also writes ESP; address size from SS.B |
+| Flags | A mask of flags read and one of flags written. A count of 0 known at decode writes none; a count in CL reads what it writes |
+| Floating point | Registers relative to the top of stack before the instruction; a push has the new ST(0) as its result. Pops 0, 1, 2. MMX registers directly |
+| Pipes | FADD, FMUL, FSTORE as in the tables, one bit each |
+| Exception | Undefined opcode, unit not available, more than 15 bytes, fetch fault. The MacroOp does nothing and traps when it retires |
+
+## 8. Assumptions
 
 Each gets an `ASSUMPTION:` comment where it is built.
 
@@ -255,10 +335,18 @@ Each gets an `ASSUMPTION:` comment where it is built.
 | A9 | Stepping number 2 | 22557 not available; parameter |
 | A10 | Reciprocal tables for division are generated to the bound in DIV lemma 4.2 | The contents are not published; results do not depend on them |
 | A11 | Transcendental functions: K6's method of evaluation, latency in the range of OPT table 22 | K7's algorithms are not published; last bits may differ from the silicon |
+| A12 | Functional bit of the bytes before the last one marks prefixes on both paths | Section 7.1. Not visible to programs |
+| A13 | Path of forms that OPT does not list: INS, OUTS, INT, INTO, IRET, HLT, RSM, moves of CR and DR are vector; FENI, FDISI and FSETPM are direct and do nothing | All need several operations |
+| A14 | LOCK does not change the path | OPT is silent. A locked instruction remains one load, operation and store |
+| A15 | F6h and F7h with extension 1 are TEST; C0h, C1h, D0h to D3h with extension 6 are SHL; 82h is 80h | As on the K6 |
+| A16 | D6h, 0Fh 1Fh, and x87 encodings that OPT table 22 does not list raise invalid opcode | As on the K6. The silicon may run some as aliases |
+| A17 | 0Fh 18h with extension 4 to 7 or a register does nothing; 0Fh 0Dh with extension 2 to 7 is PREFETCH and with a register invalid | EXT calls the first "reserved for future use" |
+| A18 | 66h, F2h and F3h before MMX and 3DNow! instructions are ignored | The processor has neither SSE nor SSE2 |
+| A19 | MOVNTQ, MASKMOVQ and the other MMX extensions obey CR0.EM and CR0.TS as MMX does | EXT describes them as MMX instructions |
 
 A11 is the only one that can change a computed result.
 
-## 8. Differences that make a new core necessary
+## 9. Differences that make a new core necessary
 
 | | K6-2 | Athlon |
 | --- | --- | --- |
@@ -272,7 +360,7 @@ A11 is the only one that can change a computed result.
 
 None of the K6's core files can therefore be used. Test programs and reference models are.
 
-## 9. Open questions
+## 10. Open questions
 
 1. Addresses and fields of the L2, SYSCFG, IORR and TOP_MEM registers (21656). Until then, OPT table 16 with RdMem and
    WrMem in the fixed MTRRs has no published encoding, and DRAM and devices are told apart by parameter.

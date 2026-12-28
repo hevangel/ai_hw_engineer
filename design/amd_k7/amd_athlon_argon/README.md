@@ -10,9 +10,11 @@ It matters because it gave AMD the lead: the July article expected it to be the 
 AMD's own results held. Its x87 unit, unlike the K6's, is pipelined and can start an addition and a multiplication
 every clock. It was also the first PC processor to leave the shared bus for a point-to-point one (October article).
 
-**State: specification and plan only. There is no RTL and nothing has been verified.**
+**State: step 2 of 12. The decoders exist and are verified: predecode, scan, alignment and early decode, from the bytes of a
+fetch window to MacroOps. Nothing can execute a program yet.**
 
 - [Specification](spec/spec.md): sources, structure, instructions, bus, assumptions, what is unknown
 - [Implementation plan](plans/implementation_plan.md)
+- [Verification report](report/final_report.md); [debugging tools](tb/debug/README.md)
 - [Test plan](plans/testplan.md) and [formal plan](plans/formal_plan.md)
 - [Family overview](../README.md); issue [#429](https://github.com/hevangel/ai_hw_engineer/issues/429)
