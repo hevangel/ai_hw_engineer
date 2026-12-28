@@ -1,0 +1,88 @@
+// Minimal immediate-mode adapter for GLQuake's 2D drawing functions.
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <stddef.h>
+typedef int32_t FxI32;
+typedef struct {float x,y,s,t;} GrVertex;
+struct dataList_s {int i; float *addr;};
+static struct {
+    struct {int cull_mode;} state;
+    struct dataList_s dataList[3];
+} context, *gc=&context;
+static struct {
+    struct {int trisProcessed,trisDrawn;} stats;
+    struct {float f1,ftemp1;} pool;
+} _GlideRoot;
+static struct {
+    float reserved[34];
+    struct {float x,y;} FvA,FvB,FvC;
+    float parameters[24],FtriangleCMD;
+} regs, *hw=&regs;
+static void emit(float *addr, float value) {
+    uint32_t bits;
+    memcpy(&bits,&value,sizeof(bits));
+    printf("%zx %x\n",(char *)addr-(char *)hw,bits);
+}
+#define GR_DDFUNC(name,type,args) type name args
+#define GR_DCL_GC
+#define GR_DCL_HW
+#define GR_VERTEX_X_OFFSET 0
+#define GR_VERTEX_Y_OFFSET 1
+#define GR_CULL_DISABLE 0
+#define GR_SET_EXPECTED_SIZE(...)
+#define GR_CHECK_SIZE()
+#define GR_SETF(reg,val) emit(&(reg),(val))
+#define GDBG_INFO(...)
+#define P6FENCE
+#define P6FENCE_CMD(cmd) cmd
+#define DPDX_OFFSET 32
+#define DPDY_OFFSET 64
+@SETUP@
+
+typedef unsigned char byte;
+typedef struct {int texnum; float sl,tl,sh,th;} glpic_t;
+typedef struct {int width,height; glpic_t data[1];} qpic_t;
+static byte host_basepal[768]={0,0,0,0,0,255};
+static struct {int width,height;} vid={12,8};
+static int scrap_dirty;
+static void Scrap_Upload(void) {assert(0);}
+static void Sbar_Changed(void) {}
+enum {GL_QUADS, GL_BLEND, GL_TEXTURE_2D};
+static int enabled[3]={0,0,1}, count;
+static GrVertex vertices[4];
+static uint32_t color;
+static float s,t;
+static void GL_Bind(int id) {assert(id==7);}
+static void glEnable(int op) {enabled[op]=1;}
+static void glDisable(int op) {enabled[op]=0;}
+static void glColor4f(float r,float g,float b,float a) {
+    color=((uint32_t)(255*a)<<24)|((uint32_t)(255*r)<<16)|((uint32_t)(255*g)<<8)|(uint32_t)(255*b);
+}
+static void glColor3f(float r,float g,float b) {glColor4f(r,g,b,1);}
+static void glBegin(int mode) {assert(mode==GL_QUADS); count=0;}
+static void glTexCoord2f(float u,float v) {s=4*u; t=4*v;}
+static void glVertex2f(float x,float y) {
+    assert(count<4);
+    vertices[count++]=(GrVertex){x,y,s,t};
+}
+static void glEnd(void) {
+    assert(count==4);
+    printf("148 %x\n104 %x\n10c %x\n",color,enabled[GL_TEXTURE_2D]?0x08000005:10,
+           enabled[GL_BLEND]?0x5110:0);
+    assert(_trisetup(vertices,vertices+1,vertices+2)==1);
+    assert(_trisetup(vertices,vertices+2,vertices+3)==1);
+}
+@DRAWS@
+
+int main(void) {
+    _GlideRoot.pool.f1=1;
+    gc->dataList[0]=(struct dataList_s){offsetof(GrVertex,s),hw->parameters+5};
+    gc->dataList[1]=(struct dataList_s){offsetof(GrVertex,t),hw->parameters+6};
+    qpic_t pic={4,4,{{7,0,0,1,1}}};
+    Draw_Fill(0,0,vid.width,vid.height,1);
+    Draw_Pic(3,2,&pic);
+    Draw_FadeScreen();
+    return 0;
+}

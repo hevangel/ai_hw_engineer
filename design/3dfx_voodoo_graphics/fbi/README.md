@@ -3,12 +3,13 @@
 The [1996 Voodoo Graphics](https://fabiensanglard.net/3dfx_sst1/) split
 rasterization and texture processing across two ASICs. The FBI controlled
 the framebuffer and combined pixels with texture results from the TMU.
-This first implementation can draw without a texture chip.
+The [card](../) connects its texture interface to the TMU. Tie off the texture input for flat draws. [LFB writes](src/sst1_lfb.sv) can bypass the pixel pipeline or use its tests.
 
 [Simulate the RTL](scripts/run_sim.sh) or inspect the [register contract](spec/spec.md).
 The [top module](src/sst1_fbi.sv) accepts one decoded 32-bit write at a
-time. The [walker](src/sst1_walker.sv) emits a row-major stream of logical
-RGB565 writes for a downstream framebuffer. To clear a 640 × 480 surface
+time. Set wr_targets to zero for broadcast setup or select FBI and TMU with bits 0 and 1. The [walker](src/sst1_walker.sv) advances the [interpolators](src/sst1_iter.sv).
+The [pixel path](src/sst1_pixel.sv) produces masked color and auxiliary
+writes after depth, chroma, alpha, fog, blending and dither. To clear a 640 × 480 surface
 to red, present these hexadecimal byte addresses and data in order.
 
 | Address | Data | Effect |
@@ -21,7 +22,8 @@ to red, present these hexadecimal byte addresses and data in order.
 
 For a triangle, write 2 to 104, then the six signed 12.4 coordinates
 at 008 through 01c, then trigger 080. Hold each write until wr_ready.
-Assert pixel_ready to accept each pixel_valid sample.
+Provide dst_rgb, dst_aux and the selected texture result, then assert
+pixel_ready. Commit only the planes enabled by rgb_we and aux_we.
 
 ## Reproduce
 
