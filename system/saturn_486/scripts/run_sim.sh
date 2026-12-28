@@ -1,6 +1,7 @@
 #!/bin/sh
 # Build the board and boot a BIOS on it. BIOS_ROM (64 KB) and VGA_ROM (32 KB)
-# are the pinned Bochs images; see the README. Extra arguments go to the model.
+# are the pinned Bochs images; see the README. BOOT_ROM, if set, is run instead
+# of BIOS_ROM (run_dos.sh uses it for the patched copy). Extra arguments go to the model.
 set -eu
 cd "$(dirname "$0")/.."
 : "${BIOS_ROM:?set BIOS_ROM to the pinned BIOS image}"
@@ -16,4 +17,4 @@ fi
 # With no arguments: the whole self test, to the end of the boot attempt.
 [ $# -gt 0 ] || set -- +cycles=400000000 "+debug=No bootable device" \
     ${VGA_ROM:+"+screen=Bochs 3.1.devel BIOS"}
-./work/obj/saturn "+bios=$BIOS_ROM" ${VGA_ROM:+"+vga=$VGA_ROM"} "$@"
+./work/obj/saturn "+bios=${BOOT_ROM:-$BIOS_ROM}" ${VGA_ROM:+"+vga=$VGA_ROM"} "$@"

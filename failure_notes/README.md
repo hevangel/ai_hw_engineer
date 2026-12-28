@@ -26,6 +26,8 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-27 - saturn_486 firmware flushed an uninitialised L2 in write-back mode](2026-12-27-saturn486-l2-flush-writeback.md)
+  Random lines reached DRAM. Every check wrote its own data afterwards, so only a BIOS shadowed before the flush showed it.
 - [2026-12-27 - x86: locks, snoops and HOLD with a second bus master](2026-12-27-x86-second-bus-master.md)
   Stale 486 cache lines, a Pentium lock that opened, and A, D and B updates that undid another processor's change. The benches moved the arbitration pins but no second master changed memory.
 - [2026-12-26 - 82378IB: no MEMCS# for its own DMA cycles](2026-12-26-intel82378ib-memcs-own-cycles.md)
