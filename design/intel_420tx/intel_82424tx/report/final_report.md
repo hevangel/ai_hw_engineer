@@ -14,7 +14,8 @@ PCI behaviour among them. Simulation: core 360, processor bus 36938, PCI master
 145918, end to end 1713, DRAM controller 24014, PCI target 790617, L2 459911,
 CPU to PCI buffer 428970, and the arbiter, cache and memory buffer together
 940061 checks (a new testbench: 784 posted writes, 420 reads around them, 21602
-PCI accesses); 0 failures.
+PCI accesses); 0 failures. Synthesis passes (8886 cells). In saturn_486 the
+set-up firmware, BIOS self test and cached FreeDOS boot pass.
 
 Seven injected bugs are each caught: no write back for a PCI master, no
 invalidation on its write, a line fill after writing back for it, its write
