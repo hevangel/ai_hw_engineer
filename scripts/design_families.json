@@ -101,6 +101,7 @@
     ],
     "intel_420tx": [
       "intel_82424tx",
+      "intel_82423tx",
       "intel_82378ib"
     ],
     "ati": [
