@@ -30,3 +30,9 @@ The model uses ten digit steps and one combination step. These are functional bo
 The §2.4 scan produced 104 readings on each of banks A and B. The test compared every bank, row and value against the expected order, including the alternating final eight reads. Separate programs exercised offsets −2 through +2, signed six-digit switches and forwarding a table result to another accumulator.
 
 The [desktop capture](../assets/function-table.jpg) shows the last square. The narrow browser test changed row 101 to −25, checked the first square and verified the changed final result and deck length. The host renders a simplified output card and retains the last 200 records. No physical punch timing is claimed.
+
+## Fractional division and square root
+
+The §2.5 exercises are original test inputs. The tests compare 160 divisions and 180 square roots with independent integer calculations across five places settings and both round-off settings. They check the pre-rounding residual, number of logical steps, and answer, including half-digit boundaries. Invalid ratios, zero divisors and negative radicands fault. A chained program transfers the quotient to accumulator 20.
+
+The browser test checks 0.2 ÷ 0.3 at desktop width and √0.5 on the narrow layout. The [capture](../assets/divider.jpg) shows 64 logical steps for the quotient. The model tracks setup, trial subtractions and accepted digits. Comparison against the original neon schedule in PX-10-111 remains open.

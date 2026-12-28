@@ -213,6 +213,59 @@ function drawMultiplier(s) {
     label(productDigits(11 + 2 * i), 391, y + 35, 24, "#ffca75");
   }
 }
+function dividerActive(s) {
+  return (number(memory[24 + s.pc]) & (1n << 36n)) !== 0n;
+}
+function dividerState(s) {
+  const settings = Number(number(memory[24 + s.pc]) & 63n);
+  const root = !!(settings & 32);
+  const word = Number(memory[root ? 5 : 2]);
+  const scaled = word >= 1e10 ? word - 2e10 : word;
+  const trace = number(s.acc);
+  const digits = Number((trace >> 41n) & 127n);
+  const busy = !!(trace & (1n << 68n));
+  const places = settings & 15;
+  const result =
+    busy || s.halted ? (scaled / (root ? 2e9 : 1e9)).toFixed(places - 1) : "—";
+  return {
+    root,
+    places,
+    scaled,
+    result,
+    digits,
+    trial: Number((trace >> 64n) & 15n),
+    round: !!(settings & 16),
+  };
+}
+function drawDivider(s) {
+  const { root, places, result, digits, trial, round } = dividerState(s);
+  box(26, 18, 588, 258, "#434943");
+  label("DIVIDER   AND   SQUARE   ROOTER", 320, 46, 16);
+  box(44, 62, 552, 84, "#17231e");
+  label(root ? "SQUARE ROOT" : "QUOTIENT", 320, 84, 14, "#cac1a0");
+  label(s.fault ? "CHECK INPUT" : result, 320, 126, 36, "#ffcf82");
+  label("PLACES", 117, 173);
+  label("TRIAL DIGIT", 320, 173);
+  label("ROUND", 528, 173);
+  for (let i = 0; i < 10; i++) {
+    lamp(212 + i * 24, 200, i === trial, 6);
+    label(i, 212 + i * 24, 223, 11);
+  }
+  for (const [x, val, angle] of [
+    [117, places, places * 0.27 - 2],
+    [528, round ? "RO" : "NRO", round ? 0.65 : -0.65],
+  ]) {
+    dot(x, 210, 26, "#131815");
+    dot(x, 210, 22, "#686d60");
+    g.save();
+    g.translate(x, 210);
+    g.rotate(angle);
+    box(-3, -22, 6, 21, "#ffcf82");
+    g.restore();
+    label(val, x, 259, 15);
+  }
+  label("DIGITS   " + digits + " / " + (places - 1), 320, 251, 14);
+}
 function tableActive(s) {
   return (number(memory[24 + s.pc]) & (1n << 35n)) !== 0n;
 }
@@ -280,6 +333,22 @@ if (c.fmt === "patch") {
     e.preventDefault();
     request("MULTIPLIER", { card: $("multiplierCard").valueAsNumber });
   };
+  $("divideOp").onchange = () => {
+    const root = $("divideOp").value === "ROOT";
+    $("denLabel").hidden = root;
+    $("divD").disabled = root;
+    put("divLabel", root ? "Radicand" : "Numerator");
+  };
+  $("divideForm").onsubmit = (e) => {
+    e.preventDefault();
+    request("DIVIDER", {
+      operation: $("divideOp").value,
+      numerator: Math.round($("divN").valueAsNumber * 1e9),
+      denominator: Math.round($("divD").valueAsNumber * 1e9),
+      places: Number($("divPlaces").value),
+      rounding: $("divRound").value,
+    });
+  };
   $("firstCard").onclick = () => request("CHECKPOINT");
   $("wireForm").onsubmit = (e) => {
     e.preventDefault();
@@ -316,6 +385,28 @@ function updatePatch(s) {
       )
       .join("\n"),
   );
+  put("divResult", "");
+  if (dividerActive(s)) {
+    const { root, result } = dividerState(s);
+    put("kind", "Operating manual · §2.5");
+    put("task", root ? "Extract a square root" : "Build the quotient");
+    put(
+      "lesson",
+      root
+        ? "Step to watch the trial digit grow. Run to finish. Accumulator 5 holds twice the root in billionths. The panel shows the root itself."
+        : "Step through trial subtractions or Run to finish. Accumulator 2 stores billionths. Places includes the leading guard position.",
+    );
+    put("divResult", s.fault ? "Invalid inputs" : result);
+    if (s.fault)
+      put(
+        "error",
+        root
+          ? "Choose a nonnegative fraction below one."
+          : "Use a nonzero denominator and a smaller numerator in absolute value.",
+      );
+    draw(s);
+    return;
+  }
   if (tableActive(s)) {
     put("kind", "Operating manual · §2.4");
     put("task", "Read the switch settings");
@@ -490,6 +581,10 @@ async function request(action, fields = {}) {
     });
     const s = await r.json();
     if (!r.ok) throw Error(s.error);
+    if (action === "DIVIDER") {
+      $("inspectAcc").value = fields.operation === "ROOT" ? "5" : "2";
+      $("address").value = 3;
+    }
     if (action === "MULTIPLIER") {
       $("inspectAcc").value = "11";
       $("address").value = 9;
@@ -858,6 +953,10 @@ function draw(s) {
       label("FRAMES READ    " + format(s.acc), 320, 256, 21);
       break;
     case "patch": {
+      if (dividerActive(s)) {
+        drawDivider(s);
+        break;
+      }
       if (tableActive(s)) {
         drawTable(s);
         break;
@@ -1061,9 +1160,12 @@ function trace(rows) {
   put("length", rows.length + " steps captured");
   const dx = (w - 100) / Math.max(1, rows.length);
   const film = c.fmt === "film";
-  const labels = film
-    ? ["Row bit 0", "R1 held", "R2 ≠ 0", "Stop"]
-    : ["Order 0", "Display 0", "Display 1", "Stop"];
+  const divider = c.fmt === "patch" && dividerActive(patchState);
+  const labels = divider
+    ? ["Busy", "Trial bit 0", "Trial bit 1", "Stop"]
+    : film
+      ? ["Row bit 0", "R1 held", "R2 ≠ 0", "Stop"]
+      : ["Order 0", "Display 0", "Display 1", "Stop"];
   labels.forEach((name, j) => {
     const y = ((j + 1) * h) / 4 - 5;
     ctx.font = "12px monospace";
@@ -1071,14 +1173,18 @@ function trace(rows) {
     ctx.fillText(name, 13, y - 2);
     ctx.beginPath();
     rows.forEach(([pc, word, stop], i) => {
-      const bit = [
-        pc % 2,
-        Number((number(word) >> (film ? 44n : 0n)) & 1n),
-        film
-          ? Number(((number(word) >> 36n) & 127n) !== 64n)
-          : Number((number(word) >> 1n) & 1n),
-        stop,
-      ][j];
+      const bit = divider
+        ? [68n, 64n, 65n]
+            .map((shift) => Number((number(word) >> shift) & 1n))
+            .concat(stop)[j]
+        : [
+            pc % 2,
+            Number((number(word) >> (film ? 44n : 0n)) & 1n),
+            film
+              ? Number(((number(word) >> 36n) & 127n) !== 64n)
+              : Number((number(word) >> 1n) & 1n),
+            stop,
+          ][j];
       const x = 90 + i * dx;
       ctx.fillStyle = "#ffffff16";
       ctx.fillRect(x, 0, 1, h);
