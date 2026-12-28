@@ -66,7 +66,7 @@ module intel_80286_native_cpu #(
     logic bus_fetch, bus_write, bus_io;
     logic [15:0] bus_write_data;
     logic [1:0] bus_beat_bytes;
-    logic bus_mid_word;
+    logic bus_mid_word, bus_lock_yield;
 
     intel_80286_82c284_reset #(
         .RES_SYNC_DELAY_CLKS(RES_SYNC_DELAY_CLKS)
@@ -90,7 +90,7 @@ module intel_80286_native_cpu #(
         .bus_fetch_o(bus_fetch), .bus_write_o(bus_write), .bus_io_o(bus_io),
         .bus_segmented_o(), .bus_segment_o(), .bus_kind_o(), .bus_offset_o(),
         .bus_size_o(), .bus_wdata_o(bus_write_data),
-        .bus_beat_bytes_o(bus_beat_bytes), .bus_mid_word_o(bus_mid_word),
+        .bus_beat_bytes_o(bus_beat_bytes), .bus_mid_word_o(bus_mid_word), .bus_lock_yield_o(bus_lock_yield),
         .halted_o(halted_o), .shutdown_o(shutdown_o),
         .fault_o(fault_o), .fault_code_o(fault_code_o),
         .retire_o(), .retire_pc_o(), .retire_opcode_o(), .regs_o(),
@@ -118,7 +118,7 @@ module intel_80286_native_cpu #(
         .write_data_i(bus_write_data), .core_ready_o(core_ready),
         .completed_bytes_o(completed_bytes_o), .read_data_o(core_read_data),
         .ready_n_i(ready_n_i), .hold_i(hold_i),
-        .lock_i(core_lock), .mid_word_i(bus_mid_word), .inta_req_i(inta_request),
+        .lock_i(core_lock), .lock_yield_i(bus_lock_yield), .mid_word_i(bus_mid_word), .inta_req_i(inta_request),
         .inta_ready_o(inta_ready), .inta_vector_o(inta_vector),
         .halt_i(bus_halt_cycle), .shutdown_i(bus_shutdown_cycle),
         .data_i(data_i), .data_o(data_o), .data_oe_o(data_oe_o),

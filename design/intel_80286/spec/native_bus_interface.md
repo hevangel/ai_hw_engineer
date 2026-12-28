@@ -181,8 +181,9 @@ explicit output-enable state; a two-state FPGA output value is not proof of a
 released physical bus. `HLDA` itself remains driven.
 
 HOLD waits for the second byte of a word at an odd address (210760-002, table 3-3).
-`intel_80286` reports the open word on `bus_mid_word_o`. The rule for the two halves of
-a processor-extension transfer has not been checked.
+`intel_80286` reports the open word on `bus_mid_word_o`. HOLD also waits for the second
+half of a processor-extension transfer, but goes before a transfer that has not started
+(`bus_lock_yield_o`).
 
 `LOCK#` is active low and prevents another bus master from acquiring the
 protected resource for the documented operation. The CPU asserts it for the
@@ -191,15 +192,31 @@ interrupt acknowledge sequences, and selected descriptor-table accesses.
 The core now decodes explicit LOCK-prefixed memory MOV, MOVS, INS, OUTS and
 rotate-memory operations, and asserts automatic LOCK for memory XCHG. The
 instruction manual's B-68 entry names MOVS/INS/OUTS; the hardware manual's
-Table 3-5 also lists MOV and rotate-memory operations. Broader prefix legality,
-LOCK-related privilege checks, descriptor-table locks and processor-extension
-locks remain open. The active-low output stays asserted through operand
+Table 3-5 also lists MOV and rotate-memory operations. Broader prefix legality remains open. The active-low output stays asserted through operand
 transfers and their internal gaps, including all iterations of a repeated
 string operation, and is inactive during instruction fetch. Keep LOCK asserted
 across both INTA cycles and the three `Ti` between them, which the 8259A needs
 (210760-002, figure 3-22 note H). The pin-level test checks READY waits,
 locked read/write gaps, repeated MOVS/INS/OUTS iterations, no HOLD grant while
 locked, release after the operation and no LOCK during instruction fetch.
+
+The core also locks these cycles without a prefix (210498-005 sections 8.4, 11.1 and 11.5,
+and Appendix B SWITCH_TASKS; 210760-002 tables 3-3 and 3-5):
+
+| Cycles | Locked from | To |
+| --- | --- | --- |
+| CS, DS, ES or SS load | first read of the descriptor | write of the Accessed bit |
+| LTR, and a CALL, JMP or task gate to a TSS | first read of the TSS descriptor | write of the Busy bit |
+| JMP or IRET out of a task | second read of the outgoing access byte | write that clears Busy |
+| LLDT, LAR, LSL, VERR, VERW, IDT gate, call gate, and the LDT and TSS descriptor of a task switch | first read | last read |
+| Processor-extension word | first operation | last operation |
+
+- `LOCK#` stays low through the last cycle of a group, as it does for XCHG. Intel says that
+  the 80286 releases it before the last cycle (210498-005, the list of differences from the 8086).
+  Another master sees no difference in the data.
+- Table 3-5 counts the gate and vector reads of an external interrupt in the locked
+  sequence. The core locks the INTA pair and the gate, but HOLD can come between them. The
+  real-mode vector read is not locked.
 
 ## Interrupt and processor-extension transfers
 
@@ -420,8 +437,7 @@ is already the 80286 processor clock and its `clk_2x_i` is supplied separately;
 the wrapper does not derive or phase-lock these clocks. RESET pulse and
 deassertion timing are not modeled. The connected test checks a conditioned
 RESET pulse and first-fetch address under its selected phase. Core LOCK-prefix
-memory transfers and automatic memory XCHG now drive the controller; automatic
-descriptor-table and processor-extension locks remain open. MULTIBUS timing,
+memory transfers and the automatic locks drive the controller. MULTIBUS timing,
 the sourced 80287 interface and physical/electrical qualification also remain
 open. The default
 `NATIVE_BEATS=0` path remains useful for functional tests and is not evidence

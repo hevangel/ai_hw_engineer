@@ -17,7 +17,9 @@ Sources are Intel 210498-005 6.3/6.6/7.4 and the pinned
 That artifact reads all four descriptor words on its 16-bit bus path, validates
 before setting accessed, and completes the accessed update before publishing
 the new segment cache. Its 286 path writes the access byte even if A was set;
-the conditional skip is for later processors. Native cycles/LOCK remain open.
+the conditional skip is for later processors. Native cycles remain open.
+`lock_o` is high from the first descriptor read to the accessed-byte write
+(210498-005 sections 11.1 and 11.5).
 
 ## Request, bus and completion contract
 
@@ -37,7 +39,7 @@ The 24-bit physical bus adds modulo 2^24. Retain architectural descriptor bytes
 0..5; consume but ignore reserved bytes 6/7. Validate only after all eight read
 handshakes. A validation fault completes without a write. Successful validation
 issues one byte write of original access OR 01 at descriptor address +5,
-including when A was already set. Native transaction order/width/LOCK, top-of-
+including when A was already set. Native transaction order/width, top-of-
 address-space aliasing and actual protected historical software remain required
 evidence before full sign-off; the functional byte sequence alone is insufficient.
 

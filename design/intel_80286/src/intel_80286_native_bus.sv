@@ -23,6 +23,7 @@ module intel_80286_native_bus #(
     input  logic        ready_n_i,      // active low terminates Tc
     input  logic        hold_i,
     input  logic        lock_i,
+    input  logic        lock_yield_i, // this lock has not started: HOLD goes first (table 3-3)
     input  logic        mid_word_i,   // the second byte of an odd word is still to come
     input  logic        inta_req_i,
     output logic        inta_ready_o,
@@ -57,7 +58,7 @@ module intel_80286_native_bus #(
     logic [3:0] held_status;
     logic held_write;
     logic held_bhe_n;
-    logic held_lock;
+    logic held_lock, yielding;
     logic held_special;
     logic acknowledge_active;
     logic acknowledge_phase;
@@ -95,8 +96,9 @@ module intel_80286_native_bus #(
         {cod_inta_o, m_io_o, s1_o, s0_o} = status_oe_o ? held_status : 4'b0000;
         data_o = held_write_data;
         data_oe_o = (state == TC) && held_write;
+        yielding = lock_yield_i && hold_i && (state == TI || state == TH);
         lock_oe_o = state != TH;
-        lock_n_o = !(lock_i || held_lock || acknowledge_active);
+        lock_n_o = !((lock_i && !yielding) || held_lock || acknowledge_active);
         hlda_o = state == TH;
         cycle_active_o = (state == TS) || (state == TC);
     end
@@ -135,7 +137,7 @@ module intel_80286_native_bus #(
                     if (acknowledge_active) begin
                         acknowledge_idle <= acknowledge_idle - 2'd1;
                         if (acknowledge_idle == 2'd1) state <= TS;
-                    end else if (hold_i && !lock_i && !mid_word_i) begin
+                    end else if (hold_i && (!lock_i || lock_yield_i) && !mid_word_i) begin
                         state <= TH;
                     end else if (acknowledge_wait_drop) begin
                         state <= TI;

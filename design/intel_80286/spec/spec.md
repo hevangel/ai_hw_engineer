@@ -340,6 +340,11 @@ The 2026-11-12 PCE-286 oracle loop (see
 - An NMI edge in the clock that selects an already pending NMI is a second
   NMI: it stays pending, blocked until the first handler's IRET (issue #284,
   finding 16).
+- ASSUMPTION A49: a task JMP or task IRET reads the outgoing TSS access byte
+  under LOCK just before it clears Busy, so a change that another bus master made
+  during the 14-word save is kept. If the byte is no longer a system descriptor,
+  it is written back unchanged. App. B SWITCH_TASKS only says "set the AR byte of
+  current TSS descriptor to Available TSS", so the extra IRET read is not sourced.
 
 ASSUMPTION A31: Intel 210498-005 disagrees internally on an invalid
 outer-level return SS: Table 7-4 (RET table, page 7-22) lists "SF" for every
