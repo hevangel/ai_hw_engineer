@@ -136,16 +136,24 @@
           <output id="divResult" aria-live="polite"></output>
         </details>
         <details id="switchPanel">
-          <summary>Function table · 104 rows</summary>
+          <summary>Function tables · 3 units × 104 rows</summary>
           <p>
-            Choose a row and edit either bank. Load scan clears the accumulators
-            and connects the selected bank. Press Run to collect the deck. Edits
-            are kept in this tab until you reload the page.
+            Choose a table and row, then edit either bank. Load scan clears the
+            accumulators and connects the selected bank. Press Run to collect
+            the deck. Edits are kept in this tab until you reload the page.
           </p>
           <form id="scanForm">
+            <label
+              >Table<select id="switchUnit">
+                <option value="1">1 · Values</option>
+                <option value="2">2 · First differences</option>
+                <option value="3">3 · Second differences</option>
+              </select></label
+            >
             <label>Row<select id="switchRow"></select></label>
             <label
-              >A · squares<input
+              ><span id="bankATitle">A · squares</span
+              ><input
                 id="bankA"
                 type="number"
                 required
@@ -153,7 +161,8 @@
                 max="999999"
             /></label>
             <label
-              >B · triangular<input
+              ><span id="bankBTitle">B · triangular</span
+              ><input
                 id="bankB"
                 type="number"
                 required
@@ -167,6 +176,7 @@
               </select></label
             >
             <button>Load scan</button>
+            <button id="compareTables" type="button">Compare row 2</button>
           </form>
           <pre id="tableDeck" hidden></pre>
         </details>
@@ -408,9 +418,9 @@ C1 A * 18&#10;C2 A * 2</textarea>
         <h2>Test a function table</h2>
         <p>
           Operators could set switches once and look up a value many times. Open
-          Function table, keep bank A and choose Load scan. Step once.
-          Accumulator 1 started at zero and the −2 offset selected row −2. The
-          square of −2 is 4, now in accumulator 2.
+          Function tables, keep table 1 and bank A and choose Load scan. Step
+          once. Accumulator 1 started at zero and the −2 offset selected row −2.
+          The square of −2 is 4, now in accumulator 2.
         </p>
         <p>
           Run to collect 104 readings. The final eight alternate offsets −2 and
@@ -424,6 +434,20 @@ C1 A * 18&#10;C2 A * 2</textarea>
           That reads five successive triangular numbers starting at argument
           zero. Each read replaces accumulator 2 and advances accumulator 1.
           With PAIR in place of the offset, two reads share each argument.
+        </p>
+        <h2>Compare three switch panels</h2>
+        <p>
+          Choose bank A, press Compare row 2 and then Run. Read the three output
+          cards in order. Table 1 gives 2² = 4. Table 2 gives the increase to
+          the next square, 9 − 4 = 5. Table 3 gives the increase in those
+          differences, 7 − 5 = 2.
+        </p>
+        <p>
+          Open Wire the program to see how the offsets +2, +1 and 0 keep
+          selecting row 2 while the argument increases. Change row 2 in table 2
+          to −17 and compare again. Only the middle card changes. The three sets
+          of switches are independent. The example settings are precomputed and
+          edits do not recalculate the other tables.
         </p>
         <h2>Multiply from a test card</h2>
         <p>

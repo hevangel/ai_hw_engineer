@@ -269,17 +269,47 @@ function drawDivider(s) {
 function tableActive(s) {
   return (number(memory[24 + s.pc]) & (1n << 35n)) !== 0n;
 }
+function drawTableDeck(cards) {
+  box(25, 18, 590, 258, "#424b43");
+  label("FUNCTION TABLES    /    OUTPUT TRAY", 320, 49, 16);
+  const recent = cards.slice(-3);
+  for (let i = 0; i < 3; i++) {
+    const left = 42 + 188 * i;
+    box(left, 68, 178, 184, "#222c28");
+    if (!recent[i]) continue;
+    const [bank, row, value] = recent[i];
+    const paper = "#f1e3be",
+      ink = "#453920";
+    box(left, 68, 178, 184, paper);
+    label("TABLE " + bank, left + 89, 94, 16, ink);
+    label("ROW " + row, left + 89, 114, 12, ink);
+    box(left + 10, 124, 158, 1, "#bfaa83");
+    const digits = String(Math.abs(value)).padStart(6, "0");
+    label((value < 0 ? "M " : "P ") + digits, left + 89, 149, 21, ink);
+    for (let k = 0; k < 6; k++) {
+      const x = left + 27 + k * 25;
+      for (let d = 0; d < 10; d++) {
+        box(
+          x - 6,
+          162 + 8 * d,
+          12,
+          5,
+          d === Number(digits[k]) ? "#242d28" : "#e1d1a9",
+        );
+      }
+    }
+  }
+}
 function drawTable(s) {
   const cards = s.cards;
+  if (new Set(cards.map(([bank]) => bank[0])).size > 1)
+    return drawTableDeck(cards);
   const last = cards.at(-1);
+  const stage = number(memory[24 + s.pc]);
+  const selection =
+    String(1 + Number((stage >> 5n) & 3n)) + (stage & 1n ? "B" : "A");
   box(28, 17, 584, 261, "#414940");
-  label(
-    "FUNCTION TABLE   /   " +
-      (last?.[0] || (number(memory[24 + s.pc]) & 1n ? "B" : "A")),
-    165,
-    47,
-    17,
-  );
+  label("FUNCTION TABLE   /   " + (last?.[0] || selection), 165, 47, 17);
   label("CARDS   " + cards.length, 505, 47, 16, "#ffcd80");
   box(48, 67, 544, 182, "#eee1be");
   label("ROW", 101, 94, 14, "#473923");
@@ -296,9 +326,35 @@ function drawTable(s) {
   }
   label("LAST OUTPUT    /    SIX DECIMAL PLACES", 320, 268, 12);
 }
-const tableRows = [];
+const tableRows = [[], [], []];
+function switchImage() {
+  // Three signed bytes per switch keep the six banks inside the HTTP limit.
+  const bytes = new Uint8Array(3 * 104 * 2 * 3);
+  let k = 0;
+  for (const value of tableRows.flat(2)) {
+    if (!Number.isInteger(value) || Math.abs(value) > 999999) {
+      const field = k / 3;
+      $("switchPanel").open = true;
+      $("switchUnit").selectedIndex = Math.floor(field / 208);
+      $("switchRow").selectedIndex = Math.floor(field / 2) % 104;
+      showSetting();
+      $(field % 2 ? "bankB" : "bankA").focus();
+      return null;
+    }
+    bytes[k++] = value >> 16;
+    bytes[k++] = value >> 8;
+    bytes[k++] = value;
+  }
+  return btoa(String.fromCharCode(...bytes));
+}
+function currentRow() {
+  return tableRows[$("switchUnit").selectedIndex][$("switchRow").selectedIndex];
+}
 function showSetting() {
-  const [a, b] = tableRows[$("switchRow").selectedIndex];
+  const [a, b] = currentRow();
+  const unit = $("switchUnit").selectedIndex;
+  put("bankATitle", ["A · squares", "A · 2x + 1", "A · constant 2"][unit]);
+  put("bankBTitle", ["B · triangular", "B · x + 1", "B · constant 1"][unit]);
   $("bankA").value = a;
   $("bankB").value = b;
 }
@@ -306,19 +362,35 @@ let patchState;
 if (c.fmt === "patch") {
   $("address").max = 31;
   for (let x = -2; x <= 101; x++) {
-    tableRows.push([x * x, (x * (x + 1)) / 2]);
+    tableRows[0].push([x * x, (x * (x + 1)) / 2]);
+    tableRows[1].push([2 * x + 1, x + 1]);
+    tableRows[2].push([2, 1]);
     $("switchRow").add(new Option(x, x));
   }
   showSetting();
-  $("switchRow").onchange = showSetting;
+  $("switchRow").onchange = $("switchUnit").onchange = showSetting;
   for (const [i, id] of ["bankA", "bankB"].entries())
     $(id).oninput = () => {
-      tableRows[$("switchRow").selectedIndex][i] = $(id).valueAsNumber;
+      currentRow()[i] = $(id).valueAsNumber;
     };
   $("scanForm").onsubmit = (e) => {
     e.preventDefault();
-    const bank = $("scanBank").value;
-    $("stages").value = "TABLE " + bank + " -2 96\nTABLE " + bank + " PAIR 8";
+    const source = "TABLE " + $("switchUnit").value + " " + $("scanBank").value;
+    $("stages").value = source + " -2 96\n" + source + " PAIR 8";
+    $("passes").value = 1;
+    $("inspectAcc").value = "2";
+    $("wireForm").requestSubmit();
+  };
+  $("compareTables").onclick = () => {
+    if (!$("scanForm").reportValidity()) return;
+    $("switchRow").value = "2";
+    showSetting();
+    $("stages").value = [1, 2, 3]
+      .map(
+        (unit) =>
+          "TABLE " + unit + " " + $("scanBank").value + " " + (3 - unit) + " 1",
+      )
+      .join("\n");
     $("passes").value = 1;
     $("inspectAcc").value = "2";
     $("wireForm").requestSubmit();
@@ -352,9 +424,16 @@ if (c.fmt === "patch") {
   $("firstCard").onclick = () => request("CHECKPOINT");
   $("wireForm").onsubmit = (e) => {
     e.preventDefault();
+    const hasTable = /^\s*TABLE\s/im.test($("stages").value);
+    const image = hasTable ? switchImage() : undefined;
+    if (hasTable && !image)
+      return put(
+        "error",
+        "Enter a signed integer of up to six digits in every table row.",
+      );
     request("PATCH", {
       stages: $("stages").value,
-      switches: tableRows,
+      switchImage: image,
       passes: $("passes").valueAsNumber,
       card21: $("card21").valueAsNumber,
       card22: $("card22").valueAsNumber,
@@ -408,11 +487,12 @@ function updatePatch(s) {
     return;
   }
   if (tableActive(s)) {
-    put("kind", "Operating manual · §2.4");
+    const scan = memory[24] && ((number(memory[24]) >> 26n) & 127n) === 96n;
+    put("kind", scan ? "Operating manual · §2.4" : "Operator table program");
     put("task", "Read the switch settings");
     put(
       "lesson",
-      "Each step reads one row and replaces accumulator 2. This card shows the most recent value. Open Function table to compare the readings in order.",
+      "Each step reads one row into accumulator 2. The tray shows up to three recent cards. Open Function tables for the full sequence.",
     );
     if (s.fault) put("error", "Check the table stage settings.");
     draw(s);

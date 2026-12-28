@@ -96,17 +96,75 @@ def check(panel):
         commands = table(f"TABLE {bank} -2 96\nTABLE {bank} PAIR 8")
         s = panel.runner.act(commands + ["RUN 104"])
         assert s["halted"] and not s["fault"] and s["memory"][1] == "100"
-        assert s["cards"] == [[bank, x, switches[x + 2][bank == "B"]] for x in order]
+        assert s["cards"] == [
+            ["1" + bank, x, switches[x + 2][bank == "B"]] for x in order
+        ]
     switches[0] = [-999999, 999999]
     s = panel.runner.act(table("TABLE A -2 1\n2 A 3 1\nTABLE B -2 1") + ["RUN 5"])
     assert s["memory"][3] == "19999000001" and s["cards"] == [
-        ["A", -2, -999999],
-        ["B", -1, 0],
+        ["1A", -2, -999999],
+        ["1B", -1, 0],
     ]
     for off in range(-2, 3):
         s = panel.runner.act(table(f"TABLE B {off} 1") + ["RUN 1"])
-        assert s["cards"] == [["B", off, switches[off + 2][1]]]
-    print("ENIAC §2.4 checked both banks, signed switches, offsets and scan order")
+        assert s["cards"] == [["1B", off, switches[off + 2][1]]]
+    import base64
+    import json
+
+    # Distinguish all 624 fields, including both high-address banks.
+    def setting(unit, bank, x):
+        return (1 if bank == "A" else -1) * (unit * 10000 + x + 2)
+
+    raw = b"".join(
+        setting(unit, bank, x).to_bytes(3, "big", signed=True)
+        for unit in (1, 2, 3)
+        for x in range(-2, 102)
+        for bank in "AB"
+    )
+
+    def multi(stages, image=raw):
+        body = dict(
+            action="PATCH",
+            stages=stages,
+            passes=1,
+            card21=0,
+            card22=0,
+            switchImage=base64.b64encode(image).decode(),
+        )
+        assert len(json.dumps(body)) < 4096
+        return panel.control(body)
+
+    for unit in (1, 2, 3):
+        for bank in "AB":
+            read = f"TABLE {unit} {bank}"
+            s = panel.runner.act(multi(f"{read} -2 96\n{read} PAIR 8") + ["RUN 104"])
+            assert s["halted"] and not s["fault"]
+            assert s["cards"] == [
+                [f"{unit}{bank}", x, setting(unit, bank, x)] for x in order
+            ]
+    # The program counter has already moved on when each card is sampled.
+    s = panel.runner.act(
+        multi("TABLE 3 B 0 1\nTABLE A -1 1\nTABLE 2 B -2 1\nTABLE 3 A 0 1") + ["RUN 4"]
+    )
+    assert s["cards"] == [
+        ["3B", 0, -30002],
+        ["1A", 0, 10002],
+        ["2B", 0, -20002],
+        ["3A", 3, 30005],
+    ]
+    for stages, data in [
+        ("TABLE 4 A 0 1", raw),
+        ("TABLE 1 A 0 1", raw[:-3]),
+        ("TABLE A 0 1", b"\x7f\xff\xff" + raw[3:]),
+    ]:
+        try:
+            multi(stages, data)
+        except ValueError:
+            continue
+        raise AssertionError(stages)
+    for bad in ["PUT 24 a04000060", "PUT 656 0"]:
+        assert panel.runner.act(["RESET", "PUT 23 1", bad, "RUN 1"])["fault"]
+    print("ENIAC §2.4 checked 624 settings, offsets, isolation and scan order")
 
     # §2.5 prescribes test problems. These operands are our own.
     from math import isqrt

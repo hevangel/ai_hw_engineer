@@ -1,6 +1,7 @@
 """Common transport for the early machines. The simulator owns all machine state."""
 
 import argparse
+import base64
 import json
 import subprocess
 import sys
@@ -11,7 +12,27 @@ sys.path.insert(0, str(HERE.parent))
 from sim_host import Runner, Simulator, int_field, make_server, serve_forever
 
 
-def eniac_switches(rows):
+def eniac_rows(body, unit):
+    # The fixed-size image fits all 624 settings in the 4096-byte control body.
+    # Table-major, then row, then A/B, with signed three-byte big-endian values.
+    if "switchImage" not in body:
+        if unit:
+            raise ValueError("Tables 2 and 3 need the full switch image")
+        return body.get("switches")
+    image = body["switchImage"]
+    if not isinstance(image, str):
+        raise ValueError("Expected a base64 switch image")
+    data = base64.b64decode(image, validate=True)
+    if len(data) != 3 * 104 * 2 * 3:
+        raise ValueError("Expected three complete function tables")
+    start = unit * 104 * 6
+    return [
+        [int.from_bytes(data[k : k + 3], "big", signed=True) for k in (i, i + 3)]
+        for i in range(start, start + 104 * 6, 6)
+    ]
+
+
+def eniac_switches(rows, unit):
     """Load two banks of signed six-place switches, ordered from -2 to 101."""
     if not isinstance(rows, list) or len(rows) != 104:
         raise ValueError("The table needs 104 rows")
@@ -21,7 +42,7 @@ def eniac_switches(rows):
         for bank, value in enumerate(row):
             if type(value) is not int or abs(value) > 999999:
                 raise ValueError(f"Use signed six-digit integers in row {i-2}")
-            yield f"PUT {32+bank*104+i} {int(value<0)}{abs(value):06d}"
+            yield f"PUT {32+unit*208+bank*104+i} {int(value<0)}{abs(value):06d}"
 
 
 def eniac_patch(body):
@@ -35,11 +56,14 @@ def eniac_patch(body):
         value = int_field(body, f"card{i}", -9999999999, 9999999999)
         commands.append(f"PUT {i} {int(value < 0)}{value % 10000000000:010d}")
     lines = stages.strip().splitlines()
-    loaded = False
+    loaded = set()
     for i, line in enumerate(lines):
         fields = line.upper().split()
-        if len(fields) == 4 and fields[0] == "TABLE":
-            _, bank, offset, repeat = fields
+        if len(fields) in (4, 5) and fields[0] == "TABLE":
+            unit = int(fields[1]) - 1 if len(fields) == 5 else 0
+            if unit not in (0, 1, 2):
+                raise ValueError("Choose function table 1, 2 or 3")
+            bank, offset, repeat = fields[-3:]
             count = int(repeat)
             if bank not in ("A", "B") or not 1 <= count <= 99:
                 raise ValueError("Choose bank A or B and 1–99 reads")
@@ -51,13 +75,14 @@ def eniac_patch(body):
                 if not -2 <= int(offset) <= 2:
                     raise ValueError("Table offsets range from −2 to +2")
                 selector = (int(offset) + 2) << 1
-            if not loaded:
-                commands.extend(eniac_switches(body.get("switches")))
-                loaded = True
+            if unit not in loaded:
+                commands.extend(eniac_switches(eniac_rows(body, unit), unit))
+                loaded.add(unit)
             word = (
                 (1 << 35)
                 | ((i == len(lines) - 1) << 33)
                 | (count << 26)
+                | (unit << 5)
                 | selector
                 | (bank == "B")
             )
@@ -159,7 +184,8 @@ class Panel:
                 value = raw - 20000000000 if raw >= 10000000000 else raw
                 self.cards.append(
                     [
-                        "B" if sample & (1 << 62) else "A",
+                        str(1 + ((sample >> 69) & 3))
+                        + ("B" if sample & (1 << 62) else "A"),
                         ((sample >> 55) & 127) - 2,
                         value,
                     ]

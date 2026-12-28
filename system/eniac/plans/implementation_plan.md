@@ -7,3 +7,5 @@ Implement MUL as a sequencer stage using two decimal partial-product pairs. Show
 Add one two-bank function table addressed by accumulator 1. Transfer to accumulator 2 and capture the resulting deck in the host.
 
 Implement the shared division and root stage with trial subtraction, paired digits for roots and explicit place selection. Expose the accepted digits, trial count and double-root register in the console.
+
+Expand the switch store to three independent tables and latch the source of each card. Preserve the old table syntax. Pack six banks into the bounded host control request. Expose a scan and a comparison across tables.
