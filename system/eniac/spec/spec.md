@@ -15,7 +15,7 @@ Locations 1–20 hold accumulators and 21–22 hold card constants. Bits 39–0 
 | Bits | Setting |
 | --- | --- |
 | 19–0 | Recipient mask, bit 0 for accumulator 1 |
-| 24–20 | Source 1–22 |
+| 24–20 | Source 1–22 or reader group 23–30 |
 | 25 | S output when set, A otherwise |
 | 32–26 | Transmission count, 1–99 |
 | 33 | End of chain, repeat from stage zero or stop |
@@ -45,3 +45,11 @@ The [Operating Manual](https://bitsavers.trailing-edge.com/pdf/univOfPennsylvani
 The maintenance setting uses bit 36 for the unit, bit 5 for root, bit 4 for round-off and bits 3–0 for places (4, 7, 8, 9 or 10). Bit 33 ends the chain. Other stage bits are zero. DIV takes signed fractions with |A3| < |A5| < 1 and stores the quotient in A2. ROOT takes 0 ≤ A3 < 1 and stores twice the root in A5. The guard decade counts toward places. At completion A3 contains the unsigned pre-rounding residual as an integer. Invalid inputs fault.
 
 One setup edge precedes successive trial subtractions and digit commits. Division brings down one decimal place at a time. Square root brings down pairs and subtracts successive odd increments to build a square. The working residual and prefix are binary integers. Accepted digits go to the decimal accumulators. Round-off selects nearest with ties away from zero, otherwise truncate. The trial lights show logical steps. This does not reproduce the original non-restoring circuits, individual neon patterns, interlocks or addition-time schedule.
+
+## Reader and constant transmitter
+
+Manual §2.6, pp. 10–11 and drawing PX-11-305 (PDF p. 42) describe a relay store and minus-controlled coding cams. Choose fixed full-width groups A–H, most significant digit first, with row 11 in the first column for minus. A blank column reads as zero. For each negative magnitude form a ten's complement including the units correction. Treat negative zero as zero. Use packed decimal in place of the four weighted relay channels. J and K are aliases for preset constants C1 and C2.
+
+READ (bit 37) scans 80 columns in 80 logical steps. Sources 23–30 select A–H after a successful read. UNLOAD (bit 38) is a teaching shortcut for eight successive clear-and-receive operations into accumulators 1–8. Both stages permit only the end flag in addition to their selector. Empty reads, conflicting punches and premature transmissions fault. Display bits 74–71 count completed cards and 78–75 give deck size.
+
+Above the regular reset window, 663 holds deck size, 664–671 expose signed transmitter outputs and 672–1311 hold eight cards of 80 column masks. Bits 0–9 select rows 0–9 and bit 10 selects row 11. Reset invalidates the hopper and clears the relay store. Deposit all columns before enabling a fresh deck. This models a fixed plugboard without transport delays, split fields, master card retention or pulse timing.

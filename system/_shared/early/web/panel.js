@@ -358,6 +358,48 @@ function showSetting() {
   $("bankA").value = a;
   $("bankB").value = b;
 }
+function drawReader({ index, size, column, holes, groups }) {
+  label(
+    "CONSTANT TRANSMITTER    /    CARD " + (index + 1) + " OF " + size,
+    320,
+    25,
+    15,
+  );
+  box(24, 38, 592, 144, "#e8d5a3");
+  for (let i = 0; i < 8; i++) {
+    const x = 40 + i * 70;
+    label("ABCDEFGH"[i], x + 35, 53, 12, "#523f2a");
+    if (i) box(x, 40, 1, 140, "#bda67d");
+    const cx = 110 + (i % 4) * 140,
+      y = 217 + Math.floor(i / 4) * 45;
+    const digits = groups[i].padStart(11, "0");
+    box(cx - 65, y - 16, 130, 32, "#131b19");
+    lamp(cx - 48, y, column >= 10 * (i + 1), 5);
+    label(
+      "ABCDEFGH"[i] +
+        "  " +
+        (digits[0] === "1" ? "M" : "P") +
+        " " +
+        digits.slice(1),
+      cx + 10,
+      y + 4,
+      11,
+      "#ffc467",
+    );
+  }
+  for (let r = 0; r < 12; r++) {
+    const row = r < 2 ? 12 - r : r - 2,
+      y = 62 + 10 * r;
+    label(row, 32, y + 3, 9, "#634e31");
+    holes.forEach((mask, i) => {
+      const x = 43.5 + i * 7;
+      if (row !== 12 && mask & (1 << (row === 11 ? 10 : row)))
+        box(x - 2, y - 4, 4, 8, "#15201e");
+      else if (r >= 2) label(row, x, y + 3, 8, "#957e57");
+    });
+  }
+  if (column < 80) box(40 + column * 7, 38, 6, 144, "#ab3f2877");
+}
 let patchState;
 if (c.fmt === "patch") {
   $("address").max = 31;
@@ -421,6 +463,24 @@ if (c.fmt === "patch") {
       rounding: $("divRound").value,
     });
   };
+  $("testDeck").onclick = () => {
+    $("eniacHopper").value = Array.from({ length: 8 }, (_, i) =>
+      Array.from({ length: 8 }, (_, j) =>
+        Math.floor(j / 2) === i % 4
+          ? i < 4
+            ? "9999999999"
+            : "-9999999999"
+          : "-",
+      ).join(" "),
+    ).join("\n");
+    $("feedDeck").click();
+  };
+  $("feedDeck").onclick = () => {
+    $("stages").value = "READ\nUNLOAD";
+    $("passes").value = $("eniacHopper").value.trim().split(/\r?\n/).length;
+    $("inspectAcc").value = "7";
+    $("wireForm").requestSubmit();
+  };
   $("firstCard").onclick = () => request("CHECKPOINT");
   $("wireForm").onsubmit = (e) => {
     e.preventDefault();
@@ -433,6 +493,9 @@ if (c.fmt === "patch") {
       );
     request("PATCH", {
       stages: $("stages").value,
+      hopper: /^\s*READ\s*$/im.test($("stages").value)
+        ? $("eniacHopper").value
+        : undefined,
       switchImage: image,
       passes: $("passes").valueAsNumber,
       card21: $("card21").valueAsNumber,
@@ -465,6 +528,21 @@ function updatePatch(s) {
       .join("\n"),
   );
   put("divResult", "");
+  if (s.reader) {
+    put(
+      "kind",
+      "Reader · " + s.reader.done + " of " + s.reader.size + " cards read",
+    );
+    put("task", "Inspect the transmitter");
+    put(
+      "lesson",
+      "Step reads one column. Each lamp marks a complete group. UNLOAD copies A–H to counters 1–8. Select a counter below to see its signed value.",
+    );
+    if (s.fault)
+      put("error", "Check the deck length, punches and order of READ stages.");
+    draw(s);
+    return;
+  }
   if (dividerActive(s)) {
     const { root, result } = dividerState(s);
     put("kind", "Operating manual · §2.5");
@@ -1033,6 +1111,10 @@ function draw(s) {
       label("FRAMES READ    " + format(s.acc), 320, 256, 21);
       break;
     case "patch": {
+      if (s.reader) {
+        drawReader(s.reader);
+        break;
+      }
       if (dividerActive(s)) {
         drawDivider(s);
         break;
@@ -1049,9 +1131,14 @@ function draw(s) {
       const digits = memory[index].padStart(11, "0");
       const stage = Number(number(memory[24 + s.pc]));
       const source = (stage >> 20) & 31;
-      const sender = source > 20 ? "CARD " + (source - 20) : "ACC. " + source;
+      const sender =
+        source >= 23
+          ? "GROUP " + "ABCDEFGH"[source - 23]
+          : source > 20
+            ? "CARD " + (source - 20)
+            : "ACC. " + source;
       const sent = Number(number(s.acc) >> 41n) & 127;
-      const pass = Number(number(s.acc) >> 48n) + 1;
+      const pass = Number((number(s.acc) >> 48n) & 127n) + 1;
       box(28, 16, 356, 262, "#38423e");
       label("ACCUMULATOR   " + String(index).padStart(2, "0"), 206, 42, 16);
       box(43, 54, 326, 169, "#1b2422");

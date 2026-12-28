@@ -391,6 +391,7 @@ footer {
   max-width: none;
   min-width: 0;
 }
+#eniacHopper,
 #wireForm textarea {
   width: 100%;
   display: block;

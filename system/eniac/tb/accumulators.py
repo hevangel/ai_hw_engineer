@@ -235,3 +235,53 @@ def check(panel):
     )
     assert s["halted"] and signed(s, 20) == 125000000
     print("ENIAC §2.5 division, roots, residuals, rounding, faults and chaining passed")
+
+    def reader(deck, stages="READ\nUNLOAD", passes=1):
+        return panel.control(
+            dict(
+                action="PATCH",
+                stages=stages,
+                hopper=deck,
+                passes=passes,
+                card21=-17,
+                card22=25,
+            )
+        )
+
+    cards = []
+    for n in range(8):
+        fields = ["-"] * 8
+        fields[2 * (n % 4) : 2 * (n % 4) + 2] = [
+            "-9999999999" if n >= 4 else "9999999999"
+        ] * 2
+        cards.append(" ".join(fields))
+    panel.runner.act(reader("\n".join(cards), passes=8))
+    for n in range(8):
+        expected = ["0"] * 8
+        k = 2 * (n % 4)
+        expected[k : k + 2] = ["10000000001" if n >= 4 else "9999999999"] * 2
+        s = panel.runner.act("RUN 80")
+        assert s["reader"]["groups"] == expected and s["reader"]["done"] == n + 1
+        s = panel.runner.act("RUN 8")
+        assert s["memory"][1:9] == expected and not s["fault"]
+    assert s["cycles"] == 704 and s["halted"]
+    card = "1234567890 -1 0 3 4 5 6 -9876543210"
+    s = panel.runner.act(
+        reader(card, "READ\nA A 2,3 1\nB S 2 1\nH A 20 1\nJ A 1 1\nK A 1 1")
+        + ["RUN 100"]
+    )
+    assert (
+        s["memory"][1:4] == ["8", "1234567891", "1234567890"]
+        and s["memory"][20] == "10123456790"
+    )
+    for bad in ["PUT 672 3", "PUT 673 401", "PUT 672 800", "PUT 1312 0"]:
+        assert panel.runner.act(reader(card) + [bad, "RUN 90"])["fault"]
+    for stages in ("READ\nREAD", "UNLOAD", "A A 1 1"):
+        assert panel.runner.act(reader(card, stages) + ["RUN 180"])["fault"]
+    for invalid in ("", "1 2", "0 " * 7 + "10000000000", (card + "\n") * 9):
+        try:
+            reader(invalid)
+        except ValueError:
+            continue
+        raise AssertionError(invalid)
+    print("ENIAC §2.6 eight cards, signed groups, J/K and reader faults passed")

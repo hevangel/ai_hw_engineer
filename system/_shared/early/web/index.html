@@ -81,6 +81,23 @@
             Signed product<output id="product"></output>
           </div>
         </form>
+        <details id="readerPanel">
+          <summary>Card reader and constant transmitter</summary>
+          <p>
+            Enter one card per line, up to eight. Give eight signed integers of
+            at most ten digits, A through H. A dash leaves a group blank. Feed
+            deck clears the counters and wires READ then UNLOAD for each card.
+          </p>
+          <label
+            >Hopper · A through H<textarea
+              id="eniacHopper"
+              rows="8"
+              spellcheck="false"
+            ></textarea>
+          </label>
+          <button id="feedDeck">Feed deck</button>
+          <button id="testDeck">Load §2.6 test</button>
+        </details>
         <details id="dividePanel">
           <summary>Divider and square rooter</summary>
           <p>
@@ -185,9 +202,11 @@
           <p>
             Each line gives a sender, its A (add) or S (subtract) jack,
             receivers and a repetition count. Use C1 or C2 for a card and 1–20
-            for an accumulator. Separate receivers with commas or use * for all
-            twenty. A line containing only MUL multiplies accumulators 9 and 10
-            into 11 and 12.
+            for an accumulator. J and K also select C1 and C2. READ takes the
+            next card from the hopper. Use A–H as senders or UNLOAD to replace
+            accumulators 1–8 in sequence. Separate receivers with commas or use
+            * for all twenty. A line containing only MUL multiplies accumulators
+            9 and 10 into 11 and 12.
           </p>
           <form id="wireForm">
             <label
@@ -389,6 +408,29 @@ C1 A * 18&#10;C2 A * 2</textarea>
           manual uses this to test carry propagation. First card restores the
           test and runs the first 18 transmissions. Step twice to see −1 and
           then zero.
+        </p>
+        <h2>Read a punched card</h2>
+        <p>
+          To repeat a calculation with new starting conditions, operators could
+          feed another card and keep the cables in place. A column holds one
+          digit. Its hole selects the row numbered 0 through 9. Each group of
+          ten columns sets one number in the constant transmitter, which
+          remembers it until the next read.
+        </p>
+        <p>
+          Open Card reader and constant transmitter and choose Load §2.6 test.
+          Step ten times to fill A. Nine activates all four weighted channels (1
+          + 2 + 2 + 4). Punching an entire row would weaken the paper, so the
+          manual tests two groups per card. Run finishes four pairs, then
+          repeats with minus punches. Inspect accumulator 7. Its M 00000 00001
+          means −9,999,999,999.
+        </p>
+        <p>
+          Try replacing the hopper with <code>12 -3 - - - - - -</code>. Under
+          Wire the program set Passes to 1. Enter <code>READ</code>,
+          <code>A A 2 1</code> and <code>B A 2 1</code> on separate lines.
+          Connect and clear, select accumulator 2 and Run. The first A names a
+          group and the second selects addition. The answer is 9.
         </p>
         <h2>Follow a trial subtraction</h2>
         <p>

@@ -87,10 +87,28 @@ Open **Divider and square rooter** and press **Load problem**. This clears the b
 
 The editor accepts `DIV 10 RO` and `ROOT 10 NRO` as stages. Accumulator 3 supplies the numerator or radicand, and 5 supplies the divisor. Enter fractions in billionths. The magnitude of the numerator must be less than the divisor magnitude, which must be less than one. The quotient goes to 2, twice the root to 5 and the unsigned residual before rounding to 3.
 
+## Read an 80-column card
+
+![Eighth diagnostic card with minus punches over the leading nines of groups G and H](assets/reader.jpg)
+
+Open **Card reader and constant transmitter**, choose **Load §2.6 test** and press **Step** ten times. The first lamp lights as group A fills. Each card holds eight numbers. The 1946 operators punched nines in two groups at a time to exercise all four weighted channels without weakening an entire row of paper.
+
+Press **Run**. After four positive cards and four with minus punches, groups G and H hold M 00000 00001. Select accumulator 7 or 8 to verify −9,999,999,999. A minus hole on the card marks a negative magnitude. The transmitter converts that magnitude to the counter representation.
+
+For a smaller calculation, replace the hopper with `12 -3 - - - - - -`. Under **Wire the program** choose one pass and enter
+
+```text
+READ
+A A 2 1
+B A 2 1
+```
+
+Choose **Connect and clear**, select accumulator 2 and run. A and B supply 12 and −3, giving 9. **Feed deck** instead connects READ and UNLOAD, a shortcut that clears and fills counters 1–8 in turn for visual inspection. Each line holds eight signed integers or dashes for blank fields. The hopper accepts up to eight cards.
+
 ## Verification and boundaries
 
 Run `system/eniac/scripts/run_all.sh --capture` with Chromium and Python Playwright to reproduce the checks and screenshot. [The independent test](tb/accumulators.py) checks all twenty readings after every transmission.
 
-The [SystemVerilog](src/system_top.sv) implements a restricted stepper, a signed decimal accumulator bank, a full-precision multiplier, a fractional divider and square rooter, and three two-bank function tables. A broadcast takes one step. Multiplication takes ten digit steps and one combination step. The two constants stand in for card input. The physical reader, independent concurrent chains, product rounding, simultaneous table transfers and pulse timing remain open. The panel is an interpretation of the accumulator front view.
+The [SystemVerilog](src/system_top.sv) implements a restricted stepper, a signed decimal accumulator bank, a full-precision multiplier, a fractional divider and square rooter, and three two-bank function tables. A broadcast takes one step. Multiplication takes ten digit steps and one combination step. The original counter test uses two presets. The reader uses fixed ten-column groups with the minus punch in the first column. Mechanical feed, split groups, independent concurrent chains, product rounding, simultaneous table transfers and pulse timing remain open. The panel is an interpretation of the accumulator front view.
 
 [Specification](spec/spec.md) · [Implementation plan](plans/implementation_plan.md) · [Test plan](plans/testplan.md) · [Results](report/final_report.md) · [Shared host](../_shared/early/README.md)

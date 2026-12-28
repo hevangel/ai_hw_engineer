@@ -36,3 +36,9 @@ The [desktop capture](../assets/function-table.jpg) shows the last square. The n
 The §2.5 exercises are original test inputs. The tests compare 160 divisions and 180 square roots with independent integer calculations across five places settings and both round-off settings. They check the pre-rounding residual, number of logical steps, and answer, including half-digit boundaries. Invalid ratios, zero divisors and negative radicands fault. A chained program transfers the quotient to accumulator 20.
 
 The browser test checks 0.2 ÷ 0.3 at desktop width and √0.5 on the narrow layout. The [capture](../assets/divider.jpg) shows 64 logical steps for the quotient. The model tracks setup, trial subtractions and accepted digits. Comparison against the original neon schedule in PX-10-111 remains open.
+
+## Reader and constant transmitter
+
+The reconstructed §2.6 deck exercised A/B, C/D, E/F and G/H, first positive and then negative. All 64 transmitter readings and 64 receiving accumulator values matched after 704 logical steps. The [capture](../assets/reader.jpg) shows the last pair. Separate tests covered mixed digits, signed subtraction, J and K, fan-out, an empty hopper, conflicting punches and misplaced minus holes.
+
+The manual describes a test procedure and leaves wiring choices to the operator. The implementation checks decimal results with a fixed sign column. It does not verify relay waveforms or mechanical operation.
