@@ -7,7 +7,12 @@ Intel's first PCI chipset, for Intel486 systems, announced in late 1992. Issue
 |---|---|---|
 | [82378IB](intel_82378ib/README.md) (SIO) | PCI-to-ISA bridge | PCI and ISA bus with ISA masters and data buffers, scatter/gather DMA, interrupt and timer blocks |
 | [82424TX](intel_82424tx/README.md) (CDC) | Cache and DRAM controller | Processor bus, registers, memory decode, DRAM and L2 cache controllers, PCI master and target, posting and bursts, reconstructed without its data sheet |
-| [82423TX](intel_82423tx/README.md) (DPU) | Data path unit | Data paths, posting buffers and parity under an assumed control protocol; not yet wired to the 82424TX |
+| [82423TX](intel_82423tx/README.md) (DPU) | Data path unit | Data paths, posting buffers and parity under an assumed control protocol; carries the processor's PCI data beside the 82424TX |
+
+[`intel_420tx_host`](src/intel_420tx_host.sv) joins the 82424TX and 82423TX
+as one host bridge; boards use it. So far only the processor's data to and from
+PCI passes through the 82423TX. Memory, cache and PCI master data still pass
+through the 82424TX model.
 
 ## The documentation gap
 

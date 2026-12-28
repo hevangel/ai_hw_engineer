@@ -105,7 +105,7 @@ module saturn_486 (
     assign trdy_n   = s_trdy && (!c_tgt_oe || c_trdy);
     assign stop_n   = s_stop && (!c_tgt_oe || c_stop);
 
-    intel_82424tx cdc (
+    intel_420tx_host cdc (
         .clk, .rst_n, .ads_n, .m_io_n(mio), .d_c_n(dc), .w_r_n(wr), .a(a_cpu),
         .be_n, .d_i(d_cpu), .d_o(d_cdc), .blast_n, .smiact_n(1'b1), .brdy_n,
         .ken_n, .cpurst_req, .init_req, .deturbo(), .ras_n, .cas_n, .we_n,

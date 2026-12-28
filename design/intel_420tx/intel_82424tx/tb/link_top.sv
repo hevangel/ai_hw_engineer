@@ -63,7 +63,7 @@ module link_top (
     assign trdy_n   = s_trdy && (!c_tgt_oe || c_trdy);
     assign stop_n   = s_stop && (!c_tgt_oe || c_stop);
 
-    intel_82424tx cdc (
+    intel_420tx_host cdc (
         .clk, .rst_n, .ads_n, .m_io_n, .d_c_n, .w_r_n, .a, .be_n, .d_i, .d_o,
         .blast_n, .smiact_n(1'b1), .brdy_n, .ken_n, .cpurst_req(), .init_req(),
         .deturbo(), .ras_n, .cas_n, .we_n, .ma, .md_i, .md_o, .md_oe(),

@@ -77,7 +77,19 @@ module intel_82424tx #(
     output logic             cbe_oe,
     output logic             par_o,
     output logic             par_oe,
-    output logic             pci_mem_access_en
+    output logic             pci_mem_access_en,
+    // the 82423TX data path unit (its spec's control protocol). The memory
+    // group is idle: memory data still passes through md_i and md_o here.
+    output logic             hstb_n,
+    output logic             hm_p_n,
+    output logic             hw_r_n,
+    output logic             mstb_n,
+    output logic             mh_p_n,
+    output logic             mr_w_n,
+    output logic             pstb_n,
+    output logic             pm_h_n,
+    output logic             pw_r_n,
+    input  wire logic        pcidp
 );
     logic        dram_req, dram_we, dram_code, dram_done;
     logic        c_req, c_we, c_code, c_done, t_req, t_we, t_done;
@@ -97,7 +109,8 @@ module intel_82424tx #(
     logic [5:0]  dram_mode;
     logic        pci_req, pci_done, pci_mabort, pci_tabort;
     logic [3:0]  pci_cmd, pci_be;
-    logic [31:0] pci_ad, pci_wdata, pci_rdata;
+    logic [31:0] pci_ad;
+    logic        hd_push, hd_take;
 
     logic        c_alloc, sel_b, flush_req, flush_done, v_ok;
     logic        ram_req, ram_we, ram_code, ram_done;
@@ -114,7 +127,7 @@ module intel_82424tx #(
     logic        ev_post_mabort, ev_post_tabort;
     logic        x_req, x_done, x_accept, x_more, x_mabort, x_tabort;
     logic [3:0]  x_cmd, x_be;
-    logic [31:0] x_ad, x_wdata;
+    logic [31:0] x_ad;
 
     logic        p_req, p_we, p_done, mp_empty;
     logic [31:2] p_addr;
@@ -180,20 +193,28 @@ module intel_82424tx #(
     cdc_post u_post (
         .clk, .rst_n, .post_en(hbc[1]), .burst_en(pbc[1]), .hold(unsnooped),
         .h_req(pci_req),
-        .h_cmd(pci_cmd), .h_ad(pci_ad), .h_be(pci_be), .h_wdata(pci_wdata),
+        .h_cmd(pci_cmd), .h_ad(pci_ad), .h_be(pci_be),
         .h_done(pci_done), .h_mabort(pci_mabort), .h_tabort(pci_tabort),
-        .m_req(x_req), .m_cmd(x_cmd), .m_ad(x_ad), .m_be(x_be),
-        .m_wdata(x_wdata), .m_more(x_more), .m_accept(x_accept),
+        .m_req(x_req), .m_cmd(x_cmd), .m_ad(x_ad), .m_be(x_be), .m_more(x_more), .m_accept(x_accept),
         .m_done(x_done), .m_mabort(x_mabort), .m_tabort(x_tabort),
-        .ev_mabort(ev_post_mabort), .ev_tabort(ev_post_tabort));
+        .ev_mabort(ev_post_mabort), .ev_tabort(ev_post_tabort), .hd_push);
 
     cdc_pci u_pci (
-        .clk, .rst_n, .req(x_req), .cmd(x_cmd), .addr(x_ad), .be(x_be),
-        .wdata(x_wdata), .more(x_more), .accept(x_accept), .mlt,
-        .done(x_done), .mabort(x_mabort), .tabort(x_tabort), .rdata(pci_rdata), .req_n, .gnt_n, .frame_n_i,
-        .irdy_n_i, .devsel_n_i, .trdy_n_i, .stop_n_i, .ad_i, .frame_n_o,
+        .clk, .rst_n, .req(x_req), .cmd(x_cmd), .addr(x_ad), .be(x_be), .more(x_more), .accept(x_accept), .mlt,
+        .done(x_done), .mabort(x_mabort), .tabort(x_tabort), .req_n, .gnt_n, .frame_n_i,
+        .irdy_n_i, .devsel_n_i, .trdy_n_i, .stop_n_i, .frame_n_o,
         .irdy_n_o, .frame_oe, .irdy_oe, .ad_o(m_ad), .ad_oe(m_ad_oe), .cbe_n_o,
-        .cbe_oe, .par_o(m_par), .par_oe(m_par_oe));
+        .cbe_oe, .par_o(m_par), .par_oe(m_par_oe), .pstb_n, .pw_r_n, .pcidp);
+
+    // Host port: the processor's data into the PCI post buffer, and PCI read
+    // data back out. Never both in one clock.
+    assign hstb_n = !(hd_push || hd_take);
+    assign hw_r_n = hd_push;
+    assign hm_p_n = 1'b0;
+    assign pm_h_n = 1'b0;
+    assign mstb_n = 1'b1;
+    assign mh_p_n = 1'b1;
+    assign mr_w_n = 1'b1;
 
     // Master and target never drive AD at once. Read data parity covers AD and
     // the initiator's C/BE#, a clock behind.

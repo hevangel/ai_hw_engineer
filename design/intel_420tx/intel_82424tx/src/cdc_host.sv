@@ -56,11 +56,11 @@ module cdc_host (
     output logic [3:0]       pci_cmd,    // C/BE# of the address phase
     output logic [31:0]      pci_ad,
     output logic [3:0]       pci_be,     // active high
-    output logic [31:0]      pci_wdata,
     input  wire logic        pci_done,
     input  wire logic        pci_mabort,
     input  wire logic        pci_tabort,
-    input  wire logic [31:0] pci_rdata,
+    // HSTB# for a PCI read: the 82423TX drives the data it took from AD
+    output logic             hd_take,
     // processor cache invalidation
     input  wire logic        snoop_req,
     input  wire logic [31:4] snoop_addr,
@@ -139,11 +139,12 @@ module cdc_host (
 
     logic [3:0]  cmd_q;
     logic [31:0] pci_ad_q;
+    logic        pci_data_q;               // the data on HD comes from PCI
     assign pci_req   = state_q == StPci;
     assign pci_cmd   = cmd_q;
     assign pci_ad    = pci_ad_q;
     assign pci_be    = be_q;
-    assign pci_wdata = data_q;
+    assign hd_take   = state_q == StReady && pci_data_q;
 
     // A special cycle that ends in master abort is not an error (82434LX
     // 3.2.5).
@@ -185,7 +186,7 @@ module cdc_host (
             state_q <= StIdle;
             mio_q <= 1'b0; dc_q <= 1'b0; wr_q <= 1'b0; smm_q <= 1'b0;
             a_q <= '0; be_q <= '0; data_q <= '0; lane_q <= '0;
-            cmd_q <= '0; pci_ad_q <= '0;
+            cmd_q <= '0; pci_ad_q <= '0; pci_data_q <= 1'b0;
         end else begin
             unique case (state_q)
                 StIdle: if (!ads_n) begin
@@ -200,6 +201,7 @@ module cdc_host (
                 end
                 StDecode: begin
                     lane_q <= '0;
+                    pci_data_q <= 1'b0;
                     data_q <= wr_q ? d_i : 32'h0;
                     if (is_mem) begin
                         cmd_q <= wr_q ? CmdMemWrite : CmdMemRead;
@@ -245,9 +247,11 @@ module cdc_host (
                     state_q <= StReady;
                 end
                 StPci: if (pci_done) begin
-                    if (!wr_q)
-                        data_q <= pci_mabort || pci_tabort ? 32'hFFFF_FFFF
-                                                           : pci_rdata;
+                    // all ones are made here; data is the 82423TX's
+                    if (!wr_q) begin
+                        data_q <= 32'hFFFF_FFFF;
+                        pci_data_q <= !pci_mabort && !pci_tabort;
+                    end
                     state_q <= StReady;
                 end
                 StFlush: if (flush_done) state_q <= StReady;
@@ -271,6 +275,10 @@ module cdc_host (
         if (!ken_n) assert (is_mem && !wr_q);
         if (dram_req) assert (is_mem && mem_to_dram && (!fill || dram_be == 4'hF));
         if (io_we) assert (is_io && wr_q);
+        if (hd_take) assert (!brdy_n && !wr_q);
+        // the flag is set only as a PCI read finishes, and cleared in StDecode
+        if (pci_data_q && state_q != StIdle && state_q != StNext
+            && state_q != StDecode) assert (state_q == StReady && !wr_q);
     end
 
     always_ff @(posedge clk) if (f_past && rst_n) begin
@@ -282,7 +290,7 @@ module cdc_host (
                                          dram_be, dram_wdata}));
         if ($past(flush_req && !flush_done)) assert (flush_req);
         if ($past(pci_req && !pci_done))
-            assert (pci_req && $stable({pci_cmd, pci_ad, pci_be, pci_wdata}));
+            assert (pci_req && $stable({pci_cmd, pci_ad, pci_be}));
         // No new cycle is sampled in the middle of one
         if ($past(state_q != StIdle && state_q != StNext))
             assert ($stable({a_q, be_q, mio_q, dc_q, wr_q}));

@@ -12,8 +12,9 @@ December 1992). Splitting the data path out kept the 32-bit buses off the
 controller, which then needed only addresses and control.
 
 Intel's full data sheet was not located. The pins and features follow its
-one-page summary; the control protocol is assumed. The chip is not yet wired
-to the 82424TX model.
+one-page summary; the control protocol is assumed. In
+[`intel_420tx_host`](../src/intel_420tx_host.sv) it carries the processor's
+data to and from PCI; the memory paths are not yet connected.
 
 - [Specification](spec/spec.md)
 - [Implementation plan](plans/implementation_plan.md)

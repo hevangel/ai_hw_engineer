@@ -3,6 +3,26 @@
 `scripts/run_all.sh` passed on 2026-12-26 (Verilator 5.020, SymbiYosys with
 Yices and Yosys 0.72).
 
+## 2026-12-28: processor to PCI data through the 82423TX
+
+Lint, synthesis (9140 cells for this chip alone, without its PCI data
+registers), its seven formal blocks and the 82423TX's two pass. Simulation: core
+360, processor bus 36938 (with the 82423TX driving PCI read data), PCI master
+145918, end to end 1713, DRAM controller 24014, PCI target 790617, L2 445589,
+CPU to PCI buffer with the 82423TX 428970, and with the 82378IB 535408 checks;
+0 failures.
+
+Six injected bugs are each caught: no drop after an abort, a direct write
+pushed every clock, the special cycle pushed, parity ignoring PCIDP, stale data
+on an aborted read, and PW/R# inverted. The special cycle one was first missed;
+a directed test was added. During the change the tests also found the parity
+of the drop clock missing.
+
+The 86Box comparison was not rerun: it covers the registers, which did not
+change.
+
+## Earlier results
+
 | Step | Result |
 |---|---|
 | Lint (`-Wall`; DECLFILENAME, PINCONNECTEMPTY waived) | pass |

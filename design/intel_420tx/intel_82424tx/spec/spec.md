@@ -216,6 +216,16 @@ cache disabled and write-through selected, which only invalidates.
 memory decoder is combinational. `CPU_TYPE` and `L2_STRAP` stand for the board
 straps. In `intel_82424tx_core`, `io_req` is a one-clock byte access.
 
+## The 82423TX
+
+The processor's data to and from PCI is not held here: this chip keeps the
+addresses and byte enables of posted writes and drives the 82423TX's host and
+PCI pins (HSTB#, HW/R#, HM/P#, PSTB#, PW/R#, PM/H#) as its
+[assumed protocol](../../intel_82423tx/spec/spec.md#assumed-protocol) says,
+folding PCIDP into PAR. After an abort, PSTB# with IRDY# off drops the dead
+entry. The memory control pins are idle; MD, the cache's data and a PCI
+master's data still pass through this chip.
+
 ## Not modelled
 
 Cache and DRAM parity, the L1 write-back mode (HITM#), burst SRAM timing, a PCI slave
