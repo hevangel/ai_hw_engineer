@@ -7,12 +7,14 @@ module sio_isa_props (input logic clk);
     (* anyseq *) logic        dma_memr_n, dma_memw_n, dma_ior_n, dma_iow_n,
                               dma_word, dma_to_pci, dma_eop, dma_done, m_done,
                               dma_quiet, sg_busy,
-                              mem_ack,
+                              mem_ack, dma_half, pci_want, pci_served, nmi,
+                              other_dreq, xref,
                               memcs16_n, iocs16_n, iochrdy, zerows_n;
     (* anyseq *) logic [31:0] dma_addr, m_rdata;
     (* anyseq *) logic [1:0]  dma_timing;
 
     logic        rst_n = 1'b0, past = 1'b0;
+    logic        preempt, refreshing;
     logic        ack, refresh_done, hlda, dma_ready, m_req, m_we;
     logic [15:0] rdata, sd_o;
     logic [31:0] m_addr, m_wdata;
@@ -43,10 +45,13 @@ module sio_isa_props (input logic clk);
             if (!refresh_n) assert (aen && !ioc);
             if (m_req) assert (hlda);
             if (dma_ready) assert (hlda);
+            if (refreshing) assert (!refresh_n);
         end
         if (past) begin
             if ($past(hlda && hrq)) assert (hlda);  // never taken away
             if ($rose(hlda)) assert ($past(!pci_busy && !sg_busy));
+            // preemption belongs to a DMA service
+            if (preempt) assert (hlda || $past(hlda));
             // the master request is held until it completes
             if ($past(m_req && !m_done)) assert (m_req && $stable(m_addr));
         end
@@ -54,5 +59,7 @@ module sio_isa_props (input logic clk);
         cover (past && refresh_done);
         cover (past && dma_ready && !dma_to_pci);
         cover (past && m_req && m_we);
+        cover (past && preempt);
+        cover (past && refreshing && hlda);
     end
 endmodule

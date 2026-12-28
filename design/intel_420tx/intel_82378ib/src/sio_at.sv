@@ -56,6 +56,9 @@ module sio_at (
     output logic             dma_memr_n, dma_memw_n, dma_ior_n, dma_iow_n,
     output logic             dma_done,     // one clock per byte or word
     output logic             dma_word,     // a 16-bit device
+    output logic             dma_half,     // one byte of a by-bytes transfer
+    input  wire logic        preempt,      // end a demand or block service
+    input  wire logic        cascade_access, // an ISA master may program DMA
     output logic             dma_eop,      // terminal count
     output logic [1:0]       dma_timing,   // 0 compatible, then types A, B, F
     output logic             dma_eop_input,// EOP is an input for this channel
@@ -315,7 +318,8 @@ module sio_at (
         .dma_addr(a1),
         .addr_oe(), .adstb(), .aen(aen1), .memr_n(mr1), .memw_n(mw1),
         .dma_ior_n(ir1), .dma_iow_n(iw1), .transfer_valid(tv1),
-        .transfer_channel(ch1)
+        .transfer_channel(ch1), .by_bytes(bytes1), .single_byte(sb1), .preempt,
+        .cascade_access
     );
     intel_8237 #(.MASK_READ(1'b1)) u_dma2 (
         .clk, .rst_n, .cs_n(!c2_cs), .ior_n(!c_rd), .iow_n(!c_wr),
@@ -325,8 +329,17 @@ module sio_at (
         .dma_addr(a2),
         .addr_oe(), .adstb(), .aen(), .memr_n(mr2), .memw_n(mw2),
         .dma_ior_n(ir2), .dma_iow_n(iw2), .transfer_valid(tv2),
-        .transfer_channel(ch2)
+        .transfer_channel(ch2), .by_bytes(bytes2), .single_byte(sb2), .preempt,
+        .cascade_access
     );
+    // extended mode size 11: a 16-bit device counted by bytes
+    logic [3:0] bytes1, bytes2;
+    logic       sb1, sb2;
+    always_comb
+        for (int c = 0; c < 4; c++) begin
+            bytes1[c] = ext[c][3:2] == 2'b11;
+            bytes2[c] = ext[c + 4][3:2] == 2'b11;
+        end
     assign dma_hrq    = hrq2;
     assign dack_n     = {dack2[3:1], 1'b1, dack1};
     assign dma_done   = aen1 ? tv1 : tv2;
@@ -349,7 +362,9 @@ module sio_at (
     // ---- extended DMA (4.2.3, 4.2.10, 4.2.11, 5.4.6) ------------------
     // Extended mode register bits 6:2: EOP input, timing, data size. Channels
     // 0-3 start as 8-bit devices and 4-7 as 16-bit ones counted in words.
-    // Count-by-bytes for 16-bit devices (size 11) is not modelled.
+    // Size 11 is a 16-bit device counted in bytes: the address moves by two
+    // and the count by the bytes moved.
+    // ASSUMPTION A22: counting down, the address is taken as even.
     logic [6:2] ext [8];
     logic [7:0] wide;                 // the address runs through all 32 bits
     logic [7:0] down, again;          // mode register: decrement, autoinitialise
@@ -357,7 +372,7 @@ module sio_at (
     logic [7:0] base_high [8];
     logic [2:0] ch;                   // the channel on the bus
     logic [3:0] pg;
-    logic       shifted, ext_eop, ext_eop_q, finish;
+    logic       shifted, by_two, ext_eop, ext_eop_q, finish;
     logic [15:0] offset;
 
     assign ch      = aen1 ? {1'b0, ch1} : {1'b1, ch2};
@@ -365,7 +380,9 @@ module sio_at (
     assign pg      = page_of(ch);
     assign shifted = ext[ch][3:2] == 2'b01;
     assign offset  = aen1 ? a1 : a2;
-    assign dma_word      = shifted;
+    assign dma_word      = ext[ch][2];
+    assign dma_half      = aen1 ? sb1 : sb2;
+    assign by_two        = ext[ch][3:2] == 2'b11 && !dma_half;
     assign dma_timing    = ext[ch][5:4];
     assign dma_eop_input = ext[ch][6];
     assign ext_eop       = eop_i && ext[ch][6];
@@ -376,7 +393,8 @@ module sio_at (
     // The page part one step on, for a 64 KB or 128 KB boundary in wide mode.
     logic        carry;
     logic [15:0] upper, stepped;
-    assign carry   = down[ch] ? offset == 16'h0000 : offset == 16'hFFFF;
+    assign carry   = down[ch] ? offset < (by_two ? 16'd2 : 16'd1)
+                              : offset > (by_two ? 16'hFFFD : 16'hFFFE);
     assign upper   = shifted ? {high[pg], 1'b0, page[pg][7:1]} : {high[pg], page[pg]};
     assign stepped = down[ch] ? upper - 16'd1 : upper + 16'd1;
 

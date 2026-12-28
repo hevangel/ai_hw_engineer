@@ -6,11 +6,11 @@ Yices, Yosys 0.72).
 | Step | Result |
 |---|---|
 | Lint (`-Wall`; DECLFILENAME, and PINCONNECTEMPTY and TIMESCALEMOD for the reused cores, waived) | pass |
-| Formal | arbiter, BIOS timer, PCI target, PCI master, ISA controller, scatter/gather, line buffer, posted write buffer and ISA slave side: prove and cover pass |
+| Formal | arbiter, BIOS timer, PCI target, PCI master, ISA controller, scatter/gather, line buffer, posted write buffer, ISA slave side and encoded chip selects: prove and cover pass |
 | Simulation, block level | 847 checks, 0 failures |
-| Simulation, from the chip pins | 303 checks, 0 failures |
+| Simulation, from the chip pins | 473 checks, 0 failures |
 | Register comparison with 86Box (b9fb279) | 4083 values, 89 explained differences |
-| Generic synthesis (`-nofsm`, Yosys asserts while re-encoding the master) | 20325 cells, no latches |
+| Generic synthesis (`-nofsm`, Yosys asserts while re-encoding the master) | 21758 cells, no latches |
 
 Deliberate bugs inserted to see the tests fail, all caught: an off-by-one in
 the ISA top of memory, a rotation that toggles every bank, a low page write
@@ -29,6 +29,17 @@ The new tests found two defects in the new RTL before it was committed: the
 and the line buffer and the descriptor fetch deadlocked on the shared PCI
 master.
 
+The arbiter proof found one defect in the retry timer before it was committed:
+a second retry on the timer's last clock ran it to zero with requests still
+masked.
+
+Eight bugs were injected into a copy of the new arbitration, DMA and chip
+select logic (no SIO retry mask, guaranteed access grant not held, lock decode
+inverted, preempted block not resumed, odd start address ignored, no
+preemption, RTCALE# too long, registers closed to an ISA master). The pin-level
+tests catch all eight; the grant-hold test was tightened after it first missed
+one.
+
 ## Comparison with 86Box
 
 It found one defect: the mask registers at 0Fh and DEh read zero, because the
@@ -40,7 +51,8 @@ the data book; none led to an RTL change.
 ## Limits
 
 - No software has used scatter/gather, the extended modes, the 8-byte buffer
-  mode, write posting or an ISA master. Their tests were written by the author
+  mode, write posting, an ISA master, LOCK#, the retry timer or guaranteed
+  access time. Their tests were written by the author
   of the RTL from the data book's text; 86Box's IB does not give an independent
   comparison for them.
 - The ISA master model is synchronous; asynchronous command edges, and the

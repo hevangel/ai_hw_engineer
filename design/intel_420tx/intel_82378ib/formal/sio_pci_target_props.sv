@@ -5,7 +5,8 @@ module sio_pci_target_props (input logic clk);
     (* anyseq *) logic [3:0]  cbe_n_i;
     (* anyseq *) logic [7:0]  pcicon, at_rdata, inta_vector;
     (* anyseq *) logic [15:0] isa_rdata;
-    (* anyseq *) logic        own_cycle, dma_active, at_snoop;
+    (* anyseq *) logic        own_cycle, dma_active, at_snoop, lock_n_i;
+    logic        retrying, locked, want_isa, served;
     (* anyseq *) logic        bios_hit, bios_positive, at_claim, at_to_isa,
                               at_local_rd, cs_bios_timer, cs_sg, inta_done,
                               isa_ack;
@@ -45,6 +46,8 @@ module sio_pci_target_props (input logic clk);
             if (ad_oe) assert (!trdy_n_o && !is_write);
             if (cfg_we) assert (!irdy_n_i && is_write && !devsel_n_o);
             assert (!(isa_req && cfg_we));
+            if (want_isa) assert (dma_active);
+            if (retrying) assert (!stop_n_o && trdy_n_o);
             if (post) assert (!dma_active && is_write && !isa_req);
             if (sg_we) assert (!irdy_n_i && is_write && !dma_active);
             if (isa_req) assert (busy);
@@ -70,5 +73,6 @@ module sio_pci_target_props (input logic clk);
         cover (past && isa_req && isa_ack && isa_word);
         cover (past && !stop_n_o && !devsel_n_o && trdy_n_o);
         cover (past && !stop_n_o && devsel_n_o);
+        cover (past && locked && retrying);
     end
 endmodule

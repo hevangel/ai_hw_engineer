@@ -10,6 +10,7 @@
 | `sio_lbuf` | PCI cycles held unchanged; only dirty data written, never with empty byte enables; done only for a request |
 | `sio_pwb` | Every enabled byte written to ISA exactly once, unchanged; request held until acknowledged |
 | `sio_isamaster` | Drives nothing without a master; a forwarded cycle ends only once served; one register access a command |
+| `sio_ecs` | Idle code with no decode; RTCALE# only for index port writes; BIOSCS# only for BIOS |
 | `sio_pci_master` | One data phase; no data driven on reads; starts only when granted and idle; master abort on time |
 
 `sio_pci_master` assumes a target that keeps DEVSEL# until the cycle ends.

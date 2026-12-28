@@ -34,6 +34,8 @@ static bool zerows;
 static std::vector<uint16_t> dev_out, dev_in;
 static size_t dev_pos;
 static int tc_seen, refresh_cycles, dma_dreq_channel = -1;
+static unsigned ecs_seen;            // one bit per {ECSADDR, ECSEN#} seen
+static int rtcale_clocks;
 static bool swapped_width;   // the device is not the width its channel number says
 static bool dev_wide() { return (dma_dreq_channel >= 4) != swapped_width; }
 static int tc_bad, dma_cmd_bad, smem_bad, smemw_clocks, tc_pulses;
@@ -176,6 +178,9 @@ static void tick() {
             dma_cmd_bad++;
     }
     if (d->tc && (!cmd || !d->aen)) tc_bad++;
+    const int ecs = d->ecs_addr << 1 | d->ecs_en_n;
+    if (ecs != 0xf) ecs_seen |= 1u << ecs;
+    if (ecs == 0) rtcale_clocks++;
     if (d->smemw_n != (d->memw_n || d->sa >= 0x100000)) smem_bad++;
     if (!d->smemw_n) smemw_clocks++;
     if (dma_dreq_channel >= 0) {
@@ -204,6 +209,7 @@ static void reset() {
     pci_busy_cycle = pci_absent = host_claims = false;
     for (auto &s : strobes) s.active = false;
     d->frame_n_i = d->irdy_n_i = d->devsel_n_i = 1;
+    d->lock_n_i = d->refresh_n_i = 1;
     d->trdy_n_i = d->stop_n_i = 1;
     d->serr_n = d->iochk_n = 1;
     d->req0_n = d->req1_n = d->cpureq_n = 1;
@@ -836,6 +842,8 @@ static void master_cycle(int kind, uint32_t a, bool sbhe, uint16_t data = 0) {
     };
     for (int i = 0; i < 400; i++) {
         d->clk = 0; d->eval(); drive(); d->eval();
+        const int ecs = d->ecs_addr << 1 | d->ecs_en_n;
+        if (ecs != 0xf) ecs_seen |= 1u << ecs;
         if (d->iochrdy_o && i > 0) break;
         master_wait += !d->iochrdy_o;
         pci_memory();
@@ -845,6 +853,11 @@ static void master_cycle(int kind, uint32_t a, bool sbhe, uint16_t data = 0) {
     master_sd = d->sd_i;
     d->memr_n_i = d->memw_n_i = d->ior_n_i = d->iow_n_i = 1;
     run(2);
+}
+
+static uint8_t master_cycle_read(int kind, uint32_t a) {
+    master_cycle(kind, a, false);
+    return master_sd & 0xff;
 }
 
 static void test_isa_master() {                               // 5.3.3
@@ -949,7 +962,7 @@ static void test_parity_and_flush() {                         // 5.1.5, 5.2.3
     }
     CHECK(seen, "no data");
     d->irdy_n_i = 1; run(3);
-    CHECK(!d->par_oe, "released");
+    CHECK(d->bus_park_oe && d->par_oe && !d->par_o, "idle bus driven low");
 
     // DMA waits for MEMACK#
     reset(); dma_init();
@@ -994,6 +1007,347 @@ static void test_parity_and_flush() {                         // 5.1.5, 5.2.3
     iowr(0x3f2, 0x08);
     dma_setup(2, 0x2000, 1, WRITE_MEM);
     CHECK(watch(2), "floppy on the utility bus");
+}
+
+// ---- arbitration, by-bytes DMA, ISA masters, chip selects ---------------
+// A cycle by an outside master whose outside target answers with a retry.
+static void foreign_retry() {
+    d->frame_n_i = 0; d->ad_i = 0x80000000u; d->cbe_n_i = 6; tick();
+    d->frame_n_i = 1; d->irdy_n_i = 0; d->cbe_n_i = 0;
+    d->devsel_n_i = 0; host_claims = true;
+    d->clk = 0; d->eval();
+    d->stop_n_i = 0; d->eval(); d->clk = 1; d->eval();
+    d->stop_n_i = 1; d->irdy_n_i = 1; d->devsel_n_i = 1; d->cbe_n_i = 0xf;
+    host_claims = false;
+}
+static int clocks_until_grant(int limit = 200) {       // to CPUGNT#
+    int n = 0;
+    while (d->cpugnt_n && n < limit) { tick(); n++; }
+    return n;
+}
+
+static void test_retry_masking() {                            // 5.2.4
+    // Retried by the SIO: masked until the reason has passed, then RESUME#.
+    reset(); dma_init();
+    take_bus(5);
+    d->cpureq_n = 0; run(5);
+    CHECK(!d->cpugnt_n, "CPU granted");
+    CHECK(pci(2, 0x21, 0, 2).result == RETRY, "retried while ISA is taken");
+    run(20);
+    CHECK(d->cpugnt_n, "request masked");
+    d->req0_n = 0; run(5);
+    CHECK(!d->gnt0_n, "others still served");
+    d->req0_n = 1;
+    leave_bus();
+    CHECK(!d->cpugnt_n, "unmasked once the condition passed");
+
+    // Retried by another target: the master retry timer.
+    for (int i = 0; i < 4; i++) {
+        const int mrt = i, expect = i == 0 ? 0 : 8 << i;
+        reset();
+        cfgwr(0x41, mrt << 3);
+        d->cpureq_n = 0; d->req0_n = 0; run(10);
+        CHECK(!d->cpugnt_n, "CPU first");
+        foreign_retry();
+        if (mrt == 0) {
+            run(3);
+            CHECK(!d->cpugnt_n, "timer off");
+            continue;
+        }
+        run(3);
+        CHECK(d->cpugnt_n && !d->gnt0_n, "masked");
+        const int n = 3 + clocks_until_grant();
+        CHECK(n >= expect - 1 && n <= expect + 4, "mrt %d: %d", expect, n);
+    }
+    reset();                                   // nobody else: no point waiting
+    cfgwr(0x41, 3 << 3);
+    d->cpureq_n = 0; run(10);
+    foreign_retry();
+    d->cpureq_n = 1; run(2); d->cpureq_n = 0;
+    CHECK(clocks_until_grant() <= 4, "lone master not held");
+}
+
+// CPU cycle to an SIO register with LOCK#; deassert: LOCK# away at address.
+static Result locked_read(bool owner) {
+    Result r = MASTER_ABORT;
+    d->lock_n_i = owner;
+    d->frame_n_i = 0; d->ad_i = 0x21; d->cbe_n_i = 2; tick();
+    d->lock_n_i = 0;
+    d->frame_n_i = 1; d->irdy_n_i = 0; d->cbe_n_i = 0xd;
+    for (int i = 0; i < 20; i++) {
+        d->clk = 0; d->eval();
+        if (!d->trdy_n_o) { r = OK; tick(); break; }
+        if (!d->devsel_n_o && !d->stop_n_o) { r = RETRY; tick(); break; }
+        tick();
+    }
+    d->irdy_n_i = 1; d->cbe_n_i = 0xf; run(3);
+    return r;
+}
+
+static void test_lock() {                                     // 5.2.2.3, 5.2.6
+    for (int bus = 0; bus < 2; bus++) {
+        reset();
+        cfgwr(0x41, bus << 1);
+        d->cpureq_n = 0; run(5);
+        CHECK(locked_read(true) == OK, "lock taken");
+        d->req0_n = 0; run(10);
+        CHECK(!d->cpugnt_n, "the locking master comes first");
+        d->cpureq_n = 1; run(10);
+        CHECK(d->gnt0_n == (bus != 0), "bus lock %d", bus);
+        // the SIO is a locked resource for everyone else
+        CHECK(locked_read(false) == RETRY, "other master retried");
+        d->cpureq_n = 0; run(40);
+        CHECK(locked_read(true) == OK, "owner gets in again");
+        d->lock_n_i = 1; run(5);
+        d->cpureq_n = 1; run(5);
+        CHECK(!d->gnt0_n, "released");
+        CHECK(locked_read(false) == OK, "free again");
+    }
+}
+
+static void test_external_arbiter_and_park() {                // 5.2.5, 5.2.7
+    reset();
+    CHECK(d->bus_park_oe, "central resource drives the idle bus");
+    cfgwr(0x41, 0x04); run(4);
+    CHECK(!d->cpugnt_n && !d->bus_park_oe, "parked on the CPU instead");
+
+    reset();
+    d->rst_n = 0; d->cpureq_n = 0; run(4); d->rst_n = 1; run(4);
+    CHECK(d->cpugnt_n && d->gnt0_n && d->gnt1_n && !d->bus_park_oe,
+          "internal arbiter off");
+    d->cpureq_n = 1;
+    d->dreq = 1 << 5;
+    iowr(0xd6, 0xc1); iowr(0xd4, 0x00); iowr(0xd4, 0x01); run(20);
+    d->memack_n = 0; run(40);
+    CHECK(!(d->dack_n >> 5 & 1), "cascade granted");
+    CHECK(pci(2, 0x21, 0, 2).result == RETRY, "retried");
+    d->dreq = 0;
+    int resumes = 0;
+    for (int i = 0; i < 40; i++) { tick(); resumes += !d->gnt1_n; }
+    CHECK(resumes == 1, "RESUME# pulse %d", resumes);
+    // SIOREQ# on GNT0#, SIOGNT# on REQ0#
+    d->req0_n = 1;
+    dma_init(); feed("q");
+    dma_setup(2, 0x1000, 1, WRITE_MEM);
+    dma_dreq_channel = 2; d->dreq = 1 << 2; run(200);
+    CHECK(!d->gnt0_n && !pci_writes, "waits for SIOGNT#");
+    d->req0_n = 0; run(200);
+    CHECK(pci_mem[0x1000] == 'q' && d->gnt0_n, "served");
+}
+
+static void test_guaranteed_access() {                        // 5.2.3.2
+    reset(); dma_init();
+    cfgwr(0x41, 0x01);
+    d->req0_n = 0; run(10);                    // another master owns the bus
+    feed("g");
+    dma_setup(2, 0x1000, 1, WRITE_MEM);
+    d->frame_n_i = 0; d->ad_i = 0x80000000u; d->cbe_n_i = 6; tick();
+    d->frame_n_i = 1; d->irdy_n_i = 0; host_claims = true;
+    dma_dreq_channel = 2; d->dreq = 1 << 2; run(100);
+    CHECK(d->dack_n == 0xff, "no DACK# before the PCI bus is owned");
+    d->irdy_n_i = 1; host_claims = false; d->cbe_n_i = 0xf;
+    bool stolen = false, seen = false;
+    for (int i = 0; i < 600; i++) {
+        tick();
+        if (!(d->dack_n >> 2 & 1)) {
+            seen = true; stolen |= d->siognt_n;
+            d->cpureq_n = 0;                   // outranks the SIO
+        }
+    }
+    CHECK(seen && !stolen, "grant held for the whole service");
+    CHECK(!d->cpugnt_n, "then given to the CPU");
+}
+
+static void refresh_every(int n) {
+    iowr(0x43, 0x74); iowr(0x41, n); iowr(0x41, 0);
+}
+
+static void test_isa_arbitration() {                          // 5.4.5
+    const std::string text(64, 'r');
+    // type F demand and block transfers give way to refresh within 32 SYSCLKs
+    for (int mode : {0x04, 0x84, 0xc4}) {              // demand, block, cascade
+        if (mode == 0xc4) break;
+        for (int timing : {0, 3}) {
+            reset(); dma_init();
+            iowr(0x40b, timing << 4 | 2);
+            feed(text);
+            dma_setup(2, 0x3000, 64, mode);
+            refresh_every(4);
+            refresh_cycles = 0;
+            dma_dreq_channel = 2; d->dreq = 1 << 2;
+            for (int i = 0; i < 20 && d->dack_n == 0xff; i++) run(10);
+            int gaps = 0, during = 0;
+            bool held = true;
+            for (int i = 0; i < 20000 && !tc_seen; i++) {
+                // a block transfer needs no DREQ# to come back
+                if (mode == 0x84 && !(d->dack_n >> 2 & 1)) d->dreq = 0;
+                tick();
+                const bool h = !(d->dack_n >> 2 & 1);
+                gaps += held && !h; held = h;
+                during += !d->refresh_n;
+            }
+            run(60); d->dreq = 0;
+            CHECK(tc_seen && pci_bytes(0x3000, 64) == text,
+                  "mode %x timing %d complete", mode, timing);
+            if (timing == 3)
+                CHECK(gaps >= 2 && refresh_cycles >= 1, "preempted %d, %d",
+                      gaps, refresh_cycles);
+            else
+                CHECK(gaps <= 1 && during == 0, "compatible holds: %d", gaps);
+        }
+    }
+    // another channel's request preempts too, and the higher one is served
+    reset(); dma_init();
+    iowr(0x40b, 3 << 4 | 2);
+    feed(std::string(400, 's'));
+    dma_setup(0, 0x6000, 4, WRITE_MEM);
+    dma_setup(2, 0x4000, 400, 0x04);
+    dma_dreq_channel = 2; d->dreq = 1 << 2; run(100);
+    dma_dreq_channel = -1; d->dreq |= 1;
+    bool other = false;
+    for (int i = 0; i < 600 && !other; i++) { tick(); other = !(d->dack_n & 1); }
+    CHECK(other && !tc_seen, "channel 0 served before channel 2 finished");
+    d->dreq = 0; run(100);
+
+    // a retried PCI master gets its turn before DMA resumes
+    reset(); dma_init();
+    iowr(0x40b, 3 << 4 | 2);
+    feed(std::string(400, 'p'));
+    dma_setup(2, 0x4000, 400, 0x04);
+    dma_dreq_channel = 2; d->dreq = 1 << 2; run(100);
+    CHECK(pci(2, 0x300, 0, 1).result == RETRY, "DMA has the bus");
+    Pci r{RETRY, 0, 0};
+    for (int i = 0; i < 200 && r.result == RETRY && !tc_seen; i++)
+        r = pci(2, 0x300, 0, 1);
+    CHECK(r.result == OK && !tc_seen, "PCI served between DMA services");
+    for (int i = 0; i < 20000 && !tc_seen; i++) tick();
+    d->dreq = 0; run(60);
+    CHECK(pci_bytes(0x4000, 400) == std::string(400, 'p'), "DMA complete");
+}
+
+static void test_count_by_bytes() {                           // 4.2.3, 5.4.6.2
+    for (int start : {0, 1})
+        for (int len = 1; len <= 6; len++) {
+            reset(); dma_init();
+            swapped_width = true;              // channel 2 with a 16-bit device
+            iowr(0x40b, 0x0c | 2);
+            // the device presents each word; the lanes pick the bytes
+            dev_out.clear(); dev_pos = 0;
+            std::string want;
+            const uint32_t base = 0x5000 + start;
+            for (uint32_t a = base; a < base + len;) {
+                const bool two = !(a & 1) && base + len - a >= 2;
+                const char lo = char('a' + (a - base)), hi = char('a' + (a - base + 1));
+                uint16_t w = two ? uint8_t(lo) | uint8_t(hi) << 8
+                             : (a & 1 ? uint8_t(lo) << 8 : uint8_t(lo));
+                dev_out.push_back(w);
+                want += lo; if (two) want += hi;
+                a += two ? 2 : 1;
+            }
+            dma_setup(2, base, len, WRITE_MEM);
+            dma_run(2, 20000);
+            CHECK(tc_seen && pci_bytes(base, len) == want,
+                  "start %d len %d: %s", start, len, pci_bytes(base, len).c_str());
+            CHECK(get(pci_mem, base - 1) == 0xff && get(pci_mem, base + len) == 0xff,
+                  "neighbours %d %d", start, len);
+            iowr(0x0c, 0);
+            uint32_t ad = iord(0x04); ad |= iord(0x04) << 8;
+            CHECK(ad == base + len, "address %x, %d %d", ad, start, len);
+            uint32_t cn = iord(0x05); cn |= iord(0x05) << 8;
+            CHECK(cn == 0xffff, "count %x", cn);
+        }
+    // and it carries through 64 KB in 32-bit mode
+    reset(); dma_init(); swapped_width = true;
+    iowr(0x40b, 0x0c | 2);
+    dev_out = {0x6261, 0x6463}; dev_pos = 0;
+    dma_setup(2, 0x0100fffe, 4, WRITE_MEM);
+    dma_run(2, 20000);
+    CHECK(pci_bytes(0x0100fffe, 4) == "abcd", "carry");
+}
+
+static void test_isa_master_registers() {                     // 5.3.3.1
+    reset(); dma_init();
+    take_bus(5);
+    master_cycle(3, 0x0c, false, 0);
+    master_cycle(3, 0x02, false, 0x34); master_cycle(3, 0x02, false, 0x12);
+    master_cycle(3, 0x0c, false, 0);
+    uint16_t lo = master_cycle_read(2, 0x02), hi = master_cycle_read(2, 0x02);
+    CHECK(lo == 0x34 && hi == 0x12, "DMA 1 address %x %x", lo, hi);
+    master_cycle(3, 0x87, false, 0x56);
+    CHECK(master_cycle_read(2, 0x87) == 0x56, "page register");
+    CHECK(master_cycle_read(2, 0xde) == 0x0c, "DMA 2 masks");
+    master_cycle(3, 0x420, false, 0x78); master_cycle(3, 0x421, false, 0x9a);
+    CHECK(master_cycle_read(2, 0x421) == 0x9a, "scatter/gather pointer");
+    master_cycle(3, 0x4f, false, 0);           // not an SIO address
+    leave_bus();
+    CHECK(iord(0x420, 4) == 0x9a78, "pointer %x", iord(0x420, 4));
+
+    // cascade through controller 1: it can be programmed while cascading
+    reset(); dma_init();
+    iowr(0x0b, 0xc1);
+    take_bus(1);
+    master_cycle(3, 0x0c, false, 0);
+    master_cycle(3, 0x04, false, 0xcd); master_cycle(3, 0x04, false, 0xab);
+    leave_bus();
+    iowr(0x0c, 0);
+    uint32_t v = iord(0x04); v |= iord(0x04) << 8;
+    CHECK(v == 0xabcd, "%x", v);
+
+    // REFRESH# pulled by the master
+    reset(); dma_init();
+    take_bus(5);
+    refresh_cycles = 0;
+    int reads = 0;
+    d->refresh_n_i = 0;
+    for (int i = 0; i < 60; i++) {
+        tick();
+        if (!d->refresh_n && !d->memr_n) reads++;
+    }
+    CHECK(refresh_cycles == 1 && reads, "one refresh: %d %d", refresh_cycles, reads);
+    CHECK(!d->isa_master == 0, "pins back with the master");
+    d->refresh_n_i = 1; run(10);
+    d->refresh_n_i = 0; run(60); d->refresh_n_i = 1; run(10);
+    CHECK(refresh_cycles == 2, "again");
+    leave_bus();
+
+    // BIOSCS# for a master's BIOS read
+    reset(); dma_init();
+    take_bus(5);
+    ecs_seen = 0;
+    master_cycle(0, 0x0f0000, true);
+    CHECK(ecs_seen == 1u << 6, "BIOSCS# %x", ecs_seen);
+    ecs_seen = 0;
+    master_cycle(0, 0x0d0000, true);
+    CHECK(ecs_seen == 0, "not BIOS");
+}
+
+static void test_chip_selects() {                             // table 5-28
+    auto code = [](int a2a1a0, int en_n) { return 1u << (a2a1a0 << 1 | en_n); };
+    reset();
+    cfgwr(0x4e, 0xdf);                         // BIOS, IDE, floppy, KBC, RTC
+    cfgwr(0x4f, 0xc4);                         // COM1, COM2, LPT1, config RAM
+    struct { int addr; bool write; unsigned want; } const t[] = {
+        {0x70, false, 0},           {0x71, false, code(1, 0)},
+        {0x60, false, code(2, 0)},  {0x64, true, code(2, 0)},
+        {0x3f0, false, code(4, 0)}, {0x3f4, false, code(4, 0)},
+        {0x1f0, false, code(5, 0)}, {0x3f6, false, code(6, 0)},
+        {0x3f7, false, code(6, 0)}, {0x0c00, true, code(1, 1)},
+        {0x0800, false, code(2, 1)},{0x3f8, false, code(3, 1)},
+        {0x2f8, false, code(4, 1)}, {0x3bc, false, code(5, 1)},
+        {0x300, false, 0}};
+    for (auto &c : t) {
+        ecs_seen = 0;
+        if (c.write) iowr(c.addr, 0); else iord(c.addr);
+        CHECK(ecs_seen == c.want, "%x: %x, not %x", c.addr, ecs_seen, c.want);
+        CHECK(d->ecs_en_n && d->ecs_addr == 7, "idle after %x", c.addr);
+    }
+    ecs_seen = 0; rtcale_clocks = 0;
+    iowr(0x70, 0x0f);
+    CHECK(ecs_seen == code(0, 0), "RTCALE# %x", ecs_seen);
+    CHECK(rtcale_clocks >= 5 && rtcale_clocks <= 8, "two SYSCLKs: %d", rtcale_clocks);
+    ecs_seen = 0;
+    pci(6, 0xfffffff0u);
+    CHECK(ecs_seen == code(3, 0), "BIOSCS# %x", ecs_seen);
 }
 
 static void test_isa_timing() {                               // 5.3.2, 4.1.17
@@ -1237,6 +1591,14 @@ int main(int argc, char **argv) {
     test_posted_write();
     test_isa_master();
     test_parity_and_flush();
+    test_retry_masking();
+    test_lock();
+    test_external_arbiter_and_park();
+    test_guaranteed_access();
+    test_isa_arbitration();
+    test_count_by_bytes();
+    test_isa_master_registers();
+    test_chip_selects();
     test_isa_timing();
     test_refresh();
     test_interrupts();

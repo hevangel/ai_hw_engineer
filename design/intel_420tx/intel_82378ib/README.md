@@ -20,11 +20,14 @@ an ISA bus:
 
 - **PCI:** configuration, I/O, memory and interrupt acknowledge; positive or
   subtractive decode; retry while DMA or an ISA master owns ISA; a master for
-  DMA memory; parity generation; the arbiter.
+  DMA memory; parity generation; the arbiter with retry masking, bus and
+  resource lock and guaranteed access time.
 - **ISA:** SYSCLK, 8 and 16-bit cycles with byte assembly, IOCHRDY, ZEROWS#,
-  I/O recovery, refresh, ISA bus masters and the utility bus decode.
+  I/O recovery, refresh, ISA bus masters, three-way arbitration and the utility
+  bus decode with its encoded chip selects.
 - **DMA:** two 8237 controllers with page registers, the extended modes (32-bit
-  addresses, type A, B and F timing, EOP input) and scatter/gather.
+  addresses, type A, B and F timing with preemption, 16-bit devices counted by
+  bytes, EOP input) and scatter/gather.
 - **Buffers:** the 8-byte DMA/ISA master line buffer and the PCI master posted
   write buffer.
 - **AT blocks:** two 8259 interrupt controllers and the 8254 timer (the
@@ -34,7 +37,7 @@ an ISA bus:
 
 It runs in [saturn_486](../../../system/saturn_486/README.md), where a BIOS and
 FreeDOS boot through it. That software does not use the DMA extensions, the
-buffers' optional modes or an ISA master; those are checked only by this
+buffers' optional modes, lock, guaranteed access time or an ISA master; those are checked only by this
 design's tests and proofs. Its registers have been
 [compared with 86Box](oracle/expected_diffs.txt); bus cycles and DMA transfers
 have not. Cycle lengths are whole SYSCLKs, not checked edge by edge against the

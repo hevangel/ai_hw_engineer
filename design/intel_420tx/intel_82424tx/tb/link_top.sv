@@ -84,7 +84,7 @@ module link_top (
         .stop_n_i(stop_n), .frame_n_o(s_frame), .irdy_n_o(s_irdy),
         .master_oe(s_master), .cbe_n_o(s_cbe), .devsel_n_o(s_devsel),
         .trdy_n_o(s_trdy), .stop_n_o(s_stop), .ad_o(s_ad), .ad_oe(s_ad_oe),
-        .serr_n(1'b1), .memcs_n, .aen, .refresh_n, .tc, .eop_i(1'b0), .memack_n(1'b0), .flshreq_n(), .memreq_n(), .ubusoe_n(),
+        .serr_n(1'b1), .memcs_n, .aen, .refresh_n, .tc, .eop_i(1'b0), .lock_n_i(1'b1), .refresh_n_i(1'b1), .bus_park_oe(), .ecs_addr(), .ecs_en_n(), .memack_n(1'b0), .flshreq_n(), .memreq_n(), .ubusoe_n(),
         .par_o(), .par_oe(), .master_n(1'b1), .sa_i(24'h0), .sbhe_n_i(1'b1), .memr_n_i(1'b1), .memw_n_i(1'b1), .ior_n_i(1'b1), .iow_n_i(1'b1), .isa_master(), .iochrdy_o(), .memcs16_o_n(), .dack_n, .req0_n(1'b1), .req1_n(1'b1),
         .cpureq_n(req_n), .cpugnt_n(gnt_n), .sa, .memr_n, .memw_n, .ior_n,
         .iow_n, .sd_o, .sd_i, .memcs16_n(1'b1), .iocs16_n(1'b1),
