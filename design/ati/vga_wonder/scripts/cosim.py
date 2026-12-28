@@ -43,7 +43,7 @@ class RtlCard(t.Card):
     def __init__(self, rom, args, lib_path):
         super().__init__(rom, args)
         self.lib = load(lib_path)
-        self.h = self.lib.vgaw_new(int(args.mem == 512))
+        self.h = self.lib.vgaw_new(self.mem_strap(args.mem))
         self.font = {}                 # plane-2 bytes the CPU wrote (char generator)
         self.mu.mem_unmap(0xA0000, 0x20000)
         self.mu.mmio_map(0xA0000, 0x20000, self.vram_read, None, self.vram_write, None)
@@ -80,6 +80,12 @@ class RtlCard(t.Card):
             v |= (0xFF if r < 0 else r) << 8 * i
         return v
 
+    def mem_strap(self, kb):
+        return int(kb == 512)
+
+    def interlaced(self):
+        return self.ati.get(0xB2, 0) & 1
+
     def frame(self):
         """Run five more vertical retraces (two settled fields); return the frame."""
         misc = self.port.get(0x3C2, 0)
@@ -88,7 +94,7 @@ class RtlCard(t.Card):
         while self.lib.vgaw_frames(self.h) < f0 + 5 and budget > 0:
             self.lib.vgaw_run(self.h, 50000)
             budget -= 50000
-        if self.ati.get(0xB2, 0) & 1:                    # interlaced: two fields
+        if self.interlaced():                            # two fields
             self.lib.vgaw_weave(self.h)
         buf = (ctypes.c_uint32 * 2048)()
         out = []

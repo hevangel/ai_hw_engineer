@@ -31,7 +31,9 @@ the data book; none led to an RTL change.
 - No ISA masters, buffers or scatter/gather; only compatible DMA timing.
 - Cycle lengths are counted in whole SYSCLKs; edges within a SYSCLK were not
   checked against the data book's waveforms.
-- No software has run against it. Only register behaviour has been compared
-  with another implementation.
+- The only software run is in
+  [saturn_486](../../../../system/saturn_486/report/final_report.md): a BIOS self
+  test, and set-up firmware written here. Only register behaviour has been
+  compared with another implementation.
 - One author read the data book for both the RTL and the expected values.
 - The scan is OCR text; garbled values were resolved as noted in the spec.

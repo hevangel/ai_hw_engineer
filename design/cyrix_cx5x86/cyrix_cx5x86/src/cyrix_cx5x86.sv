@@ -2,8 +2,14 @@
 // write-back cache and the Cyrix configuration registers, on a word-transaction
 // memory port.
 //
-// ASSUMPTION D1: the port abstracts the 486 bus. Burst order, bus sizing, locked
-// cycles and the clock multiplier are not modelled; `clkmul` sets the ID only.
+// ASSUMPTION D1: the port abstracts the 486 bus. Burst order, bus sizing and the
+// clock multiplier are not modelled; `clkmul` sets the ID only.
+//
+// mem_lock is the LOCK# pin, active high. It rises with mem_valid of the first locked
+// read and falls after the last locked write. No other master may be given the bus
+// while it is high. A master that has the bus already finishes first, and the system
+// withholds mem_ready until then, except for the copy-back that `hitm` announces.
+// `hitm` depends on mem_ready, so the system must sample it with the clock.
 module cyrix_cx5x86 #(
     parameter logic [7:0] STEPPING = 8'h10,
     parameter logic [7:0] PCR0_RESET = 8'h00,
@@ -29,6 +35,7 @@ module cyrix_cx5x86 #(
     output logic         mem_write,
     output logic [3:0]   mem_be,
     output logic [31:0]  mem_wdata,
+    output logic         mem_lock,
     input  logic         mem_ready,
     input  logic [31:0]  mem_rdata,
     input  logic         mem_cacheable,
@@ -75,6 +82,7 @@ module cyrix_cx5x86 #(
     logic [31:0] unused_ldtr_base, unused_ldtr_limit, unused_tr_base, unused_tr_limit;
     /* verilator lint_on UNUSEDSIGNAL */
     logic flush_busy;
+    logic data_lock, physical_lock, walk_lock, mem_locked, lock_open;
     logic physical_valid, physical_data, physical_write, physical_ready, physical_owner;
     logic [31:2] physical_addr;
     logic [3:0] physical_be;
@@ -163,15 +171,25 @@ module cyrix_cx5x86 #(
         end
     end
 
+    // The lock stays closed between the locked transfers, and opens after the
+    // write or when a fault ends the instruction.
+    assign mem_lock = mem_locked || lock_open;
+    always_ff @(posedge clk) begin
+        if (!rst_n || !(data_lock || walk_lock) || (data_lock && data_write && data_ready)) lock_open <= 1'b0;
+        else if (mem_locked) lock_open <= 1'b1;
+    end
+
     intel_80486dx_page_walk page_walk (
         .paging(cr0[31]), .write_protect(cr0[16]), .invalidate(invalidate_translation),
         .directory(cr3[31:12]),
-        .req_valid(data_valid || fetch_valid), .req_data(data_valid),
+        // No code fetch may come between a locked read and its write.
+        .req_valid(data_valid || (fetch_valid && !data_lock)), .req_data(data_valid),
         .req_addr(data_valid ? data_word_addr : fetch_word_addr),
         .req_user(data_valid ? data_user : user_mode),
         .req_write(data_valid && data_write), .req_probe(data_valid && (data_probe || probe_split_store)),
         .req_be(data_valid ? (second_word ? lanes[7:4] : lanes[3:0]) : 4'b1111),
         .req_wdata(second_word ? store_words[63:32] : store_words[31:0]),
+        .req_lock(data_valid && data_lock),
         .rsp_data(rsp_data_port), .*
     );
 
@@ -183,10 +201,10 @@ module cyrix_cx5x86 #(
         .flush_writeback(cx_flush_writeback || (flush_n_seen && !flush_n)), .flush_busy,
         .snoop_valid, .snoop_addr, .snoop_invalidate, .snoop_done, .snoop_hitm(hitm),
         .req_valid(physical_valid), .req_data(physical_data), .req_addr(physical_addr),
-        .req_write(physical_write), .req_be(physical_be), .req_wdata(physical_wdata),
+        .req_write(physical_write), .req_be(physical_be), .req_wdata(physical_wdata), .req_lock(physical_lock),
         .rsp_ready(physical_ready), .rsp_data_port(physical_owner), .rsp_rdata(physical_rdata),
         .line_valid(l1_line_valid), .line(l1_line),
-        .mem_valid, .mem_fill_first, .mem_fill_follow, .mem_fill_last, .mem_copy_back,
+        .mem_valid, .mem_locked, .mem_fill_first, .mem_fill_follow, .mem_fill_last, .mem_copy_back,
         .mem_addr, .mem_write, .mem_be, .mem_wdata, .mem_ready, .mem_rdata, .mem_cacheable
     );
 endmodule

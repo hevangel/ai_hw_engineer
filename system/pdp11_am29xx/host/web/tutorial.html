@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DEC PDP-11/20 · Tutorial</title>
+<style>
+body {margin:0 auto; padding:5vh 6vw; max-width:42rem; background:#faf8f1; color:#172c34; font:1.12rem/1.6 system-ui}
+h1 {font: bold clamp(2rem,5vw,3rem)/1.12 Georgia}
+header,h2 {font:bold 1rem monospace; color:#00685e; letter-spacing:.05em; text-transform:uppercase}
+h2 {margin-top:2rem}
+section {margin:2rem 0; padding:1.4rem; border-left:4px solid #007568; background:#e2efe9}
+section h2 {margin:0}
+summary {cursor:pointer; font-weight:bold; color:#005951}
+</style>
+<header>Computer architecture · DEC PDP-11/20</header>
+<main>
+<h1>How can one instruction walk two arrays?</h1>
+<h2>What changed</h2>
+<p>The PDP-11 combined byte addressing, general registers and reusable addressing modes. Peripherals also share the memory address space through the Unibus.</p>
+<h2>How it works</h2>
+<p>An operand can use a register as a pointer and advance it after access. MOV (R0)+,(R1)+ reads a word, writes it and advances both pointers. The same addressing rules work on many instructions.</p>
+<section>
+<h2>Try it on paper or at the panel</h2>
+<p>Starting with R0 at octal 1000 and R1 at 2000, trace three word copies. Repeat for MOVB. Where do the pointers finish?</p>
+<details><summary>Check your reasoning</summary>
+<p>Word copies advance by two bytes each, ending at 1006 and 2006. Byte copies using these registers end at 1003 and 2003. A byte offset is different from a word count.</p></details>
+</section>
+</main>
+<a href="./" onclick="if (history.length === 1) window.close()">Return to the front panel</a>
+</html>

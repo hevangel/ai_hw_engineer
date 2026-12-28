@@ -134,7 +134,11 @@ module vga_crtc (
     assign hs_cur = (hc == {1'b0, regs[4]}) || (hs_q && (hc[4:0] != regs[5][4:0]));
 
 `ifdef ATI_VGA_EXT
-    assign f_de     = (hc <= {1'b0, regs[1]}) && (ext_interlace ? vc < vde : vc <= vde);
+    // interlaced: (VDE + 1) / 2 lines per field, for even and odd VDE
+    logic [10:0] field_lines;
+    assign field_lines = ({1'b0, vde} + 11'd1) >> 1;
+    assign f_de     = (hc <= {1'b0, regs[1]}) &&
+                      (ext_interlace ? {2'b00, vc[9:1]} < field_lines : vc <= vde);
 `else
     assign f_de     = (hc <= {1'b0, regs[1]}) && (vc <= vde);
 `endif

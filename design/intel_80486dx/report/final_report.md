@@ -146,3 +146,23 @@ The table shows the result before and after the rework, with Verilator 5.055.
 The Windows 3.1, Doom, POV-Ray and Quake runs above are from before this rework.
 Their disks and ROMs were not available, so they need to be run again.
 [Failure note](../../../failure_notes/2026-12-23-protection-audit.md)
+
+## Bus arbitration (2026-12-27, issue #623)
+
+The pipeline now has a lock output, `mem_lock`. Before, locked instructions were not
+atomic on a shared bus, and updates of Accessed, Dirty and Busy bits undid changes that
+another master made to the entry.
+
+| Check | Result |
+| --- | --- |
+| `../i486_reference/scripts/run_arbitration.sh 486dx` | 14 of 14 runs pass |
+| The same with the instruction lock disabled | 12 runs fail, some with a lost count under the `XCHG` spin lock |
+| The same with the page-walk and task-switch locks disabled | 4 runs fail: 997 and 1118 page-table updates undone in two, 533 and 545 descriptor updates in the others |
+| `scripts/run_sim.sh`, with new checks of the locks | pass |
+| `../i486_reference/scripts/run_privilege.sh pipe` | pass |
+| Linux 1.2.13 to its shell and user-space checks | pass, 36,032,512 clocks |
+| Yosys synthesis of the L1, page walk and task switch | pass |
+
+The Windows, Doom, POV-Ray and Quake runs were not repeated. Yosys cannot read the whole
+pipeline, so the core and the top level were not synthesized.
+[Failure note](../../../failure_notes/2026-12-27-x86-second-bus-master.md)

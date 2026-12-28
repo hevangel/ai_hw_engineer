@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IBM System/360 Model 67 · Tutorial</title>
+<style>
+body {margin:0 auto; padding:5vh 6vw; max-width:42rem; background:#faf8f1; color:#172c34; font:1.12rem/1.6 system-ui}
+h1 {font: bold clamp(2rem,5vw,3rem)/1.12 Georgia}
+header,h2 {font:bold 1rem monospace; color:#00685e; letter-spacing:.05em; text-transform:uppercase}
+h2 {margin-top:2rem}
+section {margin:2rem 0; padding:1.4rem; border-left:4px solid #007568; background:#e2efe9}
+section h2 {margin:0}
+summary {cursor:pointer; font-weight:bold; color:#005951}
+</style>
+<header>Computer architecture · IBM System/360 Model 67</header>
+<main>
+<h1>How can two programs use the same address?</h1>
+<h2>What changed</h2>
+<p>Dynamic address translation helped the Model 67 support time sharing. A running program can address virtual storage while the operating system chooses physical placement.</p>
+<h2>How it works</h2>
+<p>The translator looks up a virtual page and combines its physical frame with the original offset. An associative translation lookaside buffer, or TLB, remembers recent mappings. The panel models eight entries.</p>
+<section>
+<h2>Try it on paper or at the panel</h2>
+<p>Purge the TLB. Translate the default virtual address twice and compare the physical address and hit indicator. What should change on the second successful request?</p>
+<details><summary>Check your reasoning</summary>
+<p>The first lookup fills an entry. The second can hit that entry and return the same physical address. Changing a mapping requires invalidating any stale cached translation.</p></details>
+</section>
+</main>
+<a href="./" onclick="if (history.length === 1) window.close()">Return to the front panel</a>
+</html>

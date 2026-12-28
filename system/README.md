@@ -46,6 +46,23 @@ and a host bridge for external storage, media and user input.
 | IBM System/360 Model 91 (2091 Tomasulo OOO functional RTL system) | 1967 | Shared S/360 CPU + Tomasulo out-of-order FP unit (`ibm_s360_tomasulo_fp`), 128 KiB sim core, 3 channels, 2702/2741 | [ibm_s360_model91/](ibm_s360_model91/) |
 | IBM System/360 Model 95 (2095 NASA Goddard functional RTL system) | 1968 | Shared S/360 CPU + Tomasulo out-of-order FP unit (`ibm_s360_tomasulo_fp`), 128 KiB sim core, 3 channels, 2702/2741 | [ibm_s360_model95/](ibm_s360_model95/) |
 | IBM System/360 Model 195 (2195 flagship functional RTL system) | 1971 | Shared S/360 CPU + High-Speed Buffer Storage (`ibm_s360_cache`) + Tomasulo OOO FP (`ibm_s360_tomasulo_fp`), 128 KiB sim core, 3 channels, 2702/2741 | [ibm_s360_model195/](ibm_s360_model195/) |
+| Intel486 on the 420TX PCI chipset (test board; boots FreeDOS with the Bochs BIOS) | 1992 | 486 reference model, 82424TX, 82378IB | [saturn_486/](saturn_486/) |
+
+Each web front panel includes a **Tutorial** link. Open it alongside the
+machine for an architecture lesson, an exercise and a worked answer.
+
+## Configurable x86 labs
+
+Run with `--rtl` for the repository CPU and ISA designs, diagnostic ROM
+and downloadable VCD bus trace. The same panel offers a QEMU engine with
+SeaBIOS and floppy boot. Dates identify the CPU family debut.
+
+| CPU family | First year | Board profile | System |
+|---|---|---|---|
+| 486 | 1989 | Socket 3, ISA, 16 MiB | [Generic 486](generic_486/) |
+| Pentium | 1993 | Socket 4 RTL with ISA or Socket 7 QEMU with ISA and PCI, 32 MiB | [Generic Pentium](generic_pentium/) |
+
+## Historical references
 
 The requested Atari 2600 reconstruction is tracked in the
 [MOS series ledger](../plans/mos_historical_series.md); the Commodore 64,
@@ -105,3 +122,33 @@ The Commodore 64 year follows MAME's [c64.cpp at a pinned commit](https://github
 (year only). Its original BASIC/KERNAL boot, cycle-exact PAL agreement with
 VICE x64sc, NTSC discrepancy and functional boundaries are described in the
 [system overview](commodore_64/README.md).
+
+## Early computers under development
+
+These standalone RTL studies use no processor chips. Each folder includes an operator tutorial, an example and a captured signal trace. [Shared launch and verification notes](_shared/early/README.md) describe the limits.
+
+| System | Target year | Current demonstration | Folder |
+|---|---|---|---|
+| [Zuse Z3](zuse_z3/) | 1941 | Rojas polynomial film | [zuse_z3/](zuse_z3/) |
+| [Colossus](colossus/) | 1944 | Tape transport only | [colossus/](colossus/) |
+| [Harvard Mark I / IBM ASCC](harvard_mark_i/) | 1944 | Teaching example | [harvard_mark_i/](harvard_mark_i/) |
+| [ENIAC](eniac/) | 1945 | 1946 diagnostics, three function tables, division and square root | [eniac/](eniac/) |
+| [Manchester Baby / SSEM](manchester_baby/) | 1948 | Revised factor program | [manchester_baby/](manchester_baby/) |
+| [EDSAC](edsac/) | 1949 | Initial Orders 1 and Squares tape | [edsac/](edsac/) |
+| [Manchester Mark 1](manchester_mark_1/) | 1949 | Teaching example | [manchester_mark_1/](manchester_mark_1/) |
+| [IAS machine](ias_machine/) | 1951 | Teaching example | [ias_machine/](ias_machine/) |
+| [EDVAC](edvac/) | 1951 | Teaching example | [edvac/](edvac/) |
+| [Whirlwind I](whirlwind_i/) | 1951 | Adapted plotting program | [whirlwind_i/](whirlwind_i/) |
+| [UNIVAC I](univac_i/) | 1951 | Teaching example | [univac_i/](univac_i/) |
+| [LEO I](leo_i/) | 1951 | Teaching example | [leo_i/](leo_i/) |
+| [IBM 701](ibm_701/) | 1952 | Teaching example | [ibm_701/](ibm_701/) |
+| [IBM 650](ibm_650/) | 1953 | Drum scheduling and adapted SOAP table | [ibm_650/](ibm_650/) |
+| [IBM 704](ibm_704/) | 1954 | Teaching example | [ibm_704/](ibm_704/) |
+| [Manchester Transistor Computer](manchester_transistor/) | 1953 | Drum scheduling study | [manchester_transistor/](manchester_transistor/) |
+| [Bell Labs TRADIC](tradic/) | 1954 | Programmable serial arithmetic | [tradic/](tradic/) |
+| [MIT TX-0](tx_0/) | 1956 | MIT input routine | [tx_0/](tx_0/) |
+| [MIT TX-2](tx_2/) | 1958 | Lincoln Writer simulator example | [tx_2/](tx_2/) |
+| [IBM 1401](ibm_1401/) | 1959 | Van Snyder’s card lister | [ibm_1401/](ibm_1401/) |
+| [IBM 7090](ibm_7090/) | 1959 | IBM manual Figure 94 | [ibm_7090/](ibm_7090/) |
+| [CDC 1604](cdc_1604/) | 1960 | Indexed order pair | [cdc_1604/](cdc_1604/) |
+| [Ferranti Atlas](ferranti_atlas/) | 1962 | Chilton B-line loop and paging | [ferranti_atlas/](ferranti_atlas/) |

@@ -1,0 +1,32 @@
+{
+  "id": "leo_i",
+  "title": "LEO I",
+  "year": "1951",
+  "issue": 511,
+  "source": "https://www.computinghistory.org.uk/sec/46234/LEO-Archive-at-CCH/",
+  "summary": "EDSAC-derived British commercial data-processing computer",
+  "why": "Lyons had to turn orders from tea shops into production figures before deliveries left. LEO adapted the EDSAC idea to a business schedule.",
+  "instrument": "Orders desk",
+  "lesson": "Each shop sends a quantity. Add 36 and 48, subtract the 12 already packed and transfer the outstanding 72 to line 13. A transfer clears the accumulator.",
+  "limits": "EDSAC-style short order demonstration on 17-bit quantities. A S T U E G Z subset. No LEO instruction compatibility or concurrent I/O claimed.",
+  "link": "https://github.com/hevangel/ai_engineer/issues/511",
+  "width": 17,
+  "depth": 1024,
+  "image": {
+    "0": "1c014",
+    "1": "1c016",
+    "2": "c018",
+    "3": "501a",
+    "4": "d000",
+    "10": "24",
+    "11": "30",
+    "12": "c"
+  },
+  "watch": 13,
+  "expected": "48",
+  "end": 4,
+  "fmt": "ledger",
+  "start": 0,
+  "task": "Fill the tea orders",
+  "experiment": "Put 10 at location 12. With 16 already packed there are 68 still to prepare."
+}

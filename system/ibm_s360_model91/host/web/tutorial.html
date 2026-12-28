@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IBM System/360 Model 91 · Tutorial</title>
+<style>
+body {margin:0 auto; padding:5vh 6vw; max-width:42rem; background:#faf8f1; color:#172c34; font:1.12rem/1.6 system-ui}
+h1 {font: bold clamp(2rem,5vw,3rem)/1.12 Georgia}
+header,h2 {font:bold 1rem monospace; color:#00685e; letter-spacing:.05em; text-transform:uppercase}
+h2 {margin-top:2rem}
+section {margin:2rem 0; padding:1.4rem; border-left:4px solid #007568; background:#e2efe9}
+section h2 {margin:0}
+summary {cursor:pointer; font-weight:bold; color:#005951}
+</style>
+<header>Computer architecture · IBM System/360 Model 91</header>
+<main>
+<h1>Can a later instruction finish first?</h1>
+<h2>What changed</h2>
+<p>The Model 91 pioneered Tomasulo scheduling for floating-point operations. An independent add could finish while an earlier division was still running.</p>
+<h2>How it works</h2>
+<p>Reservation stations hold operands or tags naming their producers. A result broadcast on the common data bus supplies matching tags. A consumer waits for its inputs, while unrelated operations may proceed.</p>
+<section>
+<h2>Try it on paper or at the panel</h2>
+<p>Run the out-of-order demo. Compare an independent add with a read-after-write consumer of the divide result. Which operation can bypass the divide?</p>
+<details><summary>Check your reasoning</summary>
+<p>The independent add can run once its inputs and unit are ready. A consumer that needs the quotient must wait for its producer tag. Renaming cannot remove a true data dependency.</p></details>
+</section>
+</main>
+<a href="./" onclick="if (history.length === 1) window.close()">Return to the front panel</a>
+</html>

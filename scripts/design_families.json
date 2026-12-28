@@ -101,6 +101,7 @@
     ],
     "intel_420tx": [
       "intel_82424tx",
+      "intel_82423tx",
       "intel_82378ib"
     ],
     "ati": [
@@ -110,6 +111,7 @@
     "dec_cvax": [
       "dec_78034",
       "dec_78134"
+    ],
     "dec_vax": [
       "microvax_78032",
       "microvax_78132"

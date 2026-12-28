@@ -23,7 +23,7 @@ module tb_i486_fpu;
         .clk, .rst_n, .flush_l1(1'b0), .snoop_valid(1'b0), .snoop_addr('0),
         .mem_valid, .mem_addr, .mem_be, .mem_write, .mem_wdata,
         .mem_rdata, .mem_ready(mem_valid), .mem_cacheable(1'b0),
-        .mem_fill_first(), .mem_fill_follow(), .mem_fill_last(),
+        .mem_lock(), .mem_fill_first(), .mem_fill_follow(), .mem_fill_last(),
         .io_valid, .io_port, .io_size, .io_write, .io_wdata,
         .io_ready(io_valid), .io_rdata('0), .retire, .retire_ip, .halted, .unsupported,
         .eip(), .eflags(), .cr0(), .cs(), .registers(), .agi_stall(),

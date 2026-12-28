@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Space Invaders arcade board · Tutorial</title>
+<style>
+body {margin:0 auto; padding:5vh 6vw; max-width:42rem; background:#faf8f1; color:#172c34; font:1.12rem/1.6 system-ui}
+h1 {font: bold clamp(2rem,5vw,3rem)/1.12 Georgia}
+header,h2 {font:bold 1rem monospace; color:#00685e; letter-spacing:.05em; text-transform:uppercase}
+h2 {margin-top:2rem}
+section {margin:2rem 0; padding:1.4rem; border-left:4px solid #007568; background:#e2efe9}
+section h2 {margin:0}
+summary {cursor:pointer; font-weight:bold; color:#005951}
+</style>
+<header>Computer architecture · Space Invaders arcade board</header>
+<main>
+<h1>Why add a shift register to an 8080?</h1>
+<h2>What changed</h2>
+<p>A dedicated circuit accelerates drawing at arbitrary horizontal bit offsets. The CPU can rotate one bit at a time but has no general variable-distance shift instruction.</p>
+<h2>How it works</h2>
+<p>Writes to port 4 feed a two-byte window. Port 2 selects a shift and a read from port 3 returns eight aligned bits. Two interrupts per frame coordinate updates with the raster.</p>
+<section>
+<h2>Try it on paper or at the panel</h2>
+<p>Pause the game and consider an eight-pixel pattern starting three bits into a video byte. How many destination bytes must be updated? What happens to neighboring pixels?</p>
+<details><summary>Check your reasoning</summary>
+<p>Five bits land in the first byte and three in the next. The shifter supplies aligned data. Software still has to preserve unrelated bits when merging the pattern.</p></details>
+</section>
+</main>
+<a href="./" onclick="if (history.length === 1) window.close()">Return to the front panel</a>
+</html>

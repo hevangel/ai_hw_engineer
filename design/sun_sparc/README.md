@@ -5,16 +5,21 @@ Canonical issue: [#642](https://github.com/hevangel/ai_hw_engineer/issues/642). 
 | Chip | ISA | Member issue | Implementation / sourced history |
 | --- | --- | --- | --- |
 | Fujitsu MB86900 (Sun-4) | SPARC V7 | [#646](https://github.com/hevangel/ai_hw_engineer/issues/646) | [mb86900](mb86900/README.md) |
-| microSPARC (TI TMS390S10) | SPARC V8 | [#651](https://github.com/hevangel/ai_hw_engineer/issues/651) | Planned |
+| microSPARC (TI TMS390S10) | SPARC V8 | [#651](https://github.com/hevangel/ai_hw_engineer/issues/651) | [tms390s10](tms390s10/README.md) |
 | SuperSPARC (TI TMS390Z50) | SPARC V8 | [#654](https://github.com/hevangel/ai_hw_engineer/issues/654) | Planned |
 | Ross hyperSPARC (RT620/RT625) | SPARC V8 | [#657](https://github.com/hevangel/ai_hw_engineer/issues/657) | Planned |
+| microSPARC-II (Fujitsu MB86904 / STP1012) | SPARC V8 | [#715](https://github.com/hevangel/ai_hw_engineer/issues/715) | Planned |
+| SuperSPARC-II (TI TMS390Z55) | SPARC V8 | [#716](https://github.com/hevangel/ai_hw_engineer/issues/716) | Planned |
 
 ## Primary-source bibliography
 
 - Sun Microsystems, *The SPARC Architecture Manual, Version 7* (1987).
-- SPARC International, *The SPARC Architecture Manual, Version 8* (Prentice Hall, 1992; ISBN 0-13-825001-4) — [PDF copy (LSU)](https://www.ece.lsu.edu/ee4720/sam.pdf), [PDF copy (research.swtch.com)](https://research.swtch.com/sparcv8.pdf). Lists `Fujitsu-MB86900/1A & LSIL-L64801` with `PSR.impl = 0` and `PSR.ver = 0,1`.
+- SPARC International, *The SPARC Architecture Manual, Version 8* (Prentice Hall, 1992; ISBN 0-13-825001-4) — [PDF copy (LSU)](https://www.ece.lsu.edu/ee4720/sam.pdf), [PDF copy (research.swtch.com)](https://research.swtch.com/sparcv8.pdf). Lists `Fujitsu-MB86900/1A & LSIL-L64801` with `PSR.impl = 0` and `PSR.ver = 0,1`, and defines the SPARC V8 Reference MMU (Appendix H).
 - M. Namjoo, A. Agrawal, D. Clark Jackson, L. Quach, "CMOS Gate Array Implementation of the SPARC Architecture," *COMPCON Spring '88*, IEEE (1988).
 - L. Quach, R. Chueh, "CMOS Gate Array Implementation of SPARC," *COMPCON Spring '88*, IEEE (1988).
 - M. Namjoo, "SPARC implementations: ASIC vs. custom design," *Proc. 22nd Annual Hawaii International Conference on System Sciences* (1989).
+- Linux kernel, `arch/sparc/include/asm/tsunami.h` (Tsunami/microSPARC-I SRMMU MCR bit layout and cache flash-clear ASIs `0x36`/`0x37`) and `arch/sparc/kernel/cpu.c` (`PSR.impl = 4`, `PSR.ver = 1`, `FSR.ver = 4`, `STP1010TAB-50`).
+- NetBSD kernel, `sys/arch/sparc/sparc/cpu.c` (`module_ms1`, 64 MMU contexts, no async fault registers).
+- QEMU, `target/sparc/cpu.c` (`TI-MicroSparc-I`: `iu_version = 0x41000000`, `fpu_version = 4 << 17`, `mmu_version = 0x41000000`, `mmu_ctpr_mask = 0x007ffff0`, `mmu_cxr_mask = 0x0000003f`, `mmu_sfsr_mask = 0x00016fff`, `mmu_trcr_mask = 0x0000003f`, `nwindows = 7`), `target/sparc/mmu_helper.c`, `target/sparc/helper.c`.
 
 Historical dates, source qualifications, package/voltage/bus distinctions, and verification limits remain in member READMEs and the [design index](../README.md). A family grouping does not imply pin compatibility or common motherboard use.

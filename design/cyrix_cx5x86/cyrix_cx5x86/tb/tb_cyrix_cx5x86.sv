@@ -25,7 +25,7 @@ module tb_cyrix_cx5x86;
         .clk, .rst_n, .clkmul(1'b0), .flush_n(1'b1),
         .snoop_valid, .snoop_addr, .snoop_invalidate(1'b1), .snoop_done, .hitm,
         .mem_valid, .mem_fill_first, .mem_fill_follow, .mem_fill_last, .mem_copy_back, .mem_addr,
-        .mem_write, .mem_be, .mem_wdata, .mem_ready, .mem_rdata, .mem_cacheable,
+        .mem_write, .mem_be, .mem_wdata, .mem_lock(), .mem_ready, .mem_rdata, .mem_cacheable,
         .io_valid, .io_write, .io_port, .io_size, .io_wdata, .io_ready, .io_rdata,
         .intr, .irq_request, .irq_ready, .irq_vector(8'h40), .ferr_n(), .ignne_n(1'b1),
         .retire, .retire_ip, .halted, .unsupported, .agi_stall(), .branch_events,

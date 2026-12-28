@@ -1,14 +1,18 @@
-// VGA Wonder scan unit: display address and pixel unpacking for the ATI
-// graphics modes and for hardware CGA and Hercules graphics. The VGA core
-// still supplies timing, palette, DAC and processor access.
+// ATI scan unit, shared by the VGA Wonder cards: display address and pixel
+// unpacking for the ATI graphics modes and for hardware CGA and Hercules
+// graphics. The VGA core still supplies timing, palette, DAC and processor
+// access; the card top decodes its registers into the mode inputs.
 //
-// Modes (spec 5.2; formats from the Operation Manual App. B):
-//   packed 8 bpp  B0h 256-colour bit, B6h bit 4 = 0   modes 61h-63h
-//   packed 4 bpp  same with B6h bit 4 = 1             mode 65h
-//   planar 2 bpp  B6h bit 3                           mode 67h
-//   CGA           B4h bit 0 and 3D8h bit 1            (ASSUMPTION A12)
-//   Hercules      B4h bit 1 and 3B8h bit 1            (ASSUMPTION A12)
-module ati_vga_scan (
+// Formats (18800 spec 5.2, from the Operation Manual App. B):
+//   packed8   256 colours, one byte per pixel
+//   packed4   two 4-bit pixels per byte
+//   four      2 bits per pixel, 16 pixels per address
+//   planar16  one bit per map, 8 pixels per address (28800 mode 55h)
+//   CGA, Hercules graphics when cga_en / herc_en and the adapter's own
+//   graphics bit are set (ASSUMPTION A12)
+module ati_vga_scan #(
+    parameter int AW = 17
+) (
     input  logic        clk,
     input  logic        rst_n,
     // timing from the VGA core
@@ -18,46 +22,40 @@ module ati_vga_scan (
     input  logic        field,        // interlaced: odd field follows
     input  logic        misc_page,    // Misc Output bit 5
     input  logic [31:0] rdata,        // display RAM, one cycle after addr
-    // ATI registers
-    input  logic [7:0]  r_b0,
-    input  logic [7:0]  r_b2,
-    input  logic [7:0]  r_b4,
-    input  logic [7:0]  r_b6,
+    // mode, from the card's registers
+    input  logic        m_packed8,
+    input  logic        m_packed4,
+    input  logic        m_four,
+    input  logic        m_planar16,
+    input  logic        interlace,
+    input  logic        cga_en,
+    input  logic        herc_en,
+    input  logic [AW-1:0] start,      // first display address
+    input  logic [AW-1:0] stride,     // addresses per character row
     // snooped VGA CRTC and CGA/Hercules registers
     input  logic [7:0]  crtc09,
-    input  logic [15:0] crtc_start,
-    input  logic [7:0]  crtc_offset,
     input  logic [7:0]  cga_mode,     // 3D8h
     input  logic [7:0]  cga_color,    // 3D9h
     input  logic [7:0]  herc_mode,    // 3B8h
     input  logic [7:0]  herc_cfg,     // 3BFh
     // to the VGA core
     output logic        take,         // this unit drives the display address
-    output logic [16:0] addr,
+    output logic [AW-1:0] addr,
     output logic [1:0]  sel,          // 0 VGA, 1 4-bit index, 2 byte, 3 colour 0
-    output logic [7:0]  pix,
-    output logic        planar_hi     // planar display address bit 16 (B0h bit 6)
+    output logic [7:0]  pix
 );
-    logic packed_md, packed4, four, cga_gfx, herc_gfx, interlace;
-    assign packed_md = |(r_b0 & 8'h26);
-    assign packed4   = packed_md && r_b6[4];
-    assign four      = !packed_md && r_b6[3] && !r_b6[4];
-    assign cga_gfx   = r_b4[0] && cga_mode[1];
-    assign herc_gfx  = r_b4[1] && herc_mode[1] && herc_cfg[0];
-    assign interlace = r_b2[0];
-    assign take      = packed_md || four || cga_gfx || herc_gfx;
-    assign planar_hi = r_b0[6] && !packed_md;
+    logic cga_gfx, herc_gfx;
+    assign cga_gfx  = cga_en && cga_mode[1];
+    assign herc_gfx = herc_en && herc_mode[1] && herc_cfg[0];
+    assign take     = m_packed8 || m_packed4 || m_four || m_planar16 || cga_gfx || herc_gfx;
 
     // ------------------------------------------------------ line counters
-    logic [16:0] line, start, stride;
+    logic [AW-1:0] line;
     logic [10:0] p, p_next;           // dot within the displayed line
     logic [9:0]  y;                   // displayed scan line
     logic [5:0]  rep, rep_max;
     logic        de_q, fresh;
 
-    // ASSUMPTION A7: B0h bit 4 doubles start and offset (512 KB layout)
-    assign start   = r_b0[4] ? {r_b0[6], crtc_start} << 1 : {r_b0[7], r_b0[6], crtc_start[14:0]};
-    assign stride  = r_b0[4] ? {7'd0, crtc_offset, 2'b00} : {8'd0, crtc_offset, 1'b0};
     assign rep_max = crtc09[7] ? {crtc09[4:0], 1'b1} : {1'b0, crtc09[4:0]};
     assign p_next  = !dot_ce ? p : de ? p + 11'd1 : 11'd0;
 
@@ -68,7 +66,7 @@ module ati_vga_scan (
             p <= p_next;
             if (vs) fresh <= 1'b1;
             if (fresh && !de) begin
-                line <= start + (interlace && field ? stride : 17'd0);
+                line <= start + (interlace && field ? stride : AW'(0));
                 y    <= {9'd0, interlace && field};
                 rep  <= '0;
             end
@@ -103,16 +101,16 @@ module ati_vga_scan (
     assign emu_next  = herc_gfx ? herc_next : cga_next;
 
     always_comb begin
-        if (herc_gfx || cga_gfx) addr = {1'b0, emu_next[15:1], !misc_page};
-        else if (packed4)        addr = line + {9'd0, p_next[10:3]};
-        else if (packed_md)      addr = line + {8'd0, p_next[10:2]};
-        else                     addr = line + {10'd0, p_next[10:4]};
+        if (herc_gfx || cga_gfx)     addr = AW'({emu_next[15:1], !misc_page});
+        else if (m_packed4 || m_planar16) addr = line + AW'(p_next[10:3]);
+        else if (m_packed8)          addr = line + AW'(p_next[10:2]);
+        else                         addr = line + AW'(p_next[10:4]);
     end
 
     // ------------------------------------------------------- pixels
     logic [7:0] pbyte, ebyte;
     logic [1:0] plane;
-    assign plane = packed4 ? p[2:1] : p[1:0];
+    assign plane = m_packed4 ? p[2:1] : p[1:0];
     assign pbyte = rdata[8*plane +: 8];
     assign ebyte = rdata[8*emu_off[0] +: 8];
 
@@ -143,13 +141,17 @@ module ati_vga_scan (
         end else if (cga_gfx) begin
             sel = !cga_mode[3] ? 2'd3 : 2'd1;
             pix = {4'd0, cga_mode[4] ? (bit1 ? cga_color[3:0] : 4'h0) : cga4};
-        end else if (packed4) begin
+        end else if (m_planar16) begin
+            sel = 2'd1;
+            pix = {4'd0, rdata[5'd24 + {2'b00, 3'd7 - p[2:0]}], rdata[5'd16 + {2'b00, 3'd7 - p[2:0]}],
+                   rdata[5'd8 + {2'b00, 3'd7 - p[2:0]}], rdata[{2'b00, 3'd7 - p[2:0]}]};
+        end else if (m_packed4) begin
             sel = 2'd1;                              // ASSUMPTION A11: high nibble first
             pix = {4'd0, p[0] ? pbyte[3:0] : pbyte[7:4]};
-        end else if (packed_md) begin
+        end else if (m_packed8) begin
             sel = 2'd2;
             pix = pbyte;
-        end else if (four) begin
+        end else if (m_four) begin
             sel = 2'd1;
             pix = {6'd0, quad};
         end

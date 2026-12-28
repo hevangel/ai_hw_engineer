@@ -1,0 +1,19 @@
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+cover: mode cover
+depth 2
+
+[engines]
+smtbmc z3
+
+[script]
+read -formal -sv sst1_mip.sv sst1_mip_props.sv
+prep -top sst1_mip_props
+
+[files]
+src/sst1_mip.sv
+formal/sst1_mip_props.sv

@@ -1,0 +1,29 @@
+{
+  "id": "cdc_1604",
+  "title": "CDC 1604",
+  "year": "1960",
+  "source": "https://bitsavers.trailing-edge.com/pdf/cdc/1604/031a_1604_Computer_Vol_1_Description_and_Operation_196012.pdf",
+  "summary": "48-bit scientific machine with two orders per word",
+  "instrument": "A register",
+  "task": "Follow an indexed pair",
+  "why": "Engineers could place two 24-bit orders in one core word and use six index registers to move through data. This exercise follows the address calculation used by a scientific program.",
+  "lesson": "The first half enters 2 into B1. The second loads base 8 plus B1. The next pair adds line 11 and stores the result at 12. Read 42 there. The last order is a selective stop.",
+  "experiment": "Put 20 at line 10 to change its value to 32. The new result is 47.",
+  "limits": "Manual-based ENI, LDA, LAC, ADD, SUB, STA and unconditional SLS subset. One’s complement. Stop freezes the order counter before the restart jump. No floating point, interrupts or peripheral channels.",
+  "issue": 521,
+  "link": "https://github.com/hevangel/ai_engineer/issues/521",
+  "width": 48,
+  "depth": 32768,
+  "image": {
+    "0": "a08002288008",
+    "1": "30000b40000c",
+    "2": "f80000000000",
+    "10": "1b",
+    "11": "f"
+  },
+  "watch": 12,
+  "expected": "2a",
+  "end": 4,
+  "fmt": "paired",
+  "start": 0
+}

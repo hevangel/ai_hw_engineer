@@ -21,6 +21,19 @@ recorded in the report.
 - [Verification report and functional limits](report/final_report.md)
 - [Firmware/source manifest](spec/reference/README.md)
 
+## Web interface and waveform
+
+![PS/2 Model 30 powered off with the Model M keyboard](assets/web-interface.jpg)
+
+The browser capture shows the initial display and keyboard before Power on.
+To reproduce this view, open the panel below and leave the power switch off.
+The screenshot was taken from the static frontend. No clocks were captured
+and the waveform pane is outside the image. For a live trace, power on,
+select **CPU bus and DMA** and click **Capture CPU** at the default 256 clocks.
+The **Tutorial** explains how to interpret the byte lanes.
+
+## Run
+
 Run from the repository root in the `ai-hw-engineer` tool image:
 
 ```sh

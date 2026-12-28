@@ -1,0 +1,21 @@
+[tasks]
+bmc
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 12
+cover: mode cover
+cover: depth 16
+
+[engines]
+smtbmc yices
+
+[script]
+read -formal -I. rca_1802.sv
+prep -top rca_1802
+opt -full
+
+[files]
+../src/rca_1802.sv
+rca_1802_props.sv

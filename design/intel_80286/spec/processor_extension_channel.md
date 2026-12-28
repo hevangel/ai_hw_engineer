@@ -6,8 +6,8 @@ Intel's [80286 Hardware Reference Manual, 210760-002, chapter 6](https://www.bit
 - An aligned word uses one memory and one I/O operation; an odd-addressed word
   uses two memory operations.
 - PEACK# is active during the first operation of each word.
-- A complete transfer is indivisible. Its priority relative to HOLD, LOCK and
-  other operations is specified there.
+- A complete transfer is indivisible and locked (tables 3-3 and 3-5). HOLD and locked
+  instructions have a higher priority than a transfer that has not started.
 
 The [80287 data sheet](https://bitsavers.org/components/intel/_dataSheets/80287_Data_Sheet_Feb83.pdf)
 specifies active-high PEREQ and active-low PEACK#.
@@ -35,6 +35,9 @@ The core (`pereq_i`, `peack_n_o`, states `PEDC_*`) implements this:
   - The memory side uses the existing byte/word beat decomposition, so an
     odd-addressed word takes two memory operations in native mode.
 - **PEACK#.** `peack_n_o` is low during the first operation of each word.
+- **LOCK.** `bus_lock_o` is high from the first operation of a word to the end of the
+  last. HOLD can come before the word but not inside it. A locked repeated string finishes
+  before the channel is served.
 - **Interrupt 9 (9.6.3).** A word that does not fit in the latched segment
   raises the processor-extension segment overrun interrupt and disarms the
   channel. This includes a word that runs past FFFFh. The interrupt is

@@ -59,6 +59,10 @@ write protection, absent pages and translation invalidation. Check
 software INT uses the vector, pushes the expected three words, clears
 IF for the handler, and restores the exact CS:IP and flags with IRET.
 
+Run `../i486_reference/scripts/run_arbitration.sh 486dx` for locked instructions,
+page-table and Busy bit updates against a second bus master. The L1, page-walk and
+task-switch benches check the lock of each transfer.
+
 Run the archive checkpoint probe for the Linux page-table handoff and
 the Bochs first POST call. Run the full board fixtures for Linux
 kernel and user-space startup and Windows Program Manager. The boot

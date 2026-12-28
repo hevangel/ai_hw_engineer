@@ -12,6 +12,9 @@
 // sources are clock-enable inputs. `rst_n` is the simulation/FPGA power-on
 // reset; `reset_drv_i` is the slot RESET DRV.
 module ibm_vga #(
+`ifdef ATI_VGA_EXT
+    parameter int X_AW = 17,           // map address bits (17: 512 KB, 18: 1 MB)
+`endif
     parameter ROM_FILE = ""
 ) (
     input  logic        clk,
@@ -56,18 +59,21 @@ module ibm_vga #(
     output logic [17:0] dbg_dac_o
 `ifdef ATI_VGA_EXT
     // ATI VGA Wonder extension (design/ati/vga_wonder)
-    , input logic       x_mem512,
+    , input logic       x_dac0,         // inverted blanking: DAC shows entry 0
+    input  logic [X_AW-17:0] x_mem_hi,   // address bits above 16 that are fitted
     input  logic        x_packed,       // packed pixels, banked 64 KB window
     input  logic        x_wide16,
     input  logic        x_ce,           // dot clock from the ATI generator
     input  logic        x_ext_clk,      // 1: x_ce replaces the oscillators
     input  logic        x_interlace,
-    input  logic [2:0]  x_page,
-    input  logic        x_start_hi,     // planar display address bit 16
+    input  logic [3:0]  x_page_rd,      // 64 KB bank for processor reads
+    input  logic [3:0]  x_page_wr,      // and for writes
+    input  logic        x_planar_bank,  // banks also move the planar window
+    input  logic [1:0]  x_start_hi,     // planar display address bits 17-16
     input  logic [7:0]  x_protect,
     input  logic        x_win64,        // B0000h-BFFFFh window (Hercules page 1)
     input  logic        x_take,         // ATI scan unit drives the display address
-    input  logic [16:0] x_addr,
+    input  logic [X_AW-1:0] x_addr,
     input  logic [1:0]  x_sel,          // 0 VGA, 1 4-bit index, 2 byte, 3 colour 0
     input  logic [7:0]  x_pix,
     output logic        x_dot_ce,
@@ -221,33 +227,32 @@ module ibm_vga #(
 
 `ifdef ATI_VGA_EXT
     // 128 KB maps; a 256 KB card wraps at 64 KB
-    logic [16:0] x_cpu, x_disp;
-    logic [3:0]  x_we_mask;
+    logic [X_AW-1:0] x_cpu, x_disp;
+    logic [3:0]  x_we_mask, x_bank;
     always_comb begin
-        x_cpu = {1'b0, cpu_paddr};
+        x_bank = (!s_memw || memw_ev) ? x_page_wr : x_page_rd;
+        x_cpu = X_AW'({x_planar_bank ? x_bank[1:0] : 2'b00, cpu_paddr});
         x_we_mask = plane_we_mask;
         if (x_packed) begin
-            x_cpu = {x_page, d_off[15:2]};
+            x_cpu = X_AW'({x_bank, d_off[15:2]});
             x_we_mask = seq_regs[19:16] & (4'b0001 << d_off[1:0]);
         end else if (x_in_win) begin
-            x_cpu = {1'b0, dec_a[15:1], !misc[5]};
+            x_cpu = X_AW'({dec_a[15:1], !misc[5]});
             x_we_mask = seq_regs[19:16] & (dec_a[0] ? 4'b1010 : 4'b0101);
         end
-        x_disp = x_take ? x_addr : {x_start_hi, b_addr};
-        if (!x_mem512) begin
-            x_cpu[16] = 1'b0;
-            x_disp[16] = 1'b0;
-        end
+        x_disp = x_take ? x_addr : X_AW'({x_start_hi, b_addr});
+        x_cpu &= {x_mem_hi, 16'hFFFF};
+        x_disp &= {x_mem_hi, 16'hFFFF};
     end
 
     for (genvar p = 0; p < 4; p++) begin : g_plane
         logic [7:0] a_q, b_q;
         assign plane_we[p] = memw_ev && (d_ram || x_in_win) && x_we_mask[p];
-        ati_vga_plane_ram u_ram (
+        ati_vga_plane_ram #(.AW(X_AW)) u_ram (
             .clk, .a_addr(x_cpu), .a_we(plane_we[p]),
             .a_wdata(wd[8*p +: 8]), .a_rdata(a_q),
             .b_addr(x_disp), .b_rdata(b_q),
-            .dbg_addr({1'b0, dbg_mem_addr_i}), .dbg_rdata(dbg_pdata[p]));
+            .dbg_addr(X_AW'(dbg_mem_addr_i)), .dbg_rdata(dbg_pdata[p]));
         assign a_rdata[8*p +: 8] = a_q;
         assign b_rdata[8*p +: 8] = b_q;
     end
@@ -396,7 +401,8 @@ module ibm_vga #(
         .data_re(ior_ev && d_dac_data), .wdata(p_d),
         .rd_data(dac_rd), .rd_addr(dac_ra), .rd_state(dac_st), .pelmask,
 `ifdef ATI_VGA_EXT
-        .dot_ce, .pix_addr(x_dac), .pix_blank(dac_blank), .load(s_load),
+        .dot_ce, .pix_addr(x_dac0 ? 8'h00 : x_dac), .pix_blank(dac_blank && !x_dac0),
+        .load(s_load),
 `else
         .dot_ce, .pix_addr(dac_addr), .pix_blank(dac_blank), .load(s_load),
 `endif
