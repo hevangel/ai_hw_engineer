@@ -87,6 +87,24 @@ Open **Divider and square rooter** and press **Load problem**. This clears the b
 
 The editor accepts `DIV 10 RO` and `ROOT 10 NRO` as stages. Accumulator 3 supplies the numerator or radicand, and 5 supplies the divisor. Enter fractions in billionths. The magnitude of the numerator must be less than the divisor magnitude, which must be less than one. The quotient goes to 2, twice the root to 5 and the unsigned residual before rounding to 3.
 
+## Compare a full deck of products
+
+![ENIAC after the 85-card multiplier run, showing the signed output tray and paired product accumulators](assets/multiplier-deck.jpg)
+
+Choose **Load 85 multiplier cards**, then **Run**. The second method in [§2.3, printed page 9](https://bitsavers.trailing-edge.com/pdf/univOfPennsylvania/eniac/ENIAC_Operating_Manual_Jun46.pdf#page=12) calls for recording each product and comparing it with a reference deck. The tray shows the newest card first. Scroll down to inspect earlier results. Cards 83 and 84 should agree because only the order of the two factors changes. Card 85 uses two negative factors and gives 79,012,345,680,987,654,321.
+
+The fixed wiring for all 85 passes is
+
+```text
+READ
+A R 9 1
+B R 10 1
+MUL
+PUNCH
+```
+
+For a small example put `12 -3 - - - - - -` in the hopper, enter this wiring under **Wire the program**, set Passes to 1 and select **Connect and clear**. Each R replaces a factor. After **Run**, the output tray should show −36. PUNCH sends the signed high word first and then the ten low digits. The browser keeps all twenty digits exact.
+
 ## Read an 80-column card
 
 ![Eighth diagnostic card with minus punches over the leading nines of groups G and H](assets/reader.jpg)
@@ -103,7 +121,7 @@ A A 2 1
 B A 2 1
 ```
 
-Choose **Connect and clear**, select accumulator 2 and run. A and B supply 12 and −3, giving 9. **Feed deck** instead connects READ and UNLOAD, a shortcut that clears and fills counters 1–8 in turn for visual inspection. Each line holds eight signed integers or dashes for blank fields. The hopper accepts up to eight cards.
+Choose **Connect and clear**, select accumulator 2 and run. A and B supply 12 and −3, giving 9. **Feed deck** instead connects READ and UNLOAD, a shortcut that clears and fills counters 1–8 in turn for visual inspection. Each line holds eight signed integers or dashes for blank fields. The editor accepts up to eight custom cards. The built-in multiplier test uses all 85 slots.
 
 ## Verification and boundaries
 

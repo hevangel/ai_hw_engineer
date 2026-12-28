@@ -45,10 +45,21 @@ def eniac_switches(rows, unit):
             yield f"PUT {32+unit*208+bank*104+i} {int(value<0)}{abs(value):06d}"
 
 
-def eniac_deck(text):
+def multiplier_factors(card):
+    """§2.3 in card order, converted from counter readings to magnitudes with sign."""
+    if card == 1:
+        return 0, 1111111111
+    if card <= 82:
+        row, col = divmod(card - 2, 9)
+        return int(str(row + 1) * 10), int(str(col + 1) * 10)
+    positive, negative = 1111111111, -8888888889
+    return (positive if card == 83 else negative, positive if card == 84 else negative)
+
+
+def eniac_deck(text, limit):
     """Punch signed magnitudes. A dash leaves the entire field blank."""
-    if not isinstance(text, str) or not 1 <= len(text.strip().splitlines()) <= 8:
-        raise ValueError("Load one to eight cards")
+    if not isinstance(text, str) or not 1 <= len(text.strip().splitlines()) <= limit:
+        raise ValueError(f"Load 1 to {limit} cards")
     cards = text.strip().splitlines()
     addr = 672
     for i, line in enumerate(cards, 1):
@@ -70,10 +81,10 @@ def eniac_deck(text):
             for mask in masks:
                 yield f"PUT {addr} {mask:x}"
                 addr += 1
-    yield f"PUT 663 {len(cards)}"
+    yield f"PUT 663 {len(cards):x}"
 
 
-def eniac_patch(body):
+def eniac_patch(body, *, limit=8):
     """Translate labelled patch settings into switch deposits."""
     stages = body.get("stages")
     if not isinstance(stages, str) or not 1 <= len(stages.strip().splitlines()) <= 8:
@@ -85,7 +96,7 @@ def eniac_patch(body):
         commands.append(f"PUT {i} {int(value < 0)}{value % 10000000000:010d}")
     lines = stages.strip().splitlines()
     if any(line.strip().upper() == "READ" for line in lines):
-        commands.extend(eniac_deck(body.get("hopper")))
+        commands.extend(eniac_deck(body.get("hopper"), limit))
     loaded = set()
     for i, line in enumerate(lines):
         fields = line.upper().split()
@@ -134,13 +145,13 @@ def eniac_patch(body):
             )
             commands.append(f"PUT {24+i} {word:x}")
             continue
-        single = {"MUL": 34, "READ": 37, "UNLOAD": 38}
+        single = {"MUL": 34, "READ": 37, "UNLOAD": 38, "PUNCH": 40}
         if len(fields) == 1 and fields[0] in single:
             word = (1 << single[fields[0]]) | ((i == len(lines) - 1) << 33)
             commands.append(f"PUT {24+i} {word:x}")
             continue
-        if len(fields) != 4 or fields[1] not in ("A", "S"):
-            raise ValueError(f"Stage {i} needs source, A or S, receivers and count")
+        if len(fields) != 4 or fields[1] not in ("A", "S", "R"):
+            raise ValueError(f"Stage {i} needs source, A/S/R, receivers and count")
         src, mode, dest, n = fields
         source = {"C1": 21, "C2": 22, "J": 21, "K": 22}.get(src)
         if src in "ABCDEFGH" and len(src) == 1:
@@ -155,10 +166,13 @@ def eniac_patch(body):
         count = int(n)
         if not 1 <= count <= 99:
             raise ValueError("Set the stage count to 1–99")
+        if mode == "R" and count != 1:
+            raise ValueError("Use count 1 for clear and receive")
         mask = sum(1 << (t - 1) for t in targets)
         word = (
             mask
             | source << 20
+            | (mode == "R") << 39
             | (mode == "S") << 25
             | count << 26
             | (i == len(lines) - 1) << 33
@@ -201,6 +215,8 @@ class Panel:
 
     def collect(self, sim, state):
         if state["cycles"] == 0:
+            self.products = []
+            self.product_high = None
             self.history = []
             self.points = []
             self.cards = []
@@ -212,6 +228,17 @@ class Panel:
         for row in state["trace"]:
             self.history.append(row)
             sample = int(row[1], 16)
+            if self.config["fmt"] == "patch" and (sample >> 85) & 3:
+                word = int(format(sample & ((1 << 41) - 1), "x"))
+                if (sample >> 85) & 3 == 1:
+                    self.product_high = (
+                        word - 20000000000 if word >= 10000000000 else word
+                    )
+                else:
+                    if self.product_high is None:
+                        raise ValueError("Missing high product word")
+                    self.products.append(str(self.product_high * 10000000000 + word))
+                    self.product_high = None
             if self.config["fmt"] == "patch" and sample & (1 << 63):
                 raw = int(format(sample & ((1 << 41) - 1), "x"))
                 value = raw - 20000000000 if raw >= 10000000000 else raw
@@ -264,6 +291,7 @@ class Panel:
         self.history = self.history[-16:]
         self.paper = self.paper[-4096:]
         state.update(
+            products=self.products.copy(),
             cards=self.cards.copy(),
             points=self.points.copy(),
             history=self.history.copy(),
@@ -276,10 +304,10 @@ class Panel:
             if self.config["fmt"] == "patch":
                 state["memory"] = state["memory"][:32]
                 display = int(state["acc"], 16)
-                size = (display >> 75) & 15
+                size = (display >> 78) & 127
                 stage = int(state["memory"][24 + state["pc"]], 16)
                 if size and stage & (3 << 37):
-                    done = (display >> 71) & 15
+                    done = (display >> 71) & 127
                     reading = bool(stage & (1 << 37)) and not state["halted"]
                     index = min(done, size - 1) if reading else max(0, done - 1)
                     start = 672 + 80 * index
@@ -348,23 +376,24 @@ class Panel:
                 f"PUT {i} {int(v<0)}{v%10000000000:010d}" for i, v in [(3, n), (5, d)]
             ]
         if action == "MULTIPLIER" and c["fmt"] == "patch":
-            # Burks & Huskey §2.3, card fields in P/M counter notation.
-            card = int_field(body, "card", 1, 85)
-            if card == 1:
-                a, b = "0", "1111111111"
-            elif card <= 82:
-                row, col = divmod(card - 2, 9)
-                a, b = str(row + 1) * 10, str(col + 1) * 10
-            else:
-                a = "1" * 10 if card == 83 else "1" * 11
-                b = "1" * 10 if card == 84 else "1" * 11
-            return [
-                "RESET",
-                f"PUT 9 {a}",
-                f"PUT 10 {b}",
-                "PUT 23 1",
-                "PUT 24 600000000",
+            a, b = multiplier_factors(int_field(body, "card", 1, 85))
+            return eniac_patch(dict(stages="MUL", passes=1, card21=0, card22=0)) + [
+                f"PUT {i} {int(v<0)}{v%10000000000:010d}" for i, v in [(9, a), (10, b)]
             ]
+        if action == "MULTIPLIER_DECK" and c["fmt"] == "patch":
+            deck = "\n".join(
+                f"{a} {b} - - - - - -" for a, b in map(multiplier_factors, range(1, 86))
+            )
+            return eniac_patch(
+                dict(
+                    stages="READ\nA R 9 1\nB R 10 1\nMUL\nPUNCH",
+                    passes=85,
+                    card21=0,
+                    card22=0,
+                    hopper=deck,
+                ),
+                limit=85,
+            )
         if action == "PATCH" and c["fmt"] == "patch":
             return eniac_patch(body)
         if action == "CHECKPOINT" and c["fmt"] == "patch":

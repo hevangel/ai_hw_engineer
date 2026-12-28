@@ -81,6 +81,15 @@
             Signed product<output id="product"></output>
           </div>
         </form>
+        <button id="fullDeck">Load 85 multiplier cards</button>
+        <section id="productTray" hidden>
+          <strong id="comparison"></strong>
+          <pre
+            id="productList"
+            tabindex="0"
+            aria-label="Output cards, newest first"
+          ></pre>
+        </section>
         <details id="readerPanel">
           <summary>Card reader and constant transmitter</summary>
           <p>
@@ -203,10 +212,12 @@
             Each line gives a sender, its A (add) or S (subtract) jack,
             receivers and a repetition count. Use C1 or C2 for a card and 1–20
             for an accumulator. J and K also select C1 and C2. READ takes the
-            next card from the hopper. Use A–H as senders or UNLOAD to replace
-            accumulators 1–8 in sequence. Separate receivers with commas or use
-            * for all twenty. A line containing only MUL multiplies accumulators
-            9 and 10 into 11 and 12.
+            next card from the hopper. Use R with count 1 to replace a
+            receiver’s value. PUNCH sends the pair in 11 and 12 to the output
+            tray. Use A–H as senders or UNLOAD to replace accumulators 1–8 in
+            sequence. Separate receivers with commas or use * for all twenty. A
+            line containing only MUL multiplies accumulators 9 and 10 into 11
+            and 12.
           </p>
           <form id="wireForm">
             <label
@@ -510,6 +521,23 @@ C1 A * 18&#10;C2 A * 2</textarea>
           Enter three lines, <code>C1 A 9 1</code>, <code>C2 A 10 1</code> and
           <code>MUL</code>. Connect and clear, then Run. Keep the factors fixed
           until all eleven multiplication steps finish.
+        </p>
+        <h2>Check a whole deck</h2>
+        <p>
+          Choose Load 85 multiplier cards and Run. A single arithmetic error
+          could spoil a long calculation. The manual suggests comparing each
+          product with a second set of cards containing known answers. The
+          output tray below the controls does that comparison. Scroll down to
+          inspect earlier cards.
+        </p>
+        <p>
+          The cables stay in place for all 85 passes. READ fills the
+          transmitter. Groups A and B replace the numbers in 9 and 10. MUL
+          builds the product. PUNCH sends the high ten digits and then the low
+          ten. Card 1 tests zero. Cards 2–82 cover every pair of repeated
+          nonzero digits. Cards 83 and 84 exchange the negative factor and
+          should agree. Card 85 has two negative factors and gives a positive
+          product.
         </p>
         <h2>Wire a moving object</h2>
         <p>

@@ -300,6 +300,25 @@ def capture(root, browser):
             page.screenshot(
                 path=root / "assets/multiplier.jpg", quality=92, full_page=True
             )
+            page.click("#fullDeck")
+            wait("#kind", "Reader · 0 of 85 cards read")
+            page.click("#run")
+            wait("#comparison", "85 of 85 products verified")
+            wait("#status", "Stopped")
+            wait("#count", "8,075")
+            wait("#product", str(8888888889**2))
+            assert len(page.inner_text("#productList").splitlines()) == 85
+            page.wait_for_function(
+                "() => { const t = document.querySelector('#productList'); return t.scrollTop === 0 && t.textContent.startsWith('85  ') }",
+                timeout=3000,
+            )
+            page.mouse.move(0, 0)
+            page.screenshot(
+                path=root / "assets/multiplier-deck.jpg", quality=92, full_page=True
+            )
+            page.click("#reset")
+            wait("#count", "0")
+            assert not page.locator("#productTray").is_visible()
             page.click("#switchPanel summary")
             page.click("#scanForm button:first-of-type")
             wait("#kind", "Operating manual · §2.4")
@@ -397,6 +416,13 @@ def capture(root, browser):
             page.click("#run")
             wait("#status", "Stopped")
             wait("#answer", "9")
+            page.fill("#stages", "READ\nA R 9 1\nB R 10 1\nMUL\nPUNCH")
+            page.click("#wireForm button")
+            wait("#count", "0")
+            page.click("#run")
+            wait("#status", "Stopped")
+            wait("#product", "-36")
+            assert page.inner_text("#productList").split() == ["01", "-36"]
             page.click("#wiring summary")
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
             page.click("#readerPanel summary")

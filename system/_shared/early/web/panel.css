@@ -446,3 +446,24 @@ footer {
   margin-top: 12px;
   font-size: 18px;
 }
+#fullDeck {
+  margin-bottom: 14px;
+}
+#productTray {
+  background: #e9dfc9;
+  padding: 14px;
+  border-left: 4px solid var(--red);
+  margin-bottom: 16px;
+}
+#productList {
+  overflow-anchor: none;
+  max-height: 9em;
+  overflow: auto;
+  font: clamp(12px, 3vw, 16px)/1.5 monospace;
+  margin: 8px 0 0;
+  background: repeating-linear-gradient(#fff9e8 0 1.5em, #ede9d7 1.5em 3em);
+  background-attachment: local;
+}
+#productList:empty {
+  display: none;
+}

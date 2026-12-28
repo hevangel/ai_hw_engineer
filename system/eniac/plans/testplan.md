@@ -12,3 +12,6 @@ Scan all six banks, check 624 distinct switch positions and exercise different v
 
 ## Reader
 Check §2.6 positive and negative pairs at each card boundary and after transmission. Check J/K, arbitrary routing, malformed punches, reset and hopper exhaustion. Exercise the panel in Chromium and capture the completed deck.
+
+## Full multiplier deck
+Run 85 passes without resetting. Compare every transmitted product with the independent signed integer oracle. Split one punch across host calls, check invalid combinations and verify the final cards and reset in Chromium.

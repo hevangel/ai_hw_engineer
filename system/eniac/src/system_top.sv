@@ -10,9 +10,12 @@ module system_top(
     wire subtract = patch[25];
     wire [6:0] count = patch[32:26];
     wire last = patch[33];
-    logic [10:0] hopper [0:639];
+    logic [10:0] hopper [0:6799];
     logic [40:0] constants [0:7];
-    logic [3:0] deck_size, cards_read;
+    logic [6:0] deck_size, cards_read;
+    wire replace_input = patch[39], punch_product = patch[40];
+    logic [1:0] output_half;
+    logic [40:0] output_word;
     logic [35:0] magnitude;
     logic minus;
     wire reading = patch[37], unloading = patch[38];
@@ -38,8 +41,9 @@ module system_top(
                       address < 656 ? 96'(switches[addr-32]) :
                       address == 663 ? 96'(deck_size) :
                       address >= 664 && address < 672 ? 96'(constants[addr[2:0]]) :
-                      address >= 672 && address < 1312 ? 96'(hopper[10'(address-672)]) : 0;
-    assign display = 96'({deck_size,cards_read,punched_table,busy,trial,punched, punched_bank, punched_row, passes,sent,
+                      address >= 672 && address < 7472 ? 96'(hopper[13'(address-672)]) : 0;
+    assign display = 96'({output_half,deck_size,cards_read,punched_table,busy,trial,punched, punched_bank, punched_row, passes,sent,
+                          output_half != 0 ? output_word :
                           patch[34] && !punched ? mem[12] :
                           patch[36] && patch[5] && !punched ? mem[5] : mem[2]});
 
@@ -65,7 +69,7 @@ module system_top(
     endfunction
 
     // Fixed reader plugboard. Row 11 shares the leading digit column.
-    wire [9:0] column = 10'd80*cards_read[2:0] + 10'(sent);
+    wire [12:0] column = 13'd80*cards_read + 13'(sent);
     wire [10:0] holes = hopper[column];
     wire [9:0] rows = holes[9:0];
     wire [3:0] place = 4'(sent % 10);
@@ -172,14 +176,18 @@ module system_top(
         patch[3:1] > 4 || (paired && (count[0] || patch[3:1] != 0));
     wire bad_reader = (reading && unloading) || patch[36:34] != 0 || patch[32:0] != 0 ||
         (reading ? (cards_read >= deck_size || bad_column) : cards_read == 0);
-    wire bad_patch = patch[40:39] != 0 || (busy && !divide_unit) || mem[23] == 0 || mem[23] > 99 ||
-        (pc == 7 && !last) || (reading || unloading ? bad_reader : divide_unit ? bad_divide : lookup ? bad_lookup : multiply ? (patch[32:0] != 0 || overflow) :
+    wire bad_output = patch[39:34] != 0 || patch[32:0] != 0 || mem[12][40];
+    wire bad_replace = replace_input && (patch[38:34] != 0 || subtract || count != 1);
+    wire bad_patch = bad_replace || (busy && !divide_unit) || mem[23] == 0 || mem[23] > 99 ||
+        (pc == 7 && !last) || (punch_product ? bad_output : reading || unloading ? bad_reader : divide_unit ? bad_divide : lookup ? bad_lookup : multiply ? (patch[32:0] != 0 || overflow) :
         (source == 0 || source == 31 || (source >= 23 && cards_read == 0) ||
         receivers == 0 || |(receivers & (20'b1 << (source-1))) ||
         count == 0 || count > 99));
 
     always_ff @(posedge clk) begin
         if (!rst_n) begin
+            output_half <= 0;
+            output_word <= 0;
             cards_read <= 0;
             deck_size <= 0;
             magnitude <= 0;
@@ -203,9 +211,9 @@ module system_top(
             punched_bank <= 0;
             punched_table <= 0;
         end else if (deposit) begin
-            if (address >= 672 && address < 1312 && data <= 2047)
-                hopper[10'(address-672)] <= data[10:0];
-            else if (address == 663 && data <= 8) deck_size <= data[3:0];
+            if (address >= 672 && address < 7472 && data <= 2047)
+                hopper[13'(address-672)] <= data[10:0];
+            else if (address == 663 && data <= 85) deck_size <= data[6:0];
             else if (address >= 656) fault <= 1;
             else if (addr >= 32) begin
                 if (data[40:25] != 0 || !valid_digits({16'b0,data[23:0]}))
@@ -216,6 +224,7 @@ module system_top(
             else mem[address[4:0]] <= data[40:0];
         end else if (step && !halted && !fault) begin
             punched <= 0;
+            output_half <= 0;
             if (bad_patch) fault <= 1;
             else if (divide_unit && !busy) begin
                 busy <= 1;
@@ -252,7 +261,10 @@ module system_top(
                 mem[14] <= {1'b0,next_right[39:0]};
                 sent <= sent+1;
             end else begin
-                if (reading) begin
+                if (punch_product) begin
+                    output_half <= sent == 0 ? 1 : 2;
+                    output_word <= sent == 0 ? mem[11] : mem[12];
+                end else if (reading) begin
                     if (place == 0) minus <= holes[10];
                     magnitude <= {magnitude[31:0],digit_in};
                     if (place == 9) constants[group_index] <= transmitted;
@@ -279,9 +291,9 @@ module system_top(
                     mem[14] <= 0;
                 end else begin
                     for (int i=1; i<=20; i++)
-                        if (receivers[i-1]) mem[i] <= receive_word(mem[i],sender,subtract);
+                        if (receivers[i-1]) mem[i] <= replace_input ? sender : receive_word(mem[i],sender,subtract);
                 end
-                if (reading ? sent < 79 : unloading ? sent < 7 : (!multiply && !divide_unit && sent+1 < count)) sent <= sent+1;
+                if (punch_product ? sent == 0 : reading ? sent < 79 : unloading ? sent < 7 : (!multiply && !divide_unit && sent+1 < count)) sent <= sent+1;
                 else if (!last) begin
                     sent <= 0;
                     pc <= pc+1;

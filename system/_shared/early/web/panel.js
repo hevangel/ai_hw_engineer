@@ -179,8 +179,50 @@ function productDigits(location) {
     memory[location + 1].padStart(10, "0")
   );
 }
+function punching(s) {
+  return Boolean(number(memory[24 + s.pc]) & (1n << 40n));
+}
+function referenceProduct(i) {
+  const unit = 1111111111n,
+    minus = unit - 10000000000n;
+  if (i === 0) return 0n;
+  if (i >= 82) return minus * (i === 84 ? minus : unit);
+  return (
+    BigInt(1 + Math.floor((i - 1) / 9)) *
+    BigInt(1 + ((i - 1) % 9)) *
+    unit *
+    unit
+  );
+}
+function showProducts(s) {
+  const test = Number((number(s.acc) >> 78n) & 127n) === 85;
+  const tray = $("productList");
+  $("productTray").hidden = !test && !s.products.length;
+  let matches = 0;
+  const lines = s.products.map((v, i) => {
+    const ok = test && BigInt(v) === referenceProduct(i);
+    if (ok) matches++;
+    return (
+      String(i + 1).padStart(2, "0") +
+      "  " +
+      v.padStart(21) +
+      (test ? (ok ? "  OK" : "  ERR") : "")
+    );
+  });
+  put(
+    "comparison",
+    test
+      ? matches + " of 85 products verified"
+      : "Output cards · " + lines.length,
+  );
+  const content = lines.reverse().join("\n");
+  if (tray.textContent !== content) {
+    tray.textContent = content;
+    tray.scrollTop = 0;
+  }
+}
 function drawMultiplier(s) {
-  const step = Number(number(s.acc) >> 41n) & 127;
+  const step = punching(s) ? 11 : Number(number(s.acc) >> 41n) & 127;
   const done = step === 11;
   for (let i = 0; i < 2; i++) {
     const x = 28 + i * 300;
@@ -443,6 +485,7 @@ if (c.fmt === "patch") {
   $("inspectAcc").onchange = () => {
     if (patchState) updatePatch(patchState);
   };
+  $("fullDeck").onclick = () => request("MULTIPLIER_DECK");
   $("multiplierForm").onsubmit = (e) => {
     e.preventDefault();
     request("MULTIPLIER", { card: $("multiplierCard").valueAsNumber });
@@ -509,7 +552,8 @@ function updatePatch(s) {
   const value = Number(memory[index]);
   $("watch").firstChild.data = "Acc. " + index;
   put("answer", value >= 1e10 ? value - 2e10 : value);
-  const mul = multiplierActive(s);
+  showProducts(s);
+  const mul = multiplierActive(s) || punching(s);
   $("productPanel").hidden = !mul;
   $("tableDeck").hidden = !s.cards.length;
   put(
@@ -583,6 +627,14 @@ function updatePatch(s) {
       "lesson",
       "Step advances one multiplier digit. The upper pair collects tens and the lower pair collects units. After ten digits, one more step combines both pairs. Run finishes the calculation.",
     );
+    if (punching(s)) {
+      put("kind", "Output tray · " + s.products.length + " cards");
+      put("task", "Inspect the product cards");
+      put(
+        "lesson",
+        "Read the signed product across 11 and 12. Newest card first. Scroll down to compare earlier cards. The last two transfers send ten digits each.",
+      );
+    }
     const high = BigInt(memory[11]);
     const signed = high >= 10000000000n ? high - 20000000000n : high;
     const value = signed * 10000000000n + BigInt(memory[12]);
@@ -590,7 +642,7 @@ function updatePatch(s) {
       "product",
       s.fault
         ? "Fault"
-        : ((number(s.acc) >> 41n) & 127n) === 11n
+        : punching(s) || ((number(s.acc) >> 41n) & 127n) === 11n
           ? value.toString()
           : "In progress",
     );
@@ -743,7 +795,7 @@ async function request(action, fields = {}) {
       $("inspectAcc").value = fields.operation === "ROOT" ? "5" : "2";
       $("address").value = 3;
     }
-    if (action === "MULTIPLIER") {
+    if (action === "MULTIPLIER" || action === "MULTIPLIER_DECK") {
       $("inspectAcc").value = "11";
       $("address").value = 9;
     }
@@ -1123,7 +1175,7 @@ function draw(s) {
         drawTable(s);
         break;
       }
-      if (multiplierActive(s)) {
+      if (multiplierActive(s) || punching(s)) {
         drawMultiplier(s);
         break;
       }
@@ -1167,7 +1219,13 @@ function draw(s) {
       label("PROGRAM   /   " + s.pc, 505, 42, 15);
       box(409, 55, 190, 39, "#202821");
       label(
-        sender + "   " + (stage & (1 << 25) ? "S" : "A"),
+        sender +
+          "   " +
+          (number(memory[24 + s.pc]) & (1n << 39n)
+            ? "R"
+            : stage & (1 << 25)
+              ? "S"
+              : "A"),
         504,
         81,
         19,

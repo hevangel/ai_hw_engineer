@@ -12,3 +12,6 @@ Expand the switch store to three independent tables and latch the source of each
 
 ## Reader
 Add a column hopper, decimal decoder and signed transmitter to the stepper. Expose the manual deck and custom cards through the patch editor and render the active card from RTL readback.
+
+## Full multiplier deck
+Extend the existing hopper and implement clear-receive and paired output transfers. Generate the fixed input deck on the host, reconstruct products from RTL transmissions and expose the results for inspection.

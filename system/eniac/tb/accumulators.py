@@ -52,6 +52,20 @@ def check(panel):
             panel.control(dict(action="MULTIPLIER", card=index)) + ["RUN 11"]
         )
         assert s["cycles"] == 11 and product(s) == a * b, (index, a, b, s)
+    deck = panel.control(dict(action="MULTIPLIER_DECK"))
+    s = panel.runner.act(deck + ["RUN 94"])
+    assert not s["products"] and not s["fault"]
+    s = panel.runner.act("RUN 1")
+    assert s["products"] == ["0"] and s["reader"]["done"] == 1
+    for _ in range(8):
+        s = panel.runner.act("RUN 1024")
+    assert s["halted"] and not s["fault"] and s["cycles"] == 85 * 95
+    assert s["products"] == [str(a * b) for a, b in cards]
+    assert product(s) == minus**2
+    assert not panel.runner.act(["RESET"])["products"]
+    for cmd in ("PUT 24 10600000000", "PUT 24 8208100001", "PUT 12 10000000000"):
+        assert panel.runner.act(patch("PUNCH") + [cmd, "RUN 2"])["fault"]
+    print("ENIAC §2.3 continuous deck matched all 85 paired output cards")
     # After the first nine of card 82, each 9 × 9 yields 8 tens and 1 unit.
     s = panel.runner.act(panel.control(dict(action="MULTIPLIER", card=82)) + ["RUN 1"])
     assert s["memory"][11:15] == ["8", "8888888880", "0", "1111111111"]
@@ -274,7 +288,7 @@ def check(panel):
         s["memory"][1:4] == ["8", "1234567891", "1234567890"]
         and s["memory"][20] == "10123456790"
     )
-    for bad in ["PUT 672 3", "PUT 673 401", "PUT 672 800", "PUT 1312 0"]:
+    for bad in ["PUT 672 3", "PUT 673 401", "PUT 672 800", "PUT 7472 0", "PUT 663 56"]:
         assert panel.runner.act(reader(card) + [bad, "RUN 90"])["fault"]
     for stages in ("READ\nREAD", "UNLOAD", "A A 1 1"):
         assert panel.runner.act(reader(card, stages) + ["RUN 180"])["fault"]
