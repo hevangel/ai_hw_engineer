@@ -33,7 +33,7 @@
                         assert(count_q[watched_channel] == $past(base_count_q[watched_channel]));
                     end else begin
                         assert(address_q[watched_channel] == $past(next_address));
-                        assert(count_q[watched_channel] == $past(count_q[watched_channel]) - 16'd1);
+                        assert(count_q[watched_channel] == $past(count_q[watched_channel]) - ($past(two_bytes) ? 16'd2 : 16'd1));
                     end
                     if ($past(finish)) begin
                         assert(status_q[watched_channel]);
@@ -49,7 +49,7 @@
                         assert(address_q[0] == $past(base_address_q[0]));
                         assert(count_q[0] == $past(base_count_q[0]));
                     end else begin
-                        assert(count_q[0] == $past(count_q[0]) - 16'd1);
+                        assert(count_q[0] == $past(count_q[0]) - ($past(two_bytes) ? 16'd2 : 16'd1));
                         if ($past(command_q[1])) assert(address_q[0] == $past(address_q[0]));
                         else assert(address_q[0] == $past(next_address));
                     end
@@ -61,7 +61,7 @@
                         assert(count_q[1] == $past(base_count_q[1]));
                     end else begin
                         assert(address_q[1] == $past(next_address));
-                        assert(count_q[1] == $past(count_q[1]) - 16'd1);
+                        assert(count_q[1] == $past(count_q[1]) - ($past(two_bytes) ? 16'd2 : 16'd1));
                     end
                     if ($past(finish)) begin
                         assert(status_q[1] && !software_q[0] && !software_q[1]);

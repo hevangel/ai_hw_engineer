@@ -328,7 +328,7 @@ module amd645_top #(
     assign dma_word  = !aen1;
     assign ide_bm_en = cfg[8*'h104 + 2];
     intel_8237 u_dma1 (
-        .clk, .rst_n, .cs_n(!(strobe && cs_dma1)), .ior_n(!(strobe && !io_we)),
+        .by_bytes(4'h0), /* verilator lint_off PINCONNECTEMPTY */ .single_byte(), /* verilator lint_on PINCONNECTEMPTY */ .preempt(1'b0), .cascade_access(1'b0), .clk, .rst_n, .cs_n(!(strobe && cs_dma1)), .ior_n(!(strobe && !io_we)),
         .iow_n(!(strobe && io_we)), .reg_addr(io_addr[3:0]), .data_i(io_wdata),
         .data_o(d1), .data_oe(), .dreq(dreq[3:0]), .dack(dack1), .hrq(hrq1),
         .hlda(!dack2[0]), .ready(dma_ready), .eop_n(1'b1), .eop_out_n(),
@@ -337,7 +337,7 @@ module amd645_top #(
         .transfer_channel(ch1)
     );
     intel_8237 u_dma2 (
-        .clk, .rst_n, .cs_n(!(strobe && cs_dma2)), .ior_n(!(strobe && !io_we)),
+        .by_bytes(4'h0), /* verilator lint_off PINCONNECTEMPTY */ .single_byte(), /* verilator lint_on PINCONNECTEMPTY */ .preempt(1'b0), .cascade_access(1'b0), .clk, .rst_n, .cs_n(!(strobe && cs_dma2)), .ior_n(!(strobe && !io_we)),
         .iow_n(!(strobe && io_we)), .reg_addr(io_addr[4:1]), .data_i(io_wdata),
         .data_o(d2), .data_oe(), .dreq({dreq[7:5], hrq1}), .dack(dack2),
         .hrq(hrq2), .hlda(dma_hlda), .ready(dma_ready), .eop_n(1'b1), .eop_out_n(),

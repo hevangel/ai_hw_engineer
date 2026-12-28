@@ -30,7 +30,12 @@ module intel_8237 #(
     output logic        dma_ior_n,
     output logic        dma_iow_n,
     output logic        transfer_valid,
-    output logic [1:0]  transfer_channel
+    output logic [1:0]  transfer_channel,
+    // Chip set extensions; tie the inputs low for a plain 8237A.
+    input  logic [3:0]  by_bytes,       // 16-bit device, address and count in bytes
+    output logic        single_byte,    // this by-bytes transfer moves one byte
+    input  logic        preempt,        // end a demand or block service
+    input  logic        cascade_access  // registers usable while cascading
 );
     typedef enum logic [3:0] {
         IDLE, GRANT, S1, S2, S3, SW, S4, RELEASE, CASCADE
@@ -54,22 +59,34 @@ module intel_8237 #(
     logic bus_active, verify_transfer, timing_compressed;
     logic read_phase, write_phase, finish, terminal;
     logic [15:0] next_address;
+    logic two_bytes;
+    logic [3:0] resume_q;    // block services that were preempted
 
     assign hardware_request = dreq ^ {4{command_q[6]}};
     assign raw_request = hardware_request | software_q;
-    assign cpu_select = rst_n && !cs_n && !hlda &&
+    assign cpu_select = rst_n && !cs_n &&
                         // Intel DMA OPERATION: S0 still accepts programming
                         // until HLDA. A pending refresh must not drop CPU I/O.
-                        (state_q == IDLE || state_q == GRANT || state_q == RELEASE);
+                        (!hlda && (state_q == IDLE || state_q == GRANT
+                                   || state_q == RELEASE)
+                         // the bus master being cascaded may program them
+                         || cascade_access && state_q == CASCADE);
     assign cpu_read = cpu_select && !ior_n && iow_n;
     assign cpu_write = cpu_select && ior_n && !iow_n;
     assign master_clear = cpu_write && reg_addr == 4'hd;
     assign bus_channel = memory_q ? {1'b0, destination_q} : channel_q;
     assign verify_transfer = !memory_q && mode_q[channel_q][1:0] == 2'b00;
     assign timing_compressed = command_q[3] && !memory_q;
+    // By bytes a 16-bit device moves two, except the last byte of an odd
+    // length and, counting up, the first byte of an odd address.
+    assign two_bytes = by_bytes[bus_channel] && !memory_q
+                       && count_q[bus_channel] != 16'h0000
+                       && !(address_q[bus_channel][0] && !mode_q[bus_channel][3]);
+    assign single_byte = by_bytes[bus_channel] && !memory_q && !two_bytes;
     assign next_address = address_q[bus_channel] +
-                          (mode_q[bus_channel][3] ? 16'hffff : 16'h0001);
-    assign terminal = count_q[bus_channel] == 16'h0000;
+                          (mode_q[bus_channel][3] ? (two_bytes ? 16'hfffe : 16'hffff)
+                                                  : (two_bytes ? 16'h0002 : 16'h0001));
+    assign terminal = count_q[bus_channel] == (two_bytes ? 16'h0001 : 16'h0000);
     assign finish = terminal || eop_seen_q || !eop_n;
     assign bus_active = rst_n && hlda &&
                         (state_q == S1 || state_q == S2 || state_q == S3 ||
@@ -82,7 +99,7 @@ module intel_8237 #(
         eligible = '0;
         for (int i = 0; i < 4; i++) begin
             if (mode_q[i][1:0] != 2'b11 || mode_q[i][5:4] == 2'b11) begin
-                eligible[i] = (hardware_request[i] && !mask_q[i]) ||
+                eligible[i] = ((hardware_request[i] || resume_q[i]) && !mask_q[i]) ||
                               (software_q[i] && mode_q[i][5:4] == 2'b10);
             end
         end
@@ -188,6 +205,7 @@ module intel_8237 #(
             memory_q <= 1'b0;
             destination_q <= 1'b0;
             eop_seen_q <= 1'b0;
+            resume_q <= '0;
             if (!rst_n) begin
                 // ASSUMPTION A2: deterministic hardware-reset channel values.
                 for (int i = 0; i < 4; i++) begin
@@ -262,7 +280,8 @@ module intel_8237 #(
                 SW: if (hlda && (ready || verify_transfer)) state_q <= S4;
                 S4: if (transfer_valid) begin
                     address_q[bus_channel] <= next_address;
-                    count_q[bus_channel] <= count_q[bus_channel] - 16'd1;
+                    count_q[bus_channel] <= count_q[bus_channel]
+                                            - (two_bytes ? 16'd2 : 16'd1);
                     if (memory_q && !destination_q) begin
                         temporary_q <= data_i;
                         if (command_q[1]) address_q[0] <= address_q[0];
@@ -275,6 +294,7 @@ module intel_8237 #(
                         destination_q <= 1'b1;
                         state_q <= S1;
                     end else if (finish) begin
+                        resume_q[bus_channel] <= 1'b0;
                         status_q[bus_channel] <= 1'b1;
                         software_q[bus_channel] <= 1'b0;
                         if (memory_q) software_q[0] <= 1'b0;
@@ -287,12 +307,18 @@ module intel_8237 #(
                     end else if (memory_q) begin
                         destination_q <= 1'b0;
                         state_q <= S1;
+                    end else if (preempt && mode_q[channel_q][5:4] == 2'b10) begin
+                        // a preempted block comes back without DREQ
+                        resume_q[channel_q] <= 1'b1;
+                        priority_q <= channel_q + 2'd1;
+                        state_q <= RELEASE;
                     end else if (mode_q[channel_q][5:4] == 2'b01 ||
                                  (mode_q[channel_q][5:4] == 2'b00 &&
-                                  !hardware_request[channel_q])) begin
+                                  (preempt || !hardware_request[channel_q]))) begin
                         priority_q <= channel_q + 2'd1;
                         state_q <= RELEASE;
                     end else begin
+                        resume_q[channel_q] <= 1'b0;
                         if (next_address[15:8] != address_q[bus_channel][15:8])
                             state_q <= S1;
                         else state_q <= S2;
