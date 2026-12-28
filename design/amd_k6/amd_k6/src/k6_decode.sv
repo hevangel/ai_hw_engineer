@@ -156,7 +156,8 @@ module k6_decode
     // Also MMX (OPT ch. 5: vector decoded without predecode bits)
     assign plain = (is_esc(f0, op0) || is_mmx(f0, op0)) && cls0 == SHORT;
     assign mm0 = is_mmx_insn(f0, op0, m0);     // ASSUMPTION A102: 66h, F2h and F3h do not change it
-    assign nowait = op0 == 8'hdb && m0 inside {8'he2, 8'he3} || op0 == 8'hdf && m0 == 8'he0 ||
+    // Nor do FENI, FDISI and FSETPM, which do nothing
+    assign nowait = op0 == 8'hdb && m0 inside {[8'he0:8'he4]} || op0 == 8'hdf && m0 == 8'he0 ||
         op0 == 8'hd9 && m0[7:6] != 2'b11 && m0[5:4] == 2'b11 ||
         op0 == 8'hdd && m0[7:6] != 2'b11 && m0[5:4] == 2'b11;
 

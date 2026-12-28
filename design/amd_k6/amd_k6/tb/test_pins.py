@@ -1237,10 +1237,16 @@ for bits in range(8):
              seeds=1, extra=VECTOR % 7)
 rule("nm.first", "PRM: exception 7 comes before 16", "movw $h, 7 * 4\n" + NE + ZERO_DIVIDE + "movl %cr0, %eax\n orb $4, %al\n movl %eax, %cr0\n fld1\n say $1", "7", extra=VECTOR % 7)
 # Encodings that the data sheet does not list
-UNLISTED = ("d9d1", "d9d8", "d9e2", "d9e7", "d9ef", "dac0", "dae8", "daea", "dbc0", "dbe0", "dbe1", "dbe4", "dbe8", "dbf0", "dcd0", "dcd8", "ddc8", "ddf0", "ddff", "ded0", "ded8",
+UNLISTED = ("d9d1", "d9d8", "d9e2", "d9e7", "d9ef", "dac0", "dae8", "daea", "dbc0", "dbe5", "dbe8", "dbf0", "dcd0", "dcd8", "ddc8", "ddf0", "ddff", "ded0", "ded8",
             "deda", "dfc0", "dfc8", "dfd0", "dfd8", "dfe1", "dfe8", "dff0", "d90e000c", "db0e000c", "db26000c", "db36000c", "dd0e000c", "dd2e000c", "df0e000c")
 for b in UNLISTED:
     rule("esc.invalid.%s" % b, "DS table 11, A93", "movw $h, 6 * 4\n .byte %s\n say $1" % ", ".join("0x" + b[i:i + 2] for i in range(0, len(b), 2)), "6", seeds=0, extra=VECTOR % 6)
+# FENI, FDISI and FSETPM: no operation, no wait, but exception 7 as for all of them. Real software runs FSETPM
+for b in "e0", "e1", "e4":
+    rule("esc.nop.db%s" % b, "PRM: 8087 and 287 instructions that later processors ignore; A93", "movw $h, 6 * 4\n fninit\n fld1\n x: fld1\n .byte 0xDB, 0x%s\n fnstenv 0xC20\n movzwl 0xC22, %%eax\n outl %%eax, $0x80\n movzwl 0xC26, %%eax\n outl %%eax, $0x80" % b,
+         None, extra=VECTOR % 6, seeds=1, check=lambda got, n, m, w: None if got == [0x3000, n["x"] & 0xFFFF] else "got %s" % got)
+    rule("esc.nop-nowait.db%s" % b, "PRM: no wait for a pending exception", NE + "movw $h, 16 * 4\n " + ZERO_DIVIDE + ".byte 0xDB, 0x%s\n say $1" % b, "1", extra=VECTOR % 16, seeds=1)
+    rule("esc.nop-em.db%s" % b, "PRM: CR0.EM", "movw $h, 7 * 4\n movl %%cr0, %%eax\n orb $4, %%al\n movl %%eax, %%cr0\n .byte 0xDB, 0x%s\n say $1" % b, "7", extra=VECTOR % 7, seeds=1)
 OTHERS = "movw $u, 6 * 4\n movw $h, 7 * 4\n movw $e, 16 * 4\n"
 rule("esc.invalid-after-7", "PRM ch. 14", OTHERS + "movl %cr0, %eax\n orb $4, %al\n movl %eax, %cr0\n .byte 0xDF, 0xE1\n say $1", "7", extra="u: say $6\n done\n e: say $16\n done\n" + VECTOR % 7)
 rule("esc.invalid-after-16", "PRM ch. 14", OTHERS + NE + ZERO_DIVIDE + ".byte 0xDF, 0xE1\n say $1", "E 16", extra="u: say $6\n done\n e: say $16\n done\n" + VECTOR % 7)

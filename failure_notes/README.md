@@ -26,6 +26,8 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-28 - AMD K6: FSETPM raised exception 6, so Doom looped for ever](2026-12-28-amd-k6-fsetpm.md)
+  Doom's start-up code runs FSETPM. A rule asked for exception 6 because the data sheet does not list it.
 - [2026-12-24 - AMD K5: a user program could stop the processor; x87 exceptions were tested only when masked](2026-12-24-amd-k5-unmasked-exceptions-and-user-fetch.md)
 - [2026-12-23 - AMD K5: a locked operand in two cache lines was not atomic and could stop the processor](2026-12-23-amd-k5-split-locked-access.md)
 - [2026-12-23 - AMD K5: an interrupt during a misaligned load stopped the processor](2026-12-23-amd-k5-interrupt-split-load-deadlock.md)

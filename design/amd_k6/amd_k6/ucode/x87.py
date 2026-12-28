@@ -55,6 +55,10 @@ def build(r):
         r.routine(0xDB, mem=0, ext=4, rm=rm)
         r.fp(sub)
         r.end()
+    # FENI, FDISI and FSETPM of the 8087 and 287: nothing happens (A93)
+    for rm in (0, 1, 4):
+        r.routine(0xDB, mem=0, ext=4, rm=rm)
+        r.end()
     r.routine(0xD9, mem=1, ext=5)                                   # FLDCW
     r.ldf(FI_LDCW, F2, OS, T6)
     r.end()

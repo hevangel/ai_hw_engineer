@@ -650,7 +650,7 @@ comparison with QEMU in `tb/test_levels.py`, "segments" `tb/test_segments.py`, "
 | A90 | The pi of the argument reduction | 66 bits, as Intel documents for its units. So all results can be compared with the host |
 | A91 | When an instruction behind one that may raise an unmasked exception is complete | As in the table: precise, and without cost if all exceptions are masked |
 | A92 | A page fault or limit violation of an operand while an x87 exception waits | The x87 exception is reported, not the fault. The operand is not read before |
-| A93 | x87 encodings that DS table 11 does not list, such as DC D0h or DF E1h, which other processors run as aliases | Exception 6 |
+| A93 | x87 encodings that DS table 11 does not list, such as DC D0h or DF E1h, which other processors run as aliases | Exception 6. Not FENI, FDISI and FSETPM (DB E0h, E1h, E4h): Intel's manuals have later processors ignore them, and real software runs FSETPM |
 | A94 | Reserved words of the environment, and the opcode in the 16-bit format of protected mode, which has no room for it | Written as FFFFh in the 32-bit formats, ignored when loaded. The 16-bit format leaves the opcode 0 after a load |
 | A95 | Exception 17 for the registers in the images of FNSAVE and FRSTOR | Only the environment in front of them is checked; the registers have ten bytes each and cannot all be aligned |
 | A96 | How an x87 instruction without predecode bits runs. OPT says vector decoded, DS table 11 has no ROM entry for most | One clock for its own operations as a group, then one group of the ROM that ends it |
