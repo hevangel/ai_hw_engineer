@@ -14,6 +14,8 @@ verilator --lint-only -Wall -I"$SYSTEM/src" -I"$SYSTEM/src/microcode" \
     --top-module pdp10_am29xx \
     "$SYSTEM/src/microcode/pdp10_uc.sv" \
     "$SYSTEM/src/pdp10_memory.sv" \
+    "$SYSTEM/src/pdp10_rp10.sv" \
+    "$SYSTEM/src/pdp10_td10.sv" \
     "$SYSTEM/src/pdp10_io.sv" \
     "$SYSTEM/src/pdp10_datapath.sv" \
     "$SYSTEM/src/pdp10_microseq.sv" \

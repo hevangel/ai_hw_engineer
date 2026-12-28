@@ -158,6 +158,48 @@ module p5_uop import p5_pkg::*; (
             end
             8'he8: begin u.br = BR_CALL; u.push = 1; u.mwr = 1; u.size = osz; u.pv = 1; end
             8'he9, 8'heb: begin u.br = BR_JMP; u.pv = 1; end
+            8'hd8, 8'hd9, 8'hda, 8'hdb, 8'hdc, 8'hdd, 8'hde, 8'hdf: begin
+                // x87 instructions of the FPU pipeline (p5_fpu); the FPU decides
+                // about the operands. Sets and pairs: Intel 241428-003 sec. 3.6.2.
+                u.fp = 1;
+                u.size = 2;
+                if (memop) begin
+                    u.mrd = 1;
+                    case (o[2:0])
+                        0: u.fset = 1;                                  // arithmetic, m32real
+                        4: begin u.size = 3; u.fset = 1; end            // m64real
+                        1, 5: begin                                     // FLD, FST, FSTP
+                            u.size = o[2] ? 2'd3 : 2'd2;
+                            u.fset = rf == 0;
+                            if (rf == 2 || rf == 3) begin u.mrd = 0; u.mwr = 1; u.clocks = 1; end
+                            else bad = rf != 0;
+                        end
+                        3: bad = rf != 0;                               // FILD m32
+                        7: begin u.size = rf == 5 ? 2'd3 : 2'd1; bad = rf != 0 && rf != 5; end
+                        default: bad = 1;
+                    endcase
+                end else case (o[2:0])
+                    0, 4, 6: begin                                      // arithmetic, FCOM, FCOMP, FCOMPP
+                        u.fset = 1;
+                        if (rf[2:1] == 1) bad = o[2:0] == 4 || (o[2:0] == 6 && !(rf == 3 && rm == 1));
+                    end
+                    1: case (rf)
+                        0: u.fset = 1;                                  // FLD ST(i)
+                        1: u.fxch = 1;
+                        4: begin u.fset = 1; bad = rm != 0 && rm != 1 && rm != 4; end   // FCHS FABS FTST
+                        5: begin u.clocks = 1; bad = rm != 0 && rm != 6; end            // FLD1 FLDZ
+                        7: bad = rm != 2;                               // FSQRT
+                        default: bad = 1;
+                    endcase
+                    2: begin u.fset = 1; bad = !(rf == 5 && rm == 1); end               // FUCOMPP
+                    5: begin u.fset = rf[2]; bad = rf[2:1] != 1 && rf[2:1] != 2; end    // FST, FUCOM
+                    7: begin                                            // FNSTSW AX
+                        bad = !(rf == 4 && rm == 0);
+                        u.size = 1; u.dwr = 1; u.dreg = 0; u.clocks = 1;
+                    end
+                    default: bad = 1;
+                endcase
+            end
             8'hf6, 8'hf7: begin
                 bad = rf[2];                               // MUL and DIV
                 u.fl = rf != 2;
@@ -191,7 +233,7 @@ module p5_uop import p5_pkg::*; (
         // A partial write merges with the old register, which the pairing
         // rules treat as the same register anyway.
         if (d.lock || d.too_long || bad || !d.valid) begin u.fast = 0; end
-        if (!u.fast) begin u.pu = 0; u.pv = 0; end
+        if (!u.fast) begin u.pu = 0; u.pv = 0; u.fp = 0; u.fset = 0; u.fxch = 0; end
         // Prefixes other than the 0F of Jcc confine an instruction to U.
         if (d.prefixed) u.pv = 0;
         if (d.two && u.br != BR_JCC) u.pv = 0;

@@ -351,7 +351,16 @@ Run tb/run_protected_pusha.sh for protected 16-bit PUSHA and POPA at the DOS/16M
   and paired code with hot caches.
 - Directed programs from the manuals: architecture, external events and SMM,
   debugging, VM86 and gates, x87 exceptions, cache control, TLBs, local APIC.
-- x87 unit vectors from an Intel processor and from Unicorn.
+- x87 unit vectors from an Intel processor and from Unicorn, each through the
+  sequential interface of `p5_fpu` and through its pipeline.
+- `fpipe`: random x87 and integer code in hot loops against Unicorn. The x87 state
+  is compared whenever the FPU is idle, the other state after each instruction.
+- `x87pipe`: random streams on two `p5_fpu`, one instruction at a time and
+  pipelined at full rate with FXCH pairs. Registers, tags, status and pointers
+  must agree, with special operands, FLDCW and unmasked exceptions.
+- `fpclk`: clocks of 33 x87 sequences against Intel's appendix F and data book.
+- `formal/p5_fpu_pipe.sby`: for any data, the register map stays a permutation,
+  and register writes neither collide nor pass each other.
 - `fpuirq`: INTR at random clocks during x87 loads, stores and environment
   transfers; values must survive and the x87 stack must end empty.
 - `resume`: the core starts from a checkpoint in the middle of a program.

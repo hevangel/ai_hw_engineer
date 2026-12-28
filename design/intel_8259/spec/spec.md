@@ -265,6 +265,10 @@ device; ICW1 then clears IMR to all-zero per the historical device.
   is required after each acknowledge.
 - Level-triggered (`LTIM == 1`): `IRR[i]` follows the sampled `ir[i]` level. A
   level that remains high re-requests after its ISR bit is cleared.
+- `level_i[i]`, a port of this model and not a pin of the 8259A, makes input
+  `i` level triggered whatever `LTIM` says. Chipsets with per-line edge/level
+  control registers (ports 4D0h/4D1h) need it; other systems tie it to zero.
+  The formal properties assume it is zero.
 
 The selected acknowledge level/vector is captured at pulse 1. Other sources
 continue to be sampled on the model clock during the sequence. The original

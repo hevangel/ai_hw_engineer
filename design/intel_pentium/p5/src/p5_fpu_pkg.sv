@@ -707,27 +707,32 @@ package p5_fpu_pkg;
         r.v = dbl ? {u.s, e[10:0], m[62:11]} : {32'b0, u.s, e[7:0], m[62:40]};
         return r;
     endfunction
-    // Sum of finite operands, not both zero
-    function automatic u_t uadd(input logic [79:0] a, input logic [79:0] b, input logic [1:0] rc);
+    // Sum of finite operands, not both zero, in two steps: order the operands
+    // by magnitude and align the smaller one; add or subtract and normalize.
+    typedef struct packed {u_t x; logic sub; logic [127:0] y;} align_t;
+    function automatic align_t ualign(input logic [79:0] a, input logic [79:0] b);
         /* verilator no_inline_task */
         u_t x, y, t;
-        logic [127:0] ys;
-        logic [128:0] sum;
-        logic signed [31:0] d;
         x = u80(a);
         y = u80(b);
-        if (x.m == 0) return y;
-        if (y.m == 0) return x;
+        if (x.m == 0) return '{x: y, sub: 1'b0, y: '0};
+        if (y.m == 0) return '{x: x, sub: 1'b0, y: '0};
         if (y.e > x.e || (y.e == x.e && y.m > x.m)) begin t = x; x = y; y = t; end
-        d = x.e - y.e;
-        ys = jam128(y.m[127:64], y.m[63:0], d);
-        if (x.s == y.s) begin
-            sum = {1'b0, x.m} + {1'b0, ys};
-            if (sum[128]) return '{s: x.s, e: x.e + 1, m: {sum[128:2], sum[1] | sum[0]}};
-            return '{s: x.s, e: x.e, m: sum[127:0]};
+        return '{x: x, sub: x.s != y.s, y: jam128(y.m[127:64], y.m[63:0], x.e - y.e)};
+    endfunction
+    function automatic u_t usum(input align_t i, input logic [1:0] rc);
+        /* verilator no_inline_task */
+        logic [128:0] sum;
+        if (!i.sub) begin
+            sum = {1'b0, i.x.m} + {1'b0, i.y};
+            if (sum[128]) return '{s: i.x.s, e: i.x.e + 1, m: {sum[128:2], sum[1] | sum[0]}};
+            return '{s: i.x.s, e: i.x.e, m: sum[127:0]};
         end
-        if (x.m == ys) return '{s: rc == RD, e: 0, m: '0};
-        return unorm(x.s, x.e, x.m - ys);
+        if (i.x.m == i.y) return '{s: rc == RD, e: 0, m: '0};
+        return unorm(i.x.s, i.x.e, i.x.m - i.y);
+    endfunction
+    function automatic u_t uadd(input logic [79:0] a, input logic [79:0] b, input logic [1:0] rc);
+        return usum(ualign(a, b), rc);
     endfunction
     // Product of finite nonzero operands
     function automatic u_t umul(input logic [79:0] a, input logic [79:0] b);

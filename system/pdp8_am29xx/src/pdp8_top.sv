@@ -61,8 +61,9 @@ module pdp8_top (
     output logic [7:0]  mt_tape_wdata_o,
     output logic        mt_tape_we_o,
     input  logic [7:0]  mt_tape_rdata_i,
-    input  logic        dt_att_i,
-    output logic [17:0] dt_media_addr_o,
+    input  logic [7:0]  dt_att_i,         // TU56 units attached
+    input  logic [7:0]  dt_wlk_i,         // TU56 units write-locked
+    output logic [20:0] dt_media_addr_o,  // unit * 190146 + word
     input  logic [11:0] dt_media_rdata_i,
     output logic [11:0] dt_media_wdata_o,
     output logic        dt_media_we_o,
@@ -283,6 +284,7 @@ module pdp8_top (
       .bnd_i         (cpu_bnd),
       .hold_o        (dt_hold),
       .att_i         (dt_att_i),
+      .wlk_i         (dt_wlk_i),
       .dma_we_o      (dma_we_dt),
       .dma_waddr_o   (dma_waddr_dt),
       .dma_wdata_o   (dma_wdata_dt),

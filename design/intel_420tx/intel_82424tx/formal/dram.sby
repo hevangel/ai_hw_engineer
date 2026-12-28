@@ -1,0 +1,20 @@
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 30
+cover: mode cover
+cover: depth 40
+
+[engines]
+smtbmc yices
+
+[script]
+read_verilog -sv -formal cdc_dram.sv dram_props.sv
+prep -top dram_props -flatten
+
+[files]
+../src/cdc_dram.sv
+dram_props.sv

@@ -26,10 +26,13 @@ module p5_dcache (
     input  logic [1:0] p_wt,                 // page write-through (PWT)
     output logic [1:0] p_hit, p_wr_ok,       // readable; writable without a bus cycle
     output logic [1:0][31:0] p_rdata,
+    output logic [31:0] p_rhi,               // U: bytes 4 to 7 of an x87 operand
     input  logic [1:0] p_use, p_we,          // the access completes; it is a store
     input  logic [1:0][1:0] p_size,
     input  logic [1:0][31:0] p_wdata,
+    input  logic [31:0] p_whi,
     // sequencer port
+    input  logic lock_hold, req_clean,
     input  logic req, req_write, req_lock, req_pcd, req_pwt,
     input  logic [3:0] req_bytes,
     input  logic [31:0] req_addr,
@@ -61,6 +64,7 @@ module p5_dcache (
     output logic [7:0] b_be,
     output logic [63:0] b_wdata,
     output logic [255:0] b_wline,
+    input  logic b_active,                   // the request is on the bus
     input  logic b_done, b_filled, b_wb,     // KEN# accepted the fill; WB/WT# level
     input  logic [63:0] b_rdata,
     input  logic [255:0] b_rline
@@ -95,6 +99,7 @@ module p5_dcache (
             p_wr_ok[i] = (s == E || s == M) && !hold && !p_wt[i];
             p_rdata[i] = pick(h0 ? data0[pidx[i]] : data1[pidx[i]], p_addr[i][4:0]);
         end
+        p_rhi = pick(w1[0] ? data1[pidx[0]] : data0[pidx[0]], p_addr[0][4:0] + 5'd4);
     end
 
     // ---------------- sequencer port ----------------
@@ -187,7 +192,7 @@ module p5_dcache (
     assign rdata = acc;
 
     logic s_store;                           // sequencer store commits in this clock
-    assign s_store = state == IDLE && !snp_pending && !snp_valid && !flush_req && !c_dirty && req && req_write;
+    assign s_store = state == IDLE && !snp_pending && !snp_valid && !flush_req && !(c_dirty && !lock_hold) && req && req_write;
     always_comb begin
         st_valid = {s_store, p_we};
         st_line[0] = p_addr[0][31:5];
@@ -218,12 +223,16 @@ module p5_dcache (
                         if (w1[i]) data1[pidx[i]][{p_addr[i][4:0] + 5'(b), 3'b000} +: 8] <= p_wdata[i][8*b +: 8];
                         else data0[pidx[i]][{p_addr[i][4:0] + 5'(b), 3'b000} +: 8] <= p_wdata[i][8*b +: 8];
                     end
+                    if (i == 0 && p_size[0] == 3) for (int b = 0; b < 4; b++) begin
+                        if (w1[0]) data1[pidx[0]][{p_addr[0][4:0] + 5'(b) + 5'd4, 3'b000} +: 8] <= p_whi[8*b +: 8];
+                        else data0[pidx[0]][{p_addr[0][4:0] + 5'(b) + 5'd4, 3'b000} +: 8] <= p_whi[8*b +: 8];
+                    end
                     set_state(w1[i], pidx[i], M);
                 end
             end
             case (state)
                 IDLE: if (snp_valid || snp_pending) ;        // the state changes below
-                else if (c_dirty) start_wb(cd1, cx, W_CODE);
+                else if (c_dirty && !lock_hold) start_wb(cd1, cx, W_CODE);
                 else if (flush_req && !flush_done) begin
                     fx <= 0; fway <= 0;
                     state <= FLUSH;
@@ -237,6 +246,7 @@ module p5_dcache (
                             if (got + n == req_bytes) begin
                                 got <= 0;
                                 clean <= 1;
+                                if (req_clean) state <= DONE;   // no bus cycle: both pages first
                             end else got <= got + n;
                         end
                     end else if (!req_write) begin
@@ -319,9 +329,10 @@ module p5_dcache (
                     else fill_share <= 1;
                 end
             end
-            // Its write-back. The line may have left the cache meanwhile.
+            // Its write-back. The line may have left the cache meanwhile. If it is
+            // on the bus already, that write-back serves the snoop (Fig. 6-28).
             if (snp_pending && !s_req) begin
-                if (state == WB && b_done) ;
+                if (state == WB && (b_done || (b_active && wbway == !px0 && wbx == s_addr[11:5]))) ;
                 else if (px0 || px1) begin
                     s_req <= 1;
                     s_wline <= px0 ? data0[s_addr[11:5]] : data1[s_addr[11:5]];

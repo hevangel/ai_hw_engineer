@@ -14,7 +14,7 @@ struct Bench {
     Bench() {
         d.clk_i=0; d.reset_i=1; d.req_i=0; d.fetch_i=0; d.write_i=0; d.io_i=0;
         d.address_i=0; d.beat_bytes_i=0; d.write_data_i=0;
-        d.ready_n_i=1; d.hold_i=0; d.lock_i=0; d.inta_req_i=0;
+        d.ready_n_i=1; d.hold_i=0; d.lock_i=0; d.mid_word_i=0; d.inta_req_i=0;
         d.halt_i=0; d.shutdown_i=0; d.data_i=0;
         d.eval(); cycle(); d.reset_i=0; d.eval();
         check(!d.cycle_active_o && !d.hlda_o && !d.core_ready_o,
@@ -153,9 +153,18 @@ int main(int argc, char** argv) {
               b.d.s1_o==0 && b.d.s0_o==0 && !b.d.lock_n_o,
               "first INTA status or LOCK# mismatch");
         b.enter_tc();
-        b.d.ready_n_i=0; b.d.eval(); b.cycle();
+        // Three Ti separate the cycles for the 8259A (210760-002, Fig. 3-22
+        // note H). LOCK# stays low and HOLD waits.
+        b.d.ready_n_i=0; b.d.hold_i=1; b.d.eval(); b.cycle();
+        b.d.ready_n_i=1; b.d.eval();
+        for (int idle=0; idle<3; idle++) {
+            check(!b.d.cycle_active_o && !b.d.lock_n_o && !b.d.hlda_o && !b.d.inta_ready_o,
+                  "INTA cycles are not separated by three locked Ti");
+            b.cycle();
+        }
+        b.d.hold_i=0; b.d.eval();
         check(b.d.status_valid_o && !b.d.lock_n_o && !b.d.inta_ready_o,
-              "first INTA did not continue directly to the second cycle");
+              "second INTA did not follow three Ti");
         b.enter_tc();
         b.d.ready_n_i=1; b.d.eval(); b.cycle();
         check(!b.d.inta_ready_o && !b.d.lock_n_o,
@@ -205,13 +214,19 @@ int main(int argc, char** argv) {
         b.enter_tc();
         check(b.d.data_oe_o && b.d.data_o==0x3400,
               "odd-word first byte was not driven on D15:D8");
+        // HOLD waits for the second byte of the word (210760-002, Table 3-3).
+        b.d.mid_word_i=1; b.d.hold_i=1; b.d.eval();
         b.finish_write(1);
+        check(!b.d.hlda_o, "HOLD split a word at an odd address");
         b.start(false,true,false,0x000302,1,0x0056);
         check(b.d.bhe_n_o==1, "odd-word second byte did not use the lower lane");
         b.enter_tc();
         check(b.d.data_oe_o && b.d.data_o==0x0056,
               "odd-word second byte was not driven on D7:D0");
+        b.d.mid_word_i=0; b.d.eval();
         b.finish_write(1);
+        check(b.d.hlda_o, "HOLD was not granted after the whole word");
+        b.d.hold_i=0; b.d.eval(); b.cycle();
 
         std::cout << "PASS: native bus status, byte lanes, word beats, waits, HOLD, LOCK, INTA and halt/shutdown\n";
         return 0;

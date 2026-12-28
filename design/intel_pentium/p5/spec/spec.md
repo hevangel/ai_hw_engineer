@@ -711,7 +711,7 @@ fills off as the manual describes.
 Differences from the chip's timing: a mispredicted branch costs three clocks
 in either pipe (the P5 needs four in V); instructions may pair the first time
 they run from the code cache; many microcoded instructions take more clocks
-than the manual lists; the x87 unit is not pipelined and FXCH does not pair.
+than the manual lists.
 Results do not depend on any of this.
 
 ### Caches and bus
@@ -726,9 +726,21 @@ Results do not depend on any of this.
   parity and BUSCHK#. The write-back of a snooped line has its own path. It
   goes before every other cycle, also with AHOLD high, between locked cycles
   and before a cycle that BOFF# aborted (data book sec. 6.3.3.4 and 6.4).
+* An inquiry that hits a line whose write-back is already on the bus causes no second
+  one (fig. 6-28). HLDA follows HOLD also while BOFF# is low (ch. 5, HLDA), and
+  HOLD waits for a lock only after the first locked cycle has started (sec. 6.3.3.3).
+* No other write-back enters a locked sequence (sec. 6.3.3.4, note). A code miss
+  waits for the lock to end. If the operand is on two pages, both lines leave the
+  data cache before the first locked read (sec. 6.3.3.1.1).
+* Accessed, Dirty and Busy bits are set in a locked read and write. The entry is
+  read again, and only that bit changes (sec. 6.3.3 and 6.3.3.2).
 * Not used or absent: NA# pipelining, SCYC, the cache and TLB test registers
   TR2 to TR11, JTAG, probe mode, self test, functional redundancy checking and
   dual processing (a feature of later parts).
+
+ASSUMPTION: The second read of a descriptor does not repeat the checks of P and the
+type. If S has changed, the byte just read is written back. Page-table entries are
+checked again.
 
 ASSUMPTION: Replacement in the data cache is LRU and prefers invalid ways. HIT#
 answers for a line from the start of its fill, not only after KEN#. A snoop
@@ -785,13 +797,55 @@ BTB hit counts once per branch; FLOPs count x87 arithmetic instructions.
 
 ### x87
 
-`p5_fpu` executes one instruction at a time with the 80-bit format, the three
+`p5_fpu` has the 80-bit format, the three
 precisions and four rounding modes, all six exceptions with their masked and
 unmasked responses, stack faults, C1, and exact FPREM and FPREM1. An
 unmasked exception is reported by the next waiting instruction: #MF with
 CR0.NE, otherwise FERR# and a stop until IGNNE# or an interrupt.
 Transcendentals are computed with about 120 bits and rounded once. Argument
 reduction uses the 66-bit pi of manual sec. 6.2.8.
+
+FNOP updates the instruction pointer (manual, FNOP) and FNSTSW AX does not
+(measured on an Intel processor).
+
+#### FPU pipeline
+
+The common instructions are pipelined as in data book sec. 3.6. They issue
+from U: PF, D1, D2, E (operands), X1, X2, WF (round, write the register), ER
+(status word). An integer pair and an x87 instruction never issue together.
+
+| Instruction | Latency / throughput in clocks |
+|---|---|
+| FADD, FSUB(R), FMUL, with register, m32real or m64real | 3/1; FMUL directly after FMUL one more |
+| FLD m32real, m64real, ST(i); FCHS, FABS; FST ST(i) | 1/1 |
+| FILD | 3/1 |
+| FLD1, FLDZ; FST m32real, m64real | 2/2 |
+| FCOM, FUCOM, FTST | 1 to issue; FNSTSW AX then waits 4 and takes 2 |
+| FDIV with 24, 53 or 64-bit precision | 19, 33, 39 |
+| FSQRT | 70 |
+| FXCH | 0 in V behind a partner, 1 alone |
+
+- Results bypass from X1 (loads and copies) and from WF (arithmetic) to E.
+  FST has no bypass: it starts after the register was written (sec. 3.6.4).
+- FXCH pairs behind FADD, FSUB, FMUL, FDIV, FCOM, FUCOM, FTST, FLD m32real, m64real
+  or ST(i), FCHS and FABS (sec. 3.6.2). It exchanges two entries of a register
+  map and moves no data. An integer instruction after such a pair waits a clock.
+- FDIV and FSQRT continue in the background. Integer instructions run
+  meanwhile, and the next x87 instruction waits.
+- An instruction is safe when no exponent is beyond +-1FFEh and the inexact
+  exception is masked. An unsafe one holds the next x87 instruction in E until
+  its status is final (sec. 3.6.3), so an unmasked exception is always reported by
+  the next waiting instruction, with the FIP and FDP of the faulting one.
+- Everything else runs in the sequencer after the pipeline has drained: other
+  x87 instructions, and the ones above when an operand is a NaN, a denormal or
+  unsupported, infinite in arithmetic, a register is empty or occupied, FST would
+  overflow or underflow, ES is set, or the access misses the data cache.
+  These take more clocks than the manual lists.
+
+ASSUMPTION: Two FXCH in a row do not pair. The data book (sec. 3.6.2) limits the
+first instruction to the set above; a note in manual appendix F says that they
+pair. Zero counts as a safe operand, which the data book does not discuss. FXCH
+clears C1, also when paired. The TOP, tag and pointer updates happen in E.
 
 ASSUMPTION: Where the manual is silent or general, `p5_fpu` follows the Intel
 processor that produced `tb/x87_hw_vectors.txt.xz`:

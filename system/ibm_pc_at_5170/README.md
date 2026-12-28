@@ -118,6 +118,17 @@ through a persistent Verilator simulator (`host/simulator.cpp`):
   syncs, display enable, DAC codes). Every signal of
   `host/ibm_pc_at_5170_vga_host.sv` is in the file. The time axis uses
   41.67 ns per processor clock (AT19). Capturing pauses the machine.
+- **Sound Blaster 16 (OPL3) & batch audio.** The host top
+  (`host/ibm_pc_at_5170_vga_host.sv`) instantiates
+  `src/ibm_pc_at_5170_vga_sb.sv`, which plugs `design/sound_blaster`
+  (`CARD_MODE=3`, base `220h-22Fh`, AdLib mirror `388h-38Bh`, ISA `IRQ 5`,
+  14.31818 MHz `osc_ce_i`) into the AT I/O channel alongside IBM VGA and
+  forwards all fixed-disk (`hd_*`) ports. In batch mode (`--batch=N
+  --out=DIR`), `host/simulator.cpp` records 49,716 Hz 16-bit stereo PCM to
+  `DIR/audio.wav` (exposed by `host/server.py` at `/api/batch/audio.wav`)
+  and writes `status.json`, `frames.json`, and `latest.png` in place to
+  avoid bind-mount rename races. Verified end-to-end with DOS software in
+  VGA Mode 13h driving live OPL3 FM stereo music at `0x228/0x229`.
 - **Batch run.** With `--batch-dir`, the page shows a batch run's live
   status and latest frame and steps or plays through its saved frames.
 

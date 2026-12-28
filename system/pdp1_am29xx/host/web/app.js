@@ -6,6 +6,8 @@
 
 const state = {
   tw: 0,
+  ta: 0,
+  extend: 0,
   ss: 0,
   running: false,
   timer: null,
@@ -43,20 +45,27 @@ function renderSwitches() {
     renderSwitches();
     command(`TW ${state.tw.toString(8)}`);
   });
+  buildBits(el('ta-bits'), 16, state.ta, (bit) => {
+    state.ta ^= 1 << bit;
+    renderSwitches();
+    command(`TA ${state.ta.toString(8)}`);
+  });
   buildBits(el('ss-bits'), 6, state.ss, (bit) => {
     state.ss ^= 1 << bit;
     renderSwitches();
     command(`SS ${state.ss.toString(8)}`);
   });
   el('tw-value').textContent = oct(state.tw, 6);
+  el('ta-value').textContent = oct(state.ta, 6);
+  el('extend').classList.toggle('active', !!state.extend);
   el('ss-value').textContent = oct(state.ss, 2);
 }
 
 function drawPlots(plots) {
   const canvas = el('crt');
   const ctx = canvas.getContext('2d');
-  // The server keeps the full display history, so the canvas is repainted
-  // from scratch; the point count is the history length, not a delta.
+  // The server keeps the most recent points, so the canvas is repainted
+  // from scratch; the point count is what is on the screen, not a delta.
   ctx.fillStyle = '#0b0f0d';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   state.plots = plots.length;
@@ -69,25 +78,26 @@ function drawPlots(plots) {
   el('point-count').textContent = `${state.plots} points`;
 }
 
-// PDP-1 concise typewriter codes (F-16 table) to readable text. Codes the
-// table does not cover are shown as <octal> so nothing is silently dropped.
-const TTY = {
-  0o77: '\n', 0o40: ' ', 0o54: '+', 0o57: '(', 0o55: ')', 0o73: 'x',
-  0o61: 'a', 0o62: 'b', 0o63: 'c', 0o64: 'd', 0o65: 'e', 0o66: 'f',
-  0o67: 'g', 0o70: 'h', 0o71: 'i', 0o41: 'j', 0o42: 'k', 0o43: 'l',
-  0o44: 'm', 0o45: 'n', 0o46: 'o', 0o47: 'p', 0o50: 'q', 0o51: 'r',
-  0o22: 's', 0o23: 't', 0o24: 'u', 0o25: 'v', 0o26: 'w', 0o27: 'x',
-  0o30: 'y', 0o31: 'z', 0o01: '1', 0o02: '2', 0o03: '3', 0o04: '4',
-  0o05: '5', 0o06: '6', 0o07: '7', 0o10: '8', 0o11: '9', 0o00: '0',
-};
-
+// PDP-1 typewriter: FIO-DEC (concise) codes to text. The typewriter holds
+// the case (074 upper, 072 lower) and acts on carriage return (077), tab
+// (036) and backspace (075, shown as nothing here); ribbon codes (034/035)
+// print nothing. Same table as host/fiodec.py (SIMH's fiodec_to_ascii).
+const TTY_LOWER = ' 1234567' + '89\0\f\0\0\0\0' + '0/stuvwx' + 'yz\0,\0\0\t\0' +
+                  '@jklmnop' + 'qr\0\0-)\\(' + '\0abcdefg' + 'hi\0.\0\0\0\n';
+const TTY_UPPER = ' "\'~#!&<' + '>^\0\0\0\0\0\0' + '`?STUVWX' + 'YZ\0=\0\0\t\0' +
+                  '_JKLMNOP' + 'QR\0\0+]|[' + '\0ABCDEFG' + 'HI\0*\0\0\0\n';
 function decodeTty(codes) {
+  // The server sends the whole stream each time; decode it from lower case.
   let out = '';
+  let ttyUpper = false;
   for (const raw of codes) {
     // The harness sends numeric PDP-1 concise codes; accept strings too so a
     // stale server cannot break the panel.
     const code = (typeof raw === 'number' ? raw : raw.charCodeAt(0)) & 0x3f;
-    out += TTY[code] !== undefined ? TTY[code] : '<' + code.toString(8) + '>';
+    if (code === 0o74) { ttyUpper = true; continue; }
+    if (code === 0o72) { ttyUpper = false; continue; }
+    const ch = (ttyUpper ? TTY_UPPER : TTY_LOWER)[code];
+    if (ch !== '\0') out += ch;
   }
   return out;
 }
@@ -104,7 +114,8 @@ function update(stateData) {
   el('cycle-text').textContent = `${stateData.coreCycles * 5} µs · ${stateData.microcycles} microcycles`;
   const halted = !!stateData.halted;
   el('run-lamp').classList.toggle('on', state.running && !halted);
-  el('status-text').textContent = halted ? 'halted' : (state.running ? 'running' : 'stopped');
+  el('status-text').textContent = halted ? (stateData.illegal ? 'halted: illegal instruction' : 'halted')
+    : stateData.readin ? 'reading in' : (state.running ? 'running' : 'stopped');
   drawPlots(stateData.plots || []);
   if (stateData.tty) {
     state.tty = decodeTty(stateData.tty);
@@ -125,10 +136,9 @@ async function poll() {
 async function runBatch() {
   if (!state.running) return;
   try {
-    const reply = await command('RUN 4000');
+    const reply = await command('RUN 40000');
     if (reply.halted) {
       state.running = false;
-      el('run').classList.remove('active');
     }
     await poll();
   } catch (err) {
@@ -140,15 +150,54 @@ async function runBatch() {
 
 function setRunning(on) {
   state.running = on;
-  el('run').classList.toggle('active', on);
   clearTimeout(state.timer);
   if (on) runBatch(); else poll();
 }
 
-el('run').addEventListener('click', () => setRunning(!state.running));
-el('step').addEventListener('click', async () => { setRunning(false); await command('STEP 1'); await poll(); });
+// Console keys. The RTL performs them; the page only presses them. The
+// switches are sent again first, in case the server restarted meanwhile.
+async function press(key, run) {
+  setRunning(false);
+  try {
+    await command(`TA ${state.ta.toString(8)}`);
+    await command(`TW ${state.tw.toString(8)}`);
+    await command(`EXTEND ${state.extend}`);
+    await command(`PRESS ${key}`);
+    if (run) setRunning(true); else await poll();
+  } catch (err) {
+    el('status-text').textContent = `error: ${err.message}`;
+  }
+}
+el('start').addEventListener('click', () => press('START', true));
+el('start-up').addEventListener('click', () => press('START UP', true));
+el('examine').addEventListener('click', () => press('EXAMINE', false));
+el('deposit').addEventListener('click', () => press('DEPOSIT', false));
+el('readin').addEventListener('click', () => press('READIN', true));
+el('stop').addEventListener('click', async () => { setRunning(false); await command('STOP'); await poll(); });
+el('extend').addEventListener('click', () => { state.extend ^= 1; renderSwitches(); });
+el('step').addEventListener('click', async () => {
+  setRunning(false);
+  await command('RESUME');
+  await command('STEP 1');
+  await poll();
+});
+function mounted(name, reply) {
+  el('tape-note').textContent = reply.frames
+    ? `${name}: ${reply.frames} frames in the reader. READ IN loads and starts it.`
+    : `${name}: not mounted (${reply.error || 'cannot read it'}).`;
+}
+el('mount-sw').addEventListener('click', async () => {
+  mounted('Spacewar! 3.1', await command('TAPEBIN tests/data/spacewar.rim'));
+});
+el('tape-file').addEventListener('change', async (event) => {
+  const file = event.target.files[0];
+  if (!file) return;
+  const reply = await fetch('/api/ptape', { method: 'POST', body: file });
+  mounted(file.name, await reply.json());
+  event.target.value = '';
+});
 el('reset').addEventListener('click', async () => { setRunning(false); state.plots = 0; state.tty = ''; el('terminal').textContent = ''; await command('RESET'); await poll(); });
-el('resume').addEventListener('click', async () => { await command('RESUME'); await poll(); });
+el('resume').addEventListener('click', async () => { await command('RESUME'); setRunning(true); });
 el('clear-crt').addEventListener('click', () => { state.plots = 0; drawPlots([]); });
 el('demo').addEventListener('click', async () => {
   setRunning(false);

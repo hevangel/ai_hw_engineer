@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Intel SIM8-01 · Tutorial</title>
+<style>
+body {margin:0 auto; padding:5vh 6vw; max-width:42rem; background:#faf8f1; color:#172c34; font:1.12rem/1.6 system-ui}
+h1 {font: bold clamp(2rem,5vw,3rem)/1.12 Georgia}
+header,h2 {font:bold 1rem monospace; color:#00685e; letter-spacing:.05em; text-transform:uppercase}
+h2 {margin-top:2rem}
+section {margin:2rem 0; padding:1.4rem; border-left:4px solid #007568; background:#e2efe9}
+section h2 {margin:0}
+summary {cursor:pointer; font-weight:bold; color:#005951}
+</style>
+<header>Computer architecture · Intel SIM8-01</header>
+<main>
+<h1>How do you debug a computer with no operating system?</h1>
+<h2>What changed</h2>
+<p>Intel put the 8008, PROM sockets, static RAM and a teletype interface on one development board. A resident monitor let developers load and examine programs.</p>
+<h2>How it works</h2>
+<p>A monitor in PROM survives power loss. It reads terminal input, converts characters to bytes and places them in writable memory. A transfer of control lets the CPU fetch those bytes as instructions.</p>
+<section>
+<h2>Try it on paper or at the panel</h2>
+<p>At the supplied 110 baud terminal, budget 11 bit times for each transmitted character. How long would it take to send 256 bytes as two hexadecimal characters each, excluding separators?</p>
+<details><summary>Check your reasoning</summary>
+<p>The terminal sends ten characters a second. The 512 characters take 51.2 seconds. Fitting the result in 1 KiB of RAM is easier than delivering it quickly.</p></details>
+</section>
+</main>
+<a href="./" onclick="if (history.length === 1) window.close()">Return to the front panel</a>
+</html>

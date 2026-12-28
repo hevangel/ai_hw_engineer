@@ -9,7 +9,20 @@ The image is "addr word" octal pairs plus "start ADDR" (see tb/sim_main.cpp).
 A .s source is assembled first with scripts/pdp10asm.py.
 
 Usage: SIMH_PDP10=<pdp10-ka> python3 scripts/oracle.py FILE [--max N]
-           [--check LO-HI] [--sw N] [--memk K] [--quiet]
+           [--check LO-HI] [--sw N] [--memk K] [--quiet] [--readin TAPE]
+           [--lpt] [--dt TAPE] [--dp DISK] [--as ADDR --acond C] [--cont N]
+
+--readin TAPE starts both machines with the console READ IN key from the
+paper tape TAPE (SIMH "boot ptr", which runs to the HALT) instead of
+depositing the image; the image then only names the ranges to check. The
+paper-tape punch output of the two runs must be identical.
+
+--dp DISK mounts a copy of the RP03 pack image DISK (SIMH disk format) on
+RP10 unit 0 of each machine; the two packs must be identical afterwards.
+
+--as ADDR --acond C set the console address switches and the address
+condition switches (SIMH's AS and ACOND registers); --cont N continues both
+machines after each of the first N stops (an address stop or a HALT).
 
 --memk K runs both machines with K thousand words of core (16-256, a
 multiple of 16; default 256), so references above it are non-existent.
@@ -22,7 +35,7 @@ import sys
 from pathlib import Path
 
 SYSTEM = Path(__file__).resolve().parent.parent
-SIM = SYSTEM / "work/obj/Vpdp10_am29xx"
+SIM = Path(os.environ.get("PDP10_OBJ", SYSTEM / "work/obj")) / "Vpdp10_am29xx"
 SIMH = os.environ.get("SIMH_PDP10", "pdp10-ka")
 
 # SIMH history FLAGS column: FLAGS << 5 | mem_prot << 4 | push_ovf << 3 |
@@ -58,12 +71,34 @@ def ranges_of(words, extra):
     return out + extra
 
 
-def run_rtl(img, work, maxi, sw):
+LPT = False
+DT = None          # DECtape image mounted on unit 0 (a copy per machine)
+DP = None          # RP03 disk pack on RP10 unit 0 (a copy per machine)
+AS = None          # (address switches, address condition switches)
+CONT = 0           # stops to continue from
+
+
+def run_rtl(img, work, maxi, sw, tape=None):
     trace = work / "rtl.trace"
     mem = work / "rtl.mem"
-    out = subprocess.run([str(SIM), "--image", str(img), "--trace", str(trace),
+    src = ["--readin", "--tape", str(tape), "--punch", str(work / "rtl.ptp")] if tape \
+        else ["--image", str(img)]
+    if LPT:
+        src += ["--lpt", str(work / "rtl.lpt")]
+    if DT:
+        shutil.copyfile(DT, work / "rtl.dt")
+        src += ["--dt", f"0:{work / 'rtl.dt'}"]
+    if DP:
+        shutil.copyfile(DP, work / "rtl.dp")
+        src += ["--dp", f"0:{work / 'rtl.dp'}"]
+    if AS:
+        src += ["--as", f"{AS[0]:o}", "--acond", f"{AS[1]:o}"]
+    if CONT:
+        src += ["--cont", str(CONT)]
+    out = subprocess.run([str(SIM)] + src + ["--trace", str(trace),
                           "--memout", str(mem), "--sw", f"{sw:o}", "--memk", str(MEMK),
-                          "--max-micro", str(maxi * 400 + 10000)],
+                          "--max-micro", str(maxi * 400 + 10000 +
+                                             (60000 * tape.stat().st_size // 6 if tape else 0))],
                          capture_output=True, text=True, timeout=1200).stdout
     rows = []
     for line in trace.read_text().splitlines():
@@ -82,15 +117,42 @@ def run_rtl(img, work, maxi, sw):
     return rows, final, memory, out.strip()
 
 
-def run_simh(words, start, work, maxi, sw, ranges):
+def run_simh(words, start, work, maxi, sw, ranges, tape=None):
     cmd = work / "simh.cmd"
     lines = [f"set cpu {MEMK}K", f"set cpu history={min(maxi + 10, 500000)}",
              f"dep 0-{MEMK * 1024 - 1:o} 0"]
     for a in sorted(words):
         lines.append(f"dep {a:o} {words[a]:o}")
     lines.append(f"dep sw {sw:o}")
-    lines.append(f"dep pc {start:o}")
-    lines.append(f"step {maxi}")
+    if LPT:
+        (work / "simh.lpt").unlink(missing_ok=True)
+        lines.append(f"attach lpt {work / 'simh.lpt'}")
+    if DT:
+        shutil.copyfile(DT, work / "simh.dt")
+        lines.append(f"attach dt0 {work / 'simh.dt'}")
+    if DP:
+        shutil.copyfile(DP, work / "simh.dp")
+        lines.append(f"attach dpa0 {work / 'simh.dp'}")
+    if tape:
+        punch = work / "simh.ptp"
+        punch.unlink(missing_ok=True)
+        lines.append(f"attach ptr {tape}")
+        lines.append(f"attach ptp {punch}")
+        lines.append("boot ptr")
+        lines.append("detach ptp")
+    else:
+        lines.append(f"dep pc {start:o}")
+        if AS:
+            lines.append(f"dep as {AS[0]:o}")
+            lines.append(f"dep acond {AS[1]:o}")
+        for _ in range(CONT + 1):
+            lines.append(f"step {maxi}")
+    if LPT:
+        lines.append("detach lpt")
+    if DT:
+        lines.append("detach dt0")
+    if DP:
+        lines.append("detach dpa0")
     lines.append("show cpu history")
     lines.append("ex pc")
     lines.append("ex flags")
@@ -135,14 +197,16 @@ def fmt(row):
     return s + (f" ir={ir:012o}" if ir is not None else "")
 
 
-def compare(img, maxi=20000, sw=0, extra=None, quiet=False):
+def compare(img, maxi=20000, sw=0, extra=None, quiet=False, tape=None):
     # One directory per run so parallel sweeps do not share files.
     work = SYSTEM / "work" / "oracle" / str(os.getpid())
     work.mkdir(parents=True, exist_ok=True)
     words, start = load_image(img)
     ranges = ranges_of(words, extra or [])
-    rrows, rfinal, rmem, rout = run_rtl(img, work, maxi, sw)
-    srows, sregs, smem, sout = run_simh(words, start, work, maxi, sw, ranges)
+    if tape:
+        tape = Path(tape).resolve()
+    rrows, rfinal, rmem, rout = run_rtl(img, work, maxi, sw, tape)
+    srows, sregs, smem, sout = run_simh(words, start, work, maxi, sw, ranges, tape)
     errors = []
     n = min(len(rrows), len(srows))
     for i in range(n):
@@ -158,6 +222,35 @@ def compare(img, maxi=20000, sw=0, extra=None, quiet=False):
             if i > 0:
                 errors.append(f"  previous: {fmt(srows[i - 1])}")
             break
+    if not errors and tape:
+        rp = (work / "rtl.ptp").read_bytes() if (work / "rtl.ptp").exists() else b""
+        sp = (work / "simh.ptp").read_bytes() if (work / "simh.ptp").exists() else b""
+        if rp != sp:
+            errors.append(f"punch differs: rtl {len(rp)} frames {rp[:40]!r}, simh {len(sp)} frames {sp[:40]!r}")
+    if not errors and LPT:
+        rp = (work / "rtl.lpt").read_bytes() if (work / "rtl.lpt").exists() else b""
+        sp = (work / "simh.lpt").read_bytes() if (work / "simh.lpt").exists() else b""
+        if rp != sp:
+            k = next((j for j in range(min(len(rp), len(sp))) if rp[j] != sp[j]),
+                     min(len(rp), len(sp)))
+            errors.append(f"printer output differs at byte {k}: rtl {rp[k:k+40]!r} "
+                          f"simh {sp[k:k+40]!r} (lengths {len(rp)}/{len(sp)})")
+    if not errors and DT:
+        rp = (work / "rtl.dt").read_bytes()
+        sp = (work / "simh.dt").read_bytes()
+        if rp != sp:
+            k = next((j for j in range(min(len(rp), len(sp))) if rp[j] != sp[j]),
+                     min(len(rp), len(sp)))
+            errors.append(f"DECtape image differs at byte {k} (block {k // 1024}, "
+                          f"word {(k % 1024) // 8}; lengths {len(rp)}/{len(sp)})")
+    if not errors and DP:
+        rp = (work / "rtl.dp").read_bytes()
+        sp = (work / "simh.dp").read_bytes()
+        if rp != sp:
+            k = next((j for j in range(min(len(rp), len(sp))) if rp[j] != sp[j]),
+                     min(len(rp), len(sp)))
+            errors.append(f"disk pack differs at byte {k} (sector {k // 1024}, "
+                          f"word {(k % 1024) // 8}; lengths {len(rp)}/{len(sp)})")
     if not errors and len(rrows) != len(srows):
         errors.append(f"trace length rtl={len(rrows)} simh={len(srows)}")
     if not errors:
@@ -181,6 +274,7 @@ def main(argv):
     sw = 0
     extra = []
     quiet = False
+    tape = None
     i = 2
     while i < len(argv):
         if argv[i] == "--max":
@@ -192,6 +286,25 @@ def main(argv):
         elif argv[i] == "--memk":
             global MEMK
             MEMK = int(argv[i + 1]); i += 2
+        elif argv[i] == "--readin":
+            tape = argv[i + 1]; i += 2
+        elif argv[i] == "--lpt":
+            global LPT
+            LPT = True; i += 1
+        elif argv[i] == "--dt":
+            global DT
+            DT = Path(argv[i + 1]).resolve(); i += 2
+        elif argv[i] == "--dp":
+            global DP
+            DP = Path(argv[i + 1]).resolve(); i += 2
+        elif argv[i] == "--as":
+            global AS
+            if i + 3 >= len(argv) or argv[i + 2] != "--acond":
+                raise SystemExit("--as ADDR --acond C")
+            AS = (int(argv[i + 1], 8), int(argv[i + 3], 8)); i += 4
+        elif argv[i] == "--cont":
+            global CONT
+            CONT = int(argv[i + 1]); i += 2
         elif argv[i] == "--quiet":
             quiet = True; i += 1
         else:
@@ -201,7 +314,7 @@ def main(argv):
         subprocess.run([sys.executable, str(SYSTEM / "scripts/pdp10asm.py"), str(img), str(out)],
                        check=True)
         img = out
-    errors = compare(img, maxi, sw, extra, quiet)
+    errors = compare(img, maxi, sw, extra, quiet, tape)
     shutil.rmtree(SYSTEM / "work" / "oracle" / str(os.getpid()), ignore_errors=True)
     if errors:
         print("FAIL")

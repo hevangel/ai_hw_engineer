@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DEC PDP-7 · Tutorial</title>
+<style>
+body {margin:0 auto; padding:5vh 6vw; max-width:42rem; background:#faf8f1; color:#172c34; font:1.12rem/1.6 system-ui}
+h1 {font: bold clamp(2rem,5vw,3rem)/1.12 Georgia}
+header,h2 {font:bold 1rem monospace; color:#00685e; letter-spacing:.05em; text-transform:uppercase}
+h2 {margin-top:2rem}
+section {margin:2rem 0; padding:1.4rem; border-left:4px solid #007568; background:#e2efe9}
+section h2 {margin:0}
+summary {cursor:pointer; font-weight:bold; color:#005951}
+</style>
+<header>Computer architecture · DEC PDP-7</header>
+<main>
+<h1>How do you draw a line without a frame buffer?</h1>
+<h2>What changed</h2>
+<p>The PDP-7 could feed a Type 340 point display from a list in core memory. The machine is also remembered as the home of early UNIX.</p>
+<h2>How it works</h2>
+<p>The display controller interprets commands to position a beam, select intensity and generate points or vectors. This reconstruction reads the list through a core port and emits position and intensity strobes.</p>
+<section>
+<h2>Try it on paper or at the panel</h2>
+<p>On paper describe a square using a starting point and four relative vectors. Which commands would change to move the square ten units to the right?</p>
+<details><summary>Check your reasoning</summary>
+<p>Change the starting x coordinate. Relative moves remain the same. The list records geometry, while a raster image would store samples at many individual locations.</p></details>
+</section>
+</main>
+<a href="./" onclick="if (history.length === 1) window.close()">Return to the front panel</a>
+</html>

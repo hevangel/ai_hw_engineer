@@ -47,7 +47,7 @@ def program(rng: random.Random, n: int) -> str:
             # skipped words are never executed; make sure padding exists
             out.extend(["        cma"] * 3)
         elif r < 0.72:
-            out.append(f"        law {rng.choice([0, 0o7777, 1, 0o4000, 0o1234]):o}")
+            out.append(f"        law{rng.choice(['', ' i'])} {rng.choice([0, 0o7777, 1, 0o4000, 0o1234]):o}")
         elif r < 0.80:
             out.append(f"        {rng.choice(['cla', 'cma', 'cla cma'])}")
         elif r < 0.88:

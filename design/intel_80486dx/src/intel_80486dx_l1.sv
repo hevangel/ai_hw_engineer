@@ -1,4 +1,7 @@
 // Intel 240440-002 §§5.1–5.6 and 7.2.3. One unified L1 lookup per clock.
+// A locked read always goes to the bus and is not cached (§6.3.2).
+// ASSUMPTION: with CR0.NW set, memory can be older than the cache, so a locked
+// access that hits stays in the cache, as every other access does.
 module intel_80486dx_l1 (
     input  logic         clk,
     input  logic         rst_n,
@@ -14,11 +17,13 @@ module intel_80486dx_l1 (
     input  logic         req_write,
     input  logic [3:0]   req_be,
     input  logic [31:0]  req_wdata,
+    input  logic         req_lock,
     output logic         rsp_ready,
     output logic         rsp_data_port,
     output logic [31:0]  rsp_rdata,
 
     output logic         mem_valid,
+    output logic         mem_locked,       // this transfer belongs to a locked sequence
     output logic         mem_fill_first,
     output logic         mem_fill_follow,
     output logic         mem_fill_last,
@@ -36,7 +41,7 @@ module intel_80486dx_l1 (
     logic [31:2] address;
     logic [31:0] write_data, critical_data;
     logic [3:0] byte_enable;
-    logic owner, fill_enabled, discard_fill;
+    logic owner, fill_enabled, discard_fill, locked;
     logic [1:0] beat, fill_word;
     logic [127:0] line_data;
 
@@ -52,7 +57,7 @@ module intel_80486dx_l1 (
     assign snoop = snoop_valid && !no_write_through;
     assign conflicting_snoop = snoop && snoop_addr == address[31:4];
     assign lookup = rst_n && state == IDLE && req_valid && !snoop && !flush_l1;
-    assign immediate_hit = lookup && array_hit && (!req_write || no_write_through);
+    assign immediate_hit = lookup && array_hit && ((!req_write && !req_lock) || no_write_through);
     assign rsp_ready = immediate_hit || (rst_n && state == RESPOND);
     assign rsp_data_port = state == RESPOND ? owner : req_data;
     assign rsp_rdata = state == RESPOND ? critical_data : array_data;
@@ -64,6 +69,7 @@ module intel_80486dx_l1 (
     assign used_way = array_fill ? victim : hit_way;
 
     assign mem_valid = rst_n && (state == READ_FIRST || state == READ_REST || state == WRITE_BUS);
+    assign mem_locked = mem_valid && locked;
     assign mem_fill_first = state == READ_FIRST && fill_enabled;
     assign mem_fill_follow = state == READ_REST;
     assign mem_fill_last = mem_fill_follow && beat == 2'd3;
@@ -110,6 +116,7 @@ module intel_80486dx_l1 (
             byte_enable <= '0;
             owner <= 1'b0;
             fill_enabled <= 1'b0;
+            locked <= 1'b0;
             discard_fill <= 1'b0;
             beat <= '0;
             line_data <= '0;
@@ -120,7 +127,8 @@ module intel_80486dx_l1 (
                     write_data <= req_wdata;
                     byte_enable <= req_be;
                     owner <= req_data;
-                    fill_enabled <= !cache_disable;
+                    fill_enabled <= !cache_disable && !req_lock;
+                    locked <= req_lock;
                     discard_fill <= 1'b0;
                     beat <= '0;
                     state <= req_write ? WRITE_BUS : READ_FIRST;

@@ -1,0 +1,145 @@
+# Differences between the data-sheet RTL and 86Box (submodule commit in
+# external/86box/86Box). Format: part offset rtl=reset/after-00/after-FF 86box=...
+# The reason follows each group. diff.py fails on any line not listed here.
+
+# Identity. AMD data sheet: device 1595h, command 0017h/0007h, revision 04h. 86Box reports the VT82C595 values.
+640 03 rtl=15/15/15 86box=05/05/05
+640 04 rtl=17/17/57 86box=06/06/46
+640 08 rtl=04/04/04 86box=00/00/00
+
+# 86Box shares one write path across VIA host bridges; these offsets belong to later chips and are reserved on the AMD-640 (table 7-5).
+640 77 rtl=00/00/00 86box=00/00/c0
+640 78 rtl=00/00/00 86box=00/00/d5
+640 79 rtl=00/00/00 86box=00/00/fc
+640 7a rtl=00/00/00 86box=00/00/89
+640 7e rtl=00/00/00 86box=00/00/3f
+640 7f rtl=00/00/00 86box=00/00/ff
+640 80 rtl=00/00/00 86box=00/00/8f
+640 84 rtl=00/00/00 86box=00/00/f0
+640 88 rtl=00/00/00 86box=00/00/07
+640 89 rtl=00/00/00 86box=00/00/f0
+640 8a rtl=00/00/00 86box=00/00/ff
+640 8b rtl=00/00/00 86box=00/00/ff
+640 a8 rtl=00/00/00 86box=00/00/03
+640 a9 rtl=00/00/00 86box=00/00/03
+640 ac rtl=00/00/00 86box=00/00/0f
+640 ad rtl=00/00/00 86box=00/00/0f
+640 fd rtl=00/00/00 86box=00/00/ff
+640 fe rtl=00/00/00 86box=00/00/ff
+640 ff rtl=00/00/00 86box=00/00/ff
+
+# 86Box sizes rows from SPD data and ignores BIOS writes to the ending-address registers; the data sheet makes them read/write.
+640 5a rtl=01/00/ff 86box=01/01/01
+640 5b rtl=01/00/ff 86box=01/01/01
+640 5c rtl=01/00/ff 86box=01/01/01
+640 5d rtl=01/00/ff 86box=01/01/01
+640 5e rtl=01/00/ff 86box=01/01/01
+640 5f rtl=01/00/ff 86box=01/01/01
+
+# 86Box resets 58h-59h to 05h/02h; data sheet table 7-4 gives 40h/05h.
+640 58 rtl=40/00/ee 86box=05/01/ef
+
+# 32-bit width and reserved registers: read/write in the data sheet, read-only zero in 86Box for this chip.
+640 67 rtl=00/00/ff 86box=00/00/00
+640 68 rtl=00/00/ff 86box=00/00/00
+640 69 rtl=00/00/ff 86box=00/00/00
+
+# Reserved-bit handling: the RTL keeps the data sheet's reserved and fixed bits read-only (or read/write where stated); 86Box masks differ.
+640 0d rtl=00/00/f8 86box=00/00/07
+640 0f rtl=00/00/00 86box=00/00/cf
+640 50 rtl=20/00/fb 86box=00/00/fb
+640 52 rtl=02/00/f7 86box=02/02/f7
+640 54 rtl=00/00/ff 86box=00/00/07
+640 56 rtl=00/00/ff 86box=00/00/00
+640 57 rtl=00/00/ff 86box=00/00/00
+640 59 rtl=05/00/e7 86box=02/00/e7
+640 60 rtl=00/00/3f 86box=00/00/ff
+640 66 rtl=00/00/87 86box=00/00/8f
+640 6b rtl=00/00/c0 86box=01/01/c1
+640 6c rtl=00/00/ef 86box=00/00/ff
+640 6e rtl=00/00/bf 86box=00/00/ff
+640 6f rtl=00/00/00 86box=00/00/ff
+640 71 rtl=20/20/ff 86box=00/00/df
+640 72 rtl=00/00/7f 86box=00/00/ff
+645.0 06 rtl=00/00/00 86box=00/00/ff
+645.0 41 rtl=00/00/28 86box=00/00/ff
+645.0 42 rtl=00/00/8f 86box=00/00/cf
+645.0 44 rtl=00/00/08 86box=00/00/ff
+645.0 46 rtl=00/00/13 86box=00/00/ff
+645.0 47 rtl=00/00/f7 86box=00/00/fe
+645.0 48 rtl=01/00/0f 86box=01/00/ff
+645.0 4a rtl=04/00/cf 86box=04/00/ff
+645.0 50 rtl=24/24/24 86box=24/00/ff
+645.0 58 rtl=00/00/0f 86box=00/00/ff
+645.0 59 rtl=04/00/07 86box=04/00/ff
+645.0 5b rtl=00/00/02 86box=00/00/ff
+645.0 5c rtl=00/00/00 86box=00/00/ff
+645.1 04 rtl=80/80/85 86box=80/00/85
+645.1 06 rtl=80/80/80 86box=80/00/ff
+645.1 09 rtl=8a/8a/8f 86box=8f/8a/8f
+645.1 0d rtl=20/00/ff 86box=00/00/ff
+645.1 13 rtl=00/00/00 86box=00/00/ff
+645.1 17 rtl=00/00/00 86box=00/00/ff
+645.1 1b rtl=00/00/00 86box=00/00/ff
+645.1 1f rtl=00/00/00 86box=00/00/ff
+645.1 3d rtl=00/00/00 86box=00/00/01
+645.1 42 rtl=09/09/09 86box=09/00/ff
+645.1 43 rtl=3a/00/ff 86box=3a/10/ff
+645.1 44 rtl=68/00/ff 86box=68/00/7b
+645.1 45 rtl=00/00/ff 86box=00/00/40
+645.1 46 rtl=c0/00/ff 86box=c0/00/f3
+645.1 47 rtl=00/00/00 86box=00/00/ff
+645.1 50 rtl=03/00/ff 86box=03/00/e3
+645.1 51 rtl=03/00/ff 86box=03/00/e3
+645.1 52 rtl=03/00/ff 86box=03/00/e3
+645.1 53 rtl=03/00/ff 86box=03/00/e3
+645.2 3c rtl=00/00/ff 86box=00/00/0f
+645.2 44 rtl=c2/c2/c2 86box=00/00/ff
+645.2 45 rtl=00/00/00 86box=00/00/ff
+645.2 47 rtl=0c/0c/0c 86box=00/00/00
+645.2 c1 rtl=20/20/20 86box=20/00/20
+
+# Revision ID: the data sheets give the RTL value; 86Box reports the stepping of the VIA part it was checked against.
+645.0 08 rtl=00/00/00 86box=47/47/47
+645.1 08 rtl=00/00/00 86box=06/06/06
+645.2 08 rtl=00/00/00 86box=02/02/02
+645.3 08 rtl=00/00/00 86box=10/10/10
+
+# Distributed DMA base registers: in the AMD-645 data sheet, not stored by 86Box for the 586B.
+645.0 60 rtl=00/00/f8 86box=00/00/00
+645.0 61 rtl=00/00/ff 86box=00/00/00
+645.0 62 rtl=00/00/f8 86box=00/00/00
+645.0 63 rtl=00/00/ff 86box=00/00/00
+645.0 64 rtl=00/00/f8 86box=00/00/00
+645.0 65 rtl=00/00/ff 86box=00/00/00
+645.0 66 rtl=00/00/f8 86box=00/00/00
+645.0 67 rtl=00/00/ff 86box=00/00/00
+645.0 6a rtl=00/00/f8 86box=00/00/00
+645.0 6b rtl=00/00/ff 86box=00/00/00
+645.0 6c rtl=00/00/f8 86box=00/00/00
+645.0 6d rtl=00/00/ff 86box=00/00/00
+645.0 6e rtl=00/00/f8 86box=00/00/00
+645.0 6f rtl=00/00/ff 86box=00/00/00
+
+# 5Ah reads the XD-bus power-up straps (the XD_STRAPS parameter here).
+645.0 5a rtl=05/05/05 86box=00/00/ff
+
+# 58h-5Fh reserved, default A8h in AMD table 6-15; zero in 86Box.
+645.1 58 rtl=a8/a8/a8 86box=00/00/00
+645.1 59 rtl=a8/a8/a8 86box=00/00/00
+645.1 5a rtl=a8/a8/a8 86box=00/00/00
+645.1 5b rtl=a8/a8/a8 86box=00/00/00
+645.1 5c rtl=a8/a8/a8 86box=00/00/00
+645.1 5d rtl=a8/a8/a8 86box=00/00/00
+645.1 5e rtl=a8/a8/a8 86box=00/00/00
+645.1 5f rtl=a8/a8/a8 86box=00/00/00
+
+# Function 3: AMD documents an I/O base at 20h; the VT82C586B model keeps it at 48h with a different pin configuration register.
+645.3 04 rtl=00/00/01 86box=00/00/00
+645.3 0d rtl=16/00/ff 86box=00/00/ff
+645.3 20 rtl=01/01/01 86box=00/00/00
+645.3 21 rtl=00/00/ff 86box=00/00/00
+645.3 40 rtl=c0/00/c0 86box=20/00/ff
+645.3 44 rtl=00/00/ff 86box=00/00/fb
+645.3 48 rtl=00/00/00 86box=01/01/01
+645.3 49 rtl=00/00/00 86box=00/00/ff

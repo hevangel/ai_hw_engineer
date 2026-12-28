@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SCELBI 8H · Tutorial</title>
+<style>
+body {margin:0 auto; padding:5vh 6vw; max-width:42rem; background:#faf8f1; color:#172c34; font:1.12rem/1.6 system-ui}
+h1 {font: bold clamp(2rem,5vw,3rem)/1.12 Georgia}
+header,h2 {font:bold 1rem monospace; color:#00685e; letter-spacing:.05em; text-transform:uppercase}
+h2 {margin-top:2rem}
+section {margin:2rem 0; padding:1.4rem; border-left:4px solid #007568; background:#e2efe9}
+section h2 {margin:0}
+summary {cursor:pointer; font-weight:bold; color:#005951}
+</style>
+<header>Computer architecture · SCELBI 8H</header>
+<main>
+<h1>How much memory does an address promise?</h1>
+<h2>What changed</h2>
+<p>The 8H brought an Intel 8008 into a small hobbyist chassis with up to 4 KiB on the basic memory boards. The later 8B had room for a memory expansion card.</p>
+<h2>How it works</h2>
+<p>The CPU can generate 14 address bits. A board decodes the high bits to decide whether to respond and uses the lower bits to pick a byte. Address space can include locations with no storage installed.</p>
+<section>
+<h2>Try it on paper or at the panel</h2>
+<p>Assume four contiguous KiB at address zero. Is 1000 hexadecimal the last usable byte? Compare the number of address bits needed here with the full processor range.</p>
+<details><summary>Check your reasoning</summary>
+<p>The last installed byte is 0FFF. Twelve bits select the 4096 bytes. Two additional bits let the CPU distinguish four such regions.</p></details>
+</section>
+</main>
+<a href="./" onclick="if (history.length === 1) window.close()">Return to the front panel</a>
+</html>

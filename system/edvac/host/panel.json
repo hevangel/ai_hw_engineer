@@ -1,0 +1,29 @@
+{
+  "id": "edvac",
+  "title": "EDVAC",
+  "year": "1951",
+  "issue": 508,
+  "source": "https://archives.upenn.edu/collections/finding-aid/upd8_4/",
+  "summary": "44-bit serial binary computer with mercury delay-line memory and four-address instructions",
+  "why": "A ballistic calculation required a sequence of operations on different quantities. EDVAC could specify both operands, the destination and the following instruction together.",
+  "instrument": "Delay tanks",
+  "lesson": "Follow the four addresses. The first addition sends 12 + 8 to 12 and jumps to order 3. That order subtracts 8 and sends 12 to location 13. Watch which orders are skipped.",
+  "limits": "44-bit teaching layout with four ten-bit addresses and a four-bit function. Add, subtract and stop only. Parallel store and modular integers.",
+  "link": "https://github.com/hevangel/ai_engineer/issues/508",
+  "width": 44,
+  "depth": 1024,
+  "image": {
+    "0": "10280b03003",
+    "3": "20300b03405",
+    "5": "0",
+    "10": "c",
+    "11": "8"
+  },
+  "watch": 13,
+  "expected": "c",
+  "end": 5,
+  "fmt": "four",
+  "start": 0,
+  "task": "Follow four addresses",
+  "experiment": "Put F at location 10. After adding and removing 8 the answer should be 15."
+}

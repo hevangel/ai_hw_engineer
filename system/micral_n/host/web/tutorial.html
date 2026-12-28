@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Micral N · Tutorial</title>
+<style>
+body {margin:0 auto; padding:5vh 6vw; max-width:42rem; background:#faf8f1; color:#172c34; font:1.12rem/1.6 system-ui}
+h1 {font: bold clamp(2rem,5vw,3rem)/1.12 Georgia}
+header,h2 {font:bold 1rem monospace; color:#00685e; letter-spacing:.05em; text-transform:uppercase}
+h2 {margin-top:2rem}
+section {margin:2rem 0; padding:1.4rem; border-left:4px solid #007568; background:#e2efe9}
+section h2 {margin:0}
+summary {cursor:pointer; font-weight:bold; color:#005951}
+</style>
+<header>Computer architecture · Micral N</header>
+<main>
+<h1>How do switches redirect execution?</h1>
+<h2>What changed</h2>
+<p>This early microprocessor system used a modular Pluribus for control applications. Its optional console can substitute bytes during 8008 fetches.</p>
+<h2>How it works</h2>
+<p>The boot EPROM expects a disk. Substitution supplies a jump instead. The CPU decodes 44 hex as JMP and consumes the low address byte followed by the high byte. The monitor lives in ROM near the top of the 14-bit address space.</p>
+<section>
+<h2>Try it on paper or at the panel</h2>
+<p>In AUTO enable SUB and step in CYCLE mode with 44, 30 and 3B hex in order. Disable SUB and resume AUTO. Where does the prompt come from?</p>
+<details><summary>Check your reasoning</summary>
+<p>The target is 0x3B30, inside the MIC-01 monitor. The prompt arrives on the teletype. Leaving SUB on would also replace the monitor instructions.</p></details>
+</section>
+</main>
+<a href="./" onclick="if (history.length === 1) window.close()">Return to the front panel</a>
+</html>

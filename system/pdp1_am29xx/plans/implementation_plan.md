@@ -25,13 +25,14 @@ display-break path remain open. Issue
 6. **Oracle** — done. SIMH PDP-1 built in a pinned Ubuntu container and driven
    through `show cpu history`; the RTL trace is compared instruction by
    instruction.
-7. **Web panel and waveform** — done: registers, switches, tape/keyboard
+7. **Web panel and waveform** — done: registers, switches, console keys
+   (START, STOP, CONTINUE, EXAMINE, DEPOSIT, READ IN), tape upload, keyboard
    queues, display canvas, typewriter, FST capture and Surfer embedding.
-8. **Authentic software** — open. Spacewar! 4.1 (`sw41f.rim`) is archived with
-   provenance; running it needs the paper-tape read-in path and display break
-   timing that the current build does not yet provide.
-9. **Formal properties** — open. The glue contracts (guard bits, EAC loop,
-   overflow, shift fill) are written down but not yet in an SBY task.
+8. **Authentic software** — Spacewar! 3.1 done: boots from its RIM tape and
+   plots the same points as SIMH, idle and with control-box input. Spacewar!
+   4.1 (`sw41f.rim`) is archived with provenance but not run.
+9. **Formal properties** — done: `scripts/run_formal.py` proves every
+   instruction (except `xct` and `iot`) on the real microcode and slices.
 
 ## Design decisions and why
 
@@ -53,8 +54,5 @@ display-break path remain open. Issue
 
 ## Open work, in order
 
-1. Paper-tape read-in mode and the RIM loader, so `sw41f.rim` boots.
-2. Display frame timing and the sequence-break entry/exit path that Spacewar!
-   uses (`lsm`/`tyi` in the break handler).
-3. SBY tasks for the guard-bit, EAC, overflow and shift contracts.
-4. Re-run the full oracle suite over the authentic programs once they boot.
+1. Run Spacewar! 4.1.
+2. Extend the instruction proof to `xct`, extend mode and sequence breaks.

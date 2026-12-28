@@ -1,12 +1,15 @@
 # Verification report — PDP-10 (KA10) Am29xx reconstruction
 
-Date: 2026-12-10, DEC diagnostics added 2026-12-12. Issue [hevangel/ai_engineer#469](https://github.com/hevangel/ai_engineer/issues/469).
+Date: 2026-12-10, DEC diagnostics added 2026-12-12, paper tape, READ IN, the
+line printer, DECtape, the console address switches and the RP10 disk added 2026-12-14. Issue [hevangel/ai_engineer#469](https://github.com/hevangel/ai_engineer/issues/469).
 
 ## Reference
 
 The behavioural reference is SIMH's KA10 (`kx10_cpu.c` built for the KA,
-`kx10_cty.c`), an independent C implementation that shares no code with this
-RTL. The floating-point microcode follows SIMH's algorithms step for step,
+`kx10_cty.c`, `kx10_pt.c`, `kx10_lp.c`, `kx10_dt.c`), an independent C implementation
+that shares no code with this RTL. The oracle is SIMH at a pinned commit
+with one patch to its event queue (finding 16), built by
+`scripts/build_simh_oracle.sh`. The floating-point microcode follows SIMH's algorithms step for step,
 and a small Python port of SIMH's FMP/FDVL/fnorm code was used to check
 intermediate values while debugging; SIMH itself remains the oracle for every
 result in this report.
@@ -18,7 +21,15 @@ result in this report.
   trace, row by row;
 * the final PC and flags;
 * the accumulators and every 64-word block of memory that the program image
-  touches.
+  touches;
+* with `--readin TAPE`, the program comes in by READ IN from a paper tape on
+  both machines (SIMH `boot ptr`), and the punched tapes are compared byte for
+  byte;
+* with `--lpt`, the printed files are compared byte for byte;
+* with `--dt TAPE`, both machines mount a copy of the DECtape image on unit
+  0, and the images are compared byte for byte after the run;
+* with `--dp DISK`, both machines mount a copy of the RP03 pack image on
+  RP10 drive 0, and the packs are compared byte for byte after the run.
 
 The second reference is DEC's own **KA10 processor diagnostics**
 (MAINDEC-10-DAKAA..DAKDB, January 1977, from the KLAD pack hosted at
@@ -41,7 +52,7 @@ Subroutine Program (MAINDEC-10-DDQDA, SUBRTN), loaded the same way.
 | Random mixed programs vs SIMH | all groups, 300 instructions, seeds 1-20 | 20 / 20 identical |
 | DEC KA10 diagnostics | `sh scripts/run_diags.sh` | 21 / 21 PASS in 2 min 59 s (table below) |
 | Mutation check | JFFO of zero made to store ones in AC+1 | DAKAM reports `C(AC+1) FAILED`, fault AM30101; microcode restored |
-| Synthesis | `sh scripts/run_synth.sh` | 21,106 cells, 648 latch bits (the nine slices' A/B latches), `check` clean, Yosys 0.33 |
+| Synthesis | `sh scripts/run_synth.sh` | 63,377 cells (the RP10 with its eight drives' state is 28,489 of them, the TD10 9,269), 648 latch bits (the nine slices' A/B latches), `check` clean, Yosys 0.33 |
 | Front panel | `sh scripts/run_panel.sh`, LOAD DEMO, START, type `hi` | banner, 1!..12!, H(10) × 1000 = 2928 and the echo on the teletype |
 | Waveform | `Vpdp10_am29xx --fst work/waveform.fst --fst-cycles 4000` | FST written |
 
@@ -52,7 +63,12 @@ Subroutine Program (MAINDEC-10-DDQDA, SUBRTN), loaded the same way.
 | `uuo` | LUUOs with indexing and indirection, unassigned codes, MUUO | 26 |
 | `user` | DATAO APR relocation, JRST 1 into user mode, relocated stores, user I/O trap, MUUO from user mode, return to user | 15 |
 | `fp` | every FP opcode and mode, rounding ties, FSC, UFA, DFN, unnormalized operands, exponent overflow/underflow, divide check | 50 |
-| `pi` (`--max 200000`) | interrupt-driven CTY output on channel 1: CONO/DATAO/CONSZ, JSR at 42, JEN, PI hold/restore | 16,333 |
+| `pi` (`--max 200000`) | interrupt-driven CTY output on channel 1: CONO/DATAO/CONSZ, JSR at 42, JEN, PI hold/restore | 14,328 |
+| `ptape` (`--readin`) | READ IN from a RIM10 tape; reader ASCII polled, binary by BLKI on channel 2 with the pointer counting out; punch ASCII and binary; reading past the end of the tape; DATAI with DONE clear | 134,865 |
+| `dtape` (`--dt`) | TD10 with a TU55 on unit 0: forward search with the block numbers by interrupt, READ of a block by BLKI, WRITE DATA of the next by BLKO, stop, reverse READ of a part block, job-done interrupts, select of a unit with no tape (ILLEGAL, SELECT ERROR), DATAI DTS | 151,365 |
+| `abrk` (`--as 2000 --acond C`) | console address switches at 2000: ADDRESS BREAK on data fetch, write and instruction fetch, each logging 25 kinds of reference (MOVE/MOVEM/ADD/ADDM, AOS, SKIP, EXCH, HRRM, HLL, TDNE, indirect and indexed, XCT, JRST, ILDB/LDB/IBP/DPB, PUSH/POP, BLT, MOVES, FADM, CONI) and taking the flag as an APR interrupt; ADDRESS STOP on fetch and write (20 stops continued) and on data fetch (14) | 260 / 260 / 251 / 241 / 150 |
+| `dpk` (`--dp`, `--memk 64`) | RP10 with an RP03 on drive 0, every operation ending in an interrupt on channel 4 that logs CONI and DATAI: attention at start, seek, write of 192 words from a channel program with a jump (a short sector zero-filled), read back with 8 words skipped, search error, sector error, a drive with no pack, DATAO while busy, stop by CONO, control word stored by CONO, missing core (NXM), recalibrate, a seek past cylinder 256, read and write across the end of the cylinder, read of sector 0, write header refused, no-op | 20,918 |
+| `lpt` (`--lpt`) | LP10: clear, polled DATAO, tabs, CR/LF, form feed, DEL escape, a line past 132 columns, the vertical skip codes, DATAO while busy, clear mid-line, output by interrupt on channel 3 started by CONO with DONE set | 2,489 |
 
 The random generator (`scripts/gen_fuzz.py`) draws from eleven instruction
 groups (move, boolean, half-word, test, arithmetic, jumps, multiply/divide,
@@ -123,12 +139,11 @@ tool, not by reading the RTL.
    Each run now has its own directory.
 8. **SIMH history formatting.** SIMH's result column widens past 12 digits
    for some byte instructions; the parser accepts any width.
-9. **SIMH's first device event.** The first CTY completion after `step`
-   lands up to about 80 counts later in SIMH than the same interval later in
-   the run. The interval between later completions matches exactly. The
-   offset shrinks to zero when the first DATAO comes about 2,000 loop passes
-   into the run, so the PI test idles first. This is SIMH's start-of-run
-   event-queue accounting, not CTY behaviour.
+9. **SIMH's first device event (superseded by 16).** The first report put
+   a varying CTY interrupt down to SIMH's wall-clock calibration, made the
+   PI test idle for 2,000 loop passes and let `run_all.sh` retry it three
+   times. That explanation was wrong; finding 16 has the cause. The idle
+   loop and the retries are gone.
 10. **Random programs that never stop.** AOS/SOS aimed at code turned a jump
     into a jump to itself; the generator gives forward code targets only to
     jumps.
@@ -155,6 +170,43 @@ Found by DEC's diagnostics after the first report (post-mortem in
     skipped, leaving zero words in DAKAC; and the Subroutine Program's
     listing holds a second, user-mode assembly that had to be cut off.
 
+Found while adding the peripherals (post-mortem in
+[failure_notes/2026-12-14-pdp10-device-timing-oracle.md](../../../failure_notes/2026-12-14-pdp10-device-timing-oracle.md)):
+
+16. **SIMH drops counts when an event fires late.** SIMH processes its
+    event queue only at the top of the instruction loop and after an
+    effective-address step, but a core reference also counts down, so an
+    event can fall due inside an instruction and run a few counts late.
+    `sim_process_event` then sets the next event's countdown from the
+    queue without keeping those counts, so every later event moves later
+    by them. The KA10 always has its wall-clock-calibrated clock and the
+    console poll in the queue; how late they run differs from run to run,
+    and so did every device completion queued behind them (the paper-tape
+    BLKI interrupts moved by an instruction in four runs out of four, the
+    CTY interrupts now and then). `scripts/simh_event_catchup.py` keeps the
+    late counts, so each event falls due at its own time; four runs are then
+    identical, and the RTL matches them with no idle and no retry. The
+    patch changes only SIMH's queue arithmetic, not any device or CPU code.
+17. **DATAO started its device one count early.** SIMH's DATAO reads its
+    word from core (one count) before it calls the device, and the
+    completion counts from there; the RTL counted from before the read.
+    The line printer's interrupt test caught it (an interrupt one
+    instruction early); the CTY and punch had the same fault, hidden
+    because their tests poll in two-instruction loops or happened to fall
+    on the right side of a check point. DATAO now starts its unit from the
+    time that includes the read (A15).
+18. **Mode of a paper-tape read.** The reader first chose ASCII or binary
+    when the read started; SIMH's `ptr_svc` looks at the status register
+    when the read completes. The reader now prepares both answers while the
+    read is in progress (A13).
+
+19. **IBP's pointer read is a modify read.** The first address-break run
+    classed IBP's read of its pointer as a data fetch; on the KA10 build
+    SIMH's IBP falls through into the ILDB code, which reads the pointer
+    with its modify argument set, so the read counts as a write. The
+    microcode now tags that read `rmw=ONE` for all three byte-increment
+    instructions. Found by the oracle while the feature was being built.
+
 ## SIMH behaviours reproduced, and ones avoided
 
 * ASH and ASHC detect overflow with 64-bit C shifts, which lose bits for
@@ -164,6 +216,9 @@ Found by DEC's diagnostics after the first report (post-mortem in
 * FDV, FDVR and so on store nothing when the dividend fraction is zero
   (except the word 400000,,0); divide check sets OVR, FOV and DCK and stores
   nothing.
+* After an address stop between ILDB's two passes, CONTINUE re-reads the
+  pointer (SIMH clears BYF5 when it starts), so a data-fetch stop on the
+  pointer stops again every time; the RTL does the same (A19).
 * SIMH's FDV loops forever when a rounded quotient reaches exactly 2^27
   (dividend just under twice the divisor). The RTL behaves the same way; the
   case needs a quotient within one unit of 2^29 and has not come up in the
@@ -191,10 +246,15 @@ unfixed model fails the fuzz seeds against SIMH.
 
 ## Boundaries
 
-* Devices: only APR, PI and the console teletype. The paper-tape reader and
-  punch, line printer, DECtape and disks are not built, so DEC's diagnostics
-  are loaded directly into memory from their listings rather than read in
-  from tape, and no monitor has been run.
+* Devices: APR, PI, the console teletype, the paper-tape reader and punch
+  (with READ IN), the LP10 line printer and the TD10 DECtape control with
+  eight transports, the RP10 disk control with eight RP03 drives on a DF10
+  channel, and the console address switches. No monitor has been run, and
+  DEC's diagnostics are still loaded directly into memory from their
+  listings rather than read in from tape or disk.
+* The printer mechanism (132 columns, the 66-line form, the carriage-control
+  codes) is modelled in the host bench, as SIMH models it in `lpt_svc`; the
+  RTL is the LP10 controller and hands over seven-bit characters.
 * The APR clock is tested functionally only (SIMH runs it from wall time).
 * There is no formal property set for the system.
 * Nothing claims timing fidelity to the 1967 machine. The microcycle count
@@ -202,9 +262,17 @@ unfixed model fails the fuzz seeds against SIMH.
 
 ## Reproduction
 
-SIMH's KA10 must be built from the SIMH sources (`make pdp10-ka`) and named
-through `SIMH_PDP10`:
+The oracle is SIMH's KA10 at a pinned commit with the event-queue patch of
+finding 16. `scripts/build_simh_oracle.sh DIR` clones, patches and builds
+it; name the result through `SIMH_PDP10`:
 
 ```bash
-SIMH_PDP10=/path/to/BIN/pdp10-ka sh system/pdp10_am29xx/scripts/run_all.sh
+sh system/pdp10_am29xx/scripts/build_simh_oracle.sh /tmp/simh
 ```
+
+```bash
+SIMH_PDP10=/tmp/simh/BIN/pdp10-ka sh system/pdp10_am29xx/scripts/run_all.sh
+```
+
+An unpatched SIMH still runs the tests, but the interrupt-driven ones
+(`pi`, `ptape`, `lpt`) can then differ from run to run by an instruction.

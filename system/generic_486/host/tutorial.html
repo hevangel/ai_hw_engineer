@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Generic 486 · Socket 3 · Tutorial</title>
+<style>
+body {margin:0 auto; padding:5vh 6vw; max-width:42rem; background:#faf8f1; color:#172c34; font:1.12rem/1.6 system-ui}
+h1 {font: bold clamp(2rem,5vw,3rem)/1.12 Georgia}
+header,h2 {font:bold 1rem monospace; color:#00685e; letter-spacing:.05em; text-transform:uppercase}
+h2 {margin-top:2rem}
+section {margin:2rem 0; padding:1.4rem; border-left:4px solid #007568; background:#e2efe9}
+section h2 {margin:0}
+summary {cursor:pointer; font-weight:bold; color:#005951}
+</style>
+<header>Computer architecture · Generic 486 · Socket 3</header>
+<main>
+<h1>What moved inside the processor?</h1>
+<h2>What changed</h2>
+<p>The 486 brought an on-chip cache and a five-stage integer pipeline to mainstream x86 PCs. DX models also integrated the x87 floating-point unit. An SX could run integer software while leaving floating-point work to software or an upgrade.</p>
+<h2>How it works</h2>
+<p>A cache hit can supply an instruction without another external memory transaction. A DX2 can run its core at twice the external clock, so repeated hits matter. ISA cards still operate on the slower peripheral bus. This lab exposes feature differences through CPUID, without simulating those timings.</p>
+<section>
+<h2>Trace the RTL board</h2>
+<p>Power off, choose Repository RTL and Cyrix Cx486DX, then power on. The first line shows the value in DX at reset. Why read that value before probing the cards?</p>
+<details><summary>Check the register and bus</summary>
+<p>This model starts with DX equal to 0x041A. The ROM saves it before loading port addresses into DX for IN and OUT. Save 256 clocks and look for valid I/O reads of port 0x64. They repeat because the monitor polls keyboard status while waiting for a character.</p></details>
+</section>
+<section>
+<h2>Compare QEMU profiles</h2>
+<p>Boot the Intel 486DX. Record Family, Model and x87 FPU. Power off, choose the SX and add a Sound Blaster. Boot again. Which change explains the FPU result?</p>
+<details><summary>Check your reasoning</summary>
+<p>Family stays 4 and the model changes. The SX profile clears bit 0 of CPUID leaf 1 EDX. An ISA sound card cannot change CPU flags. Early physical 486 chips could lack CPUID altogether.</p></details>
+</section>
+</main>
+<a href="./" onclick="if (history.length === 1) window.close()">Return to the front panel</a>
+</html>

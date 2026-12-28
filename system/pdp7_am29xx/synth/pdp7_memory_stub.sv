@@ -14,7 +14,9 @@ module pdp7_memory (
     input  logic [14:0] host_addr_i,
     input  logic [17:0] host_wdata_i,
     input  logic        host_we_i,
-    output logic [17:0] host_rdata_o
+    output logic [17:0] host_rdata_o,
+    input  logic [14:0] dpy_addr_i,
+    output logic [17:0] dpy_rdata_o
 );
   logic [17:0] word_q;
   always_ff @(posedge clk_i) begin
@@ -22,4 +24,5 @@ module pdp7_memory (
   end
   assign cpu_rdata_o = word_q;
   assign host_rdata_o = word_q;
+  assign dpy_rdata_o = word_q ^ {3'd0, dpy_addr_i};   // keep the display fetch path
 endmodule

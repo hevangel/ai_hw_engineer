@@ -61,6 +61,13 @@ def main(names):
             if (a["pc"], a["ac"], a["io"], a["ov"], a["pf"]) != (b["pc"], b["ac"], b["io"], b["ov"], b["pf"]):
                 mismatch = index
                 break
+        # A trace that stops early (one side halted, the other ran on) is a
+        # mismatch at the first instruction only one side executed.
+        if mismatch is None and len(rtl) != len(simh):
+            print(f"{name}: MISMATCH in length: rtl={len(rtl)} simh={len(simh)} "
+                  f"(the first {count} instructions match)")
+            failures += 1
+            continue
         if mismatch is None:
             print(f"{name}: {count} instructions match SIMH (pc/ac/io/ov/pf); "
                   f"rtl={len(rtl)} simh={len(simh)}")

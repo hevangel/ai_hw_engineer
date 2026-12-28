@@ -1,0 +1,508 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Early computers</title>
+  <link rel="stylesheet" href="panel.css" />
+  <header>
+    <div class="brand">
+      <i></i> EARLY COMPUTERS &nbsp; / &nbsp; <span id="year"></span>
+    </div>
+    <nav>
+      <button id="consoleTab" aria-pressed="true">Console</button
+      ><button id="tutorialTab" aria-pressed="false">Tutorial</button>
+    </nav>
+  </header>
+  <main>
+    <h1 id="name"></h1>
+    <p id="summary"></p>
+    <p id="error" role="alert"></p>
+    <section id="console">
+      <div class="columns">
+        <div class="chassis">
+          <div class="plate">
+            <b id="instrument"></b><span id="status" role="status"></span>
+          </div>
+          <canvas
+            id="face"
+            width="1280"
+            height="590"
+            aria-label="Operator display"
+          ></canvas>
+          <div id="controls">
+            <button id="reset">Reset</button><button id="step">Step</button
+            ><button id="run">Run</button>
+          </div>
+        </div>
+        <aside>
+          <div class="label" id="kind"></div>
+          <h2 id="task"></h2>
+          <p id="lesson"></p>
+          <div class="meters">
+            <div>Order<output id="pc"></output></div>
+            <div>Steps<output id="count"></output></div>
+            <div id="watch">Result<output id="answer"></output></div>
+          </div>
+          <form id="edit">
+            <label
+              >Location<input id="address" type="number" required min="0"
+            /></label>
+            <label
+              >Word · hex<input
+                id="word"
+                required
+                pattern="[0-9a-fA-F]+"
+                maxlength="24"
+            /></label>
+            <button>Deposit</button>
+          </form>
+        </aside>
+      </div>
+      <section id="eniac" hidden>
+        <div id="enKeys">
+          <button id="firstCard">First card</button>
+          <label
+            >Inspect accumulator
+            <select id="inspectAcc"></select
+          ></label>
+        </div>
+        <form id="multiplierForm">
+          <label
+            >Multiplier card<input
+              type="number"
+              min="1"
+              max="85"
+              required
+              id="multiplierCard"
+              value="82"
+          /></label>
+          <button>Load multiplier</button>
+          <div id="productPanel" hidden>
+            Signed product<output id="product"></output>
+          </div>
+        </form>
+        <details id="dividePanel">
+          <summary>Divider and square rooter</summary>
+          <p>
+            Enter fractions smaller than one with up to nine decimal places. For
+            division the numerator must be smaller in magnitude than the
+            denominator. Load clears the bank.
+          </p>
+          <form id="divideForm">
+            <label
+              >Operation<select id="divideOp">
+                <option value="DIV">Divide</option>
+                <option value="ROOT">Square root</option>
+              </select></label
+            >
+            <label
+              ><span id="divLabel">Numerator</span
+              ><input
+                id="divN"
+                type="number"
+                required
+                min="-0.999999999"
+                max="0.999999999"
+                step="0.000000001"
+                value="0.2"
+            /></label>
+            <label id="denLabel"
+              >Denominator<input
+                id="divD"
+                type="number"
+                required
+                min="-0.999999999"
+                max="0.999999999"
+                step="0.000000001"
+                value="0.3"
+            /></label>
+            <label
+              >Places<select id="divPlaces">
+                <option>10</option>
+                <option>9</option>
+                <option>8</option>
+                <option>7</option>
+                <option>4</option>
+              </select></label
+            >
+            <label
+              >Round<select id="divRound">
+                <option value="RO">RO · on</option>
+                <option value="NRO">NRO · off</option>
+              </select></label
+            >
+            <button>Load problem</button>
+          </form>
+          <output id="divResult" aria-live="polite"></output>
+        </details>
+        <details id="switchPanel">
+          <summary>Function table · 104 rows</summary>
+          <p>
+            Choose a row and edit either bank. Load scan clears the accumulators
+            and connects the selected bank. Press Run to collect the deck. Edits
+            are kept in this tab until you reload the page.
+          </p>
+          <form id="scanForm">
+            <label>Row<select id="switchRow"></select></label>
+            <label
+              >A · squares<input
+                id="bankA"
+                type="number"
+                required
+                min="-999999"
+                max="999999"
+            /></label>
+            <label
+              >B · triangular<input
+                id="bankB"
+                type="number"
+                required
+                min="-999999"
+                max="999999"
+            /></label>
+            <label
+              >Bank<select id="scanBank">
+                <option>A</option>
+                <option>B</option>
+              </select></label
+            >
+            <button>Load scan</button>
+          </form>
+          <pre id="tableDeck" hidden></pre>
+        </details>
+        <details id="wiring">
+          <summary>Wire the program</summary>
+          <p>
+            Each line gives a sender, its A (add) or S (subtract) jack,
+            receivers and a repetition count. Use C1 or C2 for a card and 1–20
+            for an accumulator. Separate receivers with commas or use * for all
+            twenty. A line containing only MUL multiplies accumulators 9 and 10
+            into 11 and 12.
+          </p>
+          <form id="wireForm">
+            <label
+              >Card 1<input
+                id="card21"
+                required
+                type="number"
+                value="1111111111"
+            /></label>
+            <label
+              >Card 2<input id="card22" required type="number" value="1"
+            /></label>
+            <label
+              >Passes<input
+                id="passes"
+                required
+                type="number"
+                min="1"
+                max="99"
+                value="1"
+            /></label>
+            <label
+              >Stages<textarea id="stages" rows="3" required>
+C1 A * 18&#10;C2 A * 2</textarea>
+            </label>
+            <button>Connect and clear</button>
+          </form>
+          <p>
+            Connecting clears all accumulators. Deposit starting values
+            afterwards. Reset or First card restores the manual wiring.
+          </p>
+        </details>
+      </section>
+      <section id="z3" hidden>
+        <form id="keyboard" hidden>
+          <label
+            >Decimal input<input
+              id="keyValue"
+              type="number"
+              step="any"
+              required
+          /></label>
+          <button>Enter number</button>
+        </form>
+        <button id="advance" hidden>Release display</button>
+        <details id="film">
+          <summary>Film editor · 8 channels</summary>
+          <p>
+            Mount rewinds the reader and restores the sample data. Use one
+            hexadecimal byte per row. Try 70 58 78 for a keyboard square root.
+          </p>
+          <form id="strip">
+            <label>Film bytes<input id="rows" required /></label>
+            <button>Mount</button>
+          </form>
+          <p>
+            C0–FF load a word and 80–BF store one. The low six bits select the
+            location. Arithmetic codes are 48 multiply, 50 divide, 58 square
+            root, 60 add and 68 subtract. Use 70 to wait for a number and 78 to
+            show a result.
+          </p>
+        </details>
+      </section>
+      <details id="hopper" hidden>
+        <summary>1402 card reader · three input records</summary>
+        <p>
+          Use three lines of up to 80 characters. Loading the hopper resets the
+          machine. Press Run to list the records in order.
+        </p>
+        <textarea
+          rows="3"
+          id="records"
+          aria-label="Three input cards"
+          spellcheck="false"
+        ></textarea>
+        <button id="loadCards">Load hopper</button>
+        <p>Program card · Van Snyder</p>
+        <code id="cardCode"></code>
+      </details>
+      <details id="pairs" hidden>
+        <summary>
+          Order editor · AC <span id="ac"></span> · MQ <span id="mq"></span>
+        </summary>
+        <p>
+          AC holds the running result. MQ holds a multiplier or quotient. Choose
+          a word and write both halves together. Addresses here use decimal.
+        </p>
+        <form id="pairForm">
+          <label
+            >Word<input
+              id="location"
+              type="number"
+              min="0"
+              max="127"
+              required
+              value="0"
+          /></label>
+          <label>Left<select id="left"></select></label>
+          <label
+            >Address<input
+              id="leftAddress"
+              type="number"
+              min="0"
+              max="4095"
+              required
+          /></label>
+          <label>Right<select id="right"></select></label>
+          <label
+            >Address<input
+              id="rightAddress"
+              type="number"
+              min="0"
+              max="4095"
+              required
+          /></label>
+          <button>Write pair</button>
+        </form>
+      </details>
+      <section id="punch" hidden>
+        <button id="deck">Load SOAP example</button>
+        <details>
+          <summary>Punched cards · <span id="cards"></span></summary>
+          <pre id="stack"></pre>
+        </details>
+      </section>
+      <details id="tape" hidden>
+        <summary>Paper tape · frames read <span id="frames"></span></summary>
+        <p>
+          Each letter or digit makes one row of holes. Spaces separate orders
+          for reading. Mount rewinds the reader and clears the store.
+        </p>
+        <textarea
+          rows="5"
+          id="source"
+          aria-label="Tape symbols"
+          spellcheck="false"
+        ></textarea>
+        <button id="mount">Mount</button>
+      </details>
+      <details id="paper" hidden>
+        <summary>Full teleprinter roll</summary>
+        <pre id="roll"></pre>
+      </details>
+      <div class="trace">
+        <div class="plate"><b>Signal trace</b><span id="length"></span></div>
+        <canvas
+          id="wave"
+          width="2100"
+          height="204"
+          aria-label="Recent order and display signals"
+        ></canvas>
+      </div>
+      <details>
+        <summary>Inspect memory</summary>
+        <div id="memory"></div>
+      </details>
+    </section>
+    <article id="tutorial" hidden>
+      <div class="label">Operator’s guide</div>
+      <h2>Why build this machine?</h2>
+      <p id="why"></p>
+      <h2>Your first run</h2>
+      <ol>
+        <li>
+          Choose <strong>Console</strong> and press <strong>Reset</strong> to
+          restore the sample. Memory holds numbers, instructions or both. The
+          order indicator tells you where the machine will work next.
+        </li>
+        <li>
+          Press <strong>Step</strong> once. The trace records the order before
+          the step and the display after it. Each row shows one bit. A high line
+          means one.
+        </li>
+        <li id="guide"></li>
+        <li>
+          Press <strong>Run</strong> to continue until the stop light comes on.
+          Check the result below the exercise. Use <strong>Pause</strong> to
+          interrupt longer runs.
+        </li>
+      </ol>
+      <h2>Try another input</h2>
+      <p id="depositHelp">
+        Reset first. Select a location under Inspect memory or type its number
+        in Location. The word field uses hexadecimal, where A through F stand
+        for 10 through 15. Press Deposit to replace the word, then run again.
+      </p>
+      <p id="experiment"></p>
+      <section id="patchLesson" hidden>
+        <h2>Read a wall of lamps</h2>
+        <p>
+          Each vertical column is a decimal digit. The lit row tells you its
+          value. P means positive. For M, subtract ten billion from the digits.
+          Select any accumulator to see its lamps and signed value. The numbered
+          sockets show which counters receive the broadcast.
+        </p>
+        <p>
+          ENIAC could send one number to many counters at once. A separate
+          program pulse told the units when to act. Section 2.2 of the 1946
+          manual uses this to test carry propagation. First card restores the
+          test and runs the first 18 transmissions. Step twice to see −1 and
+          then zero.
+        </p>
+        <h2>Follow a trial subtraction</h2>
+        <p>
+          Open Divider and square rooter. Load the default problem, 0.2 ÷ 0.3.
+          Step once to set up the unit. Each successful subtraction advances the
+          trial lamp. After six subtractions the next step records 6, then the
+          next digit begins. Run to read 0.666666667.
+        </p>
+        <p>
+          The Places setting includes a leading guard position. With 4 places
+          you get three fractional digits, 0.667 with RO or 0.666 with NRO.
+          These are teaching problems for the operator checks in section 2.5.
+        </p>
+        <p>
+          Choose Square root, enter 0.5 and load again with 10 places and RO.
+          Run for 0.707106781. Accumulator 5 holds twice that value because the
+          next trial square uses twice the previous root. The console inserts
+          the decimal point and halves the register for you.
+        </p>
+        <p>
+          In Wire the program use <code>DIV 10 RO</code> or
+          <code>ROOT 10 NRO</code>. Load accumulator 3 with the numerator or
+          radicand and 5 with the divisor, in billionths. Read the quotient in 2
+          or twice the root in 5. At completion 3 holds the unsigned residual
+          before rounding.
+        </p>
+        <h2>Test a function table</h2>
+        <p>
+          Operators could set switches once and look up a value many times. Open
+          Function table, keep bank A and choose Load scan. Step once.
+          Accumulator 1 started at zero and the −2 offset selected row −2. The
+          square of −2 is 4, now in accumulator 2.
+        </p>
+        <p>
+          Run to collect 104 readings. The final eight alternate offsets −2 and
+          +2 for arguments 96 through 99, reaching row 101. The procedure comes
+          from section 2.4. The squares and triangular numbers are example
+          settings. Change row 101 in A to −25 and repeat to check the final
+          card.
+        </p>
+        <p>
+          To use the table in Wire the program, enter <code>TABLE B 0 5</code>.
+          That reads five successive triangular numbers starting at argument
+          zero. Each read replaces accumulator 2 and advances accumulator 1.
+          With PAIR in place of the offset, two reads share each argument.
+        </p>
+        <h2>Multiply from a test card</h2>
+        <p>
+          Section 2.3 of the manual lists 85 cards. Choose card 82 and press
+          Load multiplier. This clears the bank and loads ten nines into each
+          factor. Step once. Each 9 × 9 contributes 8 tens to the upper pair and
+          1 unit to the lower pair. Ten lamps track the multiplier digits from
+          left to right.
+        </p>
+        <p>
+          Run to combine both pairs. Read the 20 digits across accumulators 11
+          and 12. The product is 99,999,999,980,000,000,001. Try card 83 for a
+          negative result. The signed readout converts the paired M field by
+          subtracting ten to the twentieth power.
+        </p>
+        <p>
+          For your own example, set the two card values in Wire the program.
+          Enter three lines, <code>C1 A 9 1</code>, <code>C2 A 10 1</code> and
+          <code>MUL</code>. Connect and clear, then Run. Keep the factors fixed
+          until all eleven multiplication steps finish.
+        </p>
+        <h2>Wire a moving object</h2>
+        <p>
+          Under Wire the program set Card 1 to 1 and Passes to 5. Enter
+          <code>1 A 2 1</code> on the first line and <code>C1 A 1 1</code> on
+          the second. Choose Connect and clear. Deposit 2 at location 1, then
+          Run. Inspect accumulator 2 for the position, 2 + 3 + 4 + 5 + 6 = 20.
+          Accumulator 1 holds the next velocity, 7.
+        </p>
+      </section>
+      <section id="filmLesson" hidden>
+        <h2>Why two loads do different things</h2>
+        <p>
+          The film advances in one direction. There is no jump order. Zuse saved
+          holes by letting the relays choose the register. The first load fills
+          R1, the next fills R2. Arithmetic leaves its answer in R1 and frees
+          R2. A store or display frees R1 again.
+        </p>
+        <p>
+          Locations 1–4 contain the coefficients. Location 5 holds x. Watch R1
+          reach 8, 11, 22, 24, 48 and finally 49. Reusing the previous answer
+          saves memory and avoids computing separate powers of x.
+        </p>
+        <p>
+          In the inspector, 0–63 are data and 64–125 are film. A data word has
+          one sign bit, seven exponent bits and fourteen fraction bits. Hex 0 is
+          one because the leading digit is implicit. Hex 100000 means zero.
+        </p>
+        <p>
+          The film follows Raúl Rojas’s 1997 example on page 8. We chose the
+          coefficient values. Use Release display if another row follows an
+          output.
+        </p>
+      </section>
+      <section id="cardLesson" hidden>
+        <h2>Build a table on cards</h2>
+        <p>
+          Choose Load SOAP example and press Run. The adapted example uses the
+          upper accumulator for x. Multiplying by 2 and adding 3 gives 2x + 3.
+          Another multiplication by x and an addition of 4 give the polynomial.
+          Each card records x in its first ten columns and the result in the
+          next ten.
+        </p>
+        <p>
+          Expand Punched cards to compare the first two rows, 1 and 9, then 2
+          and 18. Load the example again and deposit 5 at line 45 before
+          running. This raises the constant by one. Reset returns to the drum
+          lesson.
+        </p>
+      </section>
+      <h2>What this model covers</h2>
+      <p id="scope"></p>
+      <a id="reference">Historical reference ↗</a> &nbsp;
+      <a id="issue">Project notes ↗</a>
+    </article>
+    <footer>
+      SystemVerilog &nbsp; / &nbsp; Functional study
+      <span>Interpretive panel · logical time</span>
+    </footer>
+  </main>
+  <script type="module" src="panel.js"></script>
+</html>

@@ -72,7 +72,7 @@ module p5_cpu import p5_pkg::*; #(
     logic mem_walk;
     /* verilator lint_on UNUSEDSIGNAL */
 
-    logic mem_lock, mem_valid, mem_write, mem_word, mem_dword, mem_qword, mem_pcd, mem_pwt, mem_ready;
+    logic mem_clean, mem_lock, mem_valid, mem_write, mem_word, mem_dword, mem_qword, mem_pcd, mem_pwt, mem_ready;
     logic [31:0] mem_addr;
     logic [63:0] mem_out, mem_in;
     logic io_valid, io_write, io_ready;
@@ -86,6 +86,7 @@ module p5_cpu import p5_pkg::*; #(
     logic [2:0] st_valid;
     logic [2:0][31:5] st_line;
     logic [1:0][31:0] p_addr, p_wdata, p_rdata;
+    logic [31:0] p_whi, p_rhi;
     logic [1:0] p_wt, p_use, p_we, p_hit, p_wr_ok;
     logic [1:0][1:0] p_size;
     logic cache_off, flush_req, flush_wb, flush_done, sp_req, sp_done, lock_hold;
@@ -96,7 +97,7 @@ module p5_cpu import p5_pkg::*; #(
     logic [31:5] snp_addr, s_addr;
     logic s_req, s_done;
     logic [255:0] s_wline;
-    logic b_req, b_write, b_line, b_cacheable, b_lock, b_pcd, b_pwt, b_done, b_filled, b_wb;
+    logic b_req, b_write, b_line, b_cacheable, b_lock, b_pcd, b_pwt, b_active, b_done, b_filled, b_wb;
     logic [31:3] b_addr;
     logic [7:0] b_be;
     logic [63:0] b_wdata;
@@ -178,11 +179,11 @@ module p5_cpu import p5_pkg::*; #(
         .c_req, .c_addr, .c_cacheable, .c_pcd, .c_pwt, .c_done, .c_line_valid, .c_line(r_line),
         .cinv({snp_valid && snp_inv, st_valid}),
         .cinv_addr({snp_addr, st_line}), .csnoop_hit,
-        .p_addr, .p_wt, .p_use, .p_we, .p_size, .p_wdata, .p_hit, .p_wr_ok, .p_rdata,
+        .p_addr, .p_wt, .p_use, .p_we, .p_size, .p_wdata, .p_whi, .p_hit, .p_wr_ok, .p_rdata, .p_rhi,
         .cache_off, .cache_flush_req(flush_req), .cache_flush_wb(flush_wb), .cache_flush_done(flush_done),
         .sp_req, .sp_be_n, .sp_done, .lock_hold,
         .io_valid, .io_write, .port, .io_out, .io_size, .io_ready, .io_in,
-        .mem_lock, .mem_valid, .mem_write, .mem_word, .mem_dword, .mem_qword,
+        .mem_clean, .mem_lock, .mem_valid, .mem_write, .mem_word, .mem_dword, .mem_qword,
         .mem_walk, .mem_split, .mem_pcd, .mem_pwt, .mem_split_index, .mem_split_bytes,
         .mem_addr, .mem_out, .mem_ready, .mem_in,
         .ds, .es, .ss, .cr0, .gdtr_base, .idtr_base, .ldtr_base, .fs_base, .gs_base,
@@ -193,8 +194,8 @@ module p5_cpu import p5_pkg::*; #(
 
     p5_dcache dcache (
         .clk, .rst_n, .cd(cache_off), .nw(cr0[29]),
-        .p_addr, .p_wt, .p_hit, .p_wr_ok, .p_rdata, .p_use, .p_we, .p_size, .p_wdata,
-        .req(mem_valid && !apic_sel), .req_write(mem_write), .req_lock(mem_lock), .req_pcd(mem_pcd), .req_pwt(mem_pwt),
+        .p_addr, .p_wt, .p_hit, .p_wr_ok, .p_rdata, .p_rhi, .p_use, .p_we, .p_size, .p_wdata, .p_whi,
+        .lock_hold, .req_clean(mem_clean), .req(mem_valid && !apic_sel), .req_write(mem_write), .req_lock(mem_lock), .req_pcd(mem_pcd), .req_pwt(mem_pwt),
         .req_bytes(mem_qword ? 4'd8 : mem_dword ? 4'd4 : mem_word ? 4'd2 : 4'd1),
         .req_addr(mem_addr), .req_wdata(mem_out), .ready(dc_ready), .rdata(dc_rdata),
         .st_valid, .st_line,
@@ -202,14 +203,14 @@ module p5_cpu import p5_pkg::*; #(
         .flush_req, .flush_wb, .flush_done,
         .snp_valid, .snp_inv, .snp_addr, .snp_hit, .snp_mod, .snp_pending, .s_req, .s_wline, .s_addr, .s_done,
         .b_req, .b_write, .b_line, .b_cacheable, .b_lock, .b_pcd, .b_pwt, .b_addr, .b_be,
-        .b_wdata, .b_wline, .b_done, .b_filled, .b_wb, .b_rdata(r_quad), .b_rline(r_line)
+        .b_wdata, .b_wline, .b_active, .b_done, .b_filled, .b_wb, .b_rdata(r_quad), .b_rline(r_line)
     );
 
     p5_biu biu (
         .clk, .rst_n,
         .d_req(b_req), .d_write(b_write), .d_line(b_line), .d_cacheable(b_cacheable), .d_lock(b_lock),
         .d_pcd(b_pcd), .d_pwt(b_pwt), .d_addr(b_addr), .d_be(b_be),
-        .d_wdata(b_wdata), .d_wline(b_wline), .d_done(b_done), .d_filled(b_filled), .d_wb(b_wb), .lock_hold,
+        .d_wdata(b_wdata), .d_wline(b_wline), .d_active(b_active), .d_done(b_done), .d_filled(b_filled), .d_wb(b_wb), .lock_hold,
         .c_req, .c_cacheable, .c_pcd, .c_pwt, .c_wait(c_dirty), .c_addr, .c_done, .c_filled(c_line_valid),
         .r_line, .r_quad,
         .io_req(io_valid), .io_write, .io_port(port), .io_bytes(io_size), .io_wdata(io_out),

@@ -6,6 +6,7 @@ set -eu
 scripts=$(cd "$(dirname "$0")" && pwd)
 "$scripts/run_lint.sh"
 "$scripts/run_sim.sh"
+"$scripts/../../../i486_reference/scripts/run_arbitration.sh" am5x86
 "$scripts/run_formal.sh"
 "$scripts/run_synth.sh" > /dev/null
 echo "PASS: synthesis"

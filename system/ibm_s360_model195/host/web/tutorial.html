@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IBM System/360 Model 195 · Tutorial</title>
+<style>
+body {margin:0 auto; padding:5vh 6vw; max-width:42rem; background:#faf8f1; color:#172c34; font:1.12rem/1.6 system-ui}
+h1 {font: bold clamp(2rem,5vw,3rem)/1.12 Georgia}
+header,h2 {font:bold 1rem monospace; color:#00685e; letter-spacing:.05em; text-transform:uppercase}
+h2 {margin-top:2rem}
+section {margin:2rem 0; padding:1.4rem; border-left:4px solid #007568; background:#e2efe9}
+section h2 {margin:0}
+summary {cursor:pointer; font-weight:bold; color:#005951}
+</style>
+<header>Computer architecture · IBM System/360 Model 195</header>
+<main>
+<h1>Do cache hits guarantee high execution throughput?</h1>
+<h2>What changed</h2>
+<p>The Model 195 brought high-speed buffer storage and out-of-order floating-point execution together in a single flagship design.</p>
+<h2>How it works</h2>
+<p>The cache can reduce time spent obtaining data. Reservation stations can schedule operations with ready operands. A dependency chain can leave units idle even when the entire working set is cached.</p>
+<section>
+<h2>Try it on paper or at the panel</h2>
+<p>Compare the cache counters with the floating-point demonstration. Which would benefit more from scheduling, eight independent sums or a single running sum of eight values?</p>
+<details><summary>Check your reasoning</summary>
+<p>Independent additions offer more opportunities to overlap. Each update of the running total consumes the previous result. Cache locality helps both without changing that dependency.</p></details>
+</section>
+</main>
+<a href="./" onclick="if (history.length === 1) window.close()">Return to the front panel</a>
+</html>

@@ -20,6 +20,9 @@ module intel_8259 (
 
     // Interrupt request inputs and CPU handshake
     input  logic [7:0] ir,
+    // Per-line level mode, ORed with ICW1.LTIM. The 8259A has no such pins; it
+    // serves the PC chipsets' ELCR (4D0h/4D1h). Tie to 0 for a plain 8259A.
+    input  logic [7:0] level_i,
     output logic       int_o,
     input  logic       inta_n,
 
@@ -257,7 +260,7 @@ module intel_8259 (
     logic [7:0] irr_sensed;
     always_comb begin
         for (int i = 0; i < 8; i++) begin
-            if (ltim) begin
+            if (ltim || level_i[i]) begin
                 irr_sensed[i] = ir[i];
             end else begin
                 // The request latch follows low IR; the edge latch only
@@ -328,7 +331,7 @@ module intel_8259 (
                 ack_slave   <= role_master && !sngl && icw3[sel_level];
                 if (elig_valid) begin
                     isr[sel_level] <= 1'b1;
-                    if (!ltim) begin
+                    if (!ltim && !level_i[sel_level]) begin
                         irr[sel_level] <= 1'b0;
                     end
                 end
@@ -420,7 +423,7 @@ module intel_8259 (
                 poll_pending <= 1'b0;
                 if (elig_valid) begin
                     isr[elig_level] <= 1'b1;
-                    if (!ltim) begin
+                    if (!ltim && !level_i[elig_level]) begin
                         irr[elig_level] <= 1'b0;
                     end
                 end
@@ -429,6 +432,9 @@ module intel_8259 (
     end
 
 `ifdef FORMAL
+    // The properties describe the historical part; per-line level mode is
+    // exercised by the chipset that uses it.
+    always @(posedge clk) assume (level_i == 8'h00);
 `ifdef FORMAL_COVER
     intel_8259_cover formal_coverage (
         .irr             (irr),

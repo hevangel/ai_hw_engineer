@@ -88,6 +88,9 @@
   localparam logic [6:0] CC_Y_BIT8 = 7'd71;
   localparam logic [6:0] CC_UFA = 7'd72;
   localparam logic [6:0] CC_FSC = 7'd73;
+  localparam logic [6:0] CC_RDIN = 7'd74;
+  localparam logic [6:0] CC_CHWAIT = 7'd75;
+  localparam logic [6:0] CC_RUNGO = 7'd76;
   localparam logic [2:0] FN_ADD = 3'd0;
   localparam logic [2:0] FN_SUBR = 3'd1;
   localparam logic [2:0] FN_SUBS = 3'd2;
@@ -265,6 +268,8 @@
   localparam logic [3:0] MISC_FETCH = 4'd9;
   localparam logic [3:0] MISC_CLR_UUO = 4'd10;
   localparam logic [3:0] MISC_DISP = 4'd11;
+  localparam logic [3:0] MISC_RDEND = 4'd12;
+  localparam logic [3:0] MISC_ASTOP = 4'd13;
   localparam logic [2:0] IOF_NONE = 3'd0;
   localparam logic [2:0] IOF_DATAI = 3'd1;
   localparam logic [2:0] IOF_DATAO = 3'd2;
@@ -279,3 +284,6 @@
   localparam logic [1:0] ALUX_NONE = 2'd0;
   localparam logic [1:0] ALUX_MULQ = 2'd1;
   localparam logic [1:0] ALUX_DIVQ = 2'd2;
+  localparam logic [1:0] RMW_NONE = 2'd0;
+  localparam logic [1:0] RMW_ONE = 2'd1;
+  localparam logic [1:0] RMW_IR5 = 2'd2;

@@ -1,5 +1,8 @@
 {
   "families": {
+    "cyrix_cx5x86": [
+      "cyrix_cx5x86"
+    ],
     "cyrix_cx486": [
       "cyrix_cx486slc",
       "cyrix_cx486dlc",
@@ -92,9 +95,26 @@
       "intel_43204",
       "intel_43205"
     ],
+    "amd_640": [
+      "amd_640",
+      "amd_645"
+    ],
+    "intel_420tx": [
+      "intel_82424tx",
+      "intel_82423tx",
+      "intel_82378ib"
+    ],
     "ati": [
       "graphics_solution",
       "ega_wonder"
+    ],
+    "dec_cvax": [
+      "dec_78034",
+      "dec_78134"
+    ],
+    "dec_vax": [
+      "microvax_78032",
+      "microvax_78132"
     ]
   },
   "catalogs": {

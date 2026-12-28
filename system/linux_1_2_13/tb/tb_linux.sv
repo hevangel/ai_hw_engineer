@@ -11,7 +11,8 @@ module tb_linux #(
     /* verilator lint_on UNUSEDPARAM */
 );
     // Cyrix profiles: 4861 Cx486DLC (386DX pins), 4862 Cx486SLC (386SX pins)
-    // and 4863 Cx486DX. The first two keep the 386 bus handshake.
+    // and 4863 Cx486DX. The first two keep the 386 bus handshake. 5861 is the
+    // Cyrix 5x86; WRITE_BACK selects its cache mode.
     localparam bit CYRIX_386_PINS = CPU == 4861 || CPU == 4862;
     localparam bit I486 = CPU != 386 && !CYRIX_386_PINS;
     localparam int RAM_BYTES = 8 * 1024 * 1024;
@@ -68,6 +69,16 @@ module tb_linux #(
         assign {inta_first, special} = '0;
         /* verilator lint_off PINCONNECTEMPTY */
         i486_boot_bus cpu (
+            .clk, .rst_n, .intr, .a20m_n(1'b1), .mem_rdata(rdata), .mem_valid(valid), .mem_inta(inta),
+            .mem_write(write_cycle), .mem_io(io_cycle), .mem_fetch(), .mem_addr(word_addr),
+            .mem_be(be), .mem_wdata(wdata), .io_ip(), .retire(), .halted,
+            .unsupported(shutdown), .debug_state(state_data)
+        );
+        /* verilator lint_on PINCONNECTEMPTY */
+    end else if (CPU == 5861) begin : cx5x86
+        assign {inta_first, special} = '0;
+        /* verilator lint_off PINCONNECTEMPTY */
+        cyrix_cx5x86_boot_bus #(.WRITE_BACK(WRITE_BACK)) cpu (
             .clk, .rst_n, .intr, .a20m_n(1'b1), .mem_rdata(rdata), .mem_valid(valid), .mem_inta(inta),
             .mem_write(write_cycle), .mem_io(io_cycle), .mem_fetch(), .mem_addr(word_addr),
             .mem_be(be), .mem_wdata(wdata), .io_ip(), .retire(), .halted,

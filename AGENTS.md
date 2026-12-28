@@ -405,6 +405,11 @@ reference model cannot catch shared misreadings (see
 - **No land-tolerant CPU tests**: instruction tests assert the exact
   post-instruction PC and next-executed instruction; padding placed to
   absorb unknown PC landings is a defect in the test.
+- **Differential tests must prove the scenario ran**: agreement with the
+  oracle is not enough. A program-driven test also checks that both the
+  design and the oracle halted at the program's final HLT, so a run that
+  ended on an error path both share cannot pass
+  (`failure_notes/2026-12-14-pdp8-tc08-units-test-ran-to-tape-end.md`).
 - **286 descriptor contracts**: derive task-switch exceptions and error codes
   from Intel 210498-005 Tables 8-1/8-2, and distinguish behavior stated for
   the 286 from fields marked unused or required zero only for compatibility
@@ -421,6 +426,10 @@ reference model cannot catch shared misreadings (see
   and rejected/unvalidated DS/ES caches must not expose the outgoing task's
   memory. Execute the directed handler path and check exact stack writes and
   bus addresses, not only the exception packet.
+
+Bring-up firmware that turns on a cache, buffer or remapping must write
+memory beforehand and check it afterwards: tests that write their own data
+after the change cannot see what the change destroyed.
 
 ## Context for LLM Agents
 

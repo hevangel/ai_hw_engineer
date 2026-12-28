@@ -1,0 +1,28 @@
+{
+  "id": "ibm_701",
+  "title": "IBM 701",
+  "year": "1952",
+  "issue": 512,
+  "source": "https://opensimh.org/simdocs/i701_doc.html",
+  "summary": "36-bit binary scientific computer with Williams-tube memory",
+  "why": "Aircraft and weapons researchers needed to process large numerical models. The 701 used binary arithmetic and two half-word orders per storage location.",
+  "instrument": "Electrostatic store",
+  "lesson": "Read the first pair of orders as clear-and-add followed by add. The next pair saves the sum and stops. Inspect the answer 42 at half-word address 24.",
+  "limits": "Positive full-word subset using 12-bit half-word addressing. No negative arithmetic, I/O or electrostatic refresh.",
+  "link": "https://github.com/hevangel/ai_engineer/issues/512",
+  "width": 36,
+  "depth": 2048,
+  "image": {
+    "0": "a80529016",
+    "1": "b00600000",
+    "10": "1b",
+    "11": "f"
+  },
+  "watch": 12,
+  "expected": "2a",
+  "end": 3,
+  "fmt": "binary",
+  "start": 0,
+  "task": "Sum two quantities",
+  "experiment": "Put 20 at word 10. This is half-word address 20 in decimal. The new total is 47."
+}

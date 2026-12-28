@@ -8,6 +8,9 @@ module intel_80286_segment_load (
     input logic [1:0] cpl_i,
     input logic stack_i, ldt_valid_i,
     output logic busy_o, done_o,
+    // From the first descriptor read to the accessed-byte write, the bus must not
+    // change hands (Intel 210498-005 11.1 and 11.5).
+    output logic lock_o,
     output logic bus_req_o, bus_write_o,
     output logic [23:0] bus_addr_o,
     output logic [7:0] bus_wdata_o,
@@ -43,6 +46,7 @@ module intel_80286_segment_load (
         .descriptor_class_o(check_descriptor_class));
 
     assign busy_o=state!=IDLE;
+    assign lock_o=state==READ_DESCRIPTOR || state==VALIDATE || state==WRITE_ACCESSED;
     assign bus_req_o=rst_n && (state==READ_DESCRIPTOR || state==WRITE_ACCESSED);
     assign bus_write_o=state==WRITE_ACCESSED;
     assign bus_addr_o=descriptor_address+(state==WRITE_ACCESSED ? 24'd5 : {21'h0,byte_index});

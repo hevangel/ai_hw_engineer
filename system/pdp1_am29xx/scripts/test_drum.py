@@ -25,8 +25,8 @@ if simh:
         smem[int(m.group(1), 8)] = int(m.group(2), 8)
     sd = ref.read_bytes()
     ok = (mem == smem) and img[:len(sd)] == sd and not any(img[len(sd):])
-else:
-    pat = [(0o123 + i * 0o1001) & 0o777777 for i in range(256)]
-    ok = mem[0o2000:0o2400] == pat and mem[0o3000:0o3400] == pat
+# The scenario itself must have run, with or without SIMH.
+pat = [(0o123 + i * 0o1001) & 0o777777 for i in range(256)]
+ok = ok and mem[0o2000:0o2400] == pat and mem[0o3000:0o3400] == pat
 print(f"drum: {'PASS' if ok else 'FAIL'}{' vs SIMH' if simh else ''}")
 sys.exit(0 if ok else 1)

@@ -2,9 +2,12 @@
 //
 // Batch mode:
 //   Vpdp7_am29xx --image FILE [--trace FILE] [--max-micro N] [--max-insts N] [--sr N]
-//                [--memout FILE] [--tape FILE] [--punch FILE] [--tty FILE]
+//                [--memout FILE] [--tape FILE] [--punch FILE] [--tty FILE] [--drm FILE]
+//                [--lpt FILE] [--dt FILE] [--dtN FILE ...] [--dtwlk MASK]
 //                [--kbd TEXT] [--kbd-every N] [--tick-every N]
-//                [--fst FILE [--fst-cycles N]]
+//                [--fst FILE [--fst-cycles N]] [--dpy FILE]
+//
+// --dpy FILE writes one line "x y intensity" per Type 340 point plotted.
 // Server mode (--server): one command per line on stdin, one JSON object per
 // line on stdout; used by the web front panel (host/server.py).
 //
@@ -35,8 +38,52 @@ struct Machine {
   VerilatedContext *ctx = nullptr;
   Vpdp7_am29xx *top = nullptr;
   std::deque<unsigned> tape, keys;
+  // Type 24 drum image in SIMH's format: one little-endian 32-bit word per
+  // 18-bit word, 131,072 words; written back at exit when --drm is given.
+  std::vector<uint32_t> drum = std::vector<uint32_t>(131072, 0);
+  // Type 550 DECtape drives 0-7 (--dt is drive 1, --dtN drive N): SIMH's
+  // 18b image, one 32-bit word per 18-bit word, 578 blocks of 256 words;
+  // a drive is attached when an image is given and is written back at exit.
+  // --dtwlk MASK (octal) write-locks drives.
+  static constexpr unsigned DT_WORDS = 578 * 256;
+  std::vector<uint32_t> dtape[8];
+  bool mount(const std::string &path) {
+    FILE *f = std::fopen(path.c_str(), "rb");
+    if (!f) return false;
+    int c;
+    while ((c = std::fgetc(f)) != EOF) tape.push_back((unsigned)c & 0377);
+    std::fclose(f);
+    return true;
+  }
+
+  Machine() { for (auto &v : dtape) v.assign(DT_WORDS, 0); }
+  // Type 647 printer (--lpt): the 120-character line buffer and the paper,
+  // written as SIMH's lp647_svc writes its attached file.
+  FILE *flp = nullptr;
+  unsigned char lbuf[120] = {0};
+  int lbp = 0;
+  void lpt(unsigned cmd, unsigned w) {
+    static const char *cc[8] = {"\n", "\n\n", "\n\n\n", "\n\n\n\n\n\n",
+                                "\n\n\n\n\n\n\n\n\n\n\n",
+                                "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n",
+                                "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n",
+                                "\f"};
+    if (cmd >= 1 && cmd <= 3) {          // LPB1/2/3: characters high first
+      for (int k = (int)cmd - 1; k >= 0; k--)
+        if (lbp < 120) lbuf[lbp++] |= (w >> (6 * k)) & 077;
+    } else if (cmd == 4) {               // clear the buffer
+      std::memset(lbuf, 0, sizeof lbuf); lbp = 0;
+    } else if (cmd == 5 && flp) {        // print and/or space
+      if ((w & 020) == 0) {
+        for (int i = 0; i < lbp; i++) std::fputc(lbuf[i] | (lbuf[i] >= 040 ? 0 : 0100), flp);
+        if ((w & 060) == 0) std::fputc('\r', flp);
+        std::memset(lbuf, 0, sizeof lbuf); lbp = 0;
+      }
+      if (w & 060) std::fputs(cc[w & 07], flp);
+    }
+  }
   std::string tty_out;
-  FILE *ftr = nullptr, *fpu = nullptr, *ftt = nullptr;
+  FILE *ftr = nullptr, *fpu = nullptr, *ftt = nullptr, *fdp = nullptr;
   unsigned long kbd_every = 0, tick_every = 0;
   unsigned long long micro = 0, insts = 0, last_key = 0;
   unsigned long long max_insts = 0;   // 0: no instruction limit
@@ -117,6 +164,15 @@ struct Machine {
 
   // One microcycle with the host devices attached.
   void step() {
+    {
+      unsigned a = top->drm_addr_o & 0377777;
+      if (top->drm_we_o) drum[a] = top->drm_wdata_o & 0777777;
+      top->drm_rdata_i = drum[a];
+      unsigned du = (top->dt_maddr_o >> 18) & 7, t = (top->dt_maddr_o & 0777777) % DT_WORDS;
+      if (top->dt_mwe_o) dtape[du][t] = top->dt_mwdata_o & 0777777;
+      top->dt_mrdata_i = dtape[du][t];
+    }
+    top->lpt_online_i = flp != nullptr;
     top->tape_valid_i = !tape.empty();
     top->tape_data_i = tape.empty() ? 0 : tape.front();
     top->kbd_valid_i = !keys.empty() && (kbd_every == 0 || insts >= last_key + kbd_every);
@@ -126,7 +182,10 @@ struct Machine {
     micro++;
     if (top->tape_pop_o && !tape.empty()) tape.pop_front();
     if (top->kbd_pop_o && !keys.empty()) { keys.pop_front(); last_key = insts; }
+    if (top->lpt_stb_o) lpt(top->lpt_cmd_o, top->lpt_word_o);
     if (top->punch_stb_o && fpu) std::fputc(top->punch_data_o, fpu);
+    if (top->dpy_stb_o && fdp)
+      std::fprintf(fdp, "%u %u %u\n", (unsigned)top->dpy_x_o, (unsigned)top->dpy_y_o, (unsigned)top->dpy_int_o);
     if (top->tty_stb_o) {
       char c = top->tty_data_o & 0177;
       if (ftt) std::fputc(c, ftt);
@@ -211,6 +270,12 @@ int serve(Machine &m) {
       std::string path;
       iss >> path;
       reply = m.load(path) ? m.json() : "{\"ok\":false,\"error\":\"cannot open image\"}";
+    } else if (cmd == "TAPE") {          // TAPE path: mount a tape (raw frames)
+      std::string path;
+      iss >> path;
+      m.tape.clear();
+      reply = m.mount(path) ? "{\"ok\":true,\"frames\":" + std::to_string(m.tape.size()) + "}"
+                            : "{\"ok\":false,\"error\":\"cannot open tape\"}";
     } else if (cmd == "SR") {
       std::string v;
       iss >> v;
@@ -254,7 +319,8 @@ int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
   std::string fst_path;
   unsigned long long fst_cycles = 4000;
-  std::string image, trace_path, memout, tape_path, punch_path, tty_path, kbd;
+  std::string image, trace_path, memout, tape_path, punch_path, tty_path, dpy_path, kbd, drm_path, lpt_path, dt_path[8];
+  unsigned dt_wlk = 0;
   unsigned long long max_micro = 200000000ULL;
   unsigned sr = 0;
   bool server = false;
@@ -269,7 +335,14 @@ int main(int argc, char **argv) {
     else if (a == "--memout") memout = next();
     else if (a == "--tape") tape_path = next();
     else if (a == "--punch") punch_path = next();
+    else if (a == "--drm") drm_path = next();
+    else if (a == "--lpt") lpt_path = next();
+    else if (a == "--dt") dt_path[1] = next();
+    else if (a.size() == 5 && a.compare(0, 4, "--dt") == 0 && a[4] >= '0' && a[4] <= '7')
+      dt_path[a[4] - '0'] = next();
+    else if (a == "--dtwlk") dt_wlk = std::strtoul(next().c_str(), nullptr, 8);
     else if (a == "--tty") tty_path = next();
+    else if (a == "--dpy") dpy_path = next();
     else if (a == "--kbd") kbd = next();
     else if (a == "--kbd-every") m.kbd_every = std::strtoul(next().c_str(), nullptr, 0);
     else if (a == "--tick-every") m.tick_every = std::strtoul(next().c_str(), nullptr, 0);
@@ -298,17 +371,28 @@ int main(int argc, char **argv) {
   }
   // Load while reset holds the sequencer at its power-up vector.
   if (!m.load(image)) { std::perror(image.c_str()); return 2; }
-  if (!tape_path.empty()) {
-    FILE *ft = std::fopen(tape_path.c_str(), "rb");
-    if (!ft) { std::perror(tape_path.c_str()); return 2; }
-    int c;
-    while ((c = std::fgetc(ft)) != EOF) m.tape.push_back((unsigned)c & 0377);
-    std::fclose(ft);
+  if (!drm_path.empty()) {
+    FILE *fd = std::fopen(drm_path.c_str(), "rb");
+    if (fd) { size_t n = std::fread(m.drum.data(), 4, m.drum.size(), fd); (void)n; std::fclose(fd); }
   }
+  {
+    unsigned att = 0;
+    for (int u = 0; u < 8; u++) {
+      if (dt_path[u].empty()) continue;
+      att |= 1u << u;
+      FILE *fd = std::fopen(dt_path[u].c_str(), "rb");
+      if (fd) { size_t n = std::fread(m.dtape[u].data(), 4, Machine::DT_WORDS, fd); (void)n; std::fclose(fd); }
+    }
+    m.top->dt_att_i = att;
+    m.top->dt_wlk_i = dt_wlk & 0377;
+  }
+  if (!tape_path.empty() && !m.mount(tape_path)) { std::perror(tape_path.c_str()); return 2; }
   m.add_keys(kbd);
   m.ftr = trace_path.empty() ? nullptr : std::fopen(trace_path.c_str(), "w");
   m.fpu = punch_path.empty() ? nullptr : std::fopen(punch_path.c_str(), "wb");
   m.ftt = tty_path.empty() ? nullptr : std::fopen(tty_path.c_str(), "wb");
+  m.fdp = dpy_path.empty() ? nullptr : std::fopen(dpy_path.c_str(), "w");
+  m.flp = lpt_path.empty() ? nullptr : std::fopen(lpt_path.c_str(), "wb");
 
   if (!fst_path.empty()) {
     m.fst = new VerilatedFstC;
@@ -334,10 +418,22 @@ int main(int argc, char **argv) {
     }
     std::fclose(fm);
   }
+  if (!drm_path.empty()) {
+    FILE *fd = std::fopen(drm_path.c_str(), "wb");
+    if (fd) { std::fwrite(m.drum.data(), 4, m.drum.size(), fd); std::fclose(fd); }
+  }
+  if (m.flp) std::fclose(m.flp);
+  for (int u = 0; u < 8; u++) {
+    if (dt_path[u].empty()) continue;
+    FILE *fd = std::fopen(dt_path[u].c_str(), "wb");
+    if (fd) { std::fwrite(m.dtape[u].data(), 4, Machine::DT_WORDS, fd); std::fclose(fd); }
+  }
+  if (m.top->dt_csum_miss_o) std::fprintf(stderr, "DT checksum needed before ready\n");
   if (m.fst) { m.fst->close(); delete m.fst; }
   if (m.ftr) std::fclose(m.ftr);
   if (m.fpu) std::fclose(m.fpu);
   if (m.ftt) std::fclose(m.ftt);
+  if (m.fdp) std::fclose(m.fdp);
   delete m.top;
   delete m.ctx;
   return 0;

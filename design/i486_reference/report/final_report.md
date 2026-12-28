@@ -56,3 +56,19 @@ remaining native bus behavior and physical validation are still open.
 Every other case matches. The open cases are those on which Intel's manuals
 disagree. See [tb/privilege](../tb/privilege/README.md). The debug cases found
 that the 486 profile did not check the alignment of x87 operands; it does now.
+
+## Bus arbitration (2026-12-27, issue #623)
+
+`scripts/run_arbitration.sh` with Verilator 5.054 passes all 194 runs on 15 models. The
+RTL before the fixes failed 57 of the first 141. See [tb/arbitration](../tb/arbitration/README.md).
+
+| Check | Result |
+| --- | --- |
+| Snoop during the first word of a fill, with BS8# and BS16# | The line is discarded. Before: old data in 199 and 197 of 200 loops |
+| Descriptor updates against a second master | 0 undone. Before: 716 in 1500 loops |
+| `run_formal.sh`, with a new assertion that no snooped line is installed | pass; the old controller fails it |
+| `run_sim.sh`, `run_variants.sh`, `run_privilege.sh`, `run_synth.sh` | pass |
+| Linux 1.2.13 boot | pass, 77,463,552 clocks |
+
+The Cx486 simulations pass too. The boots of FreeDOS and Windows were not repeated. See the
+[failure note](../../../failure_notes/2026-12-27-x86-second-bus-master.md).

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mark-8 · Tutorial</title>
+<style>
+body {margin:0 auto; padding:5vh 6vw; max-width:42rem; background:#faf8f1; color:#172c34; font:1.12rem/1.6 system-ui}
+h1 {font: bold clamp(2rem,5vw,3rem)/1.12 Georgia}
+header,h2 {font:bold 1rem monospace; color:#00685e; letter-spacing:.05em; text-transform:uppercase}
+h2 {margin-top:2rem}
+section {margin:2rem 0; padding:1.4rem; border-left:4px solid #007568; background:#e2efe9}
+section h2 {margin:0}
+summary {cursor:pointer; font-weight:bold; color:#005951}
+</style>
+<header>Computer architecture · Mark-8</header>
+<main>
+<h1>Why can you read a fleeting bus value on an LED?</h1>
+<h2>What changed</h2>
+<p>This personal computer let a builder connect a processor, memory and individual I/O boards around an Intel 8008. Lamps made an inexpensive output device.</p>
+<h2>How it works</h2>
+<p>An output instruction selects a latch and supplies a byte. The latch samples the bus on its write strobe and continues driving the LEDs through later fetches. An input multiplexer selects which switch group reaches the CPU.</p>
+<section>
+<h2>Try it on paper or at the panel</h2>
+<p>Sketch the lamps after writes of 55 and AA hexadecimal to the same latch. The processor then reads an instruction byte of 00. What remains visible?</p>
+<details><summary>Check your reasoning</summary>
+<p>AA leaves alternating bits set, the complement of 55. The fetch does not strobe the output latch, so the displayed pattern persists.</p></details>
+</section>
+</main>
+<a href="./" onclick="if (history.length === 1) window.close()">Return to the front panel</a>
+</html>

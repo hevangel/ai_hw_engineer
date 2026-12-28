@@ -1,0 +1,38 @@
+# ENIAC accumulator checks
+
+The [1946 Operating Manual](https://bitsavers.trailing-edge.com/pdf/univOfPennsylvania/eniac/ENIAC_Operating_Manual_Jun46.pdf), §2.2, printed pages 7–8, specifies the two cards and the intermediate and final readings. The simulation uses ten significant figures and broadcasts to all twenty accumulators.
+
+| Transmission | Card | Counter reading | Signed value |
+| --- | --- | --- | --- |
+| 18 | 1111111111 | M 99999 99998 | −2 |
+| 19 | 0000000001 | M 99999 99999 | −1 |
+| 20 | 0000000001 | P 00000 00000 | 0 |
+
+[The test](../tb/accumulators.py) uses integer multiplication and reduction modulo 20 billion independently of RTL decimal carries. All 400 comparisons passed. Changing the second card to 2 gave +2. Additional tests covered negative cards, S transmission, selected receivers, repeated stages, invalid digits and invalid connections.
+
+```sh
+system/eniac/scripts/run_all.sh --capture
+system/_shared/early/check_rtl.sh eniac
+```
+
+Icarus executed the manual program. Chromium captured [the first checkpoint](../assets/web-interface-waveform.jpg) and exercised the two-stage motion wiring at phone width. Verilator lint and Yosys coarse synthesis passed. The tests establish the numerical readings at transmission boundaries. They do not establish individual pulse timing or complete ENIAC compatibility.
+
+## High-speed multiplier
+
+Section 2.3 on pages 8–9 gives 85 card settings and a choice of ten- or twenty-digit comparison. We used full precision and compared each result with Python integer multiplication. The simulation preloads the factor accumulators and reads the product pair directly. It interprets M fields using the accumulator complement convention.
+
+All 85 settings passed. The [card 82 capture](../assets/multiplier.jpg) shows the largest positive pair. The regression also checks the first partial products, zero, the unrepresentable positive overflow, 100 seeded random signed pairs, consecutive MUL stages and transmission of the low half to a later stage. Browser checks cover card 82 at desktop width and negative card 83 at phone width.
+
+The model uses ten digit steps and one combination step. These are functional boundaries. Timing, rounding and mechanical card handling remain unverified.
+
+## Function table
+
+The §2.4 scan produced 104 readings on each of banks A and B. The test compared every bank, row and value against the expected order, including the alternating final eight reads. Separate programs exercised offsets −2 through +2, signed six-digit switches and forwarding a table result to another accumulator.
+
+The [desktop capture](../assets/function-table.jpg) shows the last square. The narrow browser test changed row 101 to −25, checked the first square and verified the changed final result and deck length. The host renders a simplified output card and retains the last 200 records. No physical punch timing is claimed.
+
+## Fractional division and square root
+
+The §2.5 exercises are original test inputs. The tests compare 160 divisions and 180 square roots with independent integer calculations across five places settings and both round-off settings. They check the pre-rounding residual, number of logical steps, and answer, including half-digit boundaries. Invalid ratios, zero divisors and negative radicands fault. A chained program transfers the quotient to accumulator 20.
+
+The browser test checks 0.2 ÷ 0.3 at desktop width and √0.5 on the narrow layout. The [capture](../assets/divider.jpg) shows 64 logical steps for the quotient. The model tracks setup, trial subtractions and accepted digits. Comparison against the original neon schedule in PX-10-111 remains open.

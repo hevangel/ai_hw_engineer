@@ -735,6 +735,56 @@ found four defects, now fixed:
 311 cases match: 172 32-bit, 30 debug and x87, 78 16-bit and 31 Pentium cases.
 [Failure note](../../../../failure_notes/2026-12-23-protection-audit.md)
 
+### FPU pipeline
+
+2026-12-24. The common x87 instructions run through the pipeline of the
+[specification](../spec/spec.md#fpu-pipeline); before, `p5_fpu` took them one at a
+time through the sequencer, about 9 clocks for an FADD.
+
+| Check | Expected values from | Result |
+|---|---|---|
+| `fpclk`: clocks of 33 sequences | Intel 241430-004 appendix F, 241428-003 sec. 3.6 | exact |
+| 12,000 recorded vectors, 5,069 of them through the pipeline | Intel processor | pass |
+| 20,000 vectors, 3,846 of them through the pipeline | Unicorn | pass |
+| `x87pipe`: 1.2 million random instructions at full rate, 58,214 paired FXCH | sequential path of `p5_fpu` | pass |
+| `fpipe`: 8 hot-loop programs, 6 cache and bus modes | Unicorn | pass |
+| `p5_fpu_pipe.sby`: map, write ports, write order, unsafe hold | induction, any data | proven; all covers reached |
+| `run_core.sh`, all jobs | | pass |
+| Quake, 112 million instructions (below) | Unicorn | pass |
+
+Quake was replayed again with new recordings of the same 17 windows and the
+startup: no mismatch in PC, registers, flags, memory, I/O and x87 state.
+
+| Quake window | Clocks before | Clocks now | Change |
+|---|---|---|---|
+| First 3D frames, 28 million instructions from 84 million | 113,483,975 | 61,919,496 | -45% |
+| From 80 million | 10,648,447 | 6,782,003 | -36% |
+| From 76 million | 14,396,699 | 11,642,390 | -19% |
+| From 68 million | 17,318,558 | 9,860,963 | -43% |
+| From 36 million | 23,240,161 | 18,232,086 | -22% |
+| Without x87 (20, 24, 28 million) | | | identical |
+
+In the 3D frames 4.9 million x87 instructions used the pipeline and 1.2 million
+FXCH paired.
+
+While the pipeline is busy its status is not final, so the replay bench
+compares the x87 state whenever the FPU is idle. In that window it compared
+1.5 million states directly; the results of another 5.1 million instructions
+were compared with a later state. Stored values and FNSTSW are compared at once.
+
+Of 16 deliberate errors in bypasses, stalls, the unsafe hold, FXCH and the stack,
+`x87pipe` detected 15. The first version missed three about
+unmasked exceptions, so it now also checks that the instruction behind
+one is refused. The last, a wrong divider length, is invisible there because both
+units divide the same way; the Intel vectors detect it.
+
+The work also corrected the instruction pointer after FNOP and FNSTSW AX
+([failure note](../../../../failure_notes/2026-12-24-p5-fip-fnop-fnstsw.md)).
+
+All 16 modules synthesize with 0 problems. E holds a cache read, the format conversion and
+the operand checks, and WF normalizes and rounds in one clock. The critical path
+was not measured.
+
 ### Limits
 
 The model is not cycle-accurate. The specification lists the timing
@@ -742,3 +792,30 @@ differences and the absent test features. The local APIC was tested with one
 processor and a message agent in the bench, not with a second processor. The
 protection cases are independent of the author of the RTL. The tests of the other
 system features were written from the manuals by that author.
+
+## Bus arbitration (2026-12-27, issue #623)
+
+`LOCK#` now stays low from the locked read to the end of the locked write, and only the
+write-back of a snooped line can come between them. Updates of Accessed, Dirty and Busy
+bits are one locked read and write.
+
+| Check | Result |
+| --- | --- |
+| `../../i486_reference/scripts/run_arbitration.sh p5` | 23 of 23 runs pass. Before: 8 of the first 20 failed, one with a lost `LOCK INC` |
+| `scripts/run_core.sh` | all jobs pass |
+| `../../i486_reference/scripts/run_privilege.sh p5` | pass |
+| Lint and synthesis of the 16 modules | pass |
+
+The replay bench compares transfers with a QEMU log, which has one descriptor write and no
+second read. `tb/tb_replay.sv` accepts the locked read and the one-byte write in its place.
+
+HOLD is now acknowledged while BOFF# is low, and a snoop that hits a line already being
+written back causes no second write-back (findings 9 and 10). The two `+pins` runs check
+both. On the RTL before this change they saw 278 and 314 second write-backs, and HLDA
+came late about 2000 times in each. `p5_biu` and `p5_dcache` synthesize again.
+
+Open limits:
+
+- The operating-system and game runs were not repeated.
+
+See the [failure note](../../../../failure_notes/2026-12-27-x86-second-bus-master.md).

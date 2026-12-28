@@ -40,7 +40,7 @@ module tb_intel_8259;
     logic [2:0] c_cas_o, c_cas_oe;
     /* verilator lint_off PINCONNECTEMPTY */
     intel_8259 u_cas_master (
-        .clk(clk), .rst_n(rst_n),
+        .level_i(8'h00), .clk(clk), .rst_n(rst_n),
         .cs_n(cm_cs_n), .rd_n(c_rd_n), .wr_n(c_wr_n), .a0(c_a0),
         .data_i(c_wdata), .data_o(cm_rdata), .data_oe(cm_oe),
         .ir({5'b00000, cs_int, 1'b0, cm_ir0}), .int_o(cm_int),
@@ -48,7 +48,7 @@ module tb_intel_8259;
         .cas_oe(c_cas_oe), .sp_n_i(1'b1), .en_n_o(), .en_n_oe()
     );
     intel_8259 u_cas_slave (
-        .clk(clk), .rst_n(rst_n),
+        .level_i(8'h00), .clk(clk), .rst_n(rst_n),
         .cs_n(cs_cs_n), .rd_n(c_rd_n), .wr_n(c_wr_n), .a0(c_a0),
         .data_i(c_wdata), .data_o(cs_rdata), .data_oe(cs_oe),
         .ir(cs_ir), .int_o(cs_int), .inta_n(c_inta_n),
@@ -125,7 +125,7 @@ module tb_intel_8259;
     assign _unused_tb = &{1'b0, ref_icw1[4], ref_icw4[7:5]};
 
     intel_8259 dut (
-        .clk     (clk),
+        .level_i(8'h00), .clk     (clk),
         .rst_n   (rst_n),
         .cs_n    (cs_n),
         .rd_n    (rd_n),

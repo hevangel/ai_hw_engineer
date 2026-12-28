@@ -1,0 +1,109 @@
+# Differences between the RTL and 86Box's Intel SIO that are explained.
+# Section numbers are of the Intel 82420 PCIset data book (March 1993).
+#
+# 86Box returns early from every configuration write between 0Fh and 4Bh
+# except 40h, so 41h-4Bh cannot be programmed there. The data book makes them
+# read/write (table 4-1); RTL follows it.
+cfg 41 rtl=00/00/1f 86box=00/00/00
+cfg 42 rtl=04/00/77 86box=04/04/04
+cfg 44 rtl=00/00/1f 86box=00/00/00
+cfg 45 rtl=10/00/ff 86box=10/10/10
+cfg 46 rtl=0f/00/ff 86box=0f/0f/0f
+cfg 47 rtl=00/00/ff 86box=00/00/00
+cfg 48 rtl=01/00/ff 86box=01/01/01
+cfg 49 rtl=00/00/ff 86box=00/00/00
+cfg 4a rtl=10/00/ff 86box=10/10/10
+cfg 4b rtl=0f/00/ff 86box=0f/0f/0f
+#
+# A8h is a register of the later 82378ZB; 86Box stores it on the IB too.
+cfg a8 rtl=00/00/00 86box=00/00/ff
+#
+# 0Fh and DEh are read/write, bits 3:0 the channel masks, all set by reset
+# (table 4-35). 86Box returns them only for an EISA DMA controller.
+reset 00f rtl=0f 86box=00
+reset 0de rtl=0f 86box=00
+dma random reads of 00f differ
+dma random reads of 0de differ
+#
+# 90h-9Fh alias 80h-8Fh except 92h (table 5-14). 86Box adds the alias only
+# for the 82378ZB.
+reset 090 rtl=00 86box=ff
+reset 091 rtl=00 86box=ff
+reset 094 rtl=00 86box=ff
+reset 095 rtl=00 86box=ff
+reset 096 rtl=00 86box=ff
+reset 097 rtl=00 86box=ff
+reset 098 rtl=00 86box=ff
+reset 099 rtl=00 86box=ff
+reset 09a rtl=00 86box=ff
+reset 09b rtl=00 86box=ff
+reset 09c rtl=00 86box=ff
+reset 09d rtl=00 86box=ff
+reset 09e rtl=00 86box=ff
+reset 09f rtl=00 86box=ff
+page 80 rtl=da/da 86box=da/ff
+page 81 rtl=db/db 86box=db/ff
+page 83 rtl=d9/d9 86box=d9/00
+page 84 rtl=de/de 86box=de/ff
+page 85 rtl=df/df 86box=df/ff
+page 86 rtl=dc/dc 86box=dc/ff
+page 87 rtl=dd/dd 86box=dd/ff
+page 88 rtl=d2/d2 86box=d2/ff
+page 89 rtl=d3/d3 86box=d3/ff
+page 8a rtl=d0/d0 86box=d0/ff
+page 8b rtl=d1/d1 86box=d1/ff
+page 8c rtl=d6/d6 86box=d6/ff
+page 8d rtl=d7/d7 86box=d7/ff
+page 8e rtl=d4/d4 86box=d4/ff
+page 8f rtl=d5/d5 86box=d5/ff
+page 90 rtl=ca/ca 86box=ff/00
+page 91 rtl=cb/cb 86box=ff/00
+page 93 rtl=c9/c9 86box=00/00
+page 94 rtl=ce/ce 86box=ff/00
+page 95 rtl=cf/cf 86box=ff/00
+page 96 rtl=cc/cc 86box=ff/00
+page 97 rtl=cd/cd 86box=ff/00
+page 98 rtl=c2/c2 86box=ff/00
+page 99 rtl=c3/c3 86box=ff/00
+page 9a rtl=c0/c0 86box=ff/00
+page 9b rtl=c1/c1 86box=ff/00
+page 9c rtl=c6/c6 86box=ff/00
+page 9d rtl=c7/c7 86box=ff/00
+page 9e rtl=c4/c4 86box=ff/00
+page 9f rtl=c5/c5 86box=ff/00
+#
+# The high page register is cleared when the low page or the address register
+# is programmed, and by Master Clear (3.2.14). 86Box keeps it.
+high page ch0 after low page rtl=00 86box=77
+high page ch0 after address rtl=00 86box=77
+high page ch0 after master clear rtl=00 86box=77
+high page ch1 after low page rtl=00 86box=77
+high page ch1 after address rtl=00 86box=77
+high page ch1 after master clear rtl=00 86box=77
+high page ch2 after low page rtl=00 86box=77
+high page ch2 after address rtl=00 86box=77
+high page ch2 after master clear rtl=00 86box=77
+high page ch3 after low page rtl=00 86box=77
+high page ch3 after address rtl=00 86box=77
+high page ch3 after master clear rtl=00 86box=77
+#
+# 489h-48Bh are the high pages of channels 5-7 (table 4-2). 86Box maps them
+# only for EISA, so they read FFh there.
+reset 489 rtl=00 86box=ff
+reset 48a rtl=00 86box=ff
+reset 48b rtl=00 86box=ff
+dma random reads of 489 differ
+dma random reads of 48a differ
+dma random reads of 48b differ
+high page ch5 after low page rtl=00 86box=ff
+high page ch5 after address rtl=00 86box=ff
+high page ch5 after count rtl=77 86box=ff
+high page ch5 after master clear rtl=00 86box=ff
+high page ch6 after low page rtl=00 86box=ff
+high page ch6 after address rtl=00 86box=ff
+high page ch6 after count rtl=77 86box=ff
+high page ch6 after master clear rtl=00 86box=ff
+high page ch7 after low page rtl=00 86box=ff
+high page ch7 after address rtl=00 86box=ff
+high page ch7 after count rtl=77 86box=ff
+high page ch7 after master clear rtl=00 86box=ff

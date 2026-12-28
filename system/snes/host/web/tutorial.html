@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Super Nintendo Entertainment System · Tutorial</title>
+<style>
+body {margin:0 auto; padding:5vh 6vw; max-width:42rem; background:#faf8f1; color:#172c34; font:1.12rem/1.6 system-ui}
+h1 {font: bold clamp(2rem,5vw,3rem)/1.12 Georgia}
+header,h2 {font:bold 1rem monospace; color:#00685e; letter-spacing:.05em; text-transform:uppercase}
+h2 {margin-top:2rem}
+section {margin:2rem 0; padding:1.4rem; border-left:4px solid #007568; background:#e2efe9}
+section h2 {margin:0}
+summary {cursor:pointer; font-weight:bold; color:#005951}
+</style>
+<header>Computer architecture · Super Nintendo Entertainment System</header>
+<main>
+<h1>How does Mode 7 turn a flat map into a road?</h1>
+<h2>What changed</h2>
+<p>The SNES can transform a background while scanning it out. The CPU can animate a scene by changing a few coefficients instead of redrawing tiles.</p>
+<h2>How it works</h2>
+<p>For each screen point the video hardware computes source coordinates using a two-by-two matrix and offsets. Horizontal blank DMA can change parameters between lines. Varying scale by row creates a perspective effect.</p>
+<section>
+<h2>Try it on paper or at the panel</h2>
+<p>Watch a Mode 7 demo. If neighboring display pixels sample source positions two texels apart instead of one, does the image grow or shrink?</p>
+<details><summary>Check your reasoning</summary>
+<p>It shrinks. Each line covers twice the source distance. Sampling can skip fine details, an example of aliasing.</p></details>
+</section>
+</main>
+<a href="./" onclick="if (history.length === 1) window.close()">Return to the front panel</a>
+</html>

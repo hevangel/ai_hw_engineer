@@ -29,6 +29,8 @@ DD_FILES = {   # original 1987 EGA Wonder, from https://dosdays.co.uk/topics/Man
         "71194982b452232de039bd89d976facce845e74e0190b2a57642243fe0bf3bb3"),
 }
 
+SMS_SHA256 = "8dc73b5efc4b1da1fbe77fb960c084e5a5b7ed312fa1a2a2ec2c4baf68f70705"
+
 def sha(p):
     return hashlib.sha256(open(p, "rb").read()).hexdigest()
 
@@ -59,6 +61,11 @@ def main():
         if sha(p) != digest:
             sys.exit(f"SHA-256 mismatch for {name}")
     subprocess.run(["unzip", "-oq", os.path.join(out, "sms207.zip"), "-d", os.path.join(out, "sms")], check=True)
+    # sms207.exe is a PKZIP self-extractor holding SMS.COM (21 Jun 1989)
+    subprocess.run(["unzip", "-oq", os.path.join(out, "sms", "sms207.exe"), "-d",
+                    os.path.join(out, "sms")], check=True)
+    if sha(os.path.join(out, "sms", "SMS.COM")) != SMS_SHA256:
+        sys.exit("SHA-256 mismatch for SMS.COM")
     print("inputs OK in", out)
 
 if __name__ == "__main__":

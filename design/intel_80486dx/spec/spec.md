@@ -209,8 +209,26 @@ With CR0.AM and EFLAGS.AC set, a misaligned operand at CPL 3 raises #AC (table
 9-6). An x87 operand of 8 or 10 bytes needs an 8-byte boundary.
 
 LOCK is accepted only before the instructions that chapter 26 lists, with a
-memory destination. Otherwise it raises #UD. The bus of this model has no LOCK#
-signal.
+memory destination. Otherwise it raises #UD.
+
+`mem_lock` is the LOCK# pin, active high (240440-002 sections 6.3.2 and 7.2.6). It
+rises with the first locked read and falls after the last locked write, or when a
+fault ends the instruction. The system must not give the bus to another master
+while it is high. These operations are locked:
+
+- `XCHG` with memory, and an instruction with a LOCK prefix;
+- setting the Accessed or Dirty bit of a page-table entry;
+- changes of the Busy bit by LTR and task switches, and of the Accessed bit by task
+  switches.
+
+Posted writes go out first. A locked read ignores a cache hit and does not fill a
+line, a locked write is not posted, and no code fetch runs in between. An entry or
+access byte is read again under the lock, and only the A, D or B bit changes. If the
+frame or the P, R/W or U/S bits of a page-table entry changed, the walk starts again.
+
+ASSUMPTION: an access byte that is no longer of the expected type is written back as
+it was read. With CR0.NW set, a locked access that hits stays in the cache, because
+memory can be older than the cache in that mode.
 
 ASSUMPTION: a load of SS takes no single-step trap. The trap comes after the next
 instruction.

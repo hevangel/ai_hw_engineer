@@ -33,14 +33,17 @@ the 1964 machine; the reference for behaviour is the SIMH PDP-7 simulator
 | Teleprinter (03/04) | output timing as SIMH (1000 instructions for the first character, then 100); keyboard via the host bridge with SIMH's KSR conversion |
 | Paper-tape reader (01) and punch (02) | alphanumeric and binary read, alphanumeric and binary punch; timing and punched output identical to SIMH |
 | Real-time clock (00) | CLON/CLOF/CLSF, location 7 incremented by microcode on each host tick, overflow flag and interrupt (functional test; SIMH runs its clock from wall time) |
+| Type 24 serial drum (60-62) | DRLR/DRLW, DRSS/DRCS, DRSF/DRSN/DRCF; 256-word sector transfers through the memory port, drum position and completion time from the instruction count as SIMH, done flag in IORS and as an interrupt; image attached with `--drm FILE` (SIMH format) |
+| Type 647 line printer (65, 66) | LPCB with its initialisation time, LPB1/LPB2/LPB3 loads, print / space / print and space with the 8 spacing codes, LPSF/LPSE/LPCF, done in IORS and as an interrupt; the 120-character line buffer is on the printer side (host), printout written with `--lpt FILE` byte-identical to SIMH's |
+| Type 550 DECtape (75, 76), TU55 drives 0-7 | MMSE/MMLC/MMRD/MMWR/MMRS and the flag skips; search, read, write, read-all, write-all with SIMH's motion, position and timing equations, headers, checksums, reverse-direction obverse words; interrupt and IORS bit; eight drives (unit field 1-7, 8 = drive 0), each with its own motion and position, so one tape decelerates while another starts; deselecting a moving drive sends it off the reel (detached; a selected drive reports a select error), write lock (`--dtwlk MASK`) and select errors for a drive with no tape or an invalid unit field; CAF decelerates every moving drive; images attached with `--dt FILE` (drive 1) or `--dtN FILE` (SIMH 18b format). The tape engine is the PDP-1 system's |
 | CAF, device-33 skips | as SIMH `reset_all(1)` |
 | DEC diagnostics | MAINDEC 701 instruction test (1966) and CONTEST II, read from DEC's paper tapes through the RIM loader: the 701 load and full test series match SIMH, CONTEST II matches SIMH for 25 million instructions and reaches its FINAL STOP with the clock test on the RTL |
 | Random-program regression | 40 seeds x 2,000 operations (memory reference, OPR, LAW, EAE) identical to SIMH |
 | Verilator lint | clean (`-Wall` with documented waivers) |
-| Synthesis | 8,931 cells, 360 latch bits, all inside the five Am2901 slices (Yosys 0.33, generic gates, core memory as a stub) |
-| Web front panel | lamps, switches, START/STOP/CONTINUE/SINGLE STEP/EXAMINE/DEPOSIT, teletype in and out; driven by the RTL |
+| Synthesis | 94,220 cells (75,381 in the eight-drive DECtape control, mostly its per-drive position and block arithmetic, 24,046 of them in the two position-distance units; 1,275 in the drum, 764 in the printer control and 7,692 in the Type 340 display control), 360 latch bits, all inside the five Am2901 slices (Yosys 0.33, generic gates, core memory as a stub) |
+| Web front panel | lamps, switches, START/STOP/CONTINUE/SINGLE STEP/EXAMINE/DEPOSIT, paper-tape upload and the RIM loader, teletype in and out; driven by the RTL |
 | Waveform capture | `--fst FILE` on the simulator writes an FST of the first N microcycles; no in-browser viewer |
-| Not built | Type 647 line printer (reported absent in IORS as SIMH does when unattached), DECtape, drum, display |
+| Type 340 display (05, 06, 07, 10) with the Type 342 symbol generator | `src/pdp7_dpy.sv`: display list fetched from core through its own read port; parameter, point, vector, vector continue, increment and character modes, slave and subroutine stops, scale, intensity, raster-edge flags and the hold they cause, CAF. Points leave as (x, y, intensity) strobes (`--dpy FILE`). Against SIMH built with a logging display (`system/_shared/simh_display`), `scripts/test_dpy.py` compares every plotted point in order, the final registers and memory: the directed lists (3,444 points) and 57 random seeds of 40 lists (1,038,257 points) are identical. Timing is not compared (spec A11); no light pen (A13); no real PDP-7 display program has been run |
 
 ## Web interface and waveform
 
@@ -78,6 +81,15 @@ sh scripts/run_panel.sh
 Open <http://127.0.0.1:8097/>, press **LOAD DEMO**, then **START**, and type
 into the teletype box.
 
+To load a paper tape, press **MOUNT TAPE** and choose a raw 8-channel tape
+image, press **TOGGLE IN RIM LOADER** (it puts DEC's loader in 17762-17776 and
+sets the address switches to 17770), then **START**. DEC's MAINDEC 701 tape
+loads this way and stops at 17670.
+
+The machine follows DEC's PDP-7 manuals, listed in
+[the specification](spec/spec.md#primary-references), which also names the
+handbook features that are not built (I/O trap mode, the READ-IN key).
+
 ## Running
 
 ```bash
@@ -93,6 +105,12 @@ SIMH_PDP7=/path/to/pdp7 sh scripts/run_all.sh
 SIMH history columns (PC, L, AC, MQ before every instruction), the final
 registers, all of memory and the punched tape. A memory image
 (`NAME.img`) can be given instead of a source file.
+
+`scripts/test_dpy.py [--fuzz SEED [--lists N]]` runs Type 340 display
+lists; it needs `SIMH_PDP7_DPY`, SIMH's PDP-7 built by
+`sh ../_shared/simh_display/build.sh SIMH_SOURCE OUTDIR` (`OUTDIR/pdp7dpy`).
+`run_all.sh` runs it, the directed lists and eight random seeds, when the
+variable is set.
 
 `scripts/run_maindec.sh` fetches DEC's MAINDEC 701 and CONTEST II tapes from
 the bitsavers archive (they are not stored here), toggles in the RIM loader

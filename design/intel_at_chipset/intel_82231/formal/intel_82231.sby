@@ -1,0 +1,25 @@
+[tasks]
+bmc
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 12
+cover: mode cover
+cover: depth 16
+
+[engines]
+smtbmc yices
+
+[script]
+read_verilog -sv intel_8253_8254.sv intel_8237.sv
+read -formal -I. intel_82231.sv
+prep -top intel_82231
+memory_map
+opt -full
+
+[files]
+../../../intel_8253_8254/src/intel_8253_8254.sv
+../../../intel_8237/src/intel_8237.sv
+../src/intel_82231.sv
+intel_82231_props.sv

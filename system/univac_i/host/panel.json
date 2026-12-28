@@ -1,0 +1,30 @@
+{
+  "id": "univac_i",
+  "title": "UNIVAC I",
+  "year": "1951",
+  "issue": 510,
+  "source": "https://emulators.org/emulator/univac-1/",
+  "summary": "Decimal alphanumeric commercial computer with mercury delay lines and UNISERVO tape drives",
+  "why": "The US Census Bureau had millions of records to count. Tape reels brought alphanumeric records to a machine built around decimal arithmetic.",
+  "instrument": "UNISERVO",
+  "lesson": "Read two groups of twelve digits. Add the two population counts of 1250 and 875 and write the total to record 12. The result should be 2125.",
+  "limits": "Positive numeric records only. Twelve BCD digits, compact teaching orders for read, add, write and stop. No character conversion or block buffering.",
+  "link": "https://github.com/hevangel/ai_engineer/issues/510",
+  "width": 48,
+  "depth": 1024,
+  "image": {
+    "0": "100a",
+    "1": "200b",
+    "2": "300c",
+    "3": "0",
+    "10": "1250",
+    "11": "875"
+  },
+  "watch": 12,
+  "expected": "2125",
+  "end": 3,
+  "fmt": "decimal",
+  "start": 0,
+  "task": "Combine census records",
+  "experiment": "Put 1000 at location 10. The digits represent decimal 1000 and the total is 1875."
+}

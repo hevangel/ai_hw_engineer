@@ -1,0 +1,30 @@
+# ATI EGA Wonder gate array (register file, snoops, SoftSense trap FIFO, NMI).
+# prove (unbounded): task prove_pdr (abc pdr) where yosys-abc exists,
+# else task prove_kind, k-induction with smtbmc z3 where yosys-abc is unavailable: FIFO bound, NMI raised only by a trapped write
+# and released only by the 01h re-arm pulse, capture of value and port code
+# at the next free entry, full-FIFO behaviour, no trap while disabled or
+# during replay, only CGA/MDA-window writes blocked from the EGA, bus driven
+# only for the two ATI ports, 2Ch read-back.
+# cover (smtbmc z3): full FIFO, overflow, NMI release, 3C8h base, snoops.
+[tasks]
+prove_pdr prove
+prove_kind prove
+cover
+
+[options]
+prove: mode prove
+prove_kind: depth 12
+cover: mode cover
+cover: depth 20
+
+[engines]
+prove_pdr: abc pdr
+prove_kind: smtbmc z3
+cover: smtbmc z3
+
+[script]
+read -formal -DFORMAL ati_egaw_gate.sv
+prep -top ati_egaw_gate
+
+[files]
+../src/ati_egaw_gate.sv

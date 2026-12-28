@@ -21,6 +21,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if self.path == '/tutorial.html':
+            return self.reply(200, (ROOT/'host/tutorial.html').read_bytes(), 'text/html; charset=utf-8')
         if self.path == '/':
             self.reply(200, (ROOT/'host/index.html').read_bytes(), 'text/html; charset=utf-8')
         elif self.path == '/frame':

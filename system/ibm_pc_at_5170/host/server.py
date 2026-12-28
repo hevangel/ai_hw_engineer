@@ -236,6 +236,11 @@ def main():
                     self.send({'batch': True, 'dir': str(batch_dir),
                                'status': json.loads(status.read_text()) if status.exists() else None,
                                'frames': json.loads(frames.read_text()) if frames.exists() else []})
+                elif path == '/api/batch/audio.wav':
+                    if not batch_dir or not (batch_dir / 'audio.wav').exists():
+                        self.send({'error': 'no audio yet'}, 404)
+                        return
+                    self.send((batch_dir / 'audio.wav').read_bytes(), kind='audio/wav')
                 elif path.startswith('/api/batch/'):
                     name = path[len('/api/batch/'):]
                     if not batch_dir or not re.fullmatch(r'(latest|frames/[0-9A-F]{12})\.png', name):

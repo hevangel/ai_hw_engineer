@@ -72,3 +72,9 @@ The [IBM PC system](../../../system/ibm_pc/README.md) runs original BIOS/PC DOS
 with this DMA core and real PIT refresh. It exposed and now regresses CPU
 programming during S0 before HLDA, explicitly permitted by Intel. Physical-chip
 comparison remains outside this sign-off.
+
+## Integration parameter
+
+`MASK_READ` (default 0) makes register Fh read the four mask bits. The 8237A
+has no such read; chip sets that integrate it, such as the Intel 82378IB, add
+it (82420 PCIset data book, 4.2.6). Verified in that design's pin testbench.

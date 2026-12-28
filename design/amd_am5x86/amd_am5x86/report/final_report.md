@@ -118,3 +118,11 @@ The shared core did not parse in Yosys 0.33 or 0.72 because of an existing
 - Instruction timing is not that of AMD silicon. See
   [what is not modelled](../spec/spec.md#not-modelled).
 - The reference for SMM is documentation and 86Box source, not a real chip.
+
+## Bus arbitration (2026-12-27, issue #623)
+
+Descriptor updates of the shared core are now one locked read and write. Before, the CPU
+undid 715 changes of a second master in 1500 loops. `run_arbitration.sh am5x86` in
+`design/i486_reference/scripts` passes all 26 runs. `run_sim.sh`, `run_formal.sh` and the
+Linux 1.2.13 boot in write-back mode pass (23,486,464 clocks). The game runs were not repeated.
+See the [failure note](../../../../failure_notes/2026-12-27-x86-second-bus-master.md).

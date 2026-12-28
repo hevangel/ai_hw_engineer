@@ -14,19 +14,28 @@
 ; ------------------------------------------------------------ power-up, idle
 @org 0
 RESET:  nop
-IDLE:   seq=CJP cc=RUN cc_inv next=IDLE
+IDLE:   seq=CJP cc=RUN cc_inv next=IDLH
 
 ; ------------------------------------------------------------ fetch and EA
 FETCH:  ma=PC misc=ISTART
 FETCHM: d=MEM b=AR dest=RAMF ir_load eaop=CAP cnt=MEM misc=CLR_BYF5
 EALOOP: seq=CJP cc=IDX next=EAX
         src=ZA a=AR eaop=LOAD ma=Y seq=CJP cc=IND next=EAI
-EA2:    cnt=TICK seq=CJP cc=PI_RQ next=STPI
+; The EA tick is one of SIMH's two event-check points (the other is the
+; end-of-instruction tick): a device completion falls due only on a tick
+; word, and the interrupt check two words later sees what it raised.
+EA2:    cnt=TICK
+; The word after a tick waits while the RP10's data channel finishes a
+; service that falls due at the tick (it holds core; pdp10_rp10.sv).
+EAW:    seq=CJP cc=CHWAIT next=EAW
+        seq=CJP cc=PI_RQ next=STPI
 DISP:   trace d=FMAC b=BR dest=RAMF misc=DISP disp=MAP seq=JMAP
 EAX:    d=IMMR imm=0o777777 fn=AND src=DA a=AR b=AR dest=RAMF
         d=FMX src=DA a=AR b=AR dest=RAMF eaop=LOAD ma=Y seq=CJP cc=IND cc_inv next=EA2
 EAI:    d=MEM b=AR dest=RAMF eaop=CAP cnt=MEM
-        cnt=TICK seq=CJP cc=PI_RQ cc_inv next=EALOOP
+        cnt=TICK
+EIW:    seq=CJP cc=CHWAIT next=EIW
+        seq=CJP cc=PI_RQ cc_inv next=EALOOP
 STPI:   pi=START
         ma=PIVEC seq=CJP cc=TRUE next=FETCHM
 ; FABORT: the instruction fetch failed (protection or non-existent memory;
@@ -41,17 +50,29 @@ FABORT: nop
 ; ------------------------------------------------------------ instruction end
 ; LAST: normal end (SIMH f_load_pc = f_inst_fetch = 1).
 LAST:   pc=INCNP seq=CJP cc=PI_CYCLE next=LPI
-LEND:   cnt=TICK seq=CJP cc=PI_RESTORE next=LRST
-        seq=CJP cc=TRUE next=IDLE
-LRST:   pi=RESTORE seq=CJP cc=TRUE next=IDLE
+; The end-of-instruction tick is SIMH's loop top: an address stop set
+; during the instruction halts the machine here (misc=ASTOP).
+LEND:   cnt=TICK misc=ASTOP seq=CJP cc=PI_RESTORE next=LRST
+LEW:    seq=CJP cc=CHWAIT cc_inv next=IDLE
+        seq=CJP cc=TRUE next=LEW
+LRST:   pi=RESTORE seq=CJP cc=CHWAIT cc_inv next=IDLE
+        seq=CJP cc=TRUE next=LEW
 ; LASTX: next instruction comes from MA without loading PC (UUO, XCT).
 LASTX:  pc=INCNP seq=CJP cc=PI_CYCLE next=LPI
-        cnt=TICK seq=CJP cc=PI_RESTORE cc_inv next=FETCHM
-        pi=RESTORE seq=CJP cc=TRUE next=FETCHM
+        cnt=TICK seq=CJP cc=PI_RESTORE next=LXR
+LXW:    seq=CJP cc=CHWAIT cc_inv next=FETCHM
+        seq=CJP cc=TRUE next=LXW
+LXR:    pi=RESTORE seq=CJP cc=CHWAIT cc_inv next=FETCHM
+        seq=CJP cc=TRUE next=LXW
 ; LASTB: byte pointer pass two; AR holds the pointer word.
 LASTB:  seq=CJP cc=PI_CYCLE next=LPI
-        cnt=TICK src=ZA a=AR seq=CJP cc=PI_RESTORE cc_inv next=LB2
-        pi=RESTORE src=ZA a=AR
+        cnt=TICK misc=ASTOP seq=CJP cc=PI_RESTORE cc_inv next=LB1
+        pi=RESTORE
+; An address stop after pass one halts with PC at the byte instruction
+; and BYTI set, so CONTINUE runs pass two.
+LB1:    src=ZA a=AR seq=CJP cc=RUNGO next=LB2
+        seq=CJP cc=RUN cc_inv next=IDLE
+        seq=CJP cc=TRUE next=LB1
 LB2:    d=YP b=AR dest=RAMF eaop=CAP seq=CJP cc=TRUE next=EALOOP
 
 ; Interrupt-cycle end (SIMH "last:" with pi_cycle set).
@@ -71,7 +92,7 @@ LPIX:   ma=PIVEC seq=CJP cc=TRUE next=FETCHM
 GETOP:  seq=CJP cc=IR4 cc_inv next=GOMEM
         seq=CJP cc=IR5 next=GOMEM
         d=E b=MB dest=RAMF seq=CRTN cc=TRUE
-GOMEM:  d=MEM cnt=MEM b=MB dest=RAMF seq=CRTN cc=TRUE
+GOMEM:  d=MEM cnt=MEM rmw=IR5 b=MB dest=RAMF seq=CRTN cc=TRUE
 
 ; PUTRES: store the previous word's Y by mode: 0,1 AC; 2 memory; 3 both.
 ; Every word passes Y on through d=YP.
@@ -96,25 +117,25 @@ UNASG:  misc=UUO ma=IMM imm=0o60
 MOVE:   d=MEM cnt=MEM fm=AC seq=CJP cc=TRUE next=LAST
 MOVEI:  d=E fm=AC seq=CJP cc=TRUE next=LAST
 MOVEM:  d=FMAC mem_we cnt=MEM seq=CJP cc=TRUE next=LAST
-MOVES:  d=MEM mem_we cnt=MEM2 fm=ACNZ seq=CJP cc=TRUE next=LAST
+MOVES:  d=MEM mem_we cnt=MEM2 rmw=ONE fm=ACNZ seq=CJP cc=TRUE next=LAST
 MOVS:   d=MEM cnt=MEM
         d=SWAP fm=AC seq=CJP cc=TRUE next=LAST
 MOVSI:  d=E
         d=SWAP fm=AC seq=CJP cc=TRUE next=LAST
 MOVSM:  d=FMAC
         d=SWAP mem_we cnt=MEM seq=CJP cc=TRUE next=LAST
-MOVSS:  d=MEM cnt=MEM
+MOVSS:  d=MEM cnt=MEM rmw=ONE
         d=SWAP mem_we cnt=MEM fm=ACNZ seq=CJP cc=TRUE next=LAST
 MOVN:   d=MEM cnt=MEM fn=SUBR cn=ONE flg=NEG fm=AC seq=CJP cc=TRUE next=LAST
 MOVNI:  d=E fn=SUBR cn=ONE flg=NEG fm=AC seq=CJP cc=TRUE next=LAST
 MOVNM:  d=FMAC fn=SUBR cn=ONE flg=NEG mem_we cnt=MEM seq=CJP cc=TRUE next=LAST
-MOVNS:  d=MEM fn=SUBR cn=ONE flg=NEG mem_we cnt=MEM2 fm=ACNZ seq=CJP cc=TRUE next=LAST
+MOVNS:  d=MEM fn=SUBR cn=ONE flg=NEG mem_we cnt=MEM2 rmw=ONE fm=ACNZ seq=CJP cc=TRUE next=LAST
 MOVM:   d=MEM cnt=MEM fm=AC seq=CJP cc=Y_NEG cc_inv next=LAST
         d=YP fn=SUBR cn=ONE flg=NEG fm=AC seq=CJP cc=TRUE next=LAST
 MOVMI:  d=E fm=AC seq=CJP cc=TRUE next=LAST
 MOVMM:  d=FMAC mem_we cnt=MEM seq=CJP cc=Y_NEG cc_inv next=LAST
         d=YP fn=SUBR cn=ONE flg=NEG mem_we seq=CJP cc=TRUE next=LAST
-MOVMS:  d=MEM mem_we cnt=MEM2 fm=ACNZ seq=CJP cc=Y_NEG cc_inv next=LAST
+MOVMS:  d=MEM mem_we cnt=MEM2 rmw=ONE fm=ACNZ seq=CJP cc=Y_NEG cc_inv next=LAST
         d=YP fn=SUBR cn=ONE flg=NEG mem_we fm=ACNZ seq=CJP cc=TRUE next=LAST
 
 ; ------------------------------------------------------------ 220 IMUL/MUL
@@ -367,10 +388,10 @@ AOJ:    d=IMMR imm=1 src=DA a=BR fm=AC flg=AOS seq=CJP cc=SKIP cc_inv next=LAST
         pc=E seq=CJP cc=TRUE next=LAST
 SOJ:    d=ONES src=DA a=BR fm=AC flg=AOS seq=CJP cc=SKIP cc_inv next=LAST
         pc=E seq=CJP cc=TRUE next=LAST
-AOS:    d=MEM cn=ONE mem_we cnt=MEM2 fm=ACNZ flg=AOS seq=CJP cc=SKIP cc_inv next=LAST
+AOS:    d=MEM cn=ONE mem_we cnt=MEM2 rmw=ONE fm=ACNZ flg=AOS seq=CJP cc=SKIP cc_inv next=LAST
         pc=INC seq=CJP cc=TRUE next=LAST
 SOS:    d=IMMR imm=1 b=T0 dest=RAMF
-        d=MEM fn=SUBS src=DA a=T0 cn=ONE mem_we cnt=MEM2 fm=ACNZ flg=AOS seq=CJP cc=SKIP cc_inv next=LAST
+        d=MEM fn=SUBS src=DA a=T0 cn=ONE mem_we cnt=MEM2 rmw=ONE fm=ACNZ flg=AOS seq=CJP cc=SKIP cc_inv next=LAST
         pc=INC seq=CJP cc=TRUE next=LAST
 
 ; ------------------------------------------------------------ 400 boolean
@@ -419,8 +440,8 @@ HWD0:   src=ZA a=BR b=T0 dest=RAMF seq=CJP cc=TRUE next=HWSW
 HWM:    seq=CJP cc=IR4 next=HWS
         src=ZA a=BR b=MB dest=RAMF seq=CJP cc=IR7 next=HWSW
         seq=CJP cc=IR8 next=HWSW
-        d=MEM cnt=MEM b=T0 dest=RAMF seq=CJP cc=TRUE next=HWSW
-HWS:    d=MEM cnt=MEM b=MB dest=RAMF
+        d=MEM cnt=MEM rmw=ONE b=T0 dest=RAMF seq=CJP cc=TRUE next=HWSW
+HWS:    d=MEM cnt=MEM rmw=ONE b=MB dest=RAMF
         src=ZA a=MB b=T0 dest=RAMF
 HWSW:   seq=CJP cc=IR6 cc_inv next=HWOP
         src=ZA a=MB
@@ -466,7 +487,7 @@ TSTO:   fn=OR src=AB a=MB b=BR fm=AC seq=CJP cc=TRUE next=LAST
 
 ; ------------------------------------------------------------ 133-137 bytes
 INCB:   seq=CJP cc=FPD next=LDBX
-        d=MEM cnt=MEM b=AR dest=RAMF misc=BPCAP
+        d=MEM cnt=MEM rmw=ONE b=AR dest=RAMF misc=BPCAP
         src=ZA a=AR b=AR dest=RAMF cn=WRAP
         d=IMML imm=0o770000 fn=NOTRS src=DA a=AR b=AR dest=RAMF
         d=PNEW fn=OR src=DA a=AR b=AR dest=RAMF mem_we cnt=MEM seq=CJP cc=IR6 next=LDBP
@@ -487,8 +508,35 @@ DPB2:   d=MASK fn=AND src=DA a=BR b=T1 dest=RAMF sc=P
         seq=CJP cc=SC_ZERO next=DPB4
 DPB3:   src=ZB b=T1 dest=RAMQU rfill=ZERO qfill=ZERO sc=DEC seq=CJP cc=SC_ONE cc_inv next=DPB3
 DPB4:   d=ONES fn=XOR src=DQ b=T2 dest=RAMF
-        d=MEM cnt=MEM fn=AND src=DA a=T2 b=T2 dest=RAMF
+        d=MEM cnt=MEM rmw=ONE fn=AND src=DA a=T2 b=T2 dest=RAMF
         fn=OR src=AB a=T1 b=T2 mem_we cnt=MEM flg=CLR_BYTI misc=CLR_BYF5 seq=CJP cc=TRUE next=LAST
+
+;  Halted: the console READ IN key starts the read-in sequence.
+IDLH:   seq=CJP cc=RDIN next=RDIN
+        seq=CJP cc=TRUE next=IDLE
+
+; ------------------------------------------------------------ READ IN
+; The console READ IN key, as SIMH's ptr_boot loads a paper tape: IR holds
+; an I/O instruction for the read-in device (the reader, 104). CONO 60
+; starts the reader in binary mode. The first word is a pointer -n,,a-1;
+; while its count is not zero the pointer is counted as BLKI counts it and
+; the next word stored at its right half (fast memory below 20). The last
+; word is stored again at the final address and its right half is the start
+; address. Each poll of the reader's DONE flag counts one time unit.
+RDIN:   d=IMMR imm=0o60 io=CONO
+RDW0:   cnt=TICK d=DEV io=CONI b=T0 dest=RAMF
+        d=IMMR imm=0o10 fn=AND src=DA a=T0 seq=CJP cc=Y_ZERO next=RDW0
+        d=DEV io=DATAI b=AR dest=RAMF
+        src=ZA a=AR b=MB dest=RAMF
+RDLP:   src=ZA a=AR seq=CJP cc=Y_LZERO next=RDE
+        d=IMMB imm=1 src=DA a=AR b=AR dest=RAMF ma=Y
+RDW1:   cnt=TICK d=DEV io=CONI b=T0 dest=RAMF
+        d=IMMR imm=0o10 fn=AND src=DA a=T0 seq=CJP cc=Y_ZERO next=RDW1
+        d=DEV io=DATAI b=MB dest=RAMF mem_we
+        seq=CJP cc=TRUE next=RDLP
+RDE:    src=ZA a=AR ma=Y
+        src=ZA a=MB mem_we
+        src=ZA a=MB pc=YNOINH misc=RDEND seq=CJP cc=TRUE next=IDLE
 
 ; ------------------------------------------------------------ 700 I/O
 IOT:    seq=CJP cc=IO_TRAP next=MUUO
@@ -534,7 +582,7 @@ FGET:   seq=CJP cc=IR5 next=FGM
         seq=CJP cc=IR4 cc_inv next=FGM
         d=E
         d=SWAP b=MB dest=RAMF seq=CRTN cc=TRUE
-FGM:    d=MEM cnt=MEM b=MB dest=RAMF seq=CRTN cc=TRUE
+FGM:    d=MEM cnt=MEM rmw=IR5 b=MB dest=RAMF seq=CRTN cc=TRUE
 
 ; 130 UFA, 140 FAD: operand in MB, AC in BR. 150 FSB negates the operand.
 FAD:    f1=CLR f2=CLR f3=CLR seq=CJS cc=TRUE next=FGET

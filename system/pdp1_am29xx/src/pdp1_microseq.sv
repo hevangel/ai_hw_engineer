@@ -7,7 +7,7 @@
 //   0x100-0x1FF 32 opcode slots, 8 microinstructions each
 //   0x200-0x2FF 64 I/O device slots, 4 microinstructions each
 //   0x300-0x37F shift-subcode handlers, 8 microinstructions each
-//   0x0F0       illegal-opcode handler
+// Unused opcodes dispatch to 0x100, which jumps to the ILLEGAL handler.
 `ifndef PDP1_MICROSEQ_SV
 `define PDP1_MICROSEQ_SV
 
@@ -37,7 +37,8 @@ module pdp1_microseq (
       OP_DAP, OP_DIP, OP_DIO, OP_DZM, OP_ADD, OP_SUB, OP_IDX, OP_ISP,
       OP_SAD, OP_SAS, OP_MUS, OP_DIS, OP_JMP, OP_JSP, OP_SKP, OP_SFT,
       OP_LAW, OP_IOT, OP_OPR: op_entry = 12'h100 | {4'd0, op, 3'b000};
-      default:               op_entry = 12'h0F0;
+      // SLOT_00 jumps to ILLEGAL: every unused opcode halts there.
+      default:               op_entry = 12'h100;
     endcase
   endfunction
 
