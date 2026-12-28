@@ -1,22 +1,33 @@
 # Verification report
 
-`scripts/run_all.sh` passed on 2026-12-24 (Verilator 5.020, SymbiYosys with
+`scripts/run_all.sh` passed on 2026-12-28 (Verilator 5.020, SymbiYosys with
 Yices, Yosys 0.72).
 
 | Step | Result |
 |---|---|
 | Lint (`-Wall`; DECLFILENAME, and PINCONNECTEMPTY and TIMESCALEMOD for the reused cores, waived) | pass |
-| Formal | arbiter, BIOS timer, PCI target, PCI master and ISA controller prove and cover pass |
+| Formal | arbiter, BIOS timer, PCI target, PCI master, ISA controller, scatter/gather, line buffer, posted write buffer and ISA slave side: prove and cover pass |
 | Simulation, block level | 847 checks, 0 failures |
-| Simulation, from the chip pins | 155 checks, 0 failures |
+| Simulation, from the chip pins | 303 checks, 0 failures |
 | Register comparison with 86Box (b9fb279) | 4083 values, 89 explained differences |
-| Generic synthesis (`-nofsm`, Yosys asserts while re-encoding the master) | 13414 cells, no latches |
+| Generic synthesis (`-nofsm`, Yosys asserts while re-encoding the master) | 20325 cells, no latches |
 
 Deliberate bugs inserted to see the tests fail, all caught: an off-by-one in
 the ISA top of memory, a rotation that toggles every bank, a low page write
 that keeps the high page, a subtractive sample point stuck at slow, a reserved
 page write that does not reach ISA, a wrong byte swap condition, a short 8-bit
 cycle, a missing retry during DMA and ignored 8-bit recovery bits.
+
+For the DMA extensions, buffers and ISA masters six more were inserted, each
+caught: no borrow when decrementing through a 64 KB boundary, EOP after every
+scatter/gather buffer, no line buffer flush on release, a posted word written
+twice, a 16-bit master's odd byte taken from the low lane and no wait for
+MEMACK#.
+
+The new tests found two defects in the new RTL before it was committed: the
+4D6h/040Bh extended mode write picked the controller by the wrong address bit,
+and the line buffer and the descriptor fetch deadlocked on the shared PCI
+master.
 
 ## Comparison with 86Box
 
@@ -28,7 +39,13 @@ the data book; none led to an RTL change.
 
 ## Limits
 
-- No ISA masters, buffers or scatter/gather; only compatible DMA timing.
+- No software has used scatter/gather, the extended modes, the 8-byte buffer
+  mode, write posting or an ISA master. Their tests were written by the author
+  of the RTL from the data book's text; 86Box's IB does not give an independent
+  comparison for them.
+- The ISA master model is synchronous; asynchronous command edges, and the
+  2.5 us IOCHRDY limit, were not checked.
+- The items under "Not modelled" in the specification.
 - Cycle lengths are counted in whole SYSCLKs; edges within a SYSCLK were not
   checked against the data book's waveforms.
 - The only software run is in
