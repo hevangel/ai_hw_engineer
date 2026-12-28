@@ -12,21 +12,24 @@ module system_top(
     wire last = patch[33];
     wire [40:0] sender = mem[source];
     wire [6:0] pass_count = mem[23][6:0];
-    logic [24:0] switches [0:207];
+    logic [24:0] switches [0:623];
     logic punched, busy;
     logic [3:0] trial;
     logic [6:0] punched_row;
     logic punched_bank;
+    logic [1:0] punched_table;
+    wire [1:0] table_id = patch[6:5];
     wire lookup = patch[35];
     wire paired = patch[4];
     wire [2:0] offset = paired ? (sent[0] ? 4 : 0) : patch[3:1];
     wire [6:0] argument = 7'(mem[1][7:4])*7'd10 + 7'(mem[1][3:0]);
     wire [6:0] row = argument + 7'(offset);
-    wire [7:0] switch_addr = 8'(row) + (patch[0] ? 8'd104 : 0);
+    // A and B each have 104 rows, addressed from -2 to 101.
+    wire [9:0] switch_addr = 10'd208*table_id + 10'(row) + (patch[0] ? 10'd104 : 0);
     wire [24:0] entry = switches[switch_addr];
-    wire [7:0] addr = address[7:0];
+    wire [9:0] addr = address[9:0];
     assign observed = addr < 32 ? 96'(mem[addr[4:0]]) : 96'(switches[addr-32]);
-    assign display = 96'({busy,trial,punched, punched_bank, punched_row, passes,sent,
+    assign display = 96'({punched_table,busy,trial,punched, punched_bank, punched_row, passes,sent,
                           patch[34] && !punched ? mem[12] :
                           patch[36] && patch[5] && !punched ? mem[5] : mem[2]});
 
@@ -140,7 +143,7 @@ module system_top(
     wire [40:0] answer = root_mode ? receive_word(rounded,rounded,0) :
                          quotient_minus ? receive_word(0,rounded,1) : rounded;
 
-    wire bad_lookup = multiply || patch[25:5] != 0 || count == 0 || count > 99 ||
+    wire bad_lookup = multiply || table_id == 3 || patch[25:7] != 0 || count == 0 || count > 99 ||
         patch[3:1] > 4 || (paired && (count[0] || patch[3:1] != 0));
     wire bad_patch = patch[40:37] != 0 || (busy && !divide_unit) || mem[23] == 0 || mem[23] > 99 ||
         (pc == 7 && !last) || (divide_unit ? bad_divide : lookup ? bad_lookup : multiply ? (patch[32:0] != 0 || overflow) :
@@ -166,9 +169,10 @@ module system_top(
             punched <= 0;
             punched_row <= 0;
             punched_bank <= 0;
+            punched_table <= 0;
         end else if (deposit) begin
             if (addr >= 32) begin
-                if (addr >= 240 || data[40:25] != 0 || !valid_digits({16'b0,data[23:0]}))
+                if (addr >= 656 || data[40:25] != 0 || !valid_digits({16'b0,data[23:0]}))
                     fault <= 1;
                 else switches[addr-32] <= data[24:0];
             end else if (address[4:0] >= 1 && address[4:0] <= 22 && !valid_digits(data[39:0]))
@@ -222,6 +226,7 @@ module system_top(
                     punched <= 1;
                     punched_row <= row;
                     punched_bank <= patch[0];
+                    punched_table <= table_id;
                     mem[2] <= receive_word(0,{17'b0,entry[23:0]},entry[24]);
                     if (!paired || sent[0]) mem[1] <= receive_word(mem[1],41'd1,0);
                 end else if (multiply) begin

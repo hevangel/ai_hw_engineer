@@ -34,9 +34,9 @@ These logical steps omit pulse timing, selectable significant figures, rounding,
 
 Section 2.4 on pp. 9–10 prescribes 96 reads at offset −2, then four pairs of reads at −2 and +2. We start accumulator 1 at zero, use its last two digits as the argument and advance it after each single read or completed pair. The row sequence is −2 through 93, then 94, 98, 95, 99, 96, 100, 97, 101. Accumulator 2 receives each value with clear. The host records it after the edge, standing in for the printer and punch.
 
-One modelled table has 104 rows with two signed six-digit banks. Maintenance addresses 32–135 and 136–239 encode A and B with sign in bit 24 and six magnitude digits in bits 23–0. The host supplies editable sample switches. A contains squares and B contains triangular numbers. These are teaching values. The manual specifies the access procedure and leaves values to the operator.
+Each of the three tables has 104 rows with two signed six-digit banks. Maintenance addresses 32–239, 240–447 and 448–655 select tables 1–3. Each range holds A then B, in ascending row order, with sign in bit 24 and six magnitude digits in bits 23–0. Table 1 holds squares and triangular numbers. Tables 2 and 3 hold their first and second forward differences. These are teaching values. The manual specifies the access procedure and leaves values to the operator.
 
-A TABLE stage sets bit 35. Bit 0 selects B, bits 3–1 encode offset plus two and bit 4 enables paired offsets −2 and +2. Bits 32–26 count reads, including both reads of each pair. Bit 33 ends the chain. A read includes argument selection, transfer and capture in one step. The model omits the other two tables, interpolation, constant switch columns and detailed timing.
+A TABLE stage sets bit 35. Bits 6–5 select the table (zero-based, code 3 faults). The completed transfer latches that selection into display bits 70–69 so the host can label the card after a stage transition. Bit 0 selects B, bits 3–1 encode offset plus two and bit 4 enables paired offsets −2 and +2. Bits 32–26 count reads, including both reads of each pair. Bit 33 ends the chain. A read includes argument selection, transfer and capture in one step. The model omits simultaneous table reads, interpolation, constant switch columns and detailed timing.
 
 ## Divider and square rooter
 

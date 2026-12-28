@@ -2,7 +2,7 @@
 
 Member issue: [#758](https://github.com/hevangel/ai_hw_engineer/issues/758), under the [ATI family](../README.md).
 
-**Status: RTL for a 28800-5 card with 1 MB and the VGA Charger BIOS, checked in simulation with [stated gaps](spec/spec.md#5-gaps).** The 1990 product's own firmware was not found.
+**Status: RTL for a 28800-5 card with 1 MB and the VGA Charger BIOS, checked in simulation, including ATI's DOS utilities, with [stated gaps](spec/spec.md#5-gaps).** The 1990 product's own firmware was not found.
 
 ## What it is
 

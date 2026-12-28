@@ -8,6 +8,7 @@ PY=${PYTHON:-python3}
 . "$ROOT/scripts/rtl_files.sh"
 mkdir -p "$WORK/formal"
 "$PY" "$ROOT/scripts/get_inputs.py" "$WORK"
+"$PY" "$ROOT/../vga_wonder/scripts/get_tools.py" "$WORK"
 echo "== lint"
 # many register bytes have unused bits
 verilator --lint-only -Wall -Wno-UNUSEDSIGNAL +define+ATI_VGA_EXT --top-module ati_vga_wonder_plus $VGA_SRCS $ATI_SRCS
@@ -33,4 +34,6 @@ if grep -q 'Latch inferred' "$WORK/synth.log"; then echo "FAIL: latch inferred";
 echo "== checks on the RTL card"
 sh "$ROOT/scripts/build_cosim.sh" "$WORK"
 "$PY" "$ROOT/scripts/check_card.py" "$WORK"
+echo "== ATI DOS utilities on the RTL card"
+"$PY" "$ROOT/scripts/check_dos.py" "$WORK"
 echo "PASS: ATI VGA Wonder+ flow"

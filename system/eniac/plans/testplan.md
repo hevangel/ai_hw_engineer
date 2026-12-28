@@ -7,3 +7,5 @@ Run all 85 cards in §2.3 against integer products. Check intermediate partials,
 Check both 104-row scans, ordering, signed edits, offset boundaries, stage chaining and narrow-screen controls.
 
 Compare division with rational integer arithmetic and root with integer square roots at every places setting. Exercise signs, rounding, exact answers, invalid operations, chain transfers, browser controls and screenshots.
+
+Scan all six banks, check 624 distinct switch positions and exercise different values at the same row in one chain. Check the reserved selector and address limits. Verify row edits survive changing tables on a narrow screen.

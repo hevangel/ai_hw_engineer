@@ -123,7 +123,7 @@ Ports 23Ch-23Fh (238h-23Bh with `mouse_sec_i`): quadrature inputs, X/Y counters 
 
 1. No primary 18800 datasheet has been found.
 2. **Not modelled:** the 16-bit bus path (the RTL is an 8-bit slot), the clock generator, the TTL connector's output and the half-line sync offset.
-3. No ATI DOS or Windows software has been run on the RTL.
+3. ATI's DOS utilities run on the RTL (`scripts/check_dos.py`: VINSTALL 132-column modes, L43, CLR, VVESA modes 100h, 101h, 103h) on a minimal DOS stub, not under DOS. No ATI display driver and no Windows software has been run.
 4. No independent full-card model exists. ATI behaviour is checked against images and values derived from the assumptions below.
 5. EEPROM bit fields are not decoded (section 4). The effect of word 02h was not isolated.
 6. Monitor detection is modelled only as the DAC sense comparator.

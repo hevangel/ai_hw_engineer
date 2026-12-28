@@ -2,7 +2,7 @@
 
 Member issue: [#518](https://github.com/hevangel/ai_hw_engineer/issues/518), under the [ATI family](../README.md).
 
-**Status: 18800 RTL complete against the recovered specification, with [stated gaps](spec/spec.md#6-gaps).** It has not been compared with a real card and no ATI DOS or Windows software has been run on it. The VGAWonder+ (28800) is a separate card.
+**Status: 18800 RTL complete against the recovered specification, with [stated gaps](spec/spec.md#6-gaps).** ATI's DOS utilities run on it in simulation; it has not been compared with a real card and no Windows software has been run. The VGAWonder+ (28800) is a separate card.
 
 ## What it is
 
