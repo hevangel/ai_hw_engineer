@@ -35,6 +35,7 @@ module sio_at (
     input  wire logic [15:0] irq,          // IRQ1, 3-7, 9-12, 14, 15
     input  wire logic        irq8_n,
     input  wire logic        ferr_irq13,   // FERR# or IRQ13, by 4Dh bit 5
+    output logic             fdc_dma_en,   // UBUSOE# follows DACK2#
     output logic             ignne_n,
     output logic             intr,
     output logic             nmi,
@@ -100,6 +101,10 @@ module sio_at (
     // Extended mode registers, write only (4.2.3).
     assign cs_ext  = addr == 16'h040B || addr == 16'h04D6;
 
+    // floppy digital output register: bit 3 is watched (4.5.4)
+    logic cs_dor;
+    assign cs_dor = addr == 16'h03F2 || addr == 16'h0372;
+
     assign claim = cs_dma1 || cs_dma2 || cs_pic1 || cs_pic2 || cs_pit || cs_61
                    || cs_page || cs_high || cs_ext;
     // Writes to the reserved page locations also reach ISA (POST codes).
@@ -107,7 +112,7 @@ module sio_at (
     // ASSUMPTION A10: a port 92h read returns the SIO's bits although the
     // cycle also runs on ISA.
     assign local_rd = claim || cs_92;
-    assign snoop    = cs_60 || cs_70 || cs_92 || cs_f0;
+    assign snoop    = cs_60 || cs_70 || cs_92 || cs_f0 || cs_dor;
 
     logic wr, rd;
     assign wr = strobe && we;
@@ -188,6 +193,7 @@ module sio_at (
 
     always_ff @(posedge clk) begin
         if (!rst_n) begin
+            fdc_dma_en <= 1'b0;
             port61 <= 4'h0; port92 <= 2'b00; nmi_off <= 1'b1;
             refresh_toggle <= 1'b0; out1_q <= 1'b1;   // no edge from reset rst_cnt <= 5'd0;
             serr_latch <= 1'b0; iochk_latch <= 1'b0; irq12_latch <= 1'b0;
@@ -198,6 +204,7 @@ module sio_at (
             if (refresh_done) refresh_toggle <= !refresh_toggle;
             if (rst_cnt != 5'd0) rst_cnt <= rst_cnt - 5'd1;
             if (wr && cs_61) port61 <= wdata[3:0];
+            if (wr && cs_dor) fdc_dma_en <= wdata[3];
             if (wr && cs_70) nmi_off <= wdata[7];
             if (wr && cs_92) begin
                 port92 <= wdata[1:0];

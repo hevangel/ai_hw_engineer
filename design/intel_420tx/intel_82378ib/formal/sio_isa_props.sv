@@ -7,6 +7,7 @@ module sio_isa_props (input logic clk);
     (* anyseq *) logic        dma_memr_n, dma_memw_n, dma_ior_n, dma_iow_n,
                               dma_word, dma_to_pci, dma_eop, dma_done, m_done,
                               dma_quiet, sg_busy,
+                              mem_ack,
                               memcs16_n, iocs16_n, iochrdy, zerows_n;
     (* anyseq *) logic [31:0] dma_addr, m_rdata;
     (* anyseq *) logic [1:0]  dma_timing;

@@ -27,6 +27,7 @@ module sio_isa (
     output logic             refresh_done,
 
     // DMA controllers
+    input  wire logic        mem_ack,      // posted write buffers are flushed
     input  wire logic        hrq,
     output logic             hlda,
     // the read strobe names the direction; the write strobes are generated here
@@ -185,7 +186,8 @@ module sio_isa (
                         if (ref_pend) begin
                             n <= 4'd0;
                             state <= S_REF;
-                        end else if (hrq && !pci_busy && !sg_busy) begin
+                        end else if (hrq && !pci_busy && !sg_busy
+                                     && mem_ack) begin
                             hlda <= 1'b1;
                         end else if (req && !ack && (mem || recover == 4'd0)) begin
                             c_we <= we; c_mem <= mem; c_word <= word;
@@ -310,6 +312,9 @@ module sio_isa (
         end
     end
 `ifdef FORMAL
+    // the bus is granted only once the system has flushed (5.2.3)
+    always @(posedge clk)
+        if (rst_n && $rose(hlda)) assert ($past(mem_ack));
     // a DMA cycle only exists while the bus is granted to it
     always @(posedge clk)
         if (rst_n && is_dma) assert (hlda);

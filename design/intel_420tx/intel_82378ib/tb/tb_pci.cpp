@@ -198,6 +198,8 @@ static void reset() {
     mem16_lo = mem16_hi = io16_lo = io16_hi = 0; chrdy_low = 0; zerows = false;
     dev_out.clear(); dev_in.clear(); dev_pos = 0; tc_seen = refresh_cycles = 0;
     tc_bad = dma_cmd_bad = smem_bad = smemw_clocks = tc_pulses = 0;
+    d->memack_n = 0; d->master_n = 1; d->sbhe_n_i = 1; d->memr_n_i = d->memw_n_i = 1;
+    d->ior_n_i = d->iow_n_i = 1; d->sa_i = 0; d->eop_i = 0;
     dma_dreq_channel = -1; swapped_width = false; pci_retries = pci_reads = pci_writes = 0;
     pci_busy_cycle = pci_absent = host_claims = false;
     for (auto &s : strobes) s.active = false;
@@ -805,6 +807,195 @@ static void test_posted_write() {                             // 5.6.2
           && !isa_memory.count(0xc0020) && !isa_memory.count(0xc0023), "lanes");
 }
 
+// An ISA bus master: bus request through a cascade channel, then cycles.
+static uint16_t master_sd;            // what the SIO drove at the end
+static int master_wait;               // PCICLKs IOCHRDY was low
+static void take_bus(int ch) {
+    const int c = ch & 3;
+    iowr(ch < 4 ? 0x0b : 0xd6, 0xc0 | c);
+    iowr(ch < 4 ? 0x0a : 0xd4, c);
+    d->dreq = 1 << ch;
+    for (int i = 0; i < 200 && (d->dack_n >> ch & 1); i++) tick();
+    CHECK(!(d->dack_n >> ch & 1), "no DACK%d#", ch);
+    d->master_n = 0; run(2);
+}
+static void leave_bus() {
+    d->memack_n = 0; d->master_n = 1; d->dreq = 0; run(100);
+}
+// kind: 0 MEMR#, 1 MEMW#, 2 IOR#, 3 IOW#
+static void master_cycle(int kind, uint32_t a, bool sbhe, uint16_t data = 0) {
+    d->sa_i = a; d->sbhe_n_i = !sbhe; d->sd_i = data;
+    run(1);
+    d->memr_n_i = kind != 0; d->memw_n_i = kind != 1;
+    d->ior_n_i = kind != 2; d->iow_n_i = kind != 3;
+    master_wait = 0;
+    const uint16_t keep = data;
+    auto drive = [&] {
+        const uint16_t m = (d->sd_oe & 1 ? 0x00ff : 0) | (d->sd_oe & 2 ? 0xff00 : 0);
+        d->sd_i = (d->sd_o & m) | ((kind & 1 ? keep : 0xffff) & ~m);
+    };
+    for (int i = 0; i < 400; i++) {
+        d->clk = 0; d->eval(); drive(); d->eval();
+        if (d->iochrdy_o && i > 0) break;
+        master_wait += !d->iochrdy_o;
+        pci_memory();
+        d->clk = 1; d->eval(); now_clk++;
+    }
+    CHECK(d->iochrdy_o, "cycle never ended: %d %06x", kind, a);
+    master_sd = d->sd_i;
+    d->memr_n_i = d->memw_n_i = d->ior_n_i = d->iow_n_i = 1;
+    run(2);
+}
+
+static void test_isa_master() {                               // 5.3.3
+    reset(); dma_init(); pic_init();
+    take_bus(5);
+    CHECK(d->isa_master && !d->aen && d->bale, "bus owned by the master");
+    CHECK(pci(2, 0x300, 0, 1).result == RETRY, "PCI cycles retried");
+    d->sa_i = 0x020000; d->eval();
+    CHECK(!d->memcs16_o_n, "MEMCS16# for PCI memory");
+    d->sa_i = 0x0a0000; d->eval();
+    CHECK(d->memcs16_o_n, "not for ISA memory");
+
+    master_cycle(1, 0x020000, true, 0xbeef);
+    CHECK(master_wait > 0, "extended");
+    master_cycle(1, 0x020003, true, 0x7700);          // high byte
+    master_cycle(1, 0x020002, false, 0x0066);         // low byte
+    master_cycle(1, 0x020005, false, 0x0055);         // an 8-bit master
+    run(60);                                     // posted by the buffer
+    CHECK(pci_bytes(0x020000, 6) == "\xef\xbe\x66\x77\xff\x55",
+          "master writes");
+    master_cycle(0, 0x020000, true);
+    CHECK(master_sd == 0xbeef, "read word %04x", master_sd);
+    master_cycle(0, 0x020002, true);
+    CHECK(master_sd == 0x7766, "read word %04x", master_sd);
+    master_cycle(0, 0x020001, true);
+    CHECK((master_sd >> 8) == 0xbe, "read high byte %04x", master_sd);
+    master_cycle(0, 0x020005, false);
+    CHECK((master_sd & 0xff) == 0x55, "8-bit master, odd %04x", master_sd);
+
+    // memory the SIO does not forward is left to the ISA slave
+    pci_writes = 0; mem16_lo = 0; mem16_hi = 0;
+    master_cycle(1, 0x0a0000, false, 0x12);
+    CHECK(master_wait == 0 && pci_writes == 0, "ISA memory");
+    d->sa_i = 0x0a0000; d->memw_n_i = 0; d->eval();
+    CHECK(!d->smemw_n && d->smemr_n, "SMEMW# below 1 MB");
+    d->memw_n_i = 1; d->eval();
+
+    // a 16-bit master and an 8-bit slave: the SIO swaps the odd byte
+    d->sa_i = 0x0a0001; d->sbhe_n_i = 0; d->memw_n_i = 0; d->sd_i = 0xab00;
+    d->eval();
+    CHECK(d->sd_oe == 1 && (d->sd_o & 0xff) == 0xab, "swap down");
+    d->memw_n_i = 1; d->memr_n_i = 0; d->sd_i = 0x00cd; d->eval();
+    CHECK(d->sd_oe == 2 && (d->sd_o >> 8) == 0xcd, "swap up");
+    d->memr_n_i = 1; d->eval();
+
+    // registers of the SIO
+    master_cycle(3, 0x21, false, 0x5a);               // interrupt mask
+    master_cycle(2, 0x21, true);
+    CHECK((master_sd >> 8) == 0x5a, "mask read back %04x", master_sd);
+    master_cycle(3, 0x81, true, 0x3c00);              // page, high lane
+    master_cycle(2, 0x81, false);
+    CHECK((master_sd & 0xff) == 0x3c, "page %04x", master_sd);
+    master_cycle(2, 0x300, false);
+    CHECK(master_wait == 0, "other I/O is not ours");
+    master_cycle(3, 0x70, false, 0x0f);
+    CHECK(master_wait == 0 || master_wait < 3, "snooped");
+    leave_bus();
+    CHECK(!d->isa_master && d->dack_n == 0xff, "released");
+    CHECK(iord(0x81) == 0x3c && iord(0x21) == 0x5a, "registers from PCI");
+
+    // the line buffer in 8-byte mode, a channel of the first controller
+    reset(); dma_init();
+    cfgwr(0x40, 0x22);
+    take_bus(1);
+    pci_writes = 0;
+    for (int i = 0; i < 8; i++)
+        master_cycle(1, 0x030000 + 2 * i, true, 0x0201 + 0x0202 * i);
+    run(60);
+    for (int i = 0; i < 16; i++)
+        CHECK(pci_mem[0x030000 + i] == i + 1, "byte %d: %d", i, pci_mem[0x030000 + i]);
+    CHECK(pci_writes == 4, "gathered: %d", pci_writes);
+    pci_reads = 0;
+    for (int i = 0; i < 8; i++) {
+        master_cycle(0, 0x030000 + 2 * i, true);
+        CHECK(master_sd == 0x0201 + 0x0202 * i, "word %d: %04x", i, master_sd);
+    }
+    CHECK(pci_reads == 4, "prefetched: %d", pci_reads);
+    pci_writes = 0;
+    master_cycle(1, 0x031000, true, 0x1111);
+    CHECK(pci_writes == 0, "held");
+    leave_bus();
+    CHECK(pci_writes == 1 && pci_mem[0x031001] == 0x11, "flushed on release");
+}
+
+static void test_parity_and_flush() {                         // 5.1.5, 5.2.3
+    // PAR one clock after read data: even over AD and C/BE#
+    reset();
+    iowr(0x81, 0x5a);
+    int seen = 0;
+    d->frame_n_i = 0; d->ad_i = 0x81; d->cbe_n_i = 2; tick();
+    d->frame_n_i = 1; d->irdy_n_i = 0; d->cbe_n_i = 0xd;
+    for (int i = 0; i < 20 && !seen; i++) {
+        d->clk = 0; d->eval();
+        if (!d->trdy_n_o) {
+            const uint32_t x = d->ad_o ^ 0xd;
+            tick();
+            CHECK(d->par_oe && d->par_o == (__builtin_popcount(x) & 1),
+                  "parity of %08x", x);
+            seen = 1;
+        } else
+            tick();
+    }
+    CHECK(seen, "no data");
+    d->irdy_n_i = 1; run(3);
+    CHECK(!d->par_oe, "released");
+
+    // DMA waits for MEMACK#
+    reset(); dma_init();
+    d->memack_n = 1;
+    feed("Z");
+    dma_setup(2, 0x1000, 1, WRITE_MEM);
+    CHECK(d->flshreq_n && d->memreq_n, "idle");
+    dma_dreq_channel = 2; d->dreq = 1 << 2; run(100);
+    CHECK(!d->flshreq_n && d->memreq_n && d->dack_n == 0xff && !pci_writes,
+          "flush asked, not granted");
+    d->memack_n = 0; run(400);
+    CHECK(pci_mem[0x1000] == 'Z' && d->flshreq_n, "then served");
+    cfgwr(0x41, 0x01);                                 // guaranteed access
+    d->memack_n = 1; feed("Y");
+    dma_setup(2, 0x1001, 1, WRITE_MEM);
+    d->dreq = 1 << 2; run(100);
+    CHECK(!d->flshreq_n && !d->memreq_n, "MEMREQ# in GAT mode");
+    d->memack_n = 0; run(400);
+    CHECK(pci_mem[0x1001] == 'Y' && d->memreq_n, "released");
+
+    // UBUSOE#: utility bus cycles, and floppy DMA once the DOR enables it
+    reset(); dma_init();
+    auto low_during = [](auto &&f) {
+        int n = 0;
+        isa.clear();
+        f();
+        for (auto &c : isa) n += c.cs != 0;
+        return n;
+    };
+    CHECK(d->ubusoe_n, "idle");
+    CHECK(low_during([] { iord(0x60); }) == 1, "keyboard controller");
+    auto watch = [](int ch) {
+        bool low = false;
+        dma_dreq_channel = ch; tc_seen = 0; d->dreq = 1 << ch;
+        for (int i = 0; i < 1000 && !tc_seen; i++) { tick(); low |= !d->ubusoe_n; }
+        d->dreq = 0; run(60);
+        return low;
+    };
+    dev_out = {1, 2}; dev_pos = 0;
+    dma_setup(2, 0x2000, 1, WRITE_MEM);
+    CHECK(!watch(2), "DACK2# ignored");
+    iowr(0x3f2, 0x08);
+    dma_setup(2, 0x2000, 1, WRITE_MEM);
+    CHECK(watch(2), "floppy on the utility bus");
+}
+
 static void test_isa_timing() {                               // 5.3.2, 4.1.17
     reset();
     auto width = [](int port, int n) {
@@ -1044,6 +1235,8 @@ int main(int argc, char **argv) {
     test_scatter_gather();
     test_line_buffer();
     test_posted_write();
+    test_isa_master();
+    test_parity_and_flush();
     test_isa_timing();
     test_refresh();
     test_interrupts();
