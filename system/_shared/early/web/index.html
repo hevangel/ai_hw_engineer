@@ -81,6 +81,60 @@
             Signed product<output id="product"></output>
           </div>
         </form>
+        <details id="dividePanel">
+          <summary>Divider and square rooter</summary>
+          <p>
+            Enter fractions smaller than one with up to nine decimal places. For
+            division the numerator must be smaller in magnitude than the
+            denominator. Load clears the bank.
+          </p>
+          <form id="divideForm">
+            <label
+              >Operation<select id="divideOp">
+                <option value="DIV">Divide</option>
+                <option value="ROOT">Square root</option>
+              </select></label
+            >
+            <label
+              ><span id="divLabel">Numerator</span
+              ><input
+                id="divN"
+                type="number"
+                required
+                min="-0.999999999"
+                max="0.999999999"
+                step="0.000000001"
+                value="0.2"
+            /></label>
+            <label id="denLabel"
+              >Denominator<input
+                id="divD"
+                type="number"
+                required
+                min="-0.999999999"
+                max="0.999999999"
+                step="0.000000001"
+                value="0.3"
+            /></label>
+            <label
+              >Places<select id="divPlaces">
+                <option>10</option>
+                <option>9</option>
+                <option>8</option>
+                <option>7</option>
+                <option>4</option>
+              </select></label
+            >
+            <label
+              >Round<select id="divRound">
+                <option value="RO">RO · on</option>
+                <option value="NRO">NRO · off</option>
+              </select></label
+            >
+            <button>Load problem</button>
+          </form>
+          <output id="divResult" aria-live="polite"></output>
+        </details>
         <details id="switchPanel">
           <summary>Function table · 104 rows</summary>
           <p>
@@ -325,6 +379,31 @@ C1 A * 18&#10;C2 A * 2</textarea>
           manual uses this to test carry propagation. First card restores the
           test and runs the first 18 transmissions. Step twice to see −1 and
           then zero.
+        </p>
+        <h2>Follow a trial subtraction</h2>
+        <p>
+          Open Divider and square rooter. Load the default problem, 0.2 ÷ 0.3.
+          Step once to set up the unit. Each successful subtraction advances the
+          trial lamp. After six subtractions the next step records 6, then the
+          next digit begins. Run to read 0.666666667.
+        </p>
+        <p>
+          The Places setting includes a leading guard position. With 4 places
+          you get three fractional digits, 0.667 with RO or 0.666 with NRO.
+          These are teaching problems for the operator checks in section 2.5.
+        </p>
+        <p>
+          Choose Square root, enter 0.5 and load again with 10 places and RO.
+          Run for 0.707106781. Accumulator 5 holds twice that value because the
+          next trial square uses twice the previous root. The console inserts
+          the decimal point and halves the register for you.
+        </p>
+        <p>
+          In Wire the program use <code>DIV 10 RO</code> or
+          <code>ROOT 10 NRO</code>. Load accumulator 3 with the numerator or
+          radicand and 5 with the divisor, in billionths. Read the quotient in 2
+          or twice the root in 5. At completion 3 holds the unsigned residual
+          before rounding.
         </p>
         <h2>Test a function table</h2>
         <p>

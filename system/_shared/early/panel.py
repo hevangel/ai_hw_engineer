@@ -63,6 +63,22 @@ def eniac_patch(body):
             )
             commands.append(f"PUT {24+i} {word:x}")
             continue
+        if len(fields) == 3 and fields[0] in ("DIV", "ROOT"):
+            op, places, rounding = fields
+            if places not in ("4", "7", "8", "9", "10") or rounding not in (
+                "RO",
+                "NRO",
+            ):
+                raise ValueError("Choose 4, 7, 8, 9 or 10 places and RO or NRO")
+            word = (
+                (1 << 36)
+                | ((i == len(lines) - 1) << 33)
+                | ((op == "ROOT") << 5)
+                | ((rounding == "RO") << 4)
+                | int(places)
+            )
+            commands.append(f"PUT {24+i} {word:x}")
+            continue
         if fields == ["MUL"]:
             word = (1 << 34) | ((i == len(lines) - 1) << 33)
             commands.append(f"PUT {24+i} {word:x}")
@@ -231,6 +247,26 @@ class Panel:
                     commands.append(f"PUT {1024+i} {code:x}")
                 commands.append(f"PUT {1024+len(symbols)} 20")
             return commands
+        if action == "DIVIDER" and c["fmt"] == "patch":
+            op = body.get("operation")
+            if op not in ("DIV", "ROOT"):
+                raise ValueError("Choose division or square root")
+            n = int_field(body, "numerator", -999999999, 999999999)
+            d = (
+                int_field(body, "denominator", -999999999, 999999999)
+                if op == "DIV"
+                else 0
+            )
+            places = int_field(body, "places", 4, 10)
+            rounding = body.get("rounding")
+            if rounding not in ("RO", "NRO"):
+                raise ValueError("Choose RO or NRO")
+            commands = eniac_patch(
+                dict(stages=f"{op} {places} {rounding}", passes=1, card21=0, card22=0)
+            )
+            return commands + [
+                f"PUT {i} {int(v<0)}{v%10000000000:010d}" for i, v in [(3, n), (5, d)]
+            ]
         if action == "MULTIPLIER" and c["fmt"] == "patch":
             # Burks & Huskey §2.3, card fields in P/M counter notation.
             card = int_field(body, "card", 1, 85)

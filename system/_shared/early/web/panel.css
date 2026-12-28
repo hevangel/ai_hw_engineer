@@ -415,15 +415,18 @@ footer {
   color: var(--red);
 }
 
+#divideForm,
 #scanForm {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
 }
+#divideForm label,
 #scanForm label {
   min-width: 120px;
   max-width: 180px;
 }
+#divideForm select,
 #scanForm select {
   display: block;
   padding: 8px;
@@ -436,4 +439,9 @@ footer {
   overflow: auto;
   color: #27382c;
   background: #eee1be;
+}
+
+#divResult {
+  margin-top: 12px;
+  font-size: 18px;
 }

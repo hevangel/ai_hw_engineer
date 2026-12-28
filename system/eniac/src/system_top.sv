@@ -13,7 +13,8 @@ module system_top(
     wire [40:0] sender = mem[source];
     wire [6:0] pass_count = mem[23][6:0];
     logic [24:0] switches [0:207];
-    logic punched;
+    logic punched, busy;
+    logic [3:0] trial;
     logic [6:0] punched_row;
     logic punched_bank;
     wire lookup = patch[35];
@@ -25,8 +26,9 @@ module system_top(
     wire [24:0] entry = switches[switch_addr];
     wire [7:0] addr = address[7:0];
     assign observed = addr < 32 ? 96'(mem[addr[4:0]]) : 96'(switches[addr-32]);
-    assign display = 96'({punched, punched_bank, punched_row, passes,sent,
-                          patch[34] && !punched ? mem[12] : mem[2]});
+    assign display = 96'({busy,trial,punched, punched_bank, punched_row, passes,sent,
+                          patch[34] && !punched ? mem[12] :
+                          patch[36] && patch[5] && !punched ? mem[5] : mem[2]});
 
     function automatic logic valid_digits(input logic [39:0] value);
         valid_digits = 1;
@@ -83,10 +85,65 @@ module system_top(
     wire negative = (factor[40] ^ multiplicand[40]) && factor != 0 && multiplicand != 0;
     wire overflow = factor == 41'h10000000000 && multiplicand == 41'h10000000000;
 
+    // PX-10-301 / PX-10-307. Fractional mode with a leading guard decade.
+    wire divide_unit = patch[36];
+    wire root_mode = patch[5];
+    wire round_off = patch[4];
+    wire [3:0] places = patch[3:0];
+    logic [34:0] residual;
+    logic [29:0] prefix;
+    logic [63:0] pairs;
+    logic [29:0] divisor;
+    logic quotient_minus;
+    logic [39:0] accepted;
+
+    function automatic logic [33:0] unpack_decimal(input logic [39:0] digits);
+        unpack_decimal = 0;
+        for (int i=9; i>=0; i--)
+            unpack_decimal = 10*unpack_decimal + 34'(digits[4*i+:4]);
+    endfunction
+
+    function automatic logic [39:0] pack_residual(input logic [30:0] value);
+        pack_residual = 0;
+        for (int i=30; i>=0; i--) begin
+            for (int j=0; j<10; j++)
+                if (pack_residual[4*j+:4] >= 5)
+                    pack_residual[4*j+:4] = pack_residual[4*j+:4]+3;
+            pack_residual = {pack_residual[38:0],value[i]};
+        end
+    endfunction
+
+    wire [33:0] raw_n = unpack_decimal(mem[3][39:0]);
+    wire [33:0] raw_d = unpack_decimal(mem[5][39:0]);
+    wire [33:0] n_mag = mem[3][40] ? 34'd10000000000-raw_n : raw_n;
+    wire [33:0] d_mag = mem[5][40] ? 34'd10000000000-raw_d : raw_d;
+    wire bad_inputs = n_mag >= 1000000000 || (root_mode ? mem[3][40] :
+                      (d_mag >= 1000000000 || n_mag >= d_mag));
+    wire bad_divide = multiply || lookup || patch[32:6] != 0 ||
+                      !(places==4 || (places>=7 && places<=10)) ||
+                      (!busy && bad_inputs);
+    // (10p + t + 1)^2 - (10p + t)^2 = 20p + 2t + 1.
+    wire [34:0] cost = root_mode ? 35'd20*prefix + 35'd2*trial + 1 : 35'(divisor);
+    wire take_trial = residual >= cost;
+    wire [29:0] new_prefix = 30'd10*prefix + 30'(trial);
+    wire [6:0] pair_in = 7'd10*pairs[63:60] + 7'(pairs[59:56]);
+    wire final_digit = sent+2 == 7'(places);
+    // At a half digit the square is p^2 + p + 0.25. Even unconsumed
+    // radicand pairs matter when the integer residual equals p.
+    wire root_up = residual > 35'(new_prefix) ||
+                   (residual == 35'(new_prefix) && pair_in >= 25);
+    wire round_up = final_digit && round_off &&
+        (root_mode ? root_up : residual*2 >= 35'(divisor));
+    wire [5:0] position = 6'd32 - 6'(sent)*6'd4;
+    wire [40:0] partial = {1'b0,accepted} | (41'(trial) << position);
+    wire [40:0] rounded = receive_word(partial,41'(round_up) << position,0);
+    wire [40:0] answer = root_mode ? receive_word(rounded,rounded,0) :
+                         quotient_minus ? receive_word(0,rounded,1) : rounded;
+
     wire bad_lookup = multiply || patch[25:5] != 0 || count == 0 || count > 99 ||
         patch[3:1] > 4 || (paired && (count[0] || patch[3:1] != 0));
-    wire bad_patch = patch[40:36] != 0 || mem[23] == 0 || mem[23] > 99 ||
-        (pc == 7 && !last) || (lookup ? bad_lookup : multiply ? (patch[32:0] != 0 || overflow) :
+    wire bad_patch = patch[40:37] != 0 || (busy && !divide_unit) || mem[23] == 0 || mem[23] > 99 ||
+        (pc == 7 && !last) || (divide_unit ? bad_divide : lookup ? bad_lookup : multiply ? (patch[32:0] != 0 || overflow) :
         (source == 0 || source > 22 ||
         receivers == 0 || |(receivers & (20'b1 << (source-1))) ||
         count == 0 || count > 99));
@@ -98,6 +155,14 @@ module system_top(
             fault <= 0;
             sent <= 0;
             passes <= 0;
+            busy <= 0;
+            trial <= 0;
+            prefix <= 0;
+            accepted <= 0;
+            residual <= 0;
+            pairs <= 0;
+            divisor <= 0;
+            quotient_minus <= 0;
             punched <= 0;
             punched_row <= 0;
             punched_bank <= 0;
@@ -112,6 +177,34 @@ module system_top(
         end else if (step && !halted && !fault) begin
             punched <= 0;
             if (bad_patch) fault <= 1;
+            else if (divide_unit && !busy) begin
+                busy <= 1;
+                trial <= 0;
+                prefix <= 0;
+                accepted <= 0;
+                quotient_minus <= mem[3][40] ^ mem[5][40];
+                divisor <= d_mag[29:0];
+                pairs <= {mem[3][27:0],36'b0};
+                if (root_mode) begin
+                    residual <= 35'd10*mem[3][35:32]+35'(mem[3][31:28]);
+                    mem[5] <= 0;
+                end else begin
+                    residual <= 35'd10*n_mag;
+                    mem[2] <= 0;
+                end
+            end else if (divide_unit && take_trial) begin
+                residual <= residual-cost;
+                trial <= trial+1;
+            end else if (divide_unit && !final_digit) begin
+                if (root_mode) mem[5] <= answer;
+                else mem[2] <= answer;
+                accepted <= partial[39:0];
+                prefix <= new_prefix;
+                residual <= root_mode ? residual*100 + 35'(pair_in) : residual*10;
+                pairs <= pairs << 8;
+                trial <= 0;
+                sent <= sent+1;
+            end
             else if (multiply && sent < 10) begin
                 mem[11] <= {1'b0,next_left[79:40]};
                 mem[12] <= {1'b0,next_left[39:0]};
@@ -119,7 +212,13 @@ module system_top(
                 mem[14] <= {1'b0,next_right[39:0]};
                 sent <= sent+1;
             end else begin
-                if (lookup) begin
+                if (divide_unit) begin
+                    busy <= 0;
+                    trial <= 0;
+                    mem[3] <= {1'b0,pack_residual(residual[30:0])};
+                    if (root_mode) mem[5] <= answer;
+                    else mem[2] <= answer;
+                end else if (lookup) begin
                     punched <= 1;
                     punched_row <= row;
                     punched_bank <= patch[0];
@@ -134,7 +233,7 @@ module system_top(
                     for (int i=1; i<=20; i++)
                         if (receivers[i-1]) mem[i] <= receive_word(mem[i],sender,subtract);
                 end
-                if (!multiply && sent+1 < count) sent <= sent+1;
+                if (!multiply && !divide_unit && sent+1 < count) sent <= sent+1;
                 else if (!last) begin
                     sent <= 0;
                     pc <= pc+1;

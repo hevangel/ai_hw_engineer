@@ -59,10 +59,22 @@ Accumulator 1 supplies the argument. The first 96 reads use an offset of −2, c
 
 Choose row 101 and change A to −25. Load the scan again and run to verify your change. The editor keeps draft settings in this tab until you reload the page. To use the switches in another calculation, enter `TABLE B 0 5` as a program stage. Each read replaces accumulator 2 and advances the argument.
 
+## Divide and extract square roots
+
+![Fractional divider after calculating 0.2 divided by 0.3](assets/divider.jpg)
+
+Open **Divider and square rooter** and press **Load problem**. This clears the bank and sets up 0.2 ÷ 0.3. The manual’s [§2.5](https://bitsavers.trailing-edge.com/pdf/univOfPennsylvania/eniac/ENIAC_Operating_Manual_Jun46.pdf#page=13) recommends checking individual problems. We chose these inputs and used the controls in drawing PX-10-301.
+
+1. **Step** once to set up the unit. Six successful subtractions advance the trial lamp to 6. The next step accepts that digit. The trace shows when the unit is busy and the low two bits of the trial count.
+2. **Run** to finish. The quotient is 0.666666667. The 10-place setting reserves one leading position, leaving nine fractional digits. At 4 places the two round-off settings give 0.667 (RO) and 0.666 (NRO).
+3. Choose **Square root**, enter 0.5 and restore 10 places and RO. Load and run again. The answer is 0.707106781. Accumulator 5 holds twice the root, 1,414,213,562 billionths.
+
+The editor accepts `DIV 10 RO` and `ROOT 10 NRO` as stages. Accumulator 3 supplies the numerator or radicand, and 5 supplies the divisor. Enter fractions in billionths. The magnitude of the numerator must be less than the divisor magnitude, which must be less than one. The quotient goes to 2, twice the root to 5 and the unsigned residual before rounding to 3.
+
 ## Verification and boundaries
 
 Run `system/eniac/scripts/run_all.sh --capture` with Chromium and Python Playwright to reproduce the checks and screenshot. [The independent test](tb/accumulators.py) checks all twenty readings after every transmission.
 
-The [SystemVerilog](src/system_top.sv) implements a restricted stepper, a signed decimal accumulator bank, a full-precision multiplier and one two-bank function table. A broadcast takes one step. Multiplication takes ten digit steps and one combination step. The two constants stand in for card input. The physical reader, independent concurrent chains, product rounding, divider, two additional function tables and pulse timing remain open. The panel is an interpretation of the accumulator front view.
+The [SystemVerilog](src/system_top.sv) implements a restricted stepper, a signed decimal accumulator bank, a full-precision multiplier, a fractional divider and square rooter, and one two-bank function table. A broadcast takes one step. Multiplication takes ten digit steps and one combination step. The two constants stand in for card input. The physical reader, independent concurrent chains, product rounding, two additional function tables and pulse timing remain open. The panel is an interpretation of the accumulator front view.
 
 [Specification](spec/spec.md) · [Implementation plan](plans/implementation_plan.md) · [Test plan](plans/testplan.md) · [Results](report/final_report.md) · [Shared host](../_shared/early/README.md)

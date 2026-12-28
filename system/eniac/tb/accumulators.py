@@ -107,3 +107,73 @@ def check(panel):
         s = panel.runner.act(table(f"TABLE B {off} 1") + ["RUN 1"])
         assert s["cards"] == [["B", off, switches[off + 2][1]]]
     print("ENIAC §2.4 checked both banks, signed switches, offsets and scan order")
+
+    # §2.5 prescribes test problems. These operands are our own.
+    from math import isqrt
+
+    def load(op, n, d=0, places=10, mode="RO"):
+        return panel.control(
+            dict(
+                action="DIVIDER",
+                operation=op,
+                numerator=n,
+                denominator=d,
+                places=places,
+                rounding=mode,
+            )
+        )
+
+    def signed(s, addr):
+        x = int(s["memory"][addr])
+        return x if x < 10**10 else x - 2 * 10**10
+
+    for places in (4, 7, 8, 9, 10):
+        scale = 10 ** (places - 1)
+        pad = 10 ** (10 - places)
+        for mode in ("RO", "NRO"):
+            pairs = [
+                (0, 1),
+                (1, 3),
+                (-2, 3),
+                (1, -2000),
+                (-1, -2),
+                (999999998, 999999999),
+            ]
+            for _ in range(10):
+                d = rng.randint(1, 999999999)
+                pairs.append((rng.randrange(-d + 1, d), d))
+            for n, d in pairs:
+                s = panel.runner.act(load("DIV", n, d, places, mode) + ["RUN 100"])
+                q, rem = divmod(abs(n) * scale, abs(d))
+                digits = sum(map(int, str(q)))
+                q += mode == "RO" and 2 * rem >= abs(d)
+                expected = q * pad * (-1 if n * d < 0 else 1)
+                assert s["halted"] and not s["fault"] and signed(s, 2) == expected, (
+                    n,
+                    d,
+                    places,
+                    mode,
+                    s,
+                )
+                assert signed(s, 3) == rem and s["cycles"] == places + digits
+            for n in [0, 1, 249, 250, 251, 250000000, 500000000, 999999999] + [
+                rng.randrange(10**9) for _ in range(10)
+            ]:
+                s = panel.runner.act(load("ROOT", n, 0, places, mode) + ["RUN 100"])
+                rad = n * scale * scale // 10**9
+                root = isqrt(rad)
+                digits = sum(map(int, str(root)))
+                rem = rad - root**2
+                root += mode == "RO" and 4 * n * scale**2 >= (2 * root + 1) ** 2 * 10**9
+                assert (
+                    s["halted"] and not s["fault"] and signed(s, 5) == 2 * root * pad
+                ), (n, places, mode, s)
+                assert signed(s, 3) == rem and s["cycles"] == places + digits
+    for op, n, d in [("ROOT", -1, 0), ("DIV", 1, 0), ("DIV", 5, -5), ("DIV", 42, 7)]:
+        s = panel.runner.act(load(op, n, d) + ["RUN 2"])
+        assert s["fault"] and not s["halted"]
+    s = panel.runner.act(
+        patch("C1 A 3 1\nC2 A 5 1\nDIV 10 RO\n2 A 20 1", card1=1, card2=8) + ["RUN 100"]
+    )
+    assert s["halted"] and signed(s, 20) == 125000000
+    print("ENIAC §2.5 division, roots, residuals, rounding, faults and chaining passed")

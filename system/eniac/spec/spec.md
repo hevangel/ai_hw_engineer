@@ -20,7 +20,7 @@ Locations 1–20 hold accumulators and 21–22 hold card constants. Bits 39–0 
 | 32–26 | Transmission count, 1–99 |
 | 33 | End of chain, repeat from stage zero or stop |
 
-Synchronous reset clears the sequencer. The host clears and deposits the patch. Invalid digits, out-of-range controls, empty fan-out, self-connections and unterminated chains fault. This restricted stepper omits parallel independent chains, divider, card transport and pulse timing.
+Synchronous reset clears the sequencer. The host clears and deposits the patch. Invalid digits, out-of-range controls, empty fan-out, self-connections and unterminated chains fault. This restricted stepper omits parallel independent chains, card transport and pulse timing.
 
 ## High-speed multiplier
 
@@ -37,3 +37,11 @@ Section 2.4 on pp. 9–10 prescribes 96 reads at offset −2, then four pairs of
 One modelled table has 104 rows with two signed six-digit banks. Maintenance addresses 32–135 and 136–239 encode A and B with sign in bit 24 and six magnitude digits in bits 23–0. The host supplies editable sample switches. A contains squares and B contains triangular numbers. These are teaching values. The manual specifies the access procedure and leaves values to the operator.
 
 A TABLE stage sets bit 35. Bit 0 selects B, bits 3–1 encode offset plus two and bit 4 enables paired offsets −2 and +2. Bits 32–26 count reads, including both reads of each pair. Bit 33 ends the chain. A read includes argument selection, transfer and capture in one step. The model omits the other two tables, interpolation, constant switch columns and detailed timing.
+
+## Divider and square rooter
+
+The [Operating Manual](https://bitsavers.trailing-edge.com/pdf/univOfPennsylvania/eniac/ENIAC_Operating_Manual_Jun46.pdf#page=13), §2.5, recommends stepping through test problems. It supplies no numerical deck. Drawing PX-10-301 (PDF p. 37) describes the places and round-off switches, the leading guard decade and transmission of twice the root. PX-10-307 (p. 38) connects quotient accumulator 2, numerator 3 and denominator/root 5. We model the ten-digit configuration with nine implied decimal places. The examples and arithmetic algorithm are reconstruction choices.
+
+The maintenance setting uses bit 36 for the unit, bit 5 for root, bit 4 for round-off and bits 3–0 for places (4, 7, 8, 9 or 10). Bit 33 ends the chain. Other stage bits are zero. DIV takes signed fractions with |A3| < |A5| < 1 and stores the quotient in A2. ROOT takes 0 ≤ A3 < 1 and stores twice the root in A5. The guard decade counts toward places. At completion A3 contains the unsigned pre-rounding residual as an integer. Invalid inputs fault.
+
+One setup edge precedes successive trial subtractions and digit commits. Division brings down one decimal place at a time. Square root brings down pairs and subtracts successive odd increments to build a square. The working residual and prefix are binary integers. Accepted digits go to the decimal accumulators. Round-off selects nearest with ties away from zero, otherwise truncate. The trial lights show logical steps. This does not reproduce the original non-restoring circuits, individual neon patterns, interlocks or addition-time schedule.

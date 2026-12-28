@@ -311,6 +311,19 @@ def capture(root, browser):
             page.screenshot(
                 path=root / "assets/function-table.jpg", quality=92, full_page=True
             )
+            page.click("#dividePanel summary")
+            page.click("#divideForm button")
+            wait("#task", "Build the quotient")
+            page.click("#step")
+            wait("#count", "1")
+            page.click("#run")
+            wait("#status", "Stopped")
+            wait("#divResult", "0.666666667")
+            page.mouse.move(0, 0)
+            page.screenshot(
+                path=root / "assets/divider.jpg", quality=92, full_page=True
+            )
+            page.click("#dividePanel summary")
         if c["id"] == "ibm_650":
             page.click("#deck")
             wait("#task", "Punch a table")
@@ -342,6 +355,19 @@ def capture(root, browser):
             page.click("#reset")
             wait("#frames", "0 / 348")
         if c["id"] == "eniac":
+            page.click("#dividePanel summary")
+            page.select_option("#divideOp", "ROOT")
+            page.fill("#divN", "0.5")
+            page.click("#divideForm button")
+            wait("#task", "Extract a square root")
+            page.click("#run")
+            wait("#status", "Stopped")
+            wait("#divResult", "0.707106781")
+            wait("#answer", "1414213562")
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            page.click("#dividePanel summary")
+            page.click("#reset")
+            wait("#count", "0")
             page.fill("#multiplierCard", "83")
             page.click("#multiplierForm button")
             wait("#product", "In progress")
