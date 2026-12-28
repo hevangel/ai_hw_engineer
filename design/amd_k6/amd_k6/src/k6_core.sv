@@ -2,10 +2,14 @@
 // microcode, execution engine, floating-point unit, special registers, caches and TLBs.
 module k6_core
     import k6_pkg::*;
-(
+#(
+    parameter int GEN = 0,          // 0: K6, 1 and 2: K6-2 (Model 8/[7:0] and 8/[F:8])
+    parameter logic [3:0] STEP = GEN == 2 ? 4'hc : 4'h0
+) (
     input  logic              clk, rst_n,        // the clock stands in Halt and stop grant
     input  logic              tsc_clk, tsc_rst_n,
     input  logic              model7,
+    input  logic [2:0]        bf,                // as sampled at RESET
     // Self-test, while the core is in reset
     input  bist_t             bist,
     output logic [6:0]        bist_bad,
@@ -25,6 +29,8 @@ module k6_core
     input  snoop_t            sn,
     output sreply_t           sr,
     input  logic              ordered,           // no write is on its way
+    input  logic              ordered_s,         // K6-2: none that others wait for
+    output logic              ew_off,            // K6-2: EWBE# does not count
     input  logic              bus_empty,         // no cycle at all
     // Requests of other pins
     input  logic              nmi_q, init_q, flush_q, smi_q, intr_q, stpclk_q,
@@ -75,7 +81,15 @@ module k6_core
     logic             pg, wp, cd, nw, pse, ci, user, ac, pm, vm, df, tlb_flush, tlb_inv, f_req, f_wb, f_done, sr_we;
     logic [31:0]      cr3, sr_rdata, sr_wdata;
     logic [19:0]      tlb_la;
-    logic [7:0]       whcr;
+    logic [10:0]      whcr;
+    // K6-2
+    logic             tlb_keep, w_glob, dpe, f_page, ordered_c, held, l_go, c_go, w_go, wmb_empty, lsu_idle;
+    logic             pf_req, pf_pcd, pf_pwt, pf_ready;
+    logic [28:0]      pf_a;
+    logic [19:0]      f_pa;
+    logic [63:0]      uwccr;
+    logic [1:0]       ewbec;
+    assign ew_off = ewbec[1];
     logic [4:0]       sr_num;
     logic [5:0]       sr_typ;
     // Sequencer
@@ -108,12 +122,12 @@ module k6_core
     logic [19:0]      w_page;
     tlbe_t            w_ent;
 
-    k6_fetch fetch (.clk, .rst_n, .t_port(bist), .t_bad(bist_bad[5]), .pg, .a20m(a20m && !smm), .user, .base(seg[CS].base), .restart(restart || start || !rst_n),
+    k6_fetch #(.GEN(GEN)) fetch (.clk, .rst_n, .t_port(bist), .t_bad(bist_bad[5]), .pg, .a20m(a20m && !smm), .user, .base(seg[CS].base), .restart(restart || start || !rst_n),
         .restart_pc(!rst_n ? 32'hfff0 : start ? start_pc : restart_pc), .jump, .jump_pc(ret_go ? ret_pc : br_target),
         .cached(!ret_go), .br_pc(br_seq), .btc_clear, .st_v(st_go), .ib, .ibp, .avail, .pc, .lpc, .fault,
         .fault_a, .fault_code, .used, .taken(go), .sa1, .sa2, .st_addr(st_a[16:2]), .smc(dec_smc), .c2_v, .c2_a,
         .quiet(idle), .still, .i_a(i_fa), .i_use, .i_hit, .i_data, .i_pre, .c_req, .c_pcd, .c_pwt, .c_a, .c_busy, .c_v, .c_va,
-        .c_data(prsp.data), .w_req(w_req[1]), .w_la(w_la[1]), .w_done(w_done[1]), .w_fault, .w_code, .w_page, .w_ent,
+        .c_data(prsp.data), .w_req(w_req[1]), .w_la(w_la[1]), .w_done(w_done[1]), .w_fault, .w_code, .w_page, .w_ent, .w_glob, .tlb_keep,
         .tlb_flush, .tlb_inv, .tlb_la);
 
     // ---- x87 errors ----
@@ -146,8 +160,8 @@ module k6_core
         for (int i = 0; i < 4; i++) if (u_busy && is_ldcw(u_ops[i].op)) new_cw <= rst_n;
     end
 
-    k6_decode dec (.clk, .rst_n, .ib, .ibp, .avail, .pc, .lpc, .fetch_fault(fault), .cs_limit(seg[CS].limit), .cs_d(seg[CS].big), .ss_b(seg[SS].big), .eflags_df(df),
-        .single(single || alone), .fpu_na(em || ts), .wait_na(mp && ts), .mmx_ud(em), .fpu_err(es && ne), .fp_ins, .mmx_ins, .x87_ins, .v_fop, .ras_top, .ras_v, .flush(restart || start),
+    k6_decode #(.M8(GEN != 0)) dec (.clk, .rst_n, .ib, .ibp, .avail, .pc, .lpc, .fetch_fault(fault), .cs_limit(seg[CS].limit), .cs_d(seg[CS].big), .ss_b(seg[SS].big), .eflags_df(df),
+        .single(single || alone), .fpu_na(em || ts), .wait_na(mp && ts), .mmx_ud(em), .fpu_err(es && ne), .fpu_quiet(settled && !es && fp_idle), .fp_ins, .mmx_ins, .x87_ins, .v_fop, .ras_top, .ras_v, .flush(restart || start),
         .ready(go), .valid, .ops(d_ops), .second, .count, .used(d_used), .ilen0, .ipc, .branch, .is_call, .ret, .ret_pc, .br_seq,
         .br_target, .vector, .exc(vexc), .v_two, .v_op, .v_modrm, .v_rep, .v_lock, .v_env, .v_seg);
 
@@ -253,7 +267,7 @@ module k6_core
     logic [31:0] lu1_ea, su1_ea, su2_info, su2_ea;
     logic [37:0] su2_op;
     logic [63:0] lu2_data, lm_data, su2_data;
-    k6_exec exec (.clk, .rst_n, .in_v(go || take || (u_v && !u_restart && !start)), .in_ops(ops), .in_quad(quad),
+    k6_exec #(.GEN(GEN)) exec (.clk, .rst_n, .in_v(go || take || (u_v && !u_restart && !start)), .in_ops(ops), .in_quad(quad),
         .in_alt(u_busy ? 32'(u_alt) : follow ? br_seq : br_target), .in_untaken(!u_busy && branch && !follow), .ready,
         .quiet(idle && ordered && fp_idle && !f_req && (!still || (rest && bus_empty))), .u_restart, .u_on, .br_done, .br_wrong, .br_from, .kl2, .klm, .ks2, .sq_drop, .sq_open, .sq_n, .last, .u_addr, .hset_a, .u_from, .hset, .lu2_v, .su2_v, .su2_ready, .su2_older, .lu2_wait, .lu2_skip, .lu2_op(),
         .su2_op, .lu2_ea(), .su2_ea, .su2_data, .lu2_done, .lu2_fault, .su2_done, .su2_fault,
@@ -269,11 +283,12 @@ module k6_core
         .sa_sel(sel[su2_op[29:26]]), .commit_n(fp_n), .kill, .cs(sel[CS]), .busy(fp_busy), .idle(fp_idle), .es, .unmasked,
         .sw(fsw), .cw(fcw), .sr_num(f_num), .sr_we(f_we), .sr_wdata, .sr_rdata(f_rdata), .mm_rf, .mm_we, .mm_wa, .mm_wd, .mm_touch);
 
-    k6_sys sys (.clk, .rst_n, .tsc_clk, .tsc_rst_n, .model7, .bist_bad(bist_result), .num(sr_num), .rdata(sr_rdata), .we(sr_we), .typ(sr_typ), .wdata(sr_wdata), .exc_v, .exc_pc,
+    k6_sys #(.GEN(GEN), .STEP(STEP)) sys (.clk, .rst_n, .tsc_clk, .tsc_rst_n, .model7, .bf, .bist_bad(bist_result), .num(sr_num), .rdata(sr_rdata), .we(sr_we), .typ(sr_typ), .wdata(sr_wdata), .exc_v, .exc_pc,
         .ipc(sr_ipc), .a32(sr_a32), .d32(sr_d32), .retired, .init(init_ack), .smm, .evt(evt_rdata), .trap(trap_rdata), .evt_we, .efl_sti,
         .efl_iret, .efl_enter, .intf, .tf, .rf, .de, .dr, .dr7,
         .exc_info, .exc_code, .fetch_a(fault_a), .fetch_code(fault_code), .seg, .pg, .wp, .cd, .nw, .pse, .ci, .user, .ac,
-        .pm, .vm, .cr3, .whcr, .df, .sel, .ne, .em, .ts, .mp, .fsw, .fcw, .f_rdata, .f_num, .f_we, .tlb_flush, .f_req, .f_wb, .f_done);
+        .pm, .vm, .cr3, .whcr, .df, .sel, .ne, .em, .ts, .mp, .fsw, .fcw, .f_rdata, .f_num, .f_we, .tlb_flush, .tlb_keep, .f_req, .f_wb, .f_done,
+        .f_page, .f_pa, .uwccr, .ewbec, .dpe);
 
     assign retired = commit && commit_n != 2'd0;
     assign done    = (retired || last) && !exc_v;
@@ -300,25 +315,48 @@ module k6_core
     logic          s_sect, d_vic, d_idx, d_vl, d_sect, d_set, d_put, d_clear, i_sect;
     logic [9:0]    d_ix;
     logic [255:0]  d_line, fill;
-    k6_lsu lsu (.clk, .rst_n, .t_port(bist), .t_bad(bist_bad[6]), .kill, .kl2, .klm, .ks2, .sq_drop, .sq_open, .sq_n, .acc, .a20m(a20m && !smm), .ordered, .pg, .wp, .user, .cd, .nw, .ac, .seg, .lu1_go, .su1_go, .lu1_op, .su1_op, .lu1_ea,
+    k6_lsu #(.GEN(GEN)) lsu (.clk, .rst_n, .t_port(bist), .t_bad(bist_bad[6]), .kill, .kl2, .klm, .ks2, .sq_drop, .sq_open, .sq_n, .acc, .a20m(a20m && !smm), .ordered, .pg, .wp, .user, .cd, .nw, .ac, .seg, .lu1_go, .su1_go, .lu1_op, .su1_op, .lu1_ea,
         .su1_ea, .lu2_v, .lu2_wait, .lu2_safe, .lu2_skip, .lu2_done, .lu2_fault, .lu2_park, .lu2_data, .lu2_code, .lm_safe,
         .lm_done, .lm_data, .su2_v, .su2_ready, .su2_older, .su2_safe, .su2_data, .su2_none(sd_none && su2_op[35:32] == M_STF), .su2_done,
-        .su2_fault, .su2_info, .su2_code, .st_go, .st_adv, .st_a, .idle, .c2_v, .c2_a, .d_la, .d_hit, .d_data, .s_state,
+        .su2_fault, .su2_info, .su2_code, .st_go, .st_adv, .st_a, .idle(lsu_idle), .c2_v, .c2_a, .d_la, .d_hit, .d_data, .s_state,
         .s_we, .s_be, .s_data, .s_new, .d_lock, .d_rd, .s_req, .s_pcd, .s_pwt, .s_nofill, .s_ms, .s_last,
         .s_done, .s_wb, .s_denied, .l_req, .l_ms, .l_lock, .l_flush, .l_split, .l_half, .tia_v(tlb_inv), .tia_la(tlb_la),
         .l_a, .l_be, .l_pcd, .l_pwt, .l_v, .l_data, .fill_v, .fill_a, .w_req(w_req[0]), .w_wr, .w_user, .w_la(w_la[0]), .w_done(w_done[0]),
-        .w_fault, .w_code, .w_ent, .tlb_flush, .tlb_inv, .tlb_la);
+        .w_fault, .w_code, .w_ent, .w_glob, .tlb_keep, .pf_req, .pf_a, .pf_pcd, .pf_pwt, .pf_ready, .ordered_c, .tlb_flush, .tlb_inv, .tlb_la);
     k6_dcache dcache (.clk, .rst_n, .t(bist), .t_bad(bist_bad[4:3]), .l_a(d_la), .l_hit(d_hit), .l_data(d_data), .s_a(c2_a), .s_state(s_now), .s_sect, .s_we, .s_be,
         .s_data, .s_new, .m_a(d_a), .m_vic(d_vic), .m_idx(d_idx), .m_vl(d_vl), .m_ix(d_ix), .m_state(d_state),
         .m_sect(d_sect), .m_adr(d_adr), .m_line(d_line), .m_set(d_set), .m_put(d_put), .m_new(d_new), .m_data(fill),
         .clear(d_clear));
     k6_icache icache (.clk, .rst_n, .t(bist), .t_bad(bist_bad[2:0]), .f_a(i_fa), .f_use(i_use), .f_hit(i_hit), .f_data(i_data), .f_pre(i_pre), .m_a(i_a),
         .m_hit(i_mhit), .m_sect(i_sect), .m_inv(i_inv), .m_put(i_put), .m_data(fill), .m_pre, .clear(i_clear));
-    k6_mem mem (.clk, .rst_n, .cd, .wp, .pse, .ci, .cr3(cr3[31:12]), .cr3_pcd(cr3[4]), .cr3_pwt(cr3[3]), .whcr, .s_req,
-        .s_a(c2_a), .s_be, .s_data, .s_pcd, .s_pwt, .s_nofill, .s_ms, .s_last, .s_state, .s_sect, .s_done, .s_wb, .s_denied, .l_req, .l_a, .l_be,
-        .l_pcd, .l_pwt, .l_ms, .l_lock, .l_flush, .l_split, .l_half, .l_v, .l_data, .fill_v, .fill_a, .c_req, .c_a, .c_pcd, .c_pwt, .c_v, .c_va, .c_busy, .rest, .w_req, .w_la,
-        .w_wr, .w_user({user, w_user}), .w_drop(tlb_flush || tlb_inv), .w_done, .w_fault, .w_code, .w_page, .w_ent, .d_lock, .d_rd, .d_a, .d_vic, .d_idx,
+    // ---- Write merge buffer (K6-2, Model 8/[F:8]) ----
+    // m_: the store as the memory control sees it
+    logic        m_req, m_pcd, m_pwt, m_nofill, m_ms, m_last, m_sect, m_whole, m_weak, m_done, m_wb, m_denied;
+    logic [28:0] m_a;
+    logic [7:0]  m_be;
+    logic [63:0] m_data;
+    mesi_t       m_state;
+    if (GEN == 2) begin : merge
+        k6_wmb wmb (.clk, .rst_n, .uwccr, .ewbec, .uncached(cd || ci), .s_req, .s_a(c2_a), .s_be, .s_data, .s_pcd, .s_pwt, .s_nofill, .s_ms,
+            .s_last, .s_state, .s_sect, .s_done, .s_wb, .s_denied, .c2_v, .m_req, .m_a, .m_be, .m_data, .m_pcd, .m_pwt, .m_nofill, .m_ms,
+            .m_last, .m_state, .m_sect, .m_whole, .m_weak, .m_done, .m_wb, .m_denied, .held,
+            .l_req, .l_plain(!l_pcd && !l_ms && !l_lock), .l_a, .l_go, .c_req, .c_plain(!c_pcd), .c_busy, .c_a, .c_go, .w_req(w_req != 2'b00), .w_go,
+            .ordered, .ordered_s, .ordered_c, .empty(wmb_empty));
+    end else begin : merge
+        assign {m_req, m_a, m_be, m_data, m_pcd, m_pwt, m_nofill, m_ms, m_last, m_state, m_sect} =
+            {s_req, c2_a, s_be, s_data, s_pcd, s_pwt, s_nofill, s_ms, s_last, s_state, s_sect};
+        assign {m_whole, m_weak} = 2'b00;
+        assign {s_done, s_wb, s_denied} = {m_done, m_wb, m_denied};
+        assign {l_go, c_go, w_go, wmb_empty} = 4'b1111;
+        assign ordered_c = ordered;
+    end
+    assign idle = lsu_idle && wmb_empty;
+    k6_mem #(.GEN(GEN)) mem (.clk, .rst_n, .cd, .wp, .pse, .ci, .cr3(cr3[31:12]), .cr3_pcd(cr3[4]), .cr3_pwt(cr3[3]), .whcr, .uwccr, .dpe, .s_req(m_req),
+        .s_a(m_a), .s_be(m_be), .s_data(m_data), .s_pcd(m_pcd), .s_pwt(m_pwt), .s_nofill(m_nofill), .s_ms(m_ms), .s_last(m_last), .s_state(m_state), .s_sect(m_sect),
+        .s_done(m_done), .s_wb(m_wb), .s_denied(m_denied), .s_whole(m_whole), .s_weak(m_weak), .held, .pf_req, .pf_a, .pf_pcd, .pf_pwt, .pf_ready, .l_req(l_req && l_go), .l_a, .l_be,
+        .l_pcd, .l_pwt, .l_ms, .l_lock, .l_flush, .l_split, .l_half, .l_v, .l_data, .fill_v, .fill_a, .c_req(c_req && c_go), .c_a, .c_pcd, .c_pwt, .c_v, .c_va, .c_busy, .rest, .w_req(w_req & {2{w_go}}), .w_la,
+        .w_wr, .w_user({user, w_user}), .w_drop(tlb_flush || tlb_inv), .w_done, .w_fault, .w_code, .w_page, .w_ent, .w_glob, .d_lock, .d_rd, .d_a, .d_vic, .d_idx,
         .d_vl, .d_ix, .d_state, .d_sect, .d_adr, .d_line, .d_set, .d_put, .d_clear, .d_new, .fill, .i_a,
         .i_hit(i_mhit), .i_sect, .i_inv, .i_put, .i_clear, .i_pre(m_pre), .sn, .sr,
-        .f_req, .f_wb, .f_done, .p_v, .p(preq), .p_ready, .r(prsp));
+        .f_req, .f_wb, .f_done, .f_page, .f_pa, .p_v, .p(preq), .p_ready, .r(prsp));
 endmodule

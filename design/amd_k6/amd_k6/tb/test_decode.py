@@ -2,6 +2,7 @@
 """Tests of the predecoder and the instruction decoder.
 
 usage: test_decode.py SIMULATOR SEED COUNT [part ...]     parts: table length stream rules vector
+Environment: GEN=1 or 2 for a bench with the decoders of the K6-2
 """
 import os
 import random
@@ -16,6 +17,8 @@ from risc86 import Machine, Op
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SIM = sys.argv[1]
+M8 = os.environ.get("GEN", "0") != "0"
+TABLE = os.path.join(HERE, "..", "..", "amd_k6_2", "tb", "decode_table.txt") if M8 else os.path.join(HERE, "decode_table.txt")
 FIELDS = "valid vector branch call used ilen0 second count exc".split()
 PREFIXES = {0x26, 0x2E, 0x36, 0x3E, 0x64, 0x65, 0x66, 0x67, 0xF0, 0xF2, 0xF3}
 
@@ -43,6 +46,10 @@ def simulate(programs):
     return result
 
 
+# 3DNow! operations by their last byte
+NOW = [0xBF, 0x1D, 0xAE, 0x9E, 0xB0, 0x90, 0xA0, 0xA4, 0x94, 0xB4, 0x96, 0xA6, 0xB6, 0xA7, 0x97, 0x9A, 0xAA, 0x0D, 0xB7]
+
+
 def modrm_tail(rng, m, a32, small=False):
     """SIB and displacement bytes for a mod r/m byte."""
     mod, rm, out = m >> 6, m & 7, b""
@@ -64,6 +71,11 @@ def modrm_tail(rng, m, a32, small=False):
 def row_bytes(rng, codes, pattern, name):
     """An instruction of a table row for 32-bit code."""
     code = [int(c, 16) for c in codes.split()]
+    if code[:2] == [0x0F, 0x0F]:                # 3DNow!: the last byte names the operation
+        m = rng.randrange(0xC0, 0x100) if pattern[:2] == "11" else rng.randrange(0xC0)
+        return b"\x0f\x0f" + bytes([m]) + modrm_tail(rng, m, True) + bytes([code[2]]) + rng.randbytes(8), m
+    if pattern == "-" and name.startswith("BOUND"):
+        pattern = "mm-xxx-xxx"
     if pattern in ("-", "xx-xxx-xxx") and not name.startswith("BOUND"):
         return bytes(code) + rng.randbytes(12), None
     if pattern[0] == "x":
@@ -88,6 +100,10 @@ def expected(name, codes, modrm, kind, ops):
         return kind, ["float", "fstore"]
     if base in ("FLD", "FLD1") and "mem" not in name or name == "FST ST(i)":
         return kind, ["float"]
+    if codes == "AC":
+        return kind, ["load", "alux"]           # LODSB: "alu" in the data sheet of the K6-2
+    if codes == "D9 F7":
+        return kind, ["float"]                  # FINCSTP: printed without an operation in the K6-2 data sheet
     if base in ("SAR", "SHL/SAL", "SHR", "ADC", "SBB"):
         ops = ["alux" if o == "alu" else o for o in ops]
     if codes == "90":
@@ -100,7 +116,7 @@ def names(ops):
 
 
 def test_table(rng, count):
-    rows = [line.rstrip("\n").split(" | ") for line in open(os.path.join(HERE, "decode_table.txt"))
+    rows = [line.rstrip("\n").split(" | ") for line in open(TABLE)
             if not line.startswith("#")]
     md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
     programs, info, kinds = [], [], {}
@@ -124,7 +140,7 @@ def test_table(rng, count):
         hidden = m is not None and m >> 6 == 0 and (m & 7 == 6 or (sib and two))
         first = codes.split()[0][0] == "D" and codes[:2] >= "D8" or (two and "m" in "".join(ops) and "alu" not in "".join(ops))
         if want == "short" and (hidden or (size or 0) > 7):
-            want = "vector" if first else "long"
+            want = "vector" if first and b[1] != 0x0F else "long"
         got = "vector" if c.vector else None
         shown = names(c.ops)
         ok = c.exc == 0 and bool(c.vector) == (want == "vector") and (size is None or c.ilen0 == size)
@@ -160,15 +176,20 @@ def test_length(rng, count):
         for op in range(256):
             if not two and (op in PREFIXES or op == 0x0F):
                 continue
-            for _ in range(max(8, count // 40)):
+            for _ in range(max(8, count // 40) if op != 0x0F or not two else count if M8 else 0):
                 d = rng.randrange(2)
                 pre = [p for p in (0x66, 0x67) if rng.random() < 0.3]
                 b = bytes(pre) + (b"\x0f" if two else b"") + bytes([op]) + rng.randbytes(14)
+                if two and op == 0x0F:
+                    m = rng.randrange(256)
+                    b = bytes(pre) + b"\x0f\x0f" + bytes([m]) + modrm_tail(rng, m, bool(d) ^ (0x67 in pre)) + bytes([rng.choice(NOW)])
                 ins = next(md[d].disasm(b, 0x1000), None)
                 # Newer instructions share opcodes with nothing in the K6; VEX and EVEX with these
                 if not ins or ins.mnemonic.startswith("v") and ins.mnemonic not in ("verr", "verw"):
                     continue
-                if two and (op in (0x0E, 0x0F, 0x38, 0x3A, 0x78, 0x79, 0x70, 0xA6, 0xA7) or 0x10 <= op < 0x20
+                if two and M8 and op in (0x0E, 0x0F) or two and M8 and op == 0x0D and b[len(pre) + 2] < 0xC0:
+                    pass
+                elif two and (op in (0x0D, 0x0E, 0x0F, 0x38, 0x3A, 0x78, 0x79, 0x70, 0xA6, 0xA7) or 0x10 <= op < 0x20
                             or 0x24 <= op < 0x40 and op != 0x31 or op in (0xB9, 0xC2, 0xC4, 0xC5, 0xC6, 0xFF)):
                     continue                    # SSE and later, undefined here
                 programs.append((d | 2, 0x1000, 1, rng.randrange(0, 64), b[:15]))
@@ -231,6 +252,9 @@ class Reference:
                     self.uc.mem_write(x, self.fill[x:x + 1])
 
 
+PLAIN = [0, 1, 4, 5, 6, 7] if M8 else list(range(8))     # without ADC and SBB, which the K6-2 vectors
+
+
 def random_instruction(rng, d):
     """An instruction that the decoders handle without ROM."""
     pre = b""
@@ -251,11 +275,11 @@ def random_instruction(rng, d):
     tail = bytes([m]) + modrm_tail(rng, m, a32, True)
     k = rng.randrange(26)
     if k < 6:
-        op = rng.randrange(8) << 3 | rng.randrange(6)
+        op = rng.choice(PLAIN) << 3 | rng.randrange(6)
         body = bytes([op]) + (tail if op & 7 < 4 else rng.randbytes(1) if op & 7 == 4 else z())
     elif k < 9:
         op = rng.choice([0x80, 0x81, 0x83, 0x83])
-        body = bytes([op]) + group(rng.randrange(8)) + (z() if op == 0x81 else rng.randbytes(1))
+        body = bytes([op]) + group(rng.choice(PLAIN)) + (z() if op == 0x81 else rng.randbytes(1))
     elif k == 9:
         body = bytes([rng.randrange(0x40, 0x60)])
     elif k == 10:
@@ -514,6 +538,46 @@ def test_rules(rng, count):
         ("LEA with a register", D, 0, "8dc0", "v"),
         ("PSRAQ", D, 0, "0fe3c1", "v"),
     ]
+    if M8:                                      # DS2 2.4 and tables 14 to 17
+        other = {"ADC needs the first decoder": "1 v", "MMX second": "2",
+                 "prefix and MMX": "1 1"}                                     # the second decoder takes it with the prefix
+        cases = [(*c[:4], other.get(c[0], c[4])) for c in cases] + [
+            ("two MMX", D, 0, "0ffcc1 0ffcc1", "2"),
+            ("two multiplications", D, 0, "0fd5c1 0fe5c1", "2"),
+            ("two 3DNow!", D, 0, "0f0fc19e 0f0fc2b4", "2"),
+            ("two 3DNow! with loads", D, 0, "0f0f45109e 0f0f4a08b4", "2"),
+            ("MMX and 3DNow!", D, 0, "0ffcc1 0f0fc2b4 40 0f0fc2b4", "2 2"),
+            ("3DNow! and an integer operation", D, 0, "0f0fc2b4 40", "2"),
+            ("x87 before MMX", D, 0, "d8c1 0ffcc1", "1 1"),
+            ("x87 behind MMX", D, 0, "0ffcc1 d8c1", "1 1"),
+            ("x87 behind 3DNow!", D, 0, "0f0fc1b4 d8c1", "1 1"),
+            ("ADC with memory", D, 0, "114510", "v"),
+            ("SBB with an immediate", D, 0, "83d801", "v"),
+            ("ADC in the other group", D, 0, "80d001", "v"),
+            ("FEMMS", D, 0, "0f0e", "v"),
+            ("PREFETCH", D, 0, "0f0d4510", "v"),
+            ("PREFETCHW", D, 0, "0f0d4d10", "v"),
+            ("PREFETCH with another field", D, 0, "0f0d7d10", "v"),
+            ("PREFETCH with a register", D, 0, "0f0dc0", "v"),
+            ("3DNow! with an unknown last byte", D, 0, "0f0fc100", "x6"),
+            ("the same in the second decoder", D, 0, "40 0f0fc18a", "1 x6"),
+            ("3DNow! with [esi]", D, 0, "0f0f069e 40", "1 1"),
+            ("3DNow! with SIB and no displacement", D, 0, "0f0f04189e", "1"),
+            ("3DNow! of eight bytes", D, 0, "0f0f80000001009e 40", "1 1"),
+            ("LOCK 3DNow!", D, 0, "f00f0fc19e", "p x3"),
+            ("LOCK PREFETCH", D, 0, "f00f0d4510", "p x3"),
+            ("prefix and 3DNow!", D, 0, "260f0f45109e 40", "1 1"),
+            ("operand size and 3DNow!", D, 0, "660f0fc19e 40", "1 1"),
+            ("REP and 3DNow!", D, 0, "f30f0fc19e 40", "1 1"),
+            ("3DNow! not available", D | NA, 0, "0f0fc19e", "x4"),
+            ("3DNow! with CR0.EM", D | UD | NA, 0, "0f0fc19e", "x6"),
+            ("3DNow! with a pending error", D | ERR, 0, "0f0fc19e", "x5"),
+            ("FEMMS with a pending error", D | ERR, 0, "0f0e", "x5"),
+            ("FEMMS with CR0.EM", D | UD, 0, "0f0e", "x6"),
+            ("PREFETCH with CR0.EM and TS", D | UD | NA | ERR, 0, "0f0d4510", "v"),
+        ]
+    else:
+        cases += [("3DNow! on the K6", D, 0, "0f0fc19e", "v"), ("FEMMS on the K6", D, 0, "0f0e00", "x6")]
     result = simulate([(f, 0x1000, 1, off, h((text + "0" * (len(text.replace(" ", "")) % 2)).replace(" ", "")))
                        for _, f, off, text, _ in cases])
     bad = 0

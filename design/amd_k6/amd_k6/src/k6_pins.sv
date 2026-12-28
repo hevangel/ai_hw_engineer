@@ -1,11 +1,15 @@
 // Pins of the K6 that do not belong to bus cycles: reset and its options, the
 // interrupts and other asynchronous inputs, Tri-State Test mode.
-module k6_pins (
+module k6_pins
+#(
+    parameter bit SIX = 1'b0                     // K6-2, Model 8/[F:8]: BF = 110 is 6.0
+) (
     input  logic        clk, ce,                 // as in k6_biu
     input  logic        reset,
     input  logic [2:0]  bf,
     input  logic        brdyc_n, flush_n, smi_n, nmi, init, intr, stpclk_n, ignne_n, a20m_n,
     output logic        rst_n,
+    output logic [2:0]  bf_q,                    // BF as sampled at RESET
     output logic [3:0]  ratio,                   // processor clocks in two clocks of CLK
     output logic        drive_hi,                //  drivers of A[20:3], ADS#, HITM#, W/R#
     output logic        float_all,               // Tri-State Test mode
@@ -47,9 +51,10 @@ module k6_pins (
                     3'b011: ratio <= 4'd11;
                     3'b100: ratio <= 4'd5;
                     3'b101: ratio <= 4'd6;
-                    3'b110: ratio <= 4'd4;
+                    3'b110: ratio <= SIX ? 4'd12 : 4'd4;
                     3'b111: ratio <= 4'd7;
                 endcase
+                bf_q      <= bf;
                 drive_hi  <= !brdyc_n;
                 float_all <= 1'b0;
                 test      <= !flush_n;

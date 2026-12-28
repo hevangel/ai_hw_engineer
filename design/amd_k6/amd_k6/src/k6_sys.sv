@@ -4,11 +4,15 @@
 // before the operation is sure to be committed.
 module k6_sys
     import k6_pkg::*;
-(
+#(
+    parameter int GEN = 0,          // 0: K6, 1 and 2: K6-2 (Model 8/[7:0] and 8/[F:8])
+    parameter logic [3:0] STEP = GEN == 2 ? 4'hc : 4'h0
+) (
     input  logic             clk, rst_n,
     // The time stamp counter goes on while the clock of the core stands
     input  logic             tsc_clk, tsc_rst_n,
-    input  logic             model7,            // EFER, STAR and their instructions
+    input  logic             model7,            // of the K6: EFER, STAR and their instructions
+    input  logic [2:0]       bf,                // as sampled at RESET
     input  logic [6:0]       bist_bad,          // of the self-test after RESET
     // From unit X
     input  logic [4:0]       num,
@@ -39,7 +43,7 @@ module k6_sys
     output logic             pg, wp, cd, nw, pse, ci, user, ac,
     output logic             pm, vm,            // protected mode without V86 mode; V86 mode
     output logic [31:0]      cr3,
-    output logic [7:0]       whcr,
+    output logic [10:0]      whcr,              // write allocate limit in units of 4 Mbytes; 15 to 16 Mbytes
     output logic             df,
     output logic             ne, em, ts, mp,
     // Floating-point unit: status and control word, and what index 9xh selects
@@ -48,9 +52,15 @@ module k6_sys
     output logic [2:0]       f_num,
     output logic             f_we,
     // One clock after the write
-    output logic             tlb_flush,
+    output logic             tlb_flush, tlb_keep, // not the global pages
     output logic             f_req, f_wb,       // empty the caches, until f_done
-    input  logic             f_done
+    input  logic             f_done,
+    // K6-2
+    output logic             f_page,            // only of the page f_pa
+    output logic [19:0]      f_pa,
+    output logic [63:0]      uwccr,
+    output logic [1:0]       ewbec,             // GEWBED, SEWBED
+    output logic             dpe                // data prefetching
 );
     seg_t [7:0]       d;                        // ES to GS, HS, TSS
     seg_t             ldt;
@@ -61,17 +71,37 @@ module k6_sys
     logic [15:0] gdtl, idtl;
     logic [1:0]  cpl;
     logic [63:0] tsc;
-    logic        sce;                           // EFER bit 0
+    logic [3:0]  efer;                          // EWBEC, DPE, SCE
+    logic [31:0] pfir;
+    logic [8:0]  wh;                            // the bits of WHCR in the K6
+    logic        ext;                           // Model 7 or later
     logic [63:0] star;
     logic        inited;                        // INIT has run: EAX is 0 then, not the result of the self-test
     logic [31:0] tsc_hi;
     logic [7:0]  tr12;
-    logic        wcde;                          // WHCR bit 8, without effect
     logic [63:0] mcar;
     logic [4:0]  mctr;
     logic [31:0] smbase, dr6, io_ip;
     logic [31:0] io;                            // trap dword, and 8: 32-bit addresses, 7:4 size
     logic        pages;                         // unit of the limit that the state map brings back
+
+    // What depends on the model: ID table 19
+    localparam bit MF = GEN == 2;
+    localparam logic [31:0] FEATURES = GEN == 0 ? 32'h0080_05bf : MF ? 32'h8080_29bf : 32'h8080_09bf;
+    localparam logic [31:0] CR4_BITS = MF ? 32'h0000_00df : 32'h0000_005f;
+    // ASSUMPTION A215 of the K6-2: which stepping has which name
+    localparam logic [383:0] NAME = GEN == 0 ? {"AMD-K6tm w/ multimedia extensions", 120'd0} :
+        MF ? {"AMD-K6(tm)-2 Processor", 208'd0} : {"AMD-K6(tm) 3D processor", 200'd0};
+    logic [31:0] signature;
+    assign signature = GEN == 0 ? (model7 ? 32'h570 : 32'h562) : {24'h5, 4'h8, STEP};
+    assign ext  = GEN != 0 || model7;
+    // Model 8/[F:8] counts in 4 Mbytes in other bits (DS2 figures 36 and 47)
+    logic [31:0] whcr_r;
+    logic [10:0] whcr_f;
+    assign whcr   = MF ? whcr_f : {3'd0, wh[7:0]};
+    assign whcr_r = MF ? {whcr_f[10:1], 5'd0, whcr_f[0], 16'd0} : {23'd0, wh};
+    assign ewbec  = MF ? efer[3:2] : 2'b00;
+    assign dpe    = GEN == 1 || (MF && efer[1]);
 
     localparam logic [31:0] EFL_BITS = 32'h003f_7700;   // VM RF, ID VIP VIF AC, NT IOPL, DF IF TF
 
@@ -110,7 +140,8 @@ module k6_sys
     // 0 to 7: debug registers. 2xh base, 3xh limit, 4xh attributes, 5xh access byte of a segment, 6xh and 7xh attributes and
     // limit as in the state map of SMM; 80h, 81h: descriptor of the LDT
     // 90h to 96h FPU: control word, status, tags, instruction pointer, opcode and its selector, data pointer, its selector
-    // 10h WHCR, 11h TR12, 12h, 13h MCAR, 14h MCTR, 15h base of SMM, 16h, 17h I/O trap dword and EIP, 18h bits for DR6
+    // A0h to ABh name for CPUID, B0h, B1h UWCCR, B2h PSOR, B3h PFIR, B4h a page leaves the caches, B5h reserved bits of CR4
+    // 1Eh signature, 1Fh feature bits. 10h WHCR, 11h TR12, 12h, 13h MCAR, 14h MCTR, 15h base of SMM, 16h, 17h I/O trap dword and EIP, 18h bits for DR6
     logic [31:0]      data;
     seg_t             is;
     logic             big20, ldt_g;
@@ -124,7 +155,7 @@ module k6_sys
         case (idx[7:4])
             4'd0: data = !idx[2] ? dr[idx[1:0]] : idx[0] ? dr7 : dr6;
             4'd1: case (idx[3:0])
-                4'd0: data = {23'd0, wcde, whcr};
+                4'd0: data = whcr_r;
                 4'd1: data = {24'd0, tr12};
                 4'd2: data = mcar[31:0];
                 4'd3: data = mcar[63:32];
@@ -132,11 +163,13 @@ module k6_sys
                 4'd5: data = smbase;
                 4'd6: data = io;
                 4'd7: data = io_ip;
-                4'd9: data = {31'd0, model7};
-                4'd10: data = {31'd0, sce};
+                4'd9: data = {29'd0, MF, 1'b0, ext};
+                4'd10: data = {28'd0, MF ? efer[3:1] : 3'd0, efer[0]};
                 4'd11: data = star[31:0];
                 4'd12: data = star[63:32];
                 4'd13: data = inited ? 32'd0 : {25'd0, bist_bad};
+                4'd14: data = signature;
+                4'd15: data = FEATURES;
                 default: data = trap;
             endcase
             4'd2: data = is.base;
@@ -146,6 +179,18 @@ module k6_sys
             4'd7: data = {12'd0, lim20};
             4'd8: data = idx[0] ? {ldt.base[31:24], ldt_g, ldt.big, 2'b00, ldt_l[19:16], acc[8], ldt.base[23:16]} : {ldt.base[15:0], ldt_l[15:0]};
             4'd9: data = f_rdata;
+            4'd10: begin                                // the name, first byte lowest
+                data = 32'd0;
+                for (int i = 0; i < 4; i++) data[8 * i +: 8] = NAME[383 - 8 * (4 * int'(idx[3:0]) + i) -: 8];
+            end
+            4'd11: case (idx[2:0])
+                3'd0: data = uwccr[31:0];
+                3'd1: data = uwccr[63:32];
+                3'd2: data = {23'd0, 1'b1, STEP, 1'b0, bf};     // DS2 3.2: NOL2, STEP, BF
+                3'd3: data = pfir;
+                3'd5: data = ~CR4_BITS;
+                default: data = 32'd0;
+            endcase
             default: data = {27'd0, is.v, is.r, is.w, is.down, is.big};
         endcase
     end
@@ -197,6 +242,7 @@ module k6_sys
     always_ff @(posedge clk) begin
         if (num == SR_TSCL) tsc_hi <= tsc[63:32];
         tlb_flush <= 1'b0;
+        tlb_keep  <= 1'b0;
         if (f_done) f_req <= 1'b0;
         // RF holds during the instruction after the one that loads it (IRETD, a task switch)
         if (retired) begin
@@ -221,6 +267,7 @@ module k6_sys
             SR_CR3: begin
                 cr3       <= wdata;
                 tlb_flush <= 1'b1;
+                tlb_keep  <= MF && cr4[7];
             end
             SR_CR4: begin
                 cr4       <= wdata;
@@ -238,8 +285,9 @@ module k6_sys
                         end
             end
             SR_CACHE: begin
-                f_req <= 1'b1;
-                f_wb  <= wdata[0];
+                f_req  <= 1'b1;
+                f_wb   <= wdata[0];
+                f_page <= 1'b0;
             end
             SR_IDX: idx <= wdata;
             SR_EVT: begin
@@ -265,13 +313,16 @@ module k6_sys
                     else if (idx[0]) dr7 <= wdata & 32'hffff_23ff | 32'h0000_0400;
                     else dr6 <= wdata & 32'h0000_e00f | 32'hffff_0ff0;
                 4'd1: case (idx[3:0])
-                    4'd0: {wcde, whcr} <= wdata[8:0];
+                    4'd0: begin
+                        wh     <= wdata[8:0];
+                        whcr_f <= {wdata[31:22], wdata[16]};
+                    end
                     4'd1: tr12 <= wdata[7:0] & 8'h08;
                     4'd2: mcar[31:0] <= wdata;
                     4'd3: mcar[63:32] <= wdata;
                     4'd4: mctr <= wdata[4:0];
                     4'd5: smbase <= wdata;
-                    4'd10: sce <= wdata[0];
+                    4'd10: efer <= wdata[3:0];
                     4'd11: star[31:0] <= wdata;
                     4'd12: star[63:32] <= wdata;
                     default: ;
@@ -286,6 +337,18 @@ module k6_sys
                 4'd2: if (idx[3]) ldt.base <= wdata; else d[idx[2:0]].base <= wdata;
                 4'd3: if (idx[3]) ldt.limit <= wdata; else d[idx[2:0]].limit <= wdata;
                 4'd9: ;
+                4'd10: ;
+                4'd11: if (MF) case (idx[2:0])
+                    3'd0: uwccr[31:0] <= wdata;
+                    3'd1: uwccr[63:32] <= wdata;
+                    3'd3: pfir <= wdata;
+                    3'd4: begin
+                        {f_req, f_page} <= 2'b11;
+                        f_wb <= !wdata[0];
+                        f_pa <= wdata[31:12];
+                    end
+                    default: ;
+                endcase
                 default: if (idx[3]) {ldt.v, ldt.r, ldt.w, ldt.down, ldt.big} <= wdata[4:0];
                     else {d[idx[2:0]].v, d[idx[2:0]].r, d[idx[2:0]].w, d[idx[2:0]].down, d[idx[2:0]].big} <= wdata[4:0];
             endcase
@@ -367,9 +430,12 @@ module k6_sys
         if (init) inited <= 1'b1;
         if (!rst_n) begin
             inited <= 1'b0;
-            sce    <= 1'b0;                     // INIT keeps EFER and STAR (DS table 65)
+            efer   <= MF ? 4'b0010 : 4'b0000;
+            {uwccr, pfir} <= '0;
+            f_page <= 1'b0;
+                               // INIT keeps EFER and STAR (DS table 65)
             star   <= '0;
-            {wcde, whcr, tr12} <= '0;
+            {wh, whcr_f, tr12} <= '0;
             {mcar, mctr} <= '0;
             smbase <= 32'h0003_0000;
             f_req  <= 1'b0;

@@ -9,7 +9,9 @@
 // from there to waiting ("bumping") if a source has not been issued yet.
 module k6_sched
     import k6_pkg::*;
-(
+#(
+    parameter bit TWO = 1'b0             // K6-2: a multimedia unit beside each register unit
+) (
     input  logic             clk,
     input  logic             rst_n,
     // A group from the decoders or the ROM
@@ -42,6 +44,11 @@ module k6_sched
     output logic [31:0]      x1_ah, x1_bh,    // upper halves of the operands, for the multimedia unit
     input  logic [63:0]      m_res,
     input  logic [63:0]      mul_res,         // of the multiplication that was in stage 1 a clock ago
+    // Only with TWO
+    output logic [31:0]      y1_ah, y1_bh,
+    input  logic [63:0]      my_res,
+    input  logic [63:0]      td_res,          // of the operation that was in the 3DNow! ALU
+    output logic             x_hold, y_hold,  // the shared unit works for the other one: stay in stage 1
     // Load and store unit, execution stages 1 and 2. Stage 2 finishes with *_done.
     output logic             lu1_v, su1_v, lu2_v, su2_v,
     output logic [37:0]      lu1_op, su1_op,
@@ -118,8 +125,8 @@ module k6_sched
     typedef logic [N-1:0] vec_t;
 
     // The stages of the entries, one-hot for each unit
-    vec_t l0, l1, l2, pk, s0, s1, s2, x0, x1, x2, y0, y1;
-    vec_t mul;                           // multiplications of the multimedia unit
+    vec_t l0, l1, l2, pk, s0, s1, s2, x0, x1, x2, y0, y1, y2;
+    vec_t mul;                           // multimedia operations of two clocks
     always_comb
         for (int i = 0; i < N; i++) begin
             logic lu, su, rg;
@@ -136,8 +143,9 @@ module k6_sched
             x0[i] = rg && e[i].state == S_0 && e[i].x;
             y0[i] = rg && e[i].state == S_0 && !e[i].x;
             x1[i] = rg && e[i].state == S_1 && e[i].x;
-            x2[i] = rg && e[i].state == S_2 && e[i].x;      // only a multimedia multiplication gets there
-            mul[i] = is_mmx_mul(e[i].op);
+            x2[i] = rg && e[i].state == S_2 && e[i].x;      // only a multimedia operation of two clocks gets there
+            y2[i] = rg && e[i].state == S_2 && !e[i].x;
+            mul[i] = mm_unit(e[i].op)[1];
             y1[i] = rg && e[i].state == S_1 && !e[i].x;
         end
 
@@ -169,6 +177,7 @@ module k6_sched
     end
 
     // ---- Results that exist in this clock, or will in the next ----
+    // One block for each signal: some depend on whether a store moves on, which depends on others
     logic lgo0, lgo1, lgo2, sgo0, sgo1, sgo2, xgo, ygo, xbump, ybump;
     vec_t have, near, written;
     logic [N-1:0][31:0] val;
@@ -185,21 +194,41 @@ module k6_sched
     assign su2_lea = su2_op[35:32] == M_LEA;
     assign su2_fp  = su2_op[35:32] == M_STF;
     assign x_put = is_meu(x1_op) ? m_res[31:0] : put(x_res, x1_op[23:22], x1_op[21:17]);
-    assign y_put = put(y_res, y1_op[23:22], y1_op[21:17]);
+    assign y_put = TWO && is_meu(y1_op) ? my_res[31:0] : put(y_res, y1_op[23:22], y1_op[21:17]);
     assign l_put = put(lu2_data[31:0], lu2_op[23:22], lu2_op[21:17]);
     assign m_put = put(lm_data[31:0], lm_op[23:22], lm_op[21:17]);
 
+    // What an operation of two clocks gives
+    function automatic logic [63:0] res2(logic [37:0] op);
+        return TWO && mm_unit(op) == MM_3D ? td_res : mul_res;
+    endfunction
+
+    // Two operations that begin in the same clock and need the same shared unit: the younger one stays in
+    // stage 1. Never more than a clock: one that has waited goes first (3DN). ASSUMPTION A205 of the K6-2
+    logic x_held, y_held, clash;
+    assign clash  = TWO && x1_v && y1_v && mm_unit(x1_op) == mm_unit(y1_op) && mm_unit(x1_op) != MM_ALU;
+    assign x_hold = clash && !x_held && (y_held || y1 > x1);
+    assign y_hold = clash && !x_hold;
+    always_ff @(posedge clk) {x_held, y_held} <= {x_hold, y_hold};
+
     always_comb
         for (int i = 0; i < N; i++) begin
-            dst[i]  = e[i].dst;
-            dbm[i]  = e[i].dbm;
-            val[i]  = x2[i] ? mul_res[31:0] : x1[i] ? x_put : y1[i] ? y_put : l2[i] ? l_put : pk[i] ? m_put : s1[i] ? su1_ea : e[i].val;
-            have[i] = e[i].state == S_DONE || (x1[i] && !mul[i]) || x2[i] || y1[i] || (l2[i] && lu2_done) ||
+            dst[i] = e[i].dst;
+            dbm[i] = e[i].dbm;
+        end
+    always_comb
+        for (int i = 0; i < N; i++)
+            val[i]  = x2[i] || y2[i] ? 32'(res2(e[i].op)) : x1[i] ? x_put : y1[i] ? y_put : l2[i] ? l_put : pk[i] ? m_put : s1[i] ? su1_ea : e[i].val;
+    always_comb
+        for (int i = 0; i < N; i++)
+            have[i] = e[i].state == S_DONE || (x1[i] && !mul[i] && !x_hold) || x2[i] ||
+                (y1[i] && !(TWO && mul[i]) && !y_hold) || y2[i] || (l2[i] && lu2_done) ||
                 (pk[i] && lm_done) || s1[i] || s2[i];
+    always_comb
+        for (int i = 0; i < N; i++)
             // Table B.43: issued, and a load is past stage 0. The same for an address
             // that must wait there itself: OPT table 4, last row, clock 8.
             near[i] = e[i].state != S_WAIT && !l0[i] && !(s0[i] && !sgo0);
-        end
 
     // Upper halves: of the multimedia unit and of loads. A load of MMX data of four bytes clears them
     logic [N-1:0][31:0] valh;
@@ -208,7 +237,7 @@ module k6_sched
     assign m_hi = lm_op[35:32] == M_LDM && lm_op[23:22] == F4 ? 32'd0 : lm_data[63:32];
     always_comb
         for (int i = 0; i < N; i++)
-            valh[i] = x2[i] ? mul_res[63:32] : x1[i] ? m_res[63:32] : l2[i] ? l_hi : pk[i] ? m_hi : e[i].hi;
+            valh[i] = x2[i] || y2[i] ? 32'(res2(e[i].op) >> 32) : x1[i] ? m_res[63:32] : TWO && y1[i] ? my_res[63:32] : l2[i] ? l_hi : pk[i] ? m_hi : e[i].hi;
 
     // ---- Operands ----
     // 0, 1: load; 2, 3: store address; 4: store data; 5, 6: unit X; 7, 8: unit Y
@@ -216,6 +245,7 @@ module k6_sched
     logic [8:0]        rdy, stay;
     logic [8:0][31:0]  opv;
     logic [31:0]       oph4, oph5, oph6;    // upper halves of the store data and of unit X
+    logic [31:0]       oph7, oph8;          // and of unit Y
     logic [8:0][2:0]   rbm;
     logic [8:0]        imm;
     logic [8:0][31:0]  imv;
@@ -247,6 +277,15 @@ module k6_sched
         .have, .near, .val(valh), .regval(rdh[5]), .ready(), .stay(), .data(oph5));
     k6_operand h6 (.older(~(reader[6] | (reader[6] - 24'd1))), .src(ra[6]), .bm(rbm[6]), .dst, .dbm,
         .have, .near, .val(valh), .regval(rdh[6]), .ready(), .stay(), .data(oph6));
+
+    if (TWO) begin : pipe_y
+        k6_operand h7 (.older(~(reader[7] | (reader[7] - 24'd1))), .src(ra[7]), .bm(rbm[7]), .dst, .dbm,
+            .have, .near, .val(valh), .regval(rdh[7]), .ready(), .stay(), .data(oph7));
+        k6_operand h8 (.older(~(reader[8] | (reader[8] - 24'd1))), .src(ra[8]), .bm(rbm[8]), .dst, .dbm,
+            .have, .near, .val(valh), .regval(rdh[8]), .ready(), .stay(), .data(oph8));
+    end else begin : pipe_y
+        assign {oph7, oph8} = '0;
+    end
 
     // ---- Status flags ----
     // For each entry the flags of the older ones, by group: ready and value
@@ -342,8 +381,8 @@ module k6_sched
         sgo2  = su2_v && su2_ready && (su2_done || su2_lea);
         sgo1  = su1_v && (!su2_v || sgo2);
         sgo0  = s0 != '0 && rdy[2] && rdy[3] && (!su1_v || sgo1);
-        xgo   = x0 != '0 && rdy[5] && rdy[6] && x_stat;
-        ygo   = y0 != '0 && rdy[7] && rdy[8];
+        xgo   = x0 != '0 && rdy[5] && rdy[6] && x_stat && !x_hold;
+        ygo   = y0 != '0 && rdy[7] && rdy[8] && !y_hold;
     end
     assign lu1_go    = lgo1;
     assign su1_go    = sgo1;
@@ -731,12 +770,12 @@ module k6_sched
                 if (su2_fp && sd_none) n[i].unc = 1'b0;
                 n[i].sval[5:0] = su2_code;
             end
-            if (x2[i]) begin
+            if (x2[i] || y2[i]) begin
                 n[i].state = S_DONE;
-                n[i].val   = mul_res[31:0];
-                n[i].hi    = mul_res[63:32];
+                {n[i].hi, n[i].val} = res2(e[i].op);
             end
-            if (x1[i] && mul[i]) n[i].state = S_2;
+            if (x1[i] && x_hold) n[i].state = S_1;
+            else if (x1[i] && mul[i]) n[i].state = S_2;
             else if (x1[i]) begin
                 n[i].state = S_DONE;
                 n[i].val   = x_put;
@@ -744,9 +783,12 @@ module k6_sched
                 n[i].sval  = x_st;
                 if (x_no_stat) n[i].smod = 4'd0;
             end
-            if (y1[i]) begin
+            if (y1[i] && y_hold) n[i].state = S_1;
+            else if (TWO && y1[i] && mul[i]) n[i].state = S_2;
+            else if (y1[i]) begin
                 n[i].state = S_DONE;
                 n[i].val   = y_put;
+                if (TWO) n[i].hi = my_res[63:32];
                 n[i].sval  = y_st;
             end
             if (written[i]) n[i].dbm = 3'd0;
@@ -767,7 +809,7 @@ module k6_sched
     ent_t [3:0] fresh, none;
     always_comb
         for (int k = 0; k < 4; k++) begin
-            fresh[3 - k] = new_entry(in_ops[k], 1'b1, in_alt, in_untaken);
+            fresh[3 - k] = new_entry(in_ops[k], 1'b1, in_alt, in_untaken, TWO);
             none[k]      = new_entry('0, 1'b0, 32'd0, 1'b0);
         end
 
@@ -838,26 +880,26 @@ module k6_sched
         end else begin
             vec_t k;
             k = cut ? ky : '0;
-            x1_v  <= xgo && (x0 & k) == '0;
-            y1_v  <= ygo && (y0 & k) == '0;
+            x1_v  <= (xgo && (x0 & k) == '0) || (x_hold && (x1 & k) == '0);
+            y1_v  <= (ygo && (y0 & k) == '0) || (y_hold && (y1 & k) == '0);
             lu1_v <= (lgo0 && (l0 & k) == '0) || (lu1_v && !lgo1 && (l1 & k) == '0);
             su1_v <= (sgo0 && (s0 & k) == '0) || (su1_v && !sgo1 && (s1 & k) == '0);
             lu2_v <= (lgo1 && (l1 & k) == '0) || (lu2_v && !lgo2 && (l2 & k) == '0);
             su2_v <= (sgo1 && (s1 & k) == '0) || (su2_v && !sgo2 && (s2 & k) == '0);
         end
-        {x1_a, x1_b, y1_a, y1_b} <= {opv[5], opv[6], opv[7], opv[8]};
+        if (!x_hold) {x1_ah, x1_a, x1_bh, x1_b} <= {oph5, opv[5], oph6, opv[6]};
+        if (!y_hold) {y1_ah, y1_a, y1_bh, y1_b} <= {oph7, opv[7], oph8, opv[8]};
         x1_flags <= x_sv;
-        {x1_ah, x1_bh} <= {oph5, oph6};
         if (lgo0) {lu1_base, lu1_index, lu1_disp} <= {opv[0], opv[1], imv[0]};
         if (sgo0) {su1_base, su1_index, su1_disp} <= {opv[2], opv[3], imv[2]};
         if (lgo1) lu2_op <= lu1_op;
         if (sgo1) su2_op <= su1_op;
         if (lu2_v && lu2_park) lm_op <= lu2_op;
-        x1_op <= '0;
-        y1_op <= '0;
+        if (!x_hold) x1_op <= '0;
+        if (!y_hold) y1_op <= '0;
         for (int i = 0; i < N; i++) begin
-            if (x0[i]) x1_op <= e[i].op;
-            if (y0[i]) y1_op <= e[i].op;
+            if (x0[i] && !x_hold) x1_op <= e[i].op;
+            if (y0[i] && !y_hold) y1_op <= e[i].op;
             if (l0[i] && lgo0) lu1_op <= e[i].op;
             if (s0[i] && sgo0) su1_op <= e[i].op;
         end
@@ -940,7 +982,9 @@ module k6_sched
     always_comb if (past) begin
         // Each stage of each unit holds one operation, and the units agree
         assert (one(l0) && one(l1) && one(l2) && one(s0) && one(s1) && one(s2));
-        assert (one(x0) && one(x1) && one(x2) && one(y0) && one(y1));
+        assert (one(x0) && one(x1) && one(x2) && one(y0) && one(y1) && one(y2));
+        // An operation never waits for a shared unit for more than a clock, and only one of two waits
+        assert (!(x_hold && y_hold) && !(x_hold && x_held) && !(y_hold && y_held));
         assert (lu1_v == (l1 != '0) && lu2_v == (l2 != '0) && su1_v == (s1 != '0) && su2_v == (s2 != '0));
         assert (x1_v == (x1 != '0) && y1_v == (y1 != '0));
         // Loads stay in order, and so do stores
@@ -968,8 +1012,12 @@ module k6_sched
             // An empty row holds nothing that could be issued or written
             if (!q[i / 4].v) assert (done[i] && e[i].dbm == 3'd0 && !broken[i] && !unc[i] && e[i].typ == K_NONE);
             assert (e[i].state inside {S_WAIT, S_0, S_1, S_2, S_DONE});
-            if (e[i].typ[2:1] == 2'b11 && mul[i]) assert (e[i].typ == K_X);   // never for unit Y
-            if (e[i].typ[2:1] == 2'b11 && e[i].state == S_2) assert (e[i].typ == K_X && e[i].x && mul[i]);
+            if (!TWO && e[i].typ[2:1] == 2'b11 && mul[i]) assert (e[i].typ == K_X);   // never for unit Y
+            if (e[i].typ[2:1] == 2'b11 && e[i].state == S_2) assert (mul[i] && (TWO || (e[i].typ == K_X && e[i].x)));
+            // The pipeline registers hold what the entry asks for; no shared unit works for two
+            if (x1[i] && is_meu(e[i].op)) assert (x1_op == e[i].op);
+            if (y1[i] && is_meu(e[i].op)) assert (y1_op == e[i].op);
+            for (int j = 0; j < N; j++) if (x2[i] && y2[j]) assert (mm_unit(e[i].op) != mm_unit(e[j].op));
             if (e[i].typ == K_NONE && !is_branch(e[i])) assert (done[i]);
             if (is_branch(e[i])) assert (e[i].typ == K_NONE && (done[i] || wt[i]));
             if (broken[i]) assert (done[i]);

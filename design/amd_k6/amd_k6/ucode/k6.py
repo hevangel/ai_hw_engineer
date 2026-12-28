@@ -40,13 +40,9 @@ for n in (CX, BX, SP, BP, SI, DI):
 r.k(T5, 0x1D)
 r.wrsr(IDX, T5)
 r.rdsr(AX, DATA)
-r.k(T5, 0x19)
+r.k(T5, 0x1E)
 r.wrsr(IDX, T5)
-r.rdsr(T8, DATA)
-r.k(T9, 0x562)
-r.k(T10, 0x570)
-r.sub(T0, T8, ("i", 0), 4, E)
-r.movcc(ZERO, DX, T10, T9, 4)
+r.rdsr(DX, DATA)
 r.k(T3, 0xFFF0)
 r.wrip(T3, 4)
 r.end()
@@ -464,6 +460,10 @@ r.routine(0x9B)                                                     # WAIT: the 
 r.end()                                                             # and MMX without predecode bits
 r.routine(0x77, two=1)                                              # EMMS
 r.fp(FI_EMMS)
+r.end()
+r.entry("0f77", 0x0E, two=1)                                        # FEMMS (only the K6-2 decoder lets it through)
+r.routine(0x0D, two=1, mem=1)                                       # PREFETCH, PREFETCHW, likewise
+r.pre(OS, T6)
 r.end()
 
 # ---- Stack ---------------------------------------------------------------------------------------
@@ -998,8 +998,10 @@ r.end()
 for n, num in ((2, CR2), (3, CR3), (4, CR4)):
     r.routine(0x22, 1, ext=n)
     privileged()
-    if n == 4:                                                      # DS: VME PVI TSD DE PSE MCE
-        r.k(T9, ~0x5F)
+    if n == 4:                                                      # DS: VME PVI TSD DE PSE MCE; Model 8/[F:8] PGE
+        r.k(T5, events.CR4_BAD)
+        r.wrsr(IDX, T5)
+        r.rdsr(T9, DATA)
         r.and_(T0, RM, T9, 4, E)
         r.br(ZERO ^ 1, "gp")
     r.wrsr(SYNC, T0)

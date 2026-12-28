@@ -5,7 +5,8 @@ module k6_tlb
     import k6_pkg::*;
 #(
     parameter int SETS = 64, WAYS = 2, BIG = 4, PORTS = 1,
-    parameter int SEL = 5                      // its number for the self-test
+    parameter int SEL = 5,                     // its number for the self-test
+    parameter bit GLOBAL = 1'b0                // K6-2: pages that a write of CR3 does not remove
 ) (
     input  logic                   clk, rst_n,
     input  logic [PORTS-1:0]       use_v,      // the look-up counts for replacement
@@ -15,7 +16,9 @@ module k6_tlb
     input  logic                   fill_v,
     input  logic [19:0]            fill_la,
     input  tlbe_t                  fill_ent,
+    input  logic                   fill_g,     // a global page
     input  logic                   flush,      // CR3 was written
+    input  logic                   keep,       // but not the global pages
     input  logic                   inv_v,      // INVLPG
     input  logic [19:0]            inv_la,
     // Self-test: tags and entries of the 4-Kbyte pages
@@ -31,6 +34,8 @@ module k6_tlb
     logic  [BIG-1:0][9:0]               btag;
     tlbe_t [BIG-1:0]                    be;
     logic  [B-1:0]                      next;
+    logic  [WAYS-1:0][SETS-1:0]         g;     // global
+    logic  [BIG-1:0]                    bg;
 
     localparam int W = $clog2(WAYS), E = $bits(tlbe_t);
     logic              t_w;
@@ -88,6 +93,7 @@ module k6_tlb
                 v[w][fs]   <= 1'b1;
                 tag[w][fs] <= fill_la[19:S];
                 e[w][fs]   <= fill_ent;
+                g[w][fs]   <= GLOBAL && fill_g;
             end
             old[fs] <= !fw;
         end
@@ -95,15 +101,16 @@ module k6_tlb
             bv[fb]   <= 1'b1;
             btag[fb] <= fill_la[19:10];
             be[fb]   <= fill_ent;
+            bg[fb]   <= GLOBAL && fill_g;
             if (fb == next) next <= next + 1'b1;
         end
-        if (inv_v) begin
+        if (flush || !rst_n) begin
+            v  <= GLOBAL && keep && rst_n ? v & g : '0;
+            bv <= GLOBAL && keep && rst_n ? bv & bg : '0;
+        end
+        if (inv_v) begin                         // after the flush, which may keep global pages
             for (int w = 0; w < WAYS; w++) if (tag[w][inv_la[S-1:0]] == inv_la[19:S]) v[w][inv_la[S-1:0]] <= 1'b0;
             for (int i = 0; i < BIG; i++) if (btag[i] == inv_la[19:10]) bv[i] <= 1'b0;
-        end
-        if (flush || !rst_n) begin
-            v  <= '0;
-            bv <= '0;
         end
         if (!rst_n) begin
             old  <= '0;
@@ -120,7 +127,7 @@ module k6_tlb
     // Any constant: what an input happens to be during reset
     logic [19:0] f_la;
     always_ff @(posedge clk) if (!rst_n) f_la <= la[0];
-    logic  f_ok, f_big, f_two;
+    logic  f_ok, f_big, f_two, f_g;
     tlbe_t f_e;
     logic  f_new;
     logic  f_page;
@@ -130,10 +137,11 @@ module k6_tlb
         if (f_new) begin
             f_ok <= 1'b1;
             f_e  <= fill_ent;
+            f_g  <= GLOBAL && fill_g;
             if (fill_ent.big) f_e.pfn[9:0] <= f_la[9:0];
         end
-        if (!rst_n || flush || (inv_v && (f_ok && f_e.big ? inv_la[19:10] == f_la[19:10] : inv_la == f_la))) f_ok <= 1'b0;
-        if (!rst_n || flush) f_big <= f_big ^ f_page;
+        if (!rst_n || (flush && !(GLOBAL && keep && f_g)) || (inv_v && (f_ok && f_e.big ? inv_la[19:10] == f_la[19:10] : inv_la == f_la))) f_ok <= 1'b0;
+        if (!rst_n || (flush && !(GLOBAL && keep))) f_big <= f_big ^ f_page;
     end
     // A region changes between small pages and one large page only with a flush
     always_comb begin
@@ -153,6 +161,9 @@ module k6_tlb
         for (int w = 0; w < WAYS; w++) if (v[w][f_la[S-1:0]]) assert (!e[w][f_la[S-1:0]].big);
         for (int i = 0; i < BIG; i++) if (bv[i]) assert (be[i].big);
         if (hit[0]) assert (f_ok && ent[0] == f_e && ent[0].big == f_big);
+        // A global page stays until it is removed on purpose or replaced
+        for (int w = 0; w < WAYS; w++) if (v[w][f_la[S-1:0]] && tag[w][f_la[S-1:0]] == f_la[19:S]) assert (g[w][f_la[S-1:0]] == f_g);
+        for (int i = 0; i < BIG; i++) if (bv[i] && btag[i] == f_la[19:10]) assert (bg[i] == f_g);
     end
     (* keep *) logic cov;
     assign cov = past && hit[0] && ent[0].big;

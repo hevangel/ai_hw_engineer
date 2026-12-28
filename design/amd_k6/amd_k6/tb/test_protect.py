@@ -24,6 +24,8 @@ from test_core import poke, simulate                        # noqa: E402
 SIZE = 0x13000
 # Results in which the K6 differs from the processor that a case cites
 DIFFERS = {"vme.popf-cannot-set-if": dict(m514=0xB0002)}    # specification A43: a fault saves RF = 1
+if os.environ.get("GEN") == "2":                            # Model 8/[F:8] has global pages, C203
+    DIFFERS["p5.cr4-reserved"] = dict(vec=None, err=0, mark=1)
 
 
 def build(work, base, case):

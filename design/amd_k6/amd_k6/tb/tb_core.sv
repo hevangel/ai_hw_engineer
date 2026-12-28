@@ -1,13 +1,20 @@
 // The core with its caches and TLBs, the bus unit and the other pins. The C++ side is the board.
 module tb_core
     import k6_pkg::*;
-(
+#(
+    parameter int GEN = 0           // 1 and 2: K6-2, Model 8/[7:0] and 8/[F:8]
+) (
     input  logic              clk, ce,
     input  logic              model7,
     output logic              core_stopped,      // the clock of the core stands
     input  logic              pg, wp, cd, nw, pse, ci, user, em,
     input  logic [31:0]       cr3,
-    input  logic [7:0]        whcr,
+    input  logic [7:0]        whcr,              // WHCR bits 7:0 of the K6; the K6-2 has more and other ones
+    input  logic [31:0]       whcr2,
+    input  logic              calm,              // clock ratio 2 also for Model 8/[F:8], whose BF pins do not give it
+    input  logic              more,              // set the next two, too
+    input  logic [63:0]       uwccr,
+    input  logic [3:0]        efer,
     input  logic [15:0][31:0] base,
     input  logic [5:0][31:0]  sel,
     input  logic              cs_d, ss_b, single, stop,
@@ -82,7 +89,7 @@ module tb_core
     // A program starts when the microcode of RESET has told where faults go
     always_ff @(posedge clk) booted <= rst_n && (booted || chip.core.hset[0]);
 
-    k6_chip chip (.start(start && booted), .flags(f), .drive_hi(), .float_all(), .bist_off(1'b1), .*);
+    k6_chip #(.GEN(GEN)) chip (.start(start && booted), .flags(f), .drive_hi(), .float_all(), .bist_off(1'b1), .*);
     assign ordered = chip.ordered;
     assign smm     = chip.core.smm;
     assign f_done     = chip.core.f_done;
@@ -115,10 +122,10 @@ module tb_core
         u_lu = chip.core.lu2_v && chip.core.lu2_done;
         u_su = chip.core.su2_v && chip.core.su2_done;
         u_lm = chip.core.lm_done;
-        writing = chip.core.mem.st == chip.core.mem.WBACK;
+        writing = chip.core.mem.st == MC_WBACK;
         for (int i = 0; i < 3; i++) writing |= chip.biu.v[i] && chip.biu.c[i].wr;
-        mem_idle = chip.core.mem.st == chip.core.mem.IDLE;
-        code_a    = chip.core.mem.st == chip.core.mem.UPDATE && chip.core.mem.who;
+        mem_idle = chip.core.mem.st == MC_IDLE;
+        code_a    = chip.core.mem.st == MC_UPDATE && chip.core.mem.who;
         code_page = chip.core.mem.la;
         ev = '0;
         ev[23] = chip.core.fetch.take;                                                          // from the target cache
@@ -134,15 +141,15 @@ module tb_core
         ev[5]  = chip.core.su2_v && chip.core.su2_done && chip.core.lsu.scross;
         ev[6]  = chip.core.exec.sched.smc && chip.core.kill;
         ev[7]  = chip.core.dec_smc && chip.core.st_go;
-        ev[8]  = chip.core.mem.st == chip.core.mem.EVICT && chip.core.d_vic && chip.core.d_set;       // a modified line is replaced
-        ev[9]  = chip.core.mem.job == chip.core.mem.J_ALLOC && chip.core.d_put;
-        ev[10] = chip.core.mem.job == chip.core.mem.J_CODE && chip.core.mem.st == chip.core.mem.EVICT && chip.core.mem.second;
-        ev[11] = chip.core.mem.st == chip.core.mem.UPDATE;
-        ev[12] = chip.core.mem.job == chip.core.mem.J_WALK && chip.core.mem.st == chip.core.mem.FLUSH && chip.core.d_state == MOD;
-        ev[13] = chip.core.mem.job == chip.core.mem.J_CODE && chip.core.mem.st == chip.core.mem.FLUSH && chip.core.d_state == MOD;
+        ev[8]  = chip.core.mem.st == MC_EVICT && chip.core.d_vic && chip.core.d_set;       // a modified line is replaced
+        ev[9]  = chip.core.mem.job == J_ALLOC && chip.core.d_put;
+        ev[10] = chip.core.mem.job == J_CODE && chip.core.mem.st == MC_EVICT && chip.core.mem.second;
+        ev[11] = chip.core.mem.st == MC_UPDATE;
+        ev[12] = chip.core.mem.job == J_WALK && chip.core.mem.st == MC_FLUSH && chip.core.d_state == MOD;
+        ev[13] = chip.core.mem.job == J_CODE && chip.core.mem.st == MC_FLUSH && chip.core.d_state == MOD;
         ev[14] = chip.core.i_inv && chip.core.i_mhit;
         ev[16] = chip.sn.v && chip.core.mem.coming[chip.sn.a[0]];                             // inquiry for a line that is being filled
-        ev[17] = chip.core.mem.st == chip.core.mem.EVICT && chip.core.mem.gone[chip.core.mem.a[2]];   // which is then not kept
+        ev[17] = chip.core.mem.st == MC_EVICT && chip.core.mem.gone[chip.core.mem.a[2]];   // which is then not kept
         ev[18] = chip.sn.v && chip.core.mem.w_hit;                                       // for a line between cache and bus unit
         ev[19] = chip.sn.v && chip.biu.mine != 2'b00;                                   // for a line in the bus unit
         ev[20] = chip.core.mem.asked && chip.biu.st == chip.biu.PIPE_A;                       // second code line overlaps the first
@@ -174,8 +181,18 @@ module tb_core
         chip.core.sys.idtl = idtl[15:0];
         chip.core.sys.cpl  = {2{user}};
         for (int i = 0; i < 6; i++) chip.core.sys.acc[i] = {1'b1, {2{user}}, 5'b10011};     // for RSM. Programs write through CS, too
-        chip.core.sys.whcr = whcr;
+        chip.core.sys.wh = {1'b0, whcr};
+        chip.core.sys.whcr_f = {whcr2[31:22], whcr2[16]};
+        if (GEN == 2 && calm) chip.pins.ratio = 4'd4;
+        if (more) chip.core.sys.uwccr = uwccr;
+        if (more) chip.core.sys.efer = efer;
         chip.core.sys.tr12 = {4'd0, ci, 3'd0};
         if (tlb_flush) chip.core.sys.tlb_flush = 1'b1;
+    end
+    // Model 8/[7:0] always prefetches data. Only the bench can stop that, for the rules of the K6 that count bus cycles
+    if (GEN == 1) begin : no_prefetch
+        always @(negedge clk) if (set && booted) begin
+            if (more && !efer[1]) force chip.core.dpe = 1'b0; else release chip.core.dpe;
+        end
     end
 endmodule

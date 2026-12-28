@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Read the opcode tables 10 to 12 of AMD 20695H for the decoder test.
+"""Read the opcode tables of the data sheet for the decoder test: 10 to 12 of AMD 20695H, 14 to 17 of 21850J (K6-2).
 
-usage: read_tables.py TEXT OUT      TEXT: pdftotext -layout of the data sheet
+usage: read_tables.py TEXT OUT [k6-2]      TEXT: pdftotext -layout of the data sheet
 
 OUT gets one line per row: bytes, mod r/m pattern, decode type, operations.
 Rows in FIX are corrected as listed in the specification (C4, C5).
@@ -30,6 +30,7 @@ FIX = [
     (r"FSUBR ST\(0\), ST", "D8", "11-101-xxx"),
     (r"FSUBR ST\(i\), ST", "DC", "11-100-xxx"),
     (r"FABS", "D9 E1", "-"),
+    (r"FCOMPP", "DE", "11-011-001"),
     (r"FST ST\(i\)", "DD", "11-010-xxx"),
     (r"PS[LR][LA][WDQ] mmreg, mem", None, "mm-xxx-xxx"),
     (r"PSRAQ", None, None),
@@ -49,12 +50,13 @@ def fix(row):
 
 
 def main():
+    tables, source = ((14, 15, 16, 17), "21850J tables 14 to 17") if "k6-2" in sys.argv[3:] else ((10, 11, 12), "20695H tables 10 to 12")
     rows, odd, table = [], [], None
     for number, line in enumerate(open(sys.argv[1], encoding="utf-8"), 1):
         head = re.match(r"^ *Table (\d+)\. ", line)
         if head and ". . ." not in line:
             table = int(head[1])
-        if table not in (10, 11, 12):
+        if table not in tables:
             continue
         if not re.search(r"\b(short|long|vector)\b", line):
             continue
@@ -73,7 +75,7 @@ def main():
                      "bytes": [m["b1"][:2]] + [b[:2] for b in second],
                      "modrm": modrm[0] if modrm else None,
                      "type": m["type"], "ops": ops})
-    for t in (10, 11, 12):
+    for t in tables:
         print("table", t, sum(r["table"] == t for r in rows), "rows")
     print(len(odd), "lines not understood")
     for number, line in odd:
@@ -91,7 +93,7 @@ def main():
 
     rows = [r for r in map(fix, rows) if r]
     with open(sys.argv[2], "w") as out:
-        out.write("# AMD 20695H tables 10 to 12 with corrections, made by read_tables.py\n")
+        out.write("# AMD %s with corrections, made by read_tables.py\n" % source)
         for r in rows:
             out.write(" | ".join([" ".join(r["bytes"]), r["modrm"] or "-", r["type"],
                                   " ".join(r["ops"]) or "-", r["name"]]) + "\n")

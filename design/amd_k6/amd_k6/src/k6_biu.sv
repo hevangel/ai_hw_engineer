@@ -17,6 +17,9 @@ module k6_biu
     input  logic          cd,                    // CR0.CD
     output logic          ordered,               // no single write waits or runs, and EWBE# is low
     output logic          empty,                 // no cycle waits or runs
+    // K6-2, EWBEC (DS2 8.1): EWBE# does not count; order without the writes that are marked as loose
+    input  logic          ew_off,
+    output logic          ordered_s,
     // Pins; outputs with the enables of their groups
     output logic          ads_n,
     output logic [31:3]   a_o,
@@ -59,6 +62,8 @@ module k6_biu
     logic         na_q, na_skip;                 // NA# came for a third cycle; it does not count in this clock
     logic         inlock;                        // within a locked sequence
     logic         hold_q, a_oe_q, eads_q, hitm_q, ew_ok;
+    logic         ew_s;                          // EWBE# as it was behind the last write that is not loose
+    logic [1:0]   loose;
 
     // ---- What is sampled ----
     logic brdy, one, lastb, k, b, na, write;
@@ -126,7 +131,8 @@ module k6_biu
     assign p_ready = room && !sn.v && !(p.wr && p.burst && wline != 2'b00);
     assign empty   = v == 3'd0;
     // ASSUMPTION: a store waits for older writes in here, too, before it changes a line that is not shared
-    assign ordered = ew_ok && wsingle == 2'b00;
+    assign ordered   = (ew_ok || ew_off) && wsingle == 2'b00;
+    assign ordered_s = (ew_s || ew_off) && (wsingle & ~loose) == 2'b00;
     assign r.early = kv && kk && !write && dphase;
 
     // ---- Inquiries ----
@@ -161,6 +167,7 @@ module k6_biu
         if (p_v && p_ready) begin
             v[at] <= 1'b1;
             c[at] <= '{p.wr, p.mio, p.dc, p.burst, p.lock, p.more, p.scyc, p.ack, p.pcd, p.pwt, p.addr, p.be, p.data[63:0]};
+            loose[at[0]] <= p.loose;
             old   <= v[1:0] == 2'b00 ? at[0] : !at[0];
             if (p.wr && p.burst) wbuf <= p.data;
         end
@@ -240,6 +247,8 @@ module k6_biu
             par_q  <= brdy && !write && par;
             if (brdy && write && !c[cur].burst) ew_ok <= !ewbe_n;
             else if (!ew_ok) ew_ok <= !ewbe_n;
+            if (brdy && write && !c[cur].burst && !(loose[cur[0]] && !cur[1])) ew_s <= !ewbe_n;
+            else if (!ew_s) ew_s <= !ewbe_n;
             // ---- Hand-over ----
             c_oe   <= boff_n && !hlda_d;
             be_oe  <= boff_n && !hlda_d;
@@ -266,6 +275,7 @@ module k6_biu
             hm     <= 1'b0;
             inlock <= 1'b0;
             ew_ok  <= 1'b1;
+            ew_s   <= 1'b1;
             r.v    <= 1'b0;
             sn.v   <= 1'b0;
             seen   <= 1'b0;
@@ -282,6 +292,11 @@ module k6_biu
     logic [2:0][46:0] d_c;
     logic [2:0][63:0] d_cd;
     always_comb for (int i = 0; i < 3; i++) {d_c[i], d_cd[i]} = c[i];
+    // What does not count for `ordered_s` is what is marked as loose: it is never the stricter one
+    always_comb if (rst_n) begin
+        assert (!ew_ok || ew_s);
+        assert (!ordered || ordered_s);
+    end
     k6_biu_props props (.st(3'(st)), .d_seen(seen), .d_hm(hm), .d_beat(beat), .d_k({kv, kk, kb}), .d_nk({nkv, nkk, nkb}), .*);
 `endif
 endmodule

@@ -16,6 +16,7 @@ module k6_biu_props
     input snoop_t       sn,
     input sreply_t      sr,
     input logic         ordered, empty,
+    input logic         ew_off,                  // K6-2: EWBE# does not count
     input logic         ads_n, cache_n, dc, mio, wr, lock_n, pcd, pwt, scyc,
     input logic [31:3]  a_o,
     input logic [7:0]   be_n,
@@ -231,7 +232,7 @@ module k6_biu_props
         // Requests
         assert (!(p_v && p_ready) || n != 2'd2);
         assert (empty == (have == 3'd0));
-        assert (ordered == (ew && !(have[0] && q[0].wr && !q[0].burst) && !(have[1] && q[1].wr && !q[1].burst)));
+        assert (ordered == ((ew || ew_off) && !(have[0] && q[0].wr && !q[0].burst) && !(have[1] && q[1].wr && !q[1].burst)));
         if (ads) begin
             assert (can != 2'd0);
             assert (have[e] && !s[e]);

@@ -13,7 +13,7 @@ from unicorn import x86_const as ux
 
 import risc86
 from risc86 import Machine, Op
-from test_decode import REGS, SEGS, SPACE, Reference, random_instruction
+from test_decode import M8, REGS, SEGS, SPACE, Reference, random_instruction
 
 SIM = sys.argv[1]
 FILL = bytearray(random.Random(5).randbytes(SPACE))
@@ -126,13 +126,22 @@ SAMPLES = [
       (10, 2): "3 D IS IS OS ES1 ES1 ES2 ES2",
       (14, 0): "4 D . IS OS OS OS OS ES1 ES2", (14, 1): "4 D IY OY IY OY IX OX OX EX1"}),
     # OPT table 1: MMX multiplications take two clocks, one can start each clock. PMULLW, a PADDW
-    # that waits for it, PMULHW, PSRLQ, PMADDWD. OPT table 5 cannot be reproduced: it has a second
-    # multimedia pipe, which only later K6 have (C2)
+    # that waits for it, PMULHW, PSRLQ, PMADDWD. OPT table 5 has a second multimedia pipe, which only later K6 have (C2)
     ("MMX latencies", "0FD5C1 0FFDD0 0FE5DC 0F73D501 0FF5F7 0F6FF2", None,
      {(0, 0): "1 IX OX EX1 EX2", (3, 0): "2 IX OX OX EX1", (6, 0): "3 IX IX OX EX1 EX2",
       (9, 0): "5 IX OX EX1", (13, 0): "6 IX OX EX1 EX2",
       (16, 0): "7 IX OX EX1"}),
 ]
+if M8:
+    SAMPLES[-1:] = [
+        # Specification C204: with a displacement of 0 in instruction 4, which has no predecode bits otherwise
+        ("OPT table 5", "0FEDC4 0FEDCD 0F71E003 0F6F541800 0FDBC3 0FD55708 0F7F542404 01CB 0FD5F7 0FF5D6", None,
+         {(0, 0): "1 D IX OX EX1", (0, 1): "1 D IY OY EY1",
+          (6, 0): "2 D IX OX EX1", (6, 1): "2 D IL OL EL1 EL2",
+          (15, 0): "3 D IX OX EX1", (15, 1): "3 D IL OL EL1 EL2", (15, 2): "4 IY OY IX OX EX1 EX2",
+          (22, 0): "4 D IS OS ES1 ES2 ES2", (22, 1): "4 D IX OX EX1",
+          (29, 0): "5 D IY OY EY1 EY1 EY2", (29, 1): "5 D . IX OX OX OX EX1 EX2"}),
+    ]
 
 
 def test_timing(rng, count):
@@ -159,7 +168,7 @@ def test_timing(rng, count):
                 pc = (key >> 2) - (0x1000 if code else 0)
                 seen.setdefault((pc, key & 3), []).append(
                     (int(w[1], 16), "IX" if stage & 0x80 else "IY" if stage & 0x40 else "I" if stage & 0x20 else
-                     {0: ".", 1: "O" + x, 3: "E%s1" % x, 7: "EX2" if x == "X" else "E2", 15: ""}[state]))
+                     {0: ".", 1: "O" + x, 3: "E%s1" % x, 7: "E%s2" % x, 15: ""}[state]))
         base = None
         for key, row in want.items():
             rows += 1
@@ -202,8 +211,8 @@ def tight_snippet(rng, d):
         if fault:
             where = bytes([where[0] & 0xC7 | r << 3]) + where[1:]
         return [bytes([rng.choice([0x32, 0x8A])]) + where, b"\xe2" if rng.random() < 0.5 else full]
-    if k == 1:      # change r8, then ADC with the whole register
-        return [bytes([0x80, 0xC0 | r, rng.randrange(256)]), bytes([0x13, 0xC0 | r << 3 | rng.randrange(4)]), full]
+    if k == 1:      # change r8, then ADC (K6-2: ADD, as its ADC needs the ROM) with the whole register
+        return [bytes([0x80, 0xC0 | r, rng.randrange(256)]), bytes([0x03 if M8 else 0x13, 0xC0 | r << 3 | rng.randrange(4)]), full]
     if k == 2:      # push, pop, store
         return [bytes([0x50 | r]), bytes([0x58 | rng.randrange(8)]), bytes([0x89]) + where]
     return [bytes([0x89]) + where, bytes([0x8B]) + where, full]

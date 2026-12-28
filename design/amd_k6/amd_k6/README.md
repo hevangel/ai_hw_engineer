@@ -12,6 +12,9 @@ It fits the Pentium socket and competed with the Pentium MMX and Pentium II. It 
 not a faster K5: the core comes from NexGen's Nx686, and only the bus and the
 idea of splitting x86 instructions into simple operations are common to both.
 
+The files of `src` are also the core of the [K6-2](../amd_k6_2/README.md). Their parameter `GEN` is 0 for this processor, and a
+change has to pass the tests of both.
+
 - [Specification](spec/spec.md), with a comparison to the K5
 - [Implementation plan](plans/implementation_plan.md)
 - [Test plan](plans/testplan.md) and [formal plan](plans/formal_plan.md)

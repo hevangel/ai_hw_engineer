@@ -38,6 +38,7 @@ package k6_pkg;
     localparam logic [3:0] M_LD = 4'h0, M_LDF = 4'h1, M_LDST = 4'h2, M_LDM = 4'h3,
         M_CDAF = 4'h4,                  // check for writing; the line leaves the caches
         M_LDSTL = 4'h6,                 // with LOCK#
+        M_PRE = 4'h5, M_XLT = 4'h7,     // K6-2: fetch a line; the physical page of an address. They never fault
         M_ST = 4'h8, M_STF = 4'h9, M_STUPD = 4'ha, M_STM = 4'hb,
         M_CDA = 4'hc, M_CIA = 4'hd,     // check an address: of data for writing, of code
         M_TIA = 4'he,                   // the page leaves the TLBs
@@ -266,9 +267,17 @@ package k6_pkg;
         return op[37:34] == {ID_FP, 1'b1};
     endfunction
 
-    // PMULLW, PMULHW, PMADDWD: they take two clocks (OPT table 1)
-    function automatic logic is_mmx_mul(logic [37:0] op);
-        return is_meu(op) && op[33:26] inside {8'hd5, 8'he5, 8'hf5};
+    // The parts of the multimedia units that exist once. The operations of the last two take two
+    // clocks (OPT table 1). The K6 has only the three multiplications of MMX
+    typedef enum logic [1:0] {MM_ALU, MM_SHIFT, MM_MUL, MM_3D} mm_unit_t;
+    function automatic mm_unit_t mm_unit(logic [37:0] op);
+        if (!is_meu(op)) return MM_ALU;
+        case (op[33:26]) inside
+            [8'h71:8'h73], [8'hd1:8'hd3], 8'he1, 8'he2, [8'hf1:8'hf3]: return MM_SHIFT;
+            8'hd5, 8'he5, 8'hf5, 8'hb7, 8'hb4, 8'ha6, 8'ha7, 8'hb6: return MM_MUL;
+            8'h9e, 8'h9a, 8'haa, 8'hae, 8'h90, 8'ha0, 8'hb0, 8'h94, 8'ha4, 8'h0d, 8'h1d, 8'h96, 8'h97: return MM_3D;
+            default: return MM_ALU;
+        endcase
     endfunction
 
     // An operation of an MMX instruction: every MMX instruction but EMMS has one
@@ -337,8 +346,8 @@ package k6_pkg;
 
     // An operation as it enters the scheduler. A branch operation asks whether the
     // prediction was right, so its condition turns around with `untaken`.
-    // `alt`: where execution goes on after a wrong one
-    function automatic ent_t new_entry(op_t o, logic v, logic [31:0] alt, logic untaken);
+    // `alt`: where execution goes on after a wrong one. `two`: both register units have a multimedia unit
+    function automatic ent_t new_entry(op_t o, logic v, logic [31:0] alt, logic untaken, logic two = 1'b0);
         logic [37:0] op;
         logic [1:0]  dsz;
         logic        byt, ext;
@@ -372,7 +381,7 @@ package k6_pkg;
             to_em   = op[35];                                   // a store
             mmx     = op[35:32] inside {M_LDM, M_STM};
             data    = mmx ? MM0 | {2'b00, op[19:17]} : op[21:17];
-            e.typ   = K_X;
+            e.typ   = two ? K_XY : K_X;
             e.state = S_WAIT;
             e.src2  = to_em ? data : T2;
             e.bm2   = 3'b111;
@@ -424,17 +433,19 @@ package k6_pkg;
             e.state = S_WAIT;
             e.fw    = 1'b1;
         end else if (is_meu(op)) begin
-            // Only unit X has the multimedia unit
-            e.typ   = K_X;
+            // In the K6 only unit X has a multimedia unit
+            e.typ   = two ? K_XY : K_X;
             e.state = S_WAIT;
             e.dst   = MM0 | {2'b00, op[19:17]};
             e.dbm   = 3'b111;
-            if (!(op[33:26] == 8'h6f)) begin                    // MOVQ does not read its destination
+            // MOVQ does not read its destination, nor do PI2FD, PF2ID, PFRCP and PFRSQRT
+            if (!(op[33:26] inside {8'h6f, 8'h0d, 8'h1d, 8'h96, 8'h97})) begin
                 e.src1 = e.dst;
                 e.bm1  = 3'b111;
             end
             if (!op[8]) begin                                   // a register, or T1 with the operand from memory
                 e.src2 = op[3] ? T1 : MM0 | {2'b00, op[2:0]};
+                if (op[33:26] == 8'h6f && op[22]) e.src2 = {2'b00, op[2:0]};   // K6-2: MOVD from an integer register
                 e.bm2  = 3'b111;
             end
         end else if (op[37:31] == {ID_SPEC, 4'b0000}) begin
@@ -485,8 +496,9 @@ package k6_pkg;
         return b inside {8'h26, 8'h2e, 8'h36, 8'h3e, [8'h64:8'h67], 8'hf0, 8'hf2, 8'hf3};
     endfunction
 
-    // For a two-byte opcode `f` is 1 and `op` is the byte after 0Fh.
-    function automatic logic has_modrm(logic f, logic [7:0] op);
+    // For a two-byte opcode `f` is 1 and `op` is the byte after 0Fh. `m8`: Model 8, the K6-2
+    function automatic logic has_modrm(logic f, logic [7:0] op, logic m8 = 1'b0);
+        if (m8 && f && op == 8'h0e) return 1'b0;                // FEMMS
         if (f)
             return !(op inside {[8'h05:8'h0b], [8'h30:8'h37], 8'h77, [8'h80:8'h8f],
                                 [8'ha0:8'ha2], [8'ha8:8'haa], [8'hc8:8'hcf]});
@@ -512,9 +524,10 @@ package k6_pkg;
 
     // Bytes of immediate data, including direct addresses and branch distances
     function automatic logic [2:0] imm_len(logic f, logic [7:0] op, logic [2:0] ext,
-            logic a32, logic d32);
+            logic a32, logic d32, logic m8 = 1'b0);
         logic [2:0] z;
         z = d32 ? 3'd4 : 3'd2;
+        if (m8 && f && op == 8'h0f) return 3'd1;                // 3DNow!: the suffix
         if (f)
             return op[7:4] == 4'h8 ? z :
                 op inside {8'h71, 8'h72, 8'h73, 8'ha4, 8'hac, 8'hba} ? 3'd1 : 3'd0;
@@ -552,19 +565,29 @@ package k6_pkg;
         return '{{ID_SPEC, 2'b11, 2'b00, 7'd0, 2'b00, T0, 9'd0, n}, {24'd0, n}};
     endfunction
 
-    // An MMX instruction that the first short decoder takes (all but EMMS)
-    function automatic logic is_mmx(logic f, logic [7:0] op);
+    // 0Fh 0Fh: 3DNow!, with the operation in the last byte
+    function automatic logic is_3dnow(logic f, logic [7:0] op);
+        return f && op == 8'h0f;
+    endfunction
+    function automatic logic known_3dnow(logic [7:0] suffix);
+        return suffix inside {8'h0d, 8'h1d, 8'h90, 8'h94, 8'h96, 8'h97, 8'h9a, 8'h9e, 8'ha0, 8'ha4, 8'ha6, 8'ha7, 8'haa,
+            8'hae, 8'hb0, 8'hb4, 8'hb6, 8'hb7, 8'hbf};
+    endfunction
+
+    // An MMX instruction that a short decoder takes (all but EMMS); in Model 8 also a 3DNow! instruction
+    function automatic logic is_mmx(logic f, logic [7:0] op, logic m8 = 1'b0);
+        if (m8 && is_3dnow(f, op)) return 1'b1;
         return f && op inside {[8'h60:8'h6b], 8'h6e, 8'h6f, [8'h71:8'h76], 8'h7e, 8'h7f,
             [8'hd1:8'hd3], 8'hd5, 8'hd8, 8'hd9, [8'hdb:8'hdd], 8'hdf, 8'he1, 8'he2, 8'he5, 8'he8,
             8'he9, [8'heb:8'hed], 8'hef, [8'hf1:8'hf3], 8'hf5, [8'hf8:8'hfa], [8'hfc:8'hfe]};
     endfunction
 
-    // The same without the unused encodings of the shifts by an immediate, and with EMMS
-    function automatic logic is_mmx_insn(logic f, logic [7:0] op, logic [7:0] m);
-        if (f && op == 8'h77) return 1'b1;
+    // The same without the unused encodings of the shifts by an immediate, and with EMMS and FEMMS
+    function automatic logic is_mmx_insn(logic f, logic [7:0] op, logic [7:0] m, logic m8 = 1'b0);
+        if (f && (op == 8'h77 || (m8 && op == 8'h0e))) return 1'b1;
         if (f && op inside {8'h71, 8'h72, 8'h73})
             return m[7:6] == 2'b11 && (m[5:3] inside {3'd2, 3'd6} || (m[5:3] == 3'd4 && op != 8'h73));
-        return is_mmx(f, op);
+        return is_mmx(f, op, m8);
     endfunction
 
     function automatic logic is_esc(logic f, logic [7:0] op);
@@ -572,7 +595,12 @@ package k6_pkg;
     endfunction
 
     // Class by opcode and mod r/m byte. An invalid encoding is VEC.
-    function automatic cls_t op_class(logic f, logic [7:0] op, logic [7:0] m);
+    // Model 8 vector decodes all of ADC and SBB (DS2 table 14, OPT table 6)
+    function automatic logic is_adc(logic f, logic [7:0] op, logic [7:0] m);
+        return !f && ((op[7:4] == 4'h1 && op[2:0] < 3'd6) || (op inside {8'h80, 8'h81, 8'h83} && m[5:4] == 2'b01));
+    endfunction
+
+    function automatic cls_t op_class(logic f, logic [7:0] op, logic [7:0] m, logic m8 = 1'b0);
         logic mem;
         logic [2:0] ext;
         mem = m[7:6] != 2'b11;
@@ -583,9 +611,10 @@ package k6_pkg;
                 [8'hc8:8'hcf]: return LONG;
                 8'h71, 8'h72: return !mem && ext inside {3'd2, 3'd4, 3'd6} ? SHORT : VEC;
                 8'h73: return !mem && ext inside {3'd2, 3'd6} ? SHORT : VEC;
-                default: return is_mmx(f, op) ? SHORT : VEC;
+                default: return is_mmx(f, op, m8) ? SHORT : VEC;
             endcase
         end
+        if (m8 && is_adc(f, op, m)) return VEC;
         if (op < 8'h40 && op[2:0] < 3'd6)
             return op[5:3] != 3'd7 && !op[2] && !op[1] && mem ? LONG : SHORT;
         case (op) inside
@@ -651,6 +680,21 @@ package k6_pkg;
         logic        pcd, pwt;
     } tlbe_t;
 
+    // One half of UWCCR (DS2 8.2): is the address in its range, and what kind is it? {UC, WC}
+    function automatic logic [1:0] in_range(logic [31:0] r, logic [14:0] a);
+        return (r[31:17] & r[16:2]) == (a & r[16:2]) ? {r[0], r[1]} : 2'b00;
+    endfunction
+    // Of both. UC counts if they disagree
+    function automatic logic [1:0] mem_kind(logic [63:0] r, logic [14:0] a);
+        logic [1:0] k;
+        k = in_range(r[31:0], a) | in_range(r[63:32], a);
+        return k[1] ? 2'b10 : k;
+    endfunction
+
+    // State and job of the memory control (k6_mem)
+    typedef enum logic [3:0] {MC_IDLE, MC_SNOOP, MC_FLUSH, MC_WBACK, MC_READ, MC_DATA, MC_EVICT, MC_WRITE, MC_ACK, MC_CHECK, MC_UPDATE, MC_SCAN, MC_PAGE} mc_st_t;
+    typedef enum logic [2:0] {J_STORE, J_ALLOC, J_LOAD, J_CODE, J_WALK, J_FLUSH, J_PREF} mc_job_t;
+
     // Request to the bus unit
     typedef struct packed {
         logic         wr, mio, dc;          // W/R#, M/IO#, D/C#
@@ -658,6 +702,7 @@ package k6_pkg;
         logic         lock, more;           // LOCK#; more cycles of the locked sequence follow
         logic         scyc;                 // the sequence has a misaligned operand
         logic         ack;                  // tell when it has ended; reads always do
+        logic         loose;                // K6-2: a write that other writes need not wait for
         logic         pcd, pwt;
         logic [28:0]  addr;                 // quadword
         logic [7:0]   be;

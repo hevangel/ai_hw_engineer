@@ -1,6 +1,6 @@
 // Test of the bus unit: random requests of every kind, answers to inquiries from a
 // model of the caches, a random board, and the bus monitor.
-// usage: Vtb_biu SEED BUS_CLOCKS
+// usage: Vtb_biu SEED BUS_CLOCKS [GEN]          GEN as in tb_biu.sv: 1 and 2 are the K6-2
 #include "Vtb_biu.h"
 #include <algorithm>
 #include <cstdlib>
@@ -11,7 +11,7 @@
 
 typedef uint64_t u64;
 struct Req {
-    bool wr, mio, dc, burst, lock, more, scyc, ack, pcd, pwt;
+    bool wr, mio, dc, burst, lock, more, scyc, ack, pcd, pwt, loose;
     uint32_t a; uint8_t be; u64 d[4];
     int beats = 0; bool got[4] = {}, done = false;
 };
@@ -22,6 +22,7 @@ struct Bench {
     Vtb_biu t;
     Board<Vtb_biu> b{t};
     std::mt19937 rng;
+    int gen = 0;
     unsigned below(unsigned k) { return rng() % k; }
     std::deque<Req> todo, waiting;               // to be given; given and not finished on the bus
     std::deque<Req> reads;                       // given, with an answer to come
@@ -100,7 +101,7 @@ struct Bench {
         switch (below(12)) {
             case 0: case 1: case 2: q.burst = true; q.pcd = false; q.dc = below(2); if (!q.dc) q.be = 0xff; break;      // line fill
             case 3: q.dc = below(2); break;
-            case 4: case 5: case 6: q.wr = true; q.ack = below(3) == 0; break;
+            case 4: case 5: case 6: q.wr = true; q.ack = below(3) == 0; q.loose = gen == 2 && below(2); break;
             case 7: case 8: case 9: {            // write-back of a line that is modified now
                 if (dirty.empty()) return;
                 auto it = dirty.begin(); std::advance(it, below(dirty.size()));
@@ -149,7 +150,7 @@ struct Bench {
             if (q.wr && q.burst && !dirty.count(q.a)) todo.pop_front();
             else {
                 t.p_v = 1; t.p_wr = q.wr; t.p_mio = q.mio; t.p_dc = q.dc; t.p_burst = q.burst; t.p_lock = q.lock; t.p_more = q.more; t.p_scyc = q.scyc;
-                t.p_ack = q.ack; t.p_pcd = q.pcd; t.p_pwt = q.pwt; t.p_addr = q.a >> 3; t.p_be = q.be; memcpy(&t.p_data, q.d, 32);
+                t.p_ack = q.ack; t.p_loose = q.loose; t.p_pcd = q.pcd; t.p_pwt = q.pwt; t.p_addr = q.a >> 3; t.p_be = q.be; memcpy(&t.p_data, q.d, 32);
             }
         }
         t.eval();
@@ -174,7 +175,11 @@ struct Bench {
         }
         t.eval();
         bool singles = std::any_of(waiting.begin(), waiting.end(), [](Req &q) { return q.wr && !q.burst; });
-        if (t.ordered != (!singles && !ewbe_wait)) bad("`ordered` is wrong", b.mon.n);
+        if (t.ordered != (!singles && !(ewbe_wait && !t.ew_off))) bad("`ordered` is wrong", b.mon.n);
+        // K6-2 (DS2 8.1): writes marked as loose hold nothing back, neither before nor behind their end
+        bool strict = std::any_of(waiting.begin(), waiting.end(), [](Req &q) { return q.wr && !q.burst && !q.loose; });
+        if (gen == 2 && t.ordered_s != (!strict && !(ewbe_strict && !t.ew_off))) bad("`ordered_s` is wrong", b.mon.n);
+        looser += gen == 2 && t.ordered_s && !t.ordered;
         if (t.p_v && t.p_ready) {
             Req q = todo.front(); todo.pop_front(); accepted++;
             waiting.push_back(q);
@@ -185,10 +190,14 @@ struct Bench {
         if (t.r_v) answer();
         int st = t.st;
         if (ce) {
-            bool wr_end = false;
-            if (!b.run.empty() && b.brdy_now && t.boff_n) wr_end = b.run.front().wr && !b.run.front().burst;
+            bool wr_end = false, strict_end = false;
+            if (!b.run.empty() && b.brdy_now && t.boff_n) {
+                wr_end = b.run.front().wr && !b.run.front().burst;
+                strict_end = wr_end && !b.run.front().inquiry && !waiting.empty() && !waiting.front().loose;
+            }
             b.sample();
             if (wr_end || ewbe_wait) ewbe_wait = t.ewbe_n;
+            if (strict_end || ewbe_strict) ewbe_strict = t.ewbe_n;
         }
         t.clk = 1; t.eval(); t.clk = 0; t.eval();
         if (ce) {
@@ -210,7 +219,8 @@ struct Bench {
         }
         step++;
     }
-    bool ewbe_wait = false;
+    bool ewbe_wait = false, ewbe_strict = false;  // EWBE# was high since the last write, the last one that is not loose
+    long looser = 0;
     unsigned idle = 4;
 
     void answer() {
@@ -241,7 +251,7 @@ struct Bench {
         b.reset();
         t.bf = bf; t.reset = 1; t.flush_n = t.smi_n = t.stpclk_n = t.ignne_n = t.a20m_n = 1; t.nmi = t.init = t.intr = 0;
         t.nmi_ack = t.init_ack = t.flush_ack = t.smi_ack = 0; t.cd = 0; t.p_v = 0;
-        todo.clear(); waiting.clear(); reads.clear(); expect.clear(); dirty.clear(); clean.clear(); snooped_due = false; ewbe_wait = false; lock_off = -1;
+        todo.clear(); waiting.clear(); reads.clear(); expect.clear(); dirty.clear(); clean.clear(); snooped_due = false; ewbe_wait = ewbe_strict = false; lock_off = -1;
         b.mon.more = false;
         for (int i = 0; i < 60; i++) { t.ce = i & 1; if (t.ce) b.sample(); t.clk = 1; t.eval(); t.clk = 0; t.eval(); if (t.ce) b.drive(); }
         b.phase = 0;
@@ -261,7 +271,7 @@ struct Bench {
     // ---- The other pins ----
     void pins() {
         // DS table 13
-        static const int half[8] = {9, 10, 8, 11, 5, 6, 4, 7};
+        const int half[8] = {9, 10, 8, 11, 5, 6, gen == 2 ? 12 : 4, 7};   // DS2 table 32 for Model 8/[F:8]
         for (int bf = 0; bf < 8; bf++) {
             restart(bf);
             for (int k = 0; k < 4; k++) {        // BRDYC# and FLUSH# in the last clock of RESET; other levels just before and after
@@ -314,6 +324,7 @@ int main(int ac, char **av) {
     uint64_t seed = ac > 1 ? strtoull(av[1], 0, 10) : 1;
     long clocks = ac > 2 ? atol(av[2]) : 200000;
     Bench x(seed);
+    x.gen = ac > 3 ? atoi(av[3]) : 0;
     x.pins();
     const int parts = 32;
     for (int i = 0; i < parts; i++) {
@@ -328,6 +339,7 @@ int main(int ac, char **av) {
         x.b.parity = i % 3 == 1 ? 3 : 0;
         x.idle = 1 + x.below(6);
         x.t.cd = i & 1;
+        x.t.ew_off = x.gen == 2 && i % 8 == 3;
         for (long end = x.b.mon.n + clocks / parts; x.b.mon.n < end;) x.clock(true);
         if (i % 4 != 2) x.settle();              // else RESET comes in the middle
         if (wrong || x.b.mon.errors) { printf("in part %d\n", i); break; }
@@ -341,6 +353,7 @@ int main(int ac, char **av) {
     for (auto &a : x.moves) for (long k : a) rest += k;
     for (auto &a : arrows) { if (!x.moves[a[0]][a[1]]) { printf("arrow %d to %d of figure 44 was not taken\n", a[0], a[1]); wrong++; } rest -= x.moves[a[0]][a[1]]; }
     printf("%ld other transitions, by BOFF#\n", rest);
+    if (x.gen == 2 && !x.looser) { printf("no loose write was seen\n"); wrong++; }
     bool ok = !wrong && !m.errors;
     printf(ok ? "PASS\n" : "FAIL\n");
     return !ok;

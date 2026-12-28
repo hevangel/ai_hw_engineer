@@ -25,6 +25,11 @@ REAL, GO_ON, IDEAL, NO_HALT = 0x1000000, 0x2000000, 0x40, 0x20000000
 A20M, EWBE = 0x2000, 0x4000
 MODEL7 = 0x80000000
 RULES = []
+# The K6-2 has the same rules but for what ID table 19 and DS2 give: Model 8/[7:0] (1) and 8/[F:8] (2)
+GEN = int(os.environ.get("GEN", "0"))
+SIGNATURE = (0x562, 0x580, 0x58C)[GEN]
+SIGNATURE7 = SIGNATURE if GEN else 0x570
+EFER = 2 if GEN == 2 else 0                     # after RESET: DPE
 
 HEAD = """
 .macro say v
@@ -355,7 +360,7 @@ rule("init", "DS 7.4, table 26", BIG + AT_RESET + """
     movw $0x100, %sp
     go
     spin
-    say $1""", "0x562 0 0x10 0xffff0ff0 0x400 0x30000 0", [("init", 20, 4)], extra=GDT + """
+    say $1""", "%#x 0 0x10 0xffff0ff0 0x400 0x30000 0" % SIGNATURE, [("init", 20, 4)], extra=GDT + """
 init:
     say %edx
     say %esi
@@ -373,13 +378,14 @@ init:
     movw %cs, %ax
     outl %eax, $0x80
     done""")
+WHCR = "0x400000" if GEN == 2 else "0x10"
 rule("init.keeps", "DS 7.4: caches, model-specific registers, CD and NW, time stamp", BIG + AT_RESET + """
     msr 0
     movl $0x11112222, %eax
     movl $0x33334444, %edx
     wrmsr
     msr 0xC0000082
-    movl $0x10, %eax
+    movl $WHCR, %eax
     wrmsr
     movl $0x90000000, %eax
     msr 0x10
@@ -392,7 +398,7 @@ rule("init.keeps", "DS 7.4: caches, model-specific registers, CD and NW, time st
     movl $0xABCD, 0xB40
     go
     spin
-    say $1""", "0x10 0xABCD 0x11112222 0x33334444 0x10 5", [("init", 20, 4)], extra=GDT + """
+    say $1""".replace("WHCR", WHCR), "0x10 0xABCD 0x11112222 0x33334444 %s 5" % WHCR, [("init", 20, 4)], extra=GDT + """
 init:
     say %cr0
     say 0xB40
@@ -655,7 +661,7 @@ rule("rsm.registers", "DS 10.2", "go\n spin\n say $1", "S s 0x11 0x22 0x33 0x44 
      smm=MAP + "movl $0x11, 0xD0(%ebx)\n movl $0x22, 0xDC(%ebx)\n movw $0x5000, 0xB4(%ebx)\n movl $0x33, 0x50000\n movl $0x33, 0xE8(%ebx)\n movl $t, 0xF0(%ebx)\n movl $0x44, 0x14(%ebx)\n movl $0x55000, 0xF8(%ebx)\n rsm\n",
      extra="t: outl %eax, $0x80\n say %ebx\n say %esi\n say %cr2\n say %cr3\n done")
 rule("rsm.outside", "DS 10.1: exception 6", "go\n movw $h, 6 * 4\n x: rsm\n say $1", "x", extra="h: popw %ax\n movzwl %ax, %eax\n outl %eax, $0x80\n done")
-for what, code in (("base", "movl $0x34000, -8(%ebx)"), ("cr4", "movl $0x80, 0x10(%ebx)"), ("cr4-bit5", "movl $0x20, 0x10(%ebx)"),
+for what, code in (("base", "movl $0x34000, -8(%ebx)"), ("cr4", "movl $%#x, 0x10(%%ebx)" % (0x80 if GEN < 2 else 0x100)), ("cr4-bit5", "movl $0x20, 0x10(%ebx)"),
                    ("pg", "movl $0x80000010, 0xFC(%ebx)"), ("nw", "movl $0x20000010, 0xFC(%ebx)")):
     rule("rsm.bad-" + what, "DS 10.5, 5.44: shutdown", "go\n spin\n say $1", None, [("smi", 20, 4)], limit=0x100, latency=(0, 2),
              smm=MAP + code + "\n rsm\n", check=lambda got, n, m, w: None if got[:2] == ["S", "D"] and 1 not in got else "got %s" % got)
@@ -905,22 +911,22 @@ for i, slow in enumerate((0, 1, 3)):
 # ---- Model 7: EFER, STAR, SYSCALL, SYSRET (DS ch. 24, SYS) ---------------------------------------
 M7 = dict(flags=MODEL7, seeds=2)
 GPF = "h: popw %ax\n movzwl %ax, %eax\n orl $0xD0000, %eax\n outl %eax, $0x80\n done"
-rule("model7.zero", "DS table 65", "msr 0xC0000080\n rdmsr\n outl %eax, $0x80\n say %edx\n msr 0xC0000081\n rdmsr\n outl %eax, $0x80\n say %edx", "0 0 0 0", **M7)
-rule("model7.efer", "DS table 60: SCE alone", "msr 0xC0000080\n movl $-1, %eax\n movl $-1, %edx\n wrmsr\n movl $5, %eax\n movl $5, %edx\n rdmsr\n outl %eax, $0x80\n say %edx", "1 0", **M7)
+rule("model7.zero", "DS table 65", "msr 0xC0000080\n rdmsr\n outl %eax, $0x80\n say %edx\n msr 0xC0000081\n rdmsr\n outl %eax, $0x80\n say %edx", "%d 0 0 0" % EFER, **M7)
+rule("model7.efer", "DS table 60: SCE alone", "msr 0xC0000080\n movl $%s, %%eax\n movl $%s, %%edx\n wrmsr\n movl $5, %%eax\n movl $5, %%edx\n rdmsr\n outl %%eax, $0x80\n say %%edx" % (("1", "0") if GEN == 2 else ("-1", "-1")), "1 0", **M7)
 rule("model7.star", "DS table 61", "msr 0xC0000081\n movl $0x89ABCDEF, %eax\n movl $0x01234567, %edx\n wrmsr\n movl $0, %eax\n movl $0, %edx\n rdmsr\n outl %eax, $0x80\n say %edx",
      "0x89ABCDEF 0x01234567", **M7)
-for n in (0xC0000080, 0xC0000081):
+for n in (0xC0000080, 0xC0000081) if GEN == 0 else ():
     for op in ("rdmsr", "wrmsr"):
         rule("model7.not-in-6.%s.%x" % (op, n), "DS ch. 24: Model 7 only", "movw $h, 13 * 4\n msr %d\n movl $0, %%eax\n movl $0, %%edx\n %s\n say $1" % (n, op), "7", seeds=1,
              extra="h: say $7\n done")
-for flags, name in ((0, "model6"), (MODEL7, "model7")):
+for flags, name in ((0, "model6"), (MODEL7, "model7"))[GEN != 0:]:
     for op, b in (("syscall", "0x0F, 0x05"), ("sysret", "0x0F, 0x07")):
         rule("%s.%s-off" % (name, op), "SYS: exception 6 without EFER.SCE", "movw $h, 6 * 4\n .byte %s\n say $1" % b, "6", seeds=1, flags=flags, extra="h: say $6\n done")
-for n, want in (1, 0x570), (0x80000001, 0x670):
+for n, want in (1, SIGNATURE7), (0x80000001, SIGNATURE7 + 0x100):
     rule("model7.cpuid.%x" % n, "DS table 65, ID table 19", "movl $%d, %%eax\n cpuid\n outl %%eax, $0x80" % n, hex(want), **M7)
 rule("model7.init", "DS 7.4, table 65: INIT keeps EFER and STAR; EAX is 0", BIG + AT_RESET + "msr 0xC0000080\n movl $1, %eax\n movl $0, %edx\n wrmsr\n msr 0xC0000081\n movl $0x1234, %eax\n movl $0x5678, %edx\n wrmsr\n"
      " movl $7, %eax\n go\n spin\n say $1", None, [("init", 90, 4)], extra=GDT + "init: movw $0x7000, %sp\n outl %eax, $0x80\n say %edx\n movl $0xC0000080, %ecx\n rdmsr\n outl %eax, $0x80\n"
-     " movl $0xC0000081, %ecx\n rdmsr\n outl %eax, $0x80\n say %edx\n done", check=lambda got, n, m, w: None if got[-5:] == [0, 0x570, 1, 0x1234, 0x5678] else "got %s" % got, flags=MODEL7, seeds=2)
+     " movl $0xC0000081, %ecx\n rdmsr\n outl %eax, $0x80\n say %edx\n done", check=lambda got, n, m, w: None if got[-5:] == [0, SIGNATURE7, 1, 0x1234, 0x5678] else "got %s" % got, flags=MODEL7, seeds=2)
 
 # In protected mode. STAR: SYSCALL to CS 08h, SS 10h at `entry`; SYSRET to CS 1Bh, SS 23h
 def star(entry="entry", back="001B"):
@@ -1358,8 +1364,8 @@ for op, a in (("movq 0xD00, %mm0", 0xD04), ("movq %mm0, 0xD00", 0xD07), ("movd 0
          check=lambda got, n, m, w: None if 0x10000 | n["y"] in got[:3] else "got %s" % got)
 
 # ---- CPUID, model-specific registers -------------------------------------------------------------
-NAME = b"AMD-K6tm w/ multimedia extensions".ljust(48, b"\0")
-CPUID = {0: (1, 0x68747541, 0x444D4163, 0x69746E65), 1: (0x562, 0, 0, 0x008001BF), 0x80000000: (0x80000005, 0, 0, 0), 0x80000001: (0x662, 0, 0, 0x008005BF),
+NAME = (b"AMD-K6tm w/ multimedia extensions", b"AMD-K6(tm) 3D processor", b"AMD-K6(tm)-2 Processor")[GEN].ljust(48, b"\0")
+CPUID = {0: (1, 0x68747541, 0x444D4163, 0x69746E65), 1: (SIGNATURE, 0, 0, (0x008001BF, 0x008001BF, 0x008021BF)[GEN]), 0x80000000: (0x80000005, 0, 0, 0), 0x80000001: (SIGNATURE + 0x100, 0, 0, (0x008005BF, 0x808009BF, 0x808029BF)[GEN]),
          0x80000005: (0, 0x02800140, 0x20020220, 0x20020220), 2: (0, 0, 0, 0), 0x80000006: (0, 0, 0, 0)}
 for i in range(3):
     CPUID[0x80000002 + i] = struct.unpack("<4I", NAME[16 * i:16 * i + 16])
@@ -1367,11 +1373,11 @@ for n, want in CPUID.items():
     rule("cpuid.%x" % n, "ID table 19, A77", "movl $%d, %%eax\n movl $-1, %%ebx\n cpuid\n outl %%eax, $0x80\n say %%ebx\n say %%ecx\n say %%edx" % n, [hex(x) for x in want], seeds=1)
 rule("cpuid.id-flag", "PRM: bit ID can change", "pushfl\n popl %eax\n xorl $0x200000, %eax\n pushl %eax\n popfl\n pushfl\n popl %ebx\n andl $0x200000, %ebx\n say %ebx", "0x200000")
 for name, n, write, read in (("mcar", 0, (0x12345678, 0x9ABCDEF0), (0x12345678, 0x9ABCDEF0)), ("mctr", 1, (0xFFFFFFFF, 0xFFFFFFFF), (0x1F, 0)),
-                             ("tr12", 14, (0xFFFFFFFF, 0xFFFFFFFF), (8, 0)), ("whcr", 0xC0000082, (0xFFFFFFFF, 0xFFFFFFFF), (0x1FF, 0))):
+                             ("tr12", 14, (0xFFFFFFFF, 0xFFFFFFFF), (8, 0)), ("whcr", 0xC0000082, (0xFFFFFFFF, 0xFFFFFFFF), (0xFFC10000 if GEN == 2 else 0x1FF, 0))):
     rule("msr." + name, "DS table 5, A76", "msr %d\n movl $%d, %%eax\n movl $%d, %%edx\n wrmsr\n movl $0, %%eax\n movl $-2, %%edx\n rdmsr\n outl %%eax, $0x80\n say %%edx" % ((n,) + write), [hex(x) for x in read], seeds=1)
 rule("msr.tsc", "DS table 5", "msr 0x10\n movl $0xFFFFFFF0, %eax\n movl $6, %edx\n wrmsr\n movw $50, %cx\n 1: loop 1b\n rdtsc\n movl %eax, %ebx\n say %edx\n msr 0x10\n rdmsr\n subl %ebx, %eax\n seta %al\n movzbl %al, %eax\n outl %eax, $0x80\n say %edx", "7 1 7", seeds=1)
 for what, op in ("rdmsr", "rdmsr"), ("wrmsr", "wrmsr"):
-    for n in (2, 13, 15, 17, 0xC0000080, 0xC0000081, 0xC0000083):
+    for n in (2, 13, 15, 17, *((0xC0000080, 0xC0000081) if GEN == 0 else ()), 0xC0000083, 0xC0000084, 0xC0000086, 0xC0000089, *((0xC0000085, 0xC0000087, 0xC0000088) if GEN < 2 else ())):
         rule("msr.%s-%x" % (what, n), "DS table 5: exception 13", "movw $h, 13 * 4\n msr %d\n x: %s\n say $1" % (n, op), "x", seeds=1, extra="h: popw %ax\n movzwl %ax, %eax\n outl %eax, $0x80\n done")
 
 def main():

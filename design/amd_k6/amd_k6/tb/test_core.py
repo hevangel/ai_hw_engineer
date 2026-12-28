@@ -3,6 +3,7 @@
 
 usage: test_core.py SIMULATOR SEED COUNT [part ...]     parts: stream vector smc cache rules
 """
+import os
 import random
 import struct
 import subprocess
@@ -20,6 +21,7 @@ from vectors import below, correct, invalid_ext, lock_neg, not_yet, repeats, tes
 SIM = sys.argv[1]
 LIMIT = 6                                       # messages in each part
 SPACE = 1 << 24
+GEN = int(os.environ.get("GEN", "0"))         # 1, 2: the K6-2, Model 8/[7:0] and 8/[F:8]
 FILL = random.Random(7).randbytes(SPACE)
 PD, PT, GDT, STUB = 0xC00000, 0xC01000, 0xC08000, 0x8000    # page tables lie in no mapped page
 P, W, U, PWT, PCD, A, D, PS = (1 << i for i in range(8))
@@ -177,6 +179,14 @@ def ranges(rng):
 EM = 0x80                                       # of the mode
 PINS = 0x10000000                               # SMI#, FLUSH# and STPCLK# at random, which programs cannot see
 SMM = "D0 0 0 0 0 0 7E330000\n"                  # their base of SMM
+
+
+def features(rng):
+    """Model 8/[F:8]: EFER (order of writes, prefetching) and UWCCR (uncacheable and write-combining memory)"""
+    if GEN != 2 or rng.random() < 0.2:
+        return ""
+    ranges = [rng.randrange(128) << 17 | (0x7FFF & ~rng.choice([0, 1, 7, 0x3F, 0x7F, rng.randrange(128)])) << 2 | rng.choice([0, 1, 2, 2, 3]) for _ in range(2)]
+    return "G%x %x %x\n" % (rng.choice([2, 2, 0, 6, 10, rng.randrange(16)]), ranges[1], ranges[0])
 
 
 def poke(memory):
@@ -539,7 +549,7 @@ def build(rng, count, make, smc):
         cases.append((d, code, eip, eflags, bases, regs, mode, cr3, memory))
         flags |= rng.choice([0, 0, PINS])
         texts.append(head(flags, rng.getrandbits(31), eip, 2000, mode, rng.choice([0, 1, 2, 5, 8, 0xFF]), cr3, regs,
-                          eflags, bases, sel) + (SMM if flags & PINS else "") + ranges(rng) + poke(memory) + "E\n")
+                          eflags, bases, sel) + (SMM if flags & PINS else "") + features(rng) + ranges(rng) + poke(memory) + "E\n")
     return cases, texts
 
 
@@ -692,7 +702,9 @@ class Rule:
     other: (address, value) that another bus master writes in front of a locked read
     empty: the caches are written back or, with INVD, only cleared at its end
     """
-    def __init__(self, name):
+    # Without prefetching of data, so that the rules of the K6 hold
+    def __init__(self, name, more="G0 0 0\n" if GEN else ""):
+        self.more = more
         self.name, self.steps, self.at = name, [], 0x4000
         self.start = {}                             # memory of the first step that is not as in FILL
 
@@ -721,7 +733,7 @@ class Rule:
             flags, eip, mode, whcr, cr3, empty = text[0]
             flags |= 3 | IDEAL | BUS | TIMES | (KEEP if i else 0) | (LEAVE if i < len(self.steps) - 1 and not empty else 0)
             regs = [0x11223344, 0, 0, 0, 0x8000, 0, 0, 0]
-            out.append(head(flags, 1, eip, 100, mode, whcr, cr3, regs, 2, [0] * 6, [0] * 6) + "".join(text[1:]) + "E\n")
+            out.append(head(flags, 1, eip, 100, mode, whcr, cr3, regs, 2, [0] * 6, [0] * 6) + self.more + "".join(text[1:]) + "E\n")
         return out
 
     def verify(self, results):

@@ -1,8 +1,17 @@
 // The K6 with its pads, twice with the same inputs: the pins of `up` have pull-ups and those of
 // `down` pull-downs, so a pin that floats differs between the two.
+// K6_2 is defined for the K6-2, with GEN 1 or 2
+`ifdef K6_2
+`define CHIP k6_2 #(.GEN(GEN))
+`define PADS chip.chip
+`else
+`define CHIP k6 #(.MODEL(MODEL))
+`define PADS chip
+`endif
 module tb_k6
 #(
-    parameter int MODEL = 6
+    parameter int MODEL = 6,
+    parameter int GEN = 0
 ) (
     input  logic        clk, ce,
     input  logic        tck, tms, tdi, trst_n, bus_clk,
@@ -58,16 +67,16 @@ module tb_k6
         end
         // The buses have a driver on both sides; without the board, 0 or 1 comes from here
         for (genvar b = 0; b < 64; b++) begin : side_d
-            assign D[b] = !chip.x_oe[b] ? board ? d_i[b] : 1'(i) : 1'bz;
+            assign D[b] = !`PADS.x_oe[b] ? board ? d_i[b] : 1'(i) : 1'bz;
         end
         for (genvar b = 0; b < 8; b++) begin : side_dp
-            assign DP[b] = !chip.x_oe[64 + b] ? board ? dp_i[b] : 1'(i) : 1'bz;
+            assign DP[b] = !`PADS.x_oe[64 + b] ? board ? dp_i[b] : 1'(i) : 1'bz;
         end
         for (genvar b = 5; b < 32; b++) begin : side_a
-            assign A_31_5[b] = !chip.x_oe[69 + b] ? board ? a_i[b - 5] : 1'(i) : 1'bz;
+            assign A_31_5[b] = !`PADS.x_oe[69 + b] ? board ? a_i[b - 5] : 1'(i) : 1'bz;
         end
-        assign AP = !chip.x_oe[101] ? board ? ap_i : 1'(i) : 1'bz;
-        k6 #(.MODEL(MODEL)) chip (.CLK(bus_clk), .VCC2HL_n,.pll_clk(clk), .pll_ce(ce), .pll_ratio, .drv_strong(stronger), .BF(bf), .BRDY_n(brdy_n), .BRDYC_n(brdyc_n), .NA_n(na_n), .KEN_n(ken_n),
+        assign AP = !`PADS.x_oe[101] ? board ? ap_i : 1'(i) : 1'bz;
+        `CHIP chip (.CLK(bus_clk), .VCC2HL_n,.pll_clk(clk), .pll_ce(ce), .pll_ratio, .drv_strong(stronger), .BF(bf), .BRDY_n(brdy_n), .BRDYC_n(brdyc_n), .NA_n(na_n), .KEN_n(ken_n),
             .WBWT(wbwt), .EWBE_n(ewbe_n), .A20M_n(a20m_n), .AHOLD(ahold), .BOFF_n(boff_n), .HOLD(hold), .EADS_n(eads_n), .INV(inv), .RESET(reset),
             .INIT(init), .INTR(intr), .NMI(nmi), .SMI_n(smi_n), .STPCLK_n(stpclk_n), .FLUSH_n(flush_n), .IGNNE_n(ignne_n),
             .TCK(tck), .TMS(tms), .TDI(tdi), .TRST_n(trst_n), .*);
@@ -88,10 +97,10 @@ module tb_k6
     assign {ads_n, adsc_n, apchk_n, cache_n, ferr_n, hit_n, hitm_n, lock_n, pchk_n, smiact_n, breq, dc, hlda, mio, pcd, pwt, scyc, vcc2det, wr} = one[1][19:1];
     assign {a_o, d_o, dp_o, be_n, ap_o} = {a[1], d[1], dp[1], be[1], ap[1]};
     // Before the first cycle the two may differ in what they drive, so these come from inside; the *_float are seen on the pins alone
-    assign a_oe    = k[0].chip.a_oe && k[0].chip.on;
-    assign be_oe   = k[0].chip.be_oe && k[0].chip.on;
-    assign c_oe    = k[0].chip.c_oe && k[0].chip.on;
-    assign d_oe    = k[0].chip.d_oe && k[0].chip.on;
+    assign a_oe    = k[0].`PADS.a_oe && k[0].`PADS.on;
+    assign be_oe   = k[0].`PADS.be_oe && k[0].`PADS.on;
+    assign c_oe    = k[0].`PADS.c_oe && k[0].`PADS.on;
+    assign d_oe    = k[0].`PADS.d_oe && k[0].`PADS.on;
     assign a_float = a[0] == '0 && a[1] == '1 && ap == 2'b10 && be[0] == '0 && be[1] == '1;
     assign d_float = d[0] == '0 && d[1] == '1 && dp[0] == '0 && dp[1] == '1;
     assign tdo_float = t == 2'b10;
@@ -101,7 +110,7 @@ module tb_k6
     assign dp_f         = dp[0] ^ dp[1];
     assign be_f         = be[0] ^ be[1];
     assign ap_f         = ap[0] ^ ap[1];
-    assign tdo_driven   = k[0].chip.tdo_oe;       // the two may shift out different bits of floating pins
+    assign tdo_driven   = k[0].`PADS.tdo_oe;       // the two may shift out different bits of floating pins
     assign vcc2hl_low   = hl == 2'b00;
     assign vcc2hl_float = hl == 2'b10;
 endmodule

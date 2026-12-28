@@ -7,6 +7,7 @@ Sources: Intel 243191/243192 (80386 to Pentium programmer's reference: instructi
 exceptions) and the K6 data sheet (DS). Every interrupt has a handler of its own with a HLT, so
 the address of the HLT tells which one was reached.
 """
+import os
 import struct
 import sys
 
@@ -163,8 +164,10 @@ rule("SMSW after RESET", h("0f01e0"), regs_={AX: 0x11110010})
 fault("MOV CR0: PG without PE", h("0f22c0"), GP, regs={AX: 0x80000000})
 fault("MOV CR0: NW without CD", h("0f22c0"), GP, regs={AX: 0x20000000})
 rule("MOV CR0: CD and NW", h("0f22c0 0f20c3"), {AX: 0x60000000}, regs_={BX: 0x60000010})
+CR4 = 0xDF if os.environ.get("GEN") == "2" else 0x5F      # Model 8/[F:8] has global pages
 fault("MOV CR4: reserved bits", h("0f22e0"), GP, regs={AX: 0x20})
-rule("MOV CR4", h("0f22e0 0f20e3"), {AX: 0x5F}, regs_={BX: 0x5F})
+rule("MOV CR4", h("0f22e0 0f20e3"), {AX: CR4}, regs_={BX: CR4})
+fault("MOV CR4: bit 7", h("0f22e0"), GP, regs={AX: 0x80}) if CR4 == 0x5F else None
 rule("MOV CR3 and CR2", h("0f22d8 0f22d1 0f20db 0f20d6"), {AX: 0x12345018, CX: 0xFFFFFFFF}, regs_={BX: 0x12345018, SI: 0xFFFFFFFF})
 rule("CLTS", h("b80800 0f01f0 0f06 0f01e0"), regs_={AX: 0x11110010})
 rule("LMSW: TS, EM, MP only", h("b8feff 0f01f0 0f20c0"), regs_={AX: 0x1E})

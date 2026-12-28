@@ -20,6 +20,14 @@ of family [#394](https://github.com/hevangel/ai_hw_engineer/issues/394). Everyth
 
 State of the last RTL: `run_sim.sh`, lint, 17 proofs and covers and synthesis pass. The [report](../report/final_report.md) has numbers, errors found, planted faults and limits.
 
+## Shared with the K6-2
+
+The [K6-2](../../amd_k6_2/README.md) uses the files of `src`, the microcode, the benches and most tests of this folder. `GEN` 0,
+the default of the parameter and of the environment variable of the tests, is the K6. After a change here run
+`amd_k6_2/scripts/run_all.sh`, too. What the parameter does in each file is in its
+[plan](../../amd_k6_2/plans/implementation_plan.md). `k6_mmx` is now made of `k6_mmx_alu`, `k6_mmx_shift` and `k6_mmx_mul`,
+because the K6-2 has two of the first one.
+
 ## Remaining
 
 | Step | Content | What is known already |

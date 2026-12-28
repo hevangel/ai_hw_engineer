@@ -3,7 +3,9 @@
 // of these two (caches, store queue, segments) is outside.
 module k6_exec
     import k6_pkg::*;
-(
+#(
+    parameter int GEN = 0       // 0: K6, 1 and 2: K6-2 (Model 8/[7:0] and 8/[F:8])
+) (
     input  logic        clk,
     input  logic        rst_n,
     input  logic        in_v,
@@ -83,16 +85,24 @@ module k6_exec
     logic [3:0][2:0]  wbm;
     logic [3:0][31:0] wd, wdh;
     logic [31:0]      x1_ah, x1_bh;
-    logic [63:0]      m_res, mul_res;
+    logic [31:0]      y1_ah, y1_bh;
+    logic [63:0]      m_res, mul_res, my_res, td_res;
+    logic             x_hold, y_hold;
     logic        x1_v, y1_v, x_no_stat, lu1_v, su1_v;
     logic [37:0] x1_op, y1_op;
     logic [31:0] x1_a, x1_b, y1_a, y1_b, x_res, y_res;
     logic [31:0] lu1_base, lu1_index, lu1_disp, su1_base, su1_index, su1_disp;
     stat_t       x1_flags, x_st, y_st;
 
-    k6_sched sched (.*);
+    k6_sched #(.TWO(GEN != 0)) sched (.*);
     k6_regs regs (.*);
-    k6_mmx mmx (.clk, .op(x1_op), .src1({x1_ah, x1_a}), .src2({x1_bh, x1_b}), .res(m_res), .mul_res);
+    if (GEN == 0) begin : one_mmu
+        k6_mmx mmx (.clk, .op(x1_op), .src1({x1_ah, x1_a}), .src2({x1_bh, x1_b}), .res(m_res), .mul_res);
+        assign {my_res, td_res} = '0;
+    end else begin : two_mmu
+        k6_mmx2 mmx (.clk, .x_op(x1_op), .xa({x1_ah, x1_a}), .xb({x1_bh, x1_b}), .y_op(y1_op), .ya({y1_ah, y1_a}), .yb({y1_bh, y1_b}),
+            .y_v(y1_v), .y_hold, .x_res(m_res), .y_res(my_res), .mul_res, .td_res);
+    end
     k6_rux rux (.clk, .v(x1_v && !kill && !is_meu(x1_op)), .op(x1_op), .src1(x1_a), .src2(x1_b), .flags(x1_flags), .stop,
         .res(x_res), .st(x_st), .no_stat(x_no_stat), .sr_num, .sr_rdata, .sr_we, .sr_typ, .sr_wdata);
     k6_ruy ruy (.op(y1_op), .src1(y1_a), .src2(y1_b), .cf(1'b0), .a(), .b(), .res(y_res), .st(y_st));
