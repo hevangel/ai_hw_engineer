@@ -1,0 +1,32 @@
+# AMD Athlon Model 1: test plan
+
+Nothing here has run yet.
+
+## References, all independent of the RTL
+
+| Behaviour | Reference |
+| --- | --- |
+| Decode path, pipe, latency | OPT app. F, read by a script from the PDF text into a table |
+| Integer timing | OPT tables 7 and 8 |
+| Integer instructions, paging, faults | Unicorn; QEMU for system instructions |
+| x87, MMX, MMX extensions | The host processor through a tracer |
+| 3DNow! | The K6-2's exact-arithmetic model, extended from EXT for the five new instructions |
+| Division tables | Bound of DIV lemma 4.2, for all 32,768 indices |
+| Write combining, memory types | OPT tables 9, 10, 15, 16 |
+| Bus | Monitor written from EV6 and NB, not from `k7_biu.sv`; it checks formats, credits, states and data order |
+| CPUID | ID table 19 |
+
+Known gaps of the references, from the K6: undefined flags, Unicorn with LOCK and x87, QEMU's signed task limit. A
+difference is always traced to its cause.
+
+## What has to be exercised on purpose
+
+- Direct and vector path instructions next to each other in every order, and lines with one, two and three places used.
+- All 72, 18 and 36 entries, 88 FP registers, 12 and 32 load/store entries full, then a mispredicted branch or a fault.
+- Each forwarding rule with a store of every size and offset; two accesses to one bank in one clock.
+- Probes at every state of a line, also while it is a victim, in LS2, or between a request and its data.
+- Data returned out of order, with every wrap order; credits at zero; probe queue full.
+- Disconnection cancelled in each state of DS-G figure 7.
+- Each planted fault must be found by the bench of its module.
+
+From step 7 on, real software is part of the regression, as AGENTS.md demands of processors.

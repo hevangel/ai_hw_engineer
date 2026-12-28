@@ -1,0 +1,20 @@
+# AMD Athlon Model 1: formal plan
+
+Nothing here has run yet. Tools: Yosys with `read_slang` and SymbiYosys, as for the K6. Each proof has a cover task.
+
+| Module | Property | Method |
+| --- | --- | --- |
+| Alignment | Each instruction leaves once, in order, with its own bytes | Induction |
+| ICU | Lines retire in order; nothing younger than a fault or a wrong branch changes architectural state | Bounded, reduced number of lines; induction where it closes |
+| Future file | After recovery it equals the architectural file; each reader gets the youngest older value | As above |
+| Integer scheduler | An operation issues once, with all operands; an oldest ready operation is not starved | Induction |
+| FP rename | No physical register has two owners; none is lost over recovery | Induction, reduced number of registers |
+| LS2 | A load gets the bytes of the youngest older stores, or waits | Bounded, one arbitrary address |
+| D-cache | At most one way hits; no write to a line in state S, O or I | Induction |
+| TLBs | At most one hit; a flush removes everything it should | Induction |
+| Write combining | Each byte leaves once, with its last value; closing events of OPT table 9 | Bounded |
+| Bus | Requests never exceed the credits; each request ID is free before reuse; each probe is answered once and in order | Induction |
+| Connection | Only the transitions of DS-G figure 7 | Induction |
+
+Multiplier and divider are too wide for these tools. They are covered by simulation against exact arithmetic; DIV holds
+AMD's own proof of the algorithm.

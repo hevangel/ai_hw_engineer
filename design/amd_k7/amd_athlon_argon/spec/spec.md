@@ -1,0 +1,282 @@
+# AMD Athlon Model 1: specification
+
+Scope: the processor chip, CPUID 61Xh, with its system bus and its port to the external L2 RAMs. The Slot A module
+(RAMs, terminations, regulators) belongs to the testbench. No claim of equality with the silicon is made.
+
+## 1. Sources
+
+| Short | Document |
+| --- | --- |
+| DS | [AMD Athlon Processor Module Data Sheet, 21016M, June 2000](https://theretroweb.com/misc/documentation/athlon-cpu-datasheet-6581a0047345e568658835.pdf) (Models 1, 2, 4); [rev. G, December 1999](https://www.ele.uva.es/~jesman/BigSeti/ftp/Microprocesadores/Amd/AMD_Athlon_Data_Sheet.pdf) where marked DS-G |
+| OPT | [AMD Athlon x86 Code Optimization Guide, 22007J, August 2001](https://kib.kiev.ua/x86docs/AMD/Optimization/); rev. D, August 1999, describes Model 1 alone |
+| EXT | [AMD Extensions to the 3DNow! and MMX Instruction Sets, 22466D, March 2000](https://kib.kiev.ua/x86docs/AMD/AMD-3DNow/22466D.pdf) |
+| ID | [AMD Processor Recognition, 20734M, August 1999](https://kib.kiev.ua/x86docs/AMD/AMD-CPUID-Spec/20734M.pdf), table 19: every CPUID value of Model 1 |
+| NB | [AMD-751 System Controller Data Sheet, 21910E, March 2000](https://alphalinux.org/wiki/_media/wiki:hardware:chipsets:amd-751:amd-751_data_sheet.pdf): the other end of the bus |
+| EV6 | [Alpha 21264/EV6 Hardware Reference Manual](https://www.zx.net.nz/mirror/download.majix.org/dec/21264ev6_hrm.pdf), ch. 4: the protocol AMD licensed |
+| DIV | [Russinoff, proof of the K7's multiplication, division and square root, 28 January 1998](https://pages.mtu.edu/~struther/Courses/OLD/Other/Older/4610/CodeETC/k7-div-sqrt.pdf): register-transfer description by AMD's verifier |
+| MPR | [*Microprocessor Report* 12-14, 26 October 1998](https://www.cecs.uci.edu/~papers/mpr/MPR/19981026/121401.pdf), from AMD's Forum talk |
+| SP | [sandpile.org, AMD K7, 1999](https://datasheets.chipdb.org/AMD/Amd-NexGen/Athlon/sandpile.org/k7.htm) (secondary) |
+
+If they disagree, AMD's documents of 1999 to 2001 win over MPR and SP; EV6 is used where AMD publishes nothing.
+
+Not found: 21656 (BIOS, Software and Debug Developers Guide: MSRs, SMM layout, L2 set-up), 22557 (revision guide),
+and AMD's bus specification, which was under NDA. Section 9 lists what this leaves open.
+
+## 2. Structure
+
+```
+ fetch 16 B -> scan -> align1 -> align2 -> early decode -> decode/rename -> ICU 24 x 3
+   |             \-> vector path: entry point -> ROM -> decode -^            |        |
+ I-cache 64K                                                       int. sched 3 x 6   FP: stack map, rename,
+ BHT, BTAC, return stack                                            IEU+AGU x 3       sched 12 x 3, 88 regs
+                                                                         |            FADD, FMUL, FSTORE
+ system bus <-- BIU <-- L2 port, tags on die <-- D-cache 64K <-- LS1 (12), LS2 (32) <-+
+```
+
+A **MacroOp** is a fixed-length operation with at most one integer or floating-point part and one memory part;
+load-operate-store is one MacroOp (OPT p. 225). Three travel together as a **line**, and a position in the line fixes
+the integer pipe. This is the main difference from the K6, whose RISC86 operations separate load, operation and store.
+
+| Unit | Property | Source |
+| --- | --- | --- |
+| Fetch | 16 bytes per clock; next line is prefetched | OPT p. 208, 209 |
+| Decode | Direct path: up to 3 instructions per clock into 3 MacroOps, any length to 15 bytes, no position rule. Vector path: from ROM, 3 MacroOps per clock; dispatches without direct-path company | OPT p. 209, 217 to 219, 229; MPR p. 1 |
+| Predecode | 3 bits per instruction byte, made at the line fill | MPR p. 2 |
+| Branches | 2048 two-bit counters, 2048 targets, 12 return addresses; one lost clock when taken, at least 10 when mispredicted | OPT p. 208 |
+| ICU | 24 lines of 3 MacroOps, retires 3 per clock in order | OPT p. 210 |
+| Integer registers | 24-entry future file and architectural file, 9 read and 8 write ports | SP |
+| Integer scheduler | 3 queues of 6 | OPT p. 211 (MPR says 5; it is older) |
+| Integer units | 3 IEU and 3 AGU, out of order, 6 operations per clock; multiplier on pipe 0, occupying the results of pipes 0 and 1 | OPT p. 211, 212 |
+| Load/store | LS1: 12, in program order to the cache, 2 per clock. LS2: 32, misses and stores until retirement | OPT p. 214, 227 |
+| Floating point | Stack map, rename to 88 registers of 90 bits, scheduler of 12 lines of 3, one operation per clock for each of FADD, FMUL, FSTORE | OPT p. 212, 222, 223; SP |
+| Pipeline | Integer: 10 stages, load-use 3 clocks. Floating point: 15 | OPT app. B; MPR fig. 2 |
+
+### 2.1 Pipeline stages (OPT p. 217 to 223)
+
+| Clock | Integer | Floating point |
+| --- | --- | --- |
+| 1 to 6 | FETCH, SCAN, ALIGN1/MECTL, ALIGN2/MEROM, EDEC/MEDEC, IDEC | same |
+| 7 | SCHED | STKREN: stack register to virtual register |
+| 8 | EXEC | REGREN: virtual to physical register |
+| 9 | ADDGEN | SCHEDW: write scheduler |
+| 10 | DCACC | SCHED |
+| 11 | RESP | FREG: read registers |
+| 12 to 15 | | FEXE1 to FEXE4 |
+
+The two worked examples in OPT tables 7 and 8 give the clock of every stage for sixteen instructions. They are
+the timing reference of the integer core and have to be reproduced exactly.
+
+### 2.2 Latencies
+
+OPT appendix F gives decode path, floating-point pipe and latency for every instruction. It is the contract for the
+decoder and for unit timing; about 200 integer forms are vector path. Examples:
+
+| Instruction | Path | Clocks |
+| --- | --- | --- |
+| ADD reg,reg; ADD reg,mem; ADD mem,reg | Direct | 1; 4; 4 |
+| LEA 32-bit; 16-bit | Direct; vector | 2; 3 |
+| IMUL reg32,reg32 | Vector | 4 |
+| DIV 16-bit; 32-bit | Vector | 24; 40 |
+| FADD, FMUL | Direct | 4 |
+| FDIV single; double; extended | Direct | 16; 20; 24 |
+| FSQRT single; double; extended | Direct | 19; 27; 35 |
+| MMX operation; multiply | Direct | 2; 3 |
+| 3DNow! add, multiply | Direct | 4 |
+
+### 2.3 Multiply, divide, square root (DIV)
+
+DIV gives the hardware as programs. The multiplier takes factors of M bits (76 in the design; the proof needs only 75) with 18-bit exponents and rounds to 24,
+53, 64 or 68 bits, or to M. Division and square root run on it with Goldschmidt's algorithm: a first
+reciprocal of 16 bits from two added tables of 1024 entries, then one, two or three passes for single, double or
+extended; a last multiplication back gives the sign of the remainder, which decides the rounding. The tables are not
+printed, but lemma 4.2 bounds their error (|1 - xb| < 3·2^-16 for division), so new tables can be generated and checked
+against the same bound. This is a different method from the K6's divider and is built as described.
+
+## 3. Memory
+
+| Structure | Property | Source |
+| --- | --- | --- |
+| I-cache | 64 KB, 2-way, 64-byte lines, LRU; states S and I | OPT p. 207; SP |
+| D-cache | 64 KB, 2-way, 64-byte lines, LRU, 8 banks of 8 bytes, write-allocate, MOESI, parity; two accesses per clock: 2 loads of 64 bits, or a load and a store of 64 bits, or 2 stores of 32 bits | OPT p. 210, 227 |
+| L2 | Tags on the die for 512 KB, 2-way; data in external RAMs at 1/2, 2/5, 1/3 or 2/3 of the core clock; inclusive | OPT p. 215; SP; MPR 23 Aug 1999 |
+| I-TLB | L1: 16 entries for 4 KB and 8 for 2/4 MB, both fully associative. L2: 256, 4-way, 4 KB only | ID |
+| D-TLB | L1: 24 entries for 4 KB, fully associative, and 8 for 2/4 MB, 4-way. L2: 256, 4-way, 4 KB only | ID (OPT calls all 32 fully associative) |
+| Buffers | 2 instruction misses, 6 data misses, 8 victims, 8 probes, 4 writes of 64 bytes | SP; OPT p. 81, 216 |
+
+**Forwarding.** A load takes data from a waiting store only if both start at the same address, the load is not wider,
+both are aligned, and the data did not come from AH, BH, CH or DH; a dword load from the low half of an aligned
+quadword store is covered by this. Any other overlap waits until the store has retired and written the cache
+(OPT p. 86 to 90).
+
+**Memory types.** UC, WC, WT, WP, WB come from 11 fixed and 8 variable MTRRs, combined with the PAT by OPT tables 15 and
+16. MTRRcap reads 508h. All memory is UC after reset. Overlap: UC wins, WT wins over WB (OPT app. E).
+
+**Write combining.** One 64-byte buffer is open at a time. OPT table 9 lists twelve events that close it; table 10
+turns its content into WrQWs, WrLWs or WrBytes. WT data combine only within a quadword in ascending order, with a
+timeout of 16 clocks. Both tables are test cases as they stand.
+
+**Paging.** 4 KB, 4 MB and, with PAE, 2 MB pages; global pages. No PSE-36 (ID).
+
+## 4. Instructions
+
+Everything of the K6-2 plus:
+
+| Group | Content | Source |
+| --- | --- | --- |
+| P6 | CMOVcc, FCMOVcc, FCOMI, FCOMIP, FUCOMI, FUCOMIP, RDPMC, SYSENTER, SYSEXIT, PAE, MTRR, PAT, MCA | ID tables; OPT app. F |
+| 3DNow! extensions | PF2IW, PFNACC, PFPNACC, PI2FW, PSWAPD | EXT |
+| MMX extensions | MASKMOVQ, MOVNTQ, PAVGB, PAVGW, PEXTRW, PINSRW, PMAXSW, PMAXUB, PMINSW, PMINUB, PMOVMSKB, PMULHUW, PSADBW, PSHUFW | EXT |
+| Cache | PREFETCHNTA, T0, T1, T2, SFENCE | EXT |
+
+Not present: FXSAVE, FXRSTOR and SSE (bits 24 and 25 are 0). They raise invalid opcode. OPT table 25 ("3DNow!
+Professional") is for later models.
+
+### 4.1 CPUID (ID table 19)
+
+| EAX in | EAX | EBX | ECX | EDX |
+| --- | --- | --- | --- | --- |
+| 0 | 0000_0001 | 6874_7541 | 444D_4163 | 6974_6E65 |
+| 1 | 0000_061X | - | - | 0081_F9FF |
+| 8000_0000 | 8000_0006 | - | - | - |
+| 8000_0001 | 0000_071X | - | - | C0C1_F9FF |
+| 8000_0002 | 2D44_4D41 | 7428_374B | 5020_296D | 6563_6F72 |
+| 8000_0003 | 726F_7373 | 0 | 0 | 0 |
+| 8000_0004 | 0 | 0 | 0 | 0 |
+| 8000_0005 | 0408_FF08 | FF18_FF10 | 4002_0140 | 4002_0140 |
+| 8000_0006 | 0000_0000 | 4100_4100 | 0200_2140 for 512 KB | - |
+
+Bit 9 of both feature words is 1 once the local APIC is enabled.
+ID prints the L2 word as `****_*140`; the value here follows from its field format, 512 KB and 2-way.
+
+### 4.2 Model-specific registers with a published definition
+
+| Address | Register | Source |
+| --- | --- | --- |
+| 0FEh, 200h to 20Fh, 250h, 258h, 259h, 268h to 26Fh, 2FFh | MTRRs | OPT table 18 |
+| 277h | PAT | OPT fig. 15 |
+| C001_0000h to C001_0003h; C001_0004h to C001_0007h | PerfEvtSel; PerfCtr | OPT app. D |
+| 10h; C000_0080h, C000_0081h | TSC; EFER, STAR as on the K6 | ID note 3 |
+
+Undefined types written to the PAT, and reserved bits written to the MTRRs, raise #GP (OPT p. 251, 257).
+
+## 5. System bus
+
+Three channels with clocks that travel with the data, two transfers per 100-MHz clock (DS ch. 2):
+SADDOUT[14:2]# for requests, SADDIN[14:2]# for probes and data commands, SDATA[63:0]# with ECC in SCHECK[7:0]#. A
+request does not hold any channel until its answer.
+
+### 5.1 Processor to system
+
+Four transfers of 13 bits (EV6 table 4-10, without the two optional pins):
+
+| Transfer | 14 | 13:9 | 8:2 |
+| --- | --- | --- | --- |
+| 1 | M1 | Command | PA[34:28] |
+| 2 | PA[27:22] and PA[12:6] over 14:2 | | |
+| 3 | M2 | Mask[7:0] over 13:6, CH in 5 | ID[2:0] in 4:2 |
+| 4 | RV | PA[21:13] and PA[5:3] over 13:2 | |
+
+| Command | Code | Command | Code |
+| --- | --- | --- | --- |
+| NOP | 00000 | RdLWs | 01001 |
+| ProbeResponse | 00001 | RdQWs | 01010 |
+| NZNOP | 00010 | WrBytes | 01100 |
+| WrVictimBlk | 00100 | WrLWs | 01101 |
+| CleanVictimBlk | 00101 | WrQWs | 01110 |
+| RdBytes | 01000 | RdBlk | 10000 |
+| RdBlkMod | 10001 | RdBlkI | 10010 |
+| CleanToDirty | 11100 | SharedToDirty | 11101 |
+
+### 5.2 System to processor
+
+Bit 14 of the first transfer is 1 for a probe (4 transfers) and 0 for a data command (2 transfers); EV6 tables 4-19
+to 4-24. A probe names the data wanted (none, if hit, if dirty, always) and the next state. Data commands are ReadData, ReadDataDirty,
+ReadDataShared, ReadDataShared/Dirty and WriteData, whose low two bits choose the first octaword; ReadDataError; ChangeToDirtySuccess
+and ChangeToDirtyFail; and ReleaseBuffer. The A bit returns one request credit; probes queue eight deep.
+
+A line that arrives with ReadDataShared is allocated S, one with ReadDataDirty M (OPT table 12).
+
+### 5.3 Addresses (NB table 5)
+
+PA[34] separates the two views of memory. With PA[34] = 0:
+
+| PA[33:0] | Meaning |
+| --- | --- |
+| block command, any | DRAM |
+| 0_0000_0000 to 0_FFFF_FFFF, masked | Memory-mapped devices |
+| 1_F800_0000 to 1_FBFF_FFFF | RdBytes: interrupt acknowledge. WrLWs to 1_F800_0000: special cycle |
+| 1_FC00_0000 to 1_FDFF_FFFF | I/O ports |
+| 1_FE00_0000 to 1_FEFF_FFFF | PCI configuration; the processor itself turns ports CF8h and CFCh into these |
+
+With PA[34] = 1, masked writes go to DRAM. NB p. 50 gives another base for configuration, 1F-E000-0000h; the table is
+used because it agrees with the special cycles in DS table 4.
+
+| Special cycle | Data |
+| --- | --- |
+| Shutdown; Halt | 0000_0000; 0000_0001 |
+| WBINVD; INVD; flush acknowledge | 0001_0002; 0002_0002; 0003_0002 |
+| Connect; Stop Grant | 0004_0002; 0012_0002 |
+
+### 5.4 Start and disconnection
+
+1. **Reset** (NB table 7). With RESET# the system holds CONNECT and CLKFWDRST, the processor PROCRDY. After RESET# the
+   processor drops PROCRDY, takes a serial packet of start values over CONNECT, raises PROCRDY, and three SYSCLK after
+   CLKFWDRST falls its clocks start. Its first command that is not NOP marks bit time 0.
+2. **Disconnection** (DS-G p. 14 to 19). STPCLK# or HLT leads to a special cycle; the system drops CONNECT, the processor
+   drops PROCRDY and slows its clock, the system raises CLKFWDRST. Interrupts, STPCLK# release or a probe reverse it. A
+   wake-up before the disconnection is complete is answered with a Connect special cycle.
+   The state machines in DS-G figures 6 and 7 are used as printed.
+
+### 5.5 Other pins
+
+RESET#, INIT# (starts at FFFF_FFF0h, caches and floating-point state kept), INTR, NMI, SMI#, STPCLK#, A20M#, IGNNE#, FERR,
+PWROK, FID[3:0], VID[3:0], VCC2SEL, COREFB (DS table 2). Model 1 has no APIC pins. Pads are open drain; voltage,
+termination and analogue pins are not modelled.
+
+## 6. Local APIC
+
+ID says that the processor contains one, enabled by the BIOS; DS says that its pins are not available on Model 1. What remains is
+the timer, self-interrupts and the counter overflow interrupt. It comes last in the plan.
+
+## 7. Assumptions
+
+Each gets an `ASSUMPTION:` comment where it is built.
+
+| No. | Assumption | Reason, and how it can be checked |
+| --- | --- | --- |
+| A1 | AMD's bus has the commands, codes and formats of EV6 in bank-interleave order | NB and DS use the same names, widths and 35 address bits; no public AMD text gives the bit positions |
+| A2 | The start packet has 27 bits after a start bit; its value has no effect on the model | NB p. 149 shows SIP[27:1] without meanings |
+| A3 | Two-bit counters are indexed by the branch address alone | MPR p. 2. OPT calls the table a "global history bimodal counter" but defines no history |
+| A4 | L2 enable, size and speed are reset values of parameters, not MSRs | ID says the L2 must be configured first; the registers are in 21656 |
+| A5 | L2 port signals are ours: address, 72-bit data, controls, clock ratio | The chip's pins to the RAMs are not in DS |
+| A6 | SMM state map as on the K6, with identifier for MSR differences | 21656. Checked against an emulator's K7 or P6 map if one is found |
+| A7 | Machine check: 4 banks, registers as on the P6 | [Linux `k7.c`](https://elixir.bootlin.com/linux/v2.6.21-rc1/source/arch/i386/kernel/cpu/mcheck/k7.c) calls them "Intel like" and reads the count from MCG_CAP; the count itself is not sourced |
+| A8 | SYSENTER and its MSRs 174h to 176h as on the Pentium II | ID lists the feature only |
+| A9 | Stepping number 2 | 22557 not available; parameter |
+| A10 | Reciprocal tables for division are generated to the bound in DIV lemma 4.2 | The contents are not published; results do not depend on them |
+| A11 | Transcendental functions: K6's method of evaluation, latency in the range of OPT table 22 | K7's algorithms are not published; last bits may differ from the silicon |
+
+A11 is the only one that can change a computed result.
+
+## 8. Differences that make a new core necessary
+
+| | K6-2 | Athlon |
+| --- | --- | --- |
+| Unit of work | RISC86: load, operation, store apart | MacroOp: all in one, in lines of three |
+| Decode | 2 short, or 1 long, or ROM | 3 of any direct-path kind, or ROM |
+| Window | One scheduler of 24 | Reorder buffer of 72, two schedulers of 18 and 36 |
+| Registers | Renamed inside the scheduler | Future file with architectural file; separate 88-entry FP file |
+| x87 | One unpipelined unit | Stack map in front of three pipelined units |
+| Caches | 32 KB, sectored, 32-byte lines | 64 KB, 64-byte lines, MOESI, 8 banks, L2 tags |
+| Bus | Pentium, one address at a time | Split transactions with tags, probes, ECC |
+
+None of the K6's core files can therefore be used. Test programs and reference models are.
+
+## 9. Open questions
+
+1. Addresses and fields of the L2, SYSCFG, IORR and TOP_MEM registers (21656). Until then, OPT table 16 with RdMem and
+   WrMem in the fixed MTRRs has no published encoding, and DRAM and devices are told apart by parameter.
+2. SCHECK's code. EV6's ECC table is to be compared; NB has the matching checker.
+3. Errata of steppings C1 and C2 (22557).
+
+Finding 21656 would settle questions 1 and assumptions A4, A6 and A7.

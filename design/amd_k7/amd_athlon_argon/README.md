@@ -1,0 +1,18 @@
+# AMD Athlon Model 1 ("Argon")
+
+The first Athlon. AMD announced it and began shipping it to selected manufacturers in June 1999 at 500, 550 and
+600 MHz ([*Microprocessor Report*, 12 July 1999](https://www.cecs.uci.edu/~papers/mpr/MPR/19990712/130901.pdf));
+the [sandpile.org page of that year](https://datasheets.chipdb.org/AMD/Amd-NexGen/Athlon/sandpile.org/k7.htm) gives
+23 June, and 9 August for 650 MHz. It has 22 million transistors on 184 mm² in 0.25 micron
+([*Microprocessor Report*, 26 October 1998](https://www.cecs.uci.edu/~papers/mpr/MPR/19981026/121401.pdf)).
+
+It matters because it gave AMD the lead: the July article expected it to be the fastest x86 processor available if
+AMD's own results held. Its x87 unit, unlike the K6's, is pipelined and can start an addition and a multiplication
+every clock. It was also the first PC processor to leave the shared bus for a point-to-point one (October article).
+
+**State: specification and plan only. There is no RTL and nothing has been verified.**
+
+- [Specification](spec/spec.md): sources, structure, instructions, bus, assumptions, what is unknown
+- [Implementation plan](plans/implementation_plan.md)
+- [Test plan](plans/testplan.md) and [formal plan](plans/formal_plan.md)
+- [Family overview](../README.md); issue [#429](https://github.com/hevangel/ai_hw_engineer/issues/429)
