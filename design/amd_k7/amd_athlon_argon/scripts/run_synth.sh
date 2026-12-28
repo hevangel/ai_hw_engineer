@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Synthesis of each unit to gates, and of the pipeline to generic cells. Needs a Yosys with read_slang.
+# Synthesis of each unit to gates, and of the largest and of the pipelines to generic cells. Needs a Yosys with read_slang.
 set -eu
 cd "$(dirname "$0")/.."
 . scripts/common.sh
@@ -18,5 +18,6 @@ synth() {
 }
 export -f synth
 export YOSYS
-printf '%s\n' k7_decode k7_predecode k7_scan k7_align1 k7_align2 k7_edec k7_mectl | xargs -P "$JOBS" -I{} \
-    bash -c 'synth {} "$([ {} = k7_decode ] || echo "synth; abc -g simple;")"'
+printf '%s\n' k7_decode k7_predecode k7_scan k7_align1 k7_align2 k7_edec k7_mectl k7_int k7_idec k7_ffile \
+    k7_icu k7_isched k7_ieu k7_agu k7_imul | xargs -P "$JOBS" -I{} \
+    bash -c 'synth {} "$(case {} in k7_decode|k7_int|k7_imul|k7_icu) ;; *) echo "synth; abc -g simple;" ;; esac)"'

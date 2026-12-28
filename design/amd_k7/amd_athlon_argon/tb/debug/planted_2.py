@@ -10,7 +10,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-WORK = os.path.join(HERE, "work", "planted")
+WORK = os.path.join(HERE, "work", os.path.basename(sys.argv[0])[:-3])
 # File, old text, new text, the parts that may find it ("scan": the proof)
 ALL = "map stream rate integer x87 table rules"
 FAULTS = [
@@ -55,7 +55,10 @@ def attempt(i):
         return i, "text found %d times" % text.count(old)
     open(path, "w").write(text.replace(old, new))
     env = dict(os.environ, JOBS="1" if i else "4", COUNT="700", PART=part)
-    if part == "scan":
+    if part.startswith("prove "):                               # these parts of run_formal.sh
+        env.update(PART=part[6:], LIMIT="600")
+        script = "scripts/run_formal.sh"
+    elif part == "scan":
         script = ". scripts/common.sh; . scripts/prove.sh; mkdir -p work/formal; " \
             "prove scan k7_scan src/k7_scan.sv prove '-verify -tempinduct -prove-asserts -seq 1 -maxsteps 1'"
     else:
@@ -86,4 +89,5 @@ def main():
     sys.exit(bad != 0)
 
 
-main()
+if __name__ == "__main__":
+    main()

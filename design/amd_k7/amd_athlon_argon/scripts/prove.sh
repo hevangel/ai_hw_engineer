@@ -11,6 +11,7 @@ prove() {   # name, top, files, prove or cover, options of sat
         echo "PASS: $1"
     else
         tail -n 25 "$log"
+        grep "proof did fail" "$log" || true
         echo "FAIL: $1"
         return 1
     fi

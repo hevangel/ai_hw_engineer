@@ -1,10 +1,10 @@
 # AMD Athlon Model 1: implementation plan
 
-New RTL with the prefix `k7_`. No core file of the K6 or K5 is used (spec section 9). Reused are test programs and
+New RTL with the prefix `k7_`. No core file of the K6 or K5 is used (spec section 10). Reused are test programs and
 reference models, none of which came from RTL: Unicorn and QEMU, the host's x87 and MMX, the K6-2's 3DNow! model, the
 PC board.
 
-**State:** steps 1 and 2 done ([report](../report/final_report.md)). Step 3 is next.
+**State:** steps 1 to 3 done ([report](../report/final_report.md)). Step 4 is next.
 
 | Step | Content | Done when |
 | --- | --- | --- |

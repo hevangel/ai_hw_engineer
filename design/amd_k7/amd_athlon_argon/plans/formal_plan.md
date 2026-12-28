@@ -2,13 +2,14 @@
 
 Tools: Yosys with `read_slang` and its SAT solver, as for the K6. Each proof has a cover that must be reachable.
 
-**State:** alignment is proved (`scripts/run_formal.sh`, [report](../report/final_report.md)). The rest has not run yet.
+**State:** alignment, ICU, future file and integer scheduler are proved (`scripts/run_formal.sh`, [report](../report/final_report.md)).
+The rest has not run yet.
 
 | Module | Property | Method |
 | --- | --- | --- |
 | Alignment (`k7_scan`, `k7_align1`) | Each instruction leaves once, in order, with its own bytes | Induction; SCAN proves the contract that ALIGN1 assumes |
-| ICU | Lines retire in order; nothing younger than a fault or a wrong branch changes architectural state | Bounded, reduced number of lines; induction where it closes |
-| Future file | After recovery it equals the architectural file; each reader gets the youngest older value | As above |
+| ICU | Lines retire in order; nothing younger than a fault or a wrong branch changes architectural state | Induction, three lines |
+| Future file | After recovery it equals the architectural file; each reader gets the youngest older value | Induction, three lines and registers |
 | Integer scheduler | An operation issues once, with all operands; an oldest ready operation is not starved | Induction |
 | FP rename | No physical register has two owners; none is lost over recovery | Induction, reduced number of registers |
 | LS2 | A load gets the bytes of the youngest older stores, or waits | Bounded, one arbitrary address |

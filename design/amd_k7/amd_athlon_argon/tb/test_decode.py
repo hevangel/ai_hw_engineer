@@ -16,7 +16,7 @@ from unicorn import x86_const as ux
 
 from decode_model import ENTRY, HERE, IOP, address, pack_flags, run, run_x87, simulate, x86_flags
 
-SIM = sys.argv[1]
+SIM = sys.argv[1] if __name__ == "__main__" else None
 TABLE = [tuple(line.rstrip("\n").split(" | ")) for line in open(os.path.join(HERE, "decode_table.txt")) if line[0] != "#"]
 SEGMENT = {0x26: 0, 0x2E: 1, 0x36: 2, 0x3E: 3, 0x64: 4, 0x65: 5}
 PIPES = {"FADD": 1, "FMUL": 2, "FSTORE": 4}
@@ -356,7 +356,7 @@ def test_integer(rng, count):
         if p.op == "I_JCC":
             branches[eip != start + len(b)] += 1
         done += 1
-    missing = set(IOP) - ops - {"I_NONE", "I_PREF", "I_WAIT"}
+    missing = set(IOP) - ops - {"I_NONE", "I_PREF", "I_WAIT", "I_MUL", "I_IMUL", "I_MULR"}     # the last three: microcode
     assert not missing, "operations never seen: %s" % missing
     assert min(branches) > 5
     print("PASS: integer, %d instructions against Unicorn, %d operations" % (done, len(ops)))
@@ -711,4 +711,5 @@ def main():
         globals()["test_" + part](random.Random("%d %s" % (seed, part)), count)
 
 
-main()
+if __name__ == "__main__":
+    main()

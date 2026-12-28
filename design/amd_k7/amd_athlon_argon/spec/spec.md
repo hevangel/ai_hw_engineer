@@ -16,12 +16,13 @@ Scope: the processor chip, CPUID 61Xh, with its system bus and its port to the e
 | DIV | [Russinoff, proof of the K7's multiplication, division and square root, 28 January 1998](https://pages.mtu.edu/~struther/Courses/OLD/Other/Older/4610/CodeETC/k7-div-sqrt.pdf): register-transfer description by AMD's verifier |
 | MPR | [*Microprocessor Report* 12-14, 26 October 1998](https://www.cecs.uci.edu/~papers/mpr/MPR/19981026/121401.pdf), from AMD's Forum talk |
 | PAT | [US 5,872,951](https://patents.google.com/patent/US5872951A/en) and [US 5,968,163](https://patents.google.com/patent/US5968163A/en), AMD: start, end and functional bits; scanning and checking them. Patents show embodiments, not necessarily this chip |
+| FOG | [Agner Fog, Instruction tables](https://www.agner.org/optimize/instruction_tables.pdf), chapter "AMD K7": measured on a K7; [Microarchitecture](https://www.agner.org/optimize/microarchitecture.pdf), ch. 20: K8 with remarks on the K7 |
 | SP | [sandpile.org, AMD K7, 1999](https://datasheets.chipdb.org/AMD/Amd-NexGen/Athlon/sandpile.org/k7.htm) (secondary) |
 
 If they disagree, AMD's documents of 1999 to 2001 win over MPR and SP; EV6 is used where AMD publishes nothing.
 
 Not found: 21656 (BIOS, Software and Debug Developers Guide: MSRs, SMM layout, L2 set-up), 22557 (revision guide),
-and AMD's bus specification, which was under NDA. Section 10 lists what this leaves open.
+and AMD's bus specification, which was under NDA. Section 11 lists what this leaves open.
 
 ## 2. Structure
 
@@ -318,7 +319,72 @@ One integer or floating-point operation and one memory operation; `mop_t` in `sr
 | Pipes | FADD, FMUL, FSTORE as in the tables, one bit each |
 | Exception | Undefined opcode, unit not available, more than 15 bytes, fetch fault. The MacroOp does nothing and traps when it retires |
 
-## 8. Assumptions
+## 8. Integer core
+
+The part between the decoders and the load/store unit: `k7_int` with its units.
+
+### 8.1 One MacroOp, up to three operations
+
+| Operation | Where | Who has it |
+| --- | --- | --- |
+| Address | AGU of the pipe | Everything with a memory operand, and LEA |
+| Arithmetic | IEU of the pipe | Everything else, except the two rows below, NOP and prefetches. PUSH, too: its IEU makes the new ESP (FOG: "ALU, AGU") |
+| Store data | One path per pipe | MOV to memory and PUSH (A22). An instruction that computes what it stores gives it from its IEU |
+
+A 32-bit MOV from memory has no arithmetic: the loaded value is the result (3 clocks). With 8 and 16 bits the other bits
+of the register must be merged, which the execution unit does (OPT p. 55), so it takes 4. FOG measured exactly this; the
+tables of OPT print 3 for these forms, too. The measurement is used.
+
+A MacroOp needs at most three registers; that gives the nine read ports of SP. Results have eight ways back, SP's eight
+write ports: three IEUs, three LEAs, two loads.
+
+### 8.2 Clocks
+
+| Letter in OPT p. 228 | Stage | Work |
+| --- | --- | --- |
+| D | 6 IDEC | A whole line at once gets a line of the ICU, its places in the three queues and in LS1. The future file is read |
+| I | 7 SCHED | Each queue picks one arithmetic and one address operation. Operands may come from results of this same clock |
+| E, & | 8 EXEC | IEU; AGU |
+| S | 8 or later | LS1 sends up to two accesses per clock, in program order, in the same clock as & if nothing older waits |
+| A, $ | 9, 10 | D-cache. Loaded data are on the result bus in $, so a dependent operation is in I in this clock |
+| | 11 RESP | Hit, miss, or fault becomes known |
+
+- **Latency** is the distance of the I of an operation to the first possible I of its user: IEU 1; load 3; LEA 2; load with
+  arithmetic 4; RCL and RCR by a constant or CL 5; multiplication 4, with 16 and 8 bits 3.
+- **Segment base** other than 0: the address comes one clock later (FOG).
+- **A line leaves D** only as a whole (A27): the ICU has a free line, each queue it needs an entry, LS1 enough entries.
+- **A queue** has six entries, issues out of order, oldest first (A25). The clock of `INC EBX` in OPT table 7 needs this.
+- **Miss.** Users of a load start before RESP. If it reports a miss, what started in $ is void and starts again when the data
+  come (A24).
+- **Multiplier** at pipe 0, pipelined. A multiplication is two MacroOps (FOG): place 0 holds the operation and gets the low half
+  if there are two results; place 1 receives the high half, or the only result of IMUL (A20). Each result takes the bus of
+  its pipe; nothing else may start there so that it would end in this clock (OPT p. 212, "result bus bubbles").
+
+OPT tables 7 and 8 are reproduced, except for one contradiction in table 8. `SUB EAX,[EDX+20]` is shown computing its address in
+clock 3, in which `DEC EDX` is still computing EDX. Both revisions of OPT print it so. Each other number of the
+table is right if instruction 1 changes some other register. The bench tests both: with another register the table as
+printed; with EDX instruction 3 and its user, instruction 4, one clock later, and all others as printed.
+
+### 8.3 Registers
+
+- The **future file** has the newest value of each register or the tag of the MacroOp that will make it, the **architectural
+  file** the values of retired instructions. 24 registers each: 8 and 16 for microcode (SP, MPR 23 Aug 1999).
+- A result enters the future file only if the register still waits for this very MacroOp.
+- **Flags** are renamed in groups: S, Z, A and P together; O; C (PAT, where D is a fourth). Every MacroOp writes whole groups.
+- Partial registers are never renamed: the whole old register is an operand (OPT p. 55).
+
+### 8.4 ICU
+
+24 lines of three. A line retires when all its MacroOps are complete, one line per clock, in order, and writes the
+architectural file. Stores may write the cache after that.
+
+- **Wrong branch.** Found in E. In the next clock fetch gets the right address, and everything younger is removed from the ICU, the
+  queues, the units and the load/store unit. An older wrong branch found later does the same again. Dispatch waits until
+  the branch has retired; then the architectural file is copied into the future file in one clock (MPR; A23).
+- **Exception.** Noted in the ICU. When its line is the oldest and the places in front of it are complete, these retire, the exception
+  is reported with the address of its instruction, and everything else is removed. The same copy follows.
+
+## 9. Assumptions
 
 Each gets an `ASSUMPTION:` comment where it is built.
 
@@ -343,10 +409,19 @@ Each gets an `ASSUMPTION:` comment where it is built.
 | A17 | 0Fh 18h with extension 4 to 7 or a register does nothing; 0Fh 0Dh with extension 2 to 7 is PREFETCH and with a register invalid | EXT calls the first "reserved for future use" |
 | A18 | 66h, F2h and F3h before MMX and 3DNow! instructions are ignored | The processor has neither SSE nor SSE2 |
 | A19 | MOVNTQ, MASKMOVQ and the other MMX extensions obey CR0.EM and CR0.TS as MMX does | EXT describes them as MMX instructions |
+| A20 | The only result of IMUL returns through pipe 1 | OPT table 7: in the clock of the product, pipe 0 runs `ADD ESI,EDX`. FOG counts two operations |
+| A21 | ESP of a PUSH is ready after 1 clock | FOG: PUSH uses an ALU. Not measured alone |
+| A22 | Store data of MOV and PUSH leave the queue on a path of their own; it is shared with the results of the IEU that are stored | FOG: a store needs no ALU |
+| A23 | After a wrong branch dispatch waits for its retirement | Follows from the copy that MPR describes for exceptions. PAT describes other ways |
+| A24 | After a miss only what started in $ is void | OPT p. 221 gives the clocks, not the method |
+| A25 | A queue takes the oldest operation that is ready | OPT table 7 has one such case |
+| A26 | Undefined flags: A is 0 after logic, shifts and multiplications; O after a shift by more than 1 follows the rule for 1; S, Z and P after a multiplication are those of the low half | No source. Tests ignore them |
+| A27 | A line is dispatched whole or not at all | OPT calls the ICU "fixed-issue" with lines of three |
+| A28 | The multiplier starts one operation per clock | OPT p. 211 calls it pipelined. FOG measured 2 to 2.5 clocks between independent multiplications; whether microcode is the reason must be seen in step 7 |
 
-A11 is the only one that can change a computed result.
+A11 and A26 are the only ones that can change a computed result.
 
-## 9. Differences that make a new core necessary
+## 10. Differences that make a new core necessary
 
 | | K6-2 | Athlon |
 | --- | --- | --- |
@@ -360,7 +435,7 @@ A11 is the only one that can change a computed result.
 
 None of the K6's core files can therefore be used. Test programs and reference models are.
 
-## 10. Open questions
+## 11. Open questions
 
 1. Addresses and fields of the L2, SYSCFG, IORR and TOP_MEM registers (21656). Until then, OPT table 16 with RdMem and
    WrMem in the fixed MTRRs has no published encoding, and DRAM and devices are told apart by parameter.

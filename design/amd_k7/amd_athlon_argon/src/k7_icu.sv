@@ -1,0 +1,232 @@
+// Instruction control unit: 24 lines of three MacroOps, retirement in order, recovery (specification 8.4).
+module k7_icu
+    import k7_pkg::*;
+(
+    input  logic              clk, rst_n,
+    // Dispatch
+    output logic              ready,            // a line is free and no recovery is going on
+    output logic [4:0]        line,             // the next one
+    input  logic              disp,
+    input  mop_t [2:0]        mop,
+    input  logic [2:0]        wx, wm,           // wait for a result of the pipe, for the load/store unit
+    input  logic [2:0]        wr,
+    input  reg_t [2:0]        wd,
+    input  flags_t [2:0]      fw,
+    input  info_t             info,
+    // Results as in the future file; stores and prefetches; faults of loads (with results 6 and 7) and stores
+    input  res_t [7:0]        res,
+    input  exc_t [1:0]        ld_exc,
+    input  logic [1:0]        st_v,
+    input  tag_t [1:0]        st_tag,
+    input  exc_t [1:0]        st_exc,
+    // Predictions for the branches that the queues pick
+    input  tag_t [2:0]        br_tag,
+    output pred_t [2:0]       br_pred,
+    // Wrong branches
+    input  kill_t             kill,             // in the clock after E
+    input  logic [31:0]       kill_eip,         // where the branch really goes
+    output logic [4:0]        head,
+    // Retirement
+    output logic              ret_v,
+    output logic [2:0]        ret, ret_dv, ret_st,
+    output reg_t [2:0]        ret_d,
+    output logic [2:0][31:0]  ret_val,
+    output flags_t [2:0]      ret_fw, ret_f,
+    output logic [31:0]       ret_eip,          // of the instruction behind the last one that retires
+    output logic              restore,
+    output logic              trap,
+    output exc_t              trap_exc,
+    output logic [31:0]       trap_eip
+);
+    typedef struct packed {
+        logic        v, wx, wm;
+        exc_t        exc;
+        logic        dv;
+        reg_t        d;
+        logic        st;
+        flags_t      fw;
+    } place_t;
+    typedef struct packed {
+        logic [2:0][31:0] eip;
+        logic [2:0][3:0]  len;
+        logic [2:0]       taken;
+        logic [31:0]      target;
+    } path_t;
+    place_t [LINES-1:0][2:0]       rob;
+    logic   [LINES-1:0][2:0][31:0] val;
+    flags_t [LINES-1:0][2:0]       flg;
+    path_t                         way [LINES];
+    logic [4:0] count;
+    logic       recover;
+
+    function automatic logic [31:0] after(path_t w, logic [1:0] p);
+        return w.eip[p] + 32'(w.len[p]);
+    endfunction
+    // A taken branch in front of another place goes to that place
+    function automatic logic [31:0] goal(path_t w, logic [1:0] p);
+        logic later;
+        later = 1'b0;
+        for (int i = 1; i < 3; i++) if (i > 32'(p)) later = later || w.taken[i];
+        return later ? w.eip[p + 2'd1] : w.target;
+    endfunction
+    always_comb
+        for (int i = 0; i < 3; i++) begin
+            path_t w;
+            w = way[br_tag[i].line];
+            br_pred[i] = '{next: after(w, br_tag[i].place), taken: w.taken[br_tag[i].place], target: goal(w, br_tag[i].place)};
+        end
+
+    // ---- Retirement ----
+    place_t [2:0] h;
+    path_t        hw;
+    logic         go;
+    always_comb begin
+        h  = rob[head];
+        hw = way[head];
+        go = 1'b1; ret = '0; trap = 1'b0; trap_exc = X_NONE; trap_eip = hw.eip[0]; ret_eip = hw.eip[0];
+        for (int k = 0; k < 3; k++) if (h[k].v && go) begin
+            if (h[k].exc != X_NONE) begin
+                trap = 1'b1; trap_exc = h[k].exc; trap_eip = hw.eip[k]; go = 1'b0;
+            end else if (h[k].wx || h[k].wm) go = 1'b0;
+            else begin
+                ret[k]  = 1'b1;
+                ret_eip = hw.taken[k] ? goal(hw, 2'(k)) : after(hw, 2'(k));
+            end
+        end
+        // In the clock after a wrong branch its line still has the places that will be removed
+        if (count == 5'd0 || (kill.v && kill.tag.line == head)) begin go = 1'b0; trap = 1'b0; end
+        ret_v = go || trap;
+        if (!ret_v) ret = '0;
+        for (int k = 0; k < 3; k++) begin
+            ret_dv[k] = h[k].dv; ret_st[k] = h[k].st; ret_d[k] = h[k].d; ret_fw[k] = h[k].fw;
+            ret_val[k] = val[head][k]; ret_f[k] = flg[head][k];
+        end
+    end
+
+    // ---- State ----
+    logic [5:0] sum;
+    logic [6:0] kill_age;
+    assign sum      = {1'b0, head} + {1'b0, count};
+    assign line     = sum >= 6'(LINES) ? 5'(sum - 6'(LINES)) : sum[4:0];
+    // ASSUMPTION A23: nothing is dispatched until everything up to the wrong branch has retired
+    assign ready    = count != 5'(LINES) && !recover && !kill.v && !trap;
+    assign restore  = recover && count == 5'd0;
+    assign kill_age = age(kill.tag, head);
+
+    always_ff @(posedge clk) begin
+        if (disp) begin
+            for (int k = 0; k < 3; k++) begin
+                rob[line][k] <= '{v: mop[k].v, wx: wx[k], wm: wm[k], exc: mop[k].exc, dv: wr[k], d: wd[k],
+                                  st: mop[k].st && mop[k].exc == X_NONE, fw: fw[k]};
+            end
+            way[line] <= '{eip: info.eip, len: info.len, taken: info.taken, target: info.target};
+        end
+        for (int i = 0; i < 8; i++) if (res[i].v) begin
+            if (i < 6) rob[res[i].tag.line][res[i].tag.place].wx <= 1'b0;
+            else begin
+                // What also stores is complete with its store
+                if (!rob[res[i].tag.line][res[i].tag.place].st) rob[res[i].tag.line][res[i].tag.place].wm <= 1'b0;
+                if (ld_exc[i & 1] != X_NONE) rob[res[i].tag.line][res[i].tag.place].exc <= ld_exc[i & 1];
+            end
+            if (!res[i].own) val[res[i].tag.line][res[i].tag.place] <= res[i].data;
+            if (i < 3) flg[res[i].tag.line][res[i].tag.place] <= res[i].f;
+        end
+        for (int i = 0; i < 2; i++) if (st_v[i]) begin
+            rob[st_tag[i].line][st_tag[i].place].wm <= 1'b0;
+            if (st_exc[i] != X_NONE) rob[st_tag[i].line][st_tag[i].place].exc <= st_exc[i];
+        end
+        if (kill.v)
+            for (int k = 0; k < 3; k++) if (2'(k) > kill.tag.place) rob[kill.tag.line][k].v <= 1'b0;
+        if (kill.v) begin
+            way[kill.tag.line].target <= kill_eip;
+            for (int k = 0; k < 3; k++) if (2'(k) >= kill.tag.place) way[kill.tag.line].taken[k] <= 2'(k) == kill.tag.place;
+        end
+
+        count <= (kill.v ? kill_age[6:2] + 5'd1 : count + 5'(disp)) - 5'(ret_v);
+        if (ret_v) head <= line_inc(head);
+        if (restore) recover <= 1'b0;
+        if (kill.v) recover <= 1'b1;
+        if (trap) begin count <= '0; recover <= 1'b1; end
+        if (!rst_n) begin head <= '0; count <= '0; recover <= 1'b0; end
+    end
+
+`ifdef FORMAL
+    // Two arbitrary MacroOps. Each retires only when it is complete, not after its removal, and in program order
+    logic past;
+    initial past = 1'b0;
+    always_ff @(posedge clk) past <= 1'b1;
+    always_comb assume (rst_n == past);
+    tag_t [1:0]  f_t;
+    logic [1:0]  g_v, g_x, g_m, g_e;            // in flight; wait for a result; for the load/store unit; exception
+    logic        g_first;                       // 0 came before 1
+    logic [1:0][31:0] g_eip;
+    function automatic logic inside_(logic [4:0] l);        // the line is occupied
+        return 5'(age('{line: l, place: 2'd0}, head) >> 2) < count;
+    endfunction
+    always_comb begin                           // tb_core.sv checks what is assumed here
+        assume (!disp || (ready && (mop[0].v || mop[1].v || mop[2].v)));
+        assume (!kill.v || (!kill.all && inside_(kill.tag.line) && kill.tag.place != 2'd3 && kill.tag.line < 5'(LINES)));
+        for (int i = 0; i < 8; i++) assume (!res[i].v || (res[i].tag.line < 5'(LINES) && res[i].tag.place != 2'd3 &&
+                                                          (inside_(res[i].tag.line) || kill.v)));
+        for (int i = 0; i < 2; i++) assume (!st_v[i] || (st_tag[i].line < 5'(LINES) && st_tag[i].place != 2'd3 &&
+                                                         (inside_(st_tag[i].line) || kill.v)));
+    end
+    always_ff @(posedge clk) begin
+        for (int n = 0; n < 2; n++) begin
+            for (int i = 0; i < 8; i++) if (res[i].v && res[i].tag == f_t[n]) begin
+                if (i < 6) g_x[n] <= 1'b0;
+                else begin
+                    if (!rob[f_t[n].line][f_t[n].place].st) g_m[n] <= 1'b0;
+                    if (ld_exc[i & 1] != X_NONE) g_e[n] <= 1'b1;
+                end
+            end
+            for (int i = 0; i < 2; i++) if (st_v[i] && st_tag[i] == f_t[n]) begin
+                g_m[n] <= 1'b0;
+                if (st_exc[i] != X_NONE) g_e[n] <= 1'b1;
+            end
+            if (disp && line == f_t[n].line) begin
+                g_v[n] <= mop[f_t[n].place].v; g_x[n] <= wx[f_t[n].place]; g_m[n] <= wm[f_t[n].place];
+                g_e[n] <= mop[f_t[n].place].exc != X_NONE; g_eip[n] <= info.eip[f_t[n].place];
+            end
+            if (trap || (kill.v && age(f_t[n], head) > age(kill.tag, head)) || (ret_v && head == f_t[n].line)) g_v[n] <= 1'b0;
+        end
+        if (disp && line == f_t[1].line) g_first <= f_t[0].line == line ? f_t[0].place < f_t[1].place : g_v[0];
+        else if (disp && line == f_t[0].line) g_first <= 1'b0;
+        if (!rst_n) begin
+            g_v <= '0;
+            for (int n = 0; n < 2; n++) f_t[n] <= '{line: br_tag[n].line < 5'(LINES) ? br_tag[n].line : 5'd0,
+                                                    place: br_tag[n].place != 2'd3 ? br_tag[n].place : 2'd0};
+        end
+    end
+    always_comb if (past) begin
+        assert (head < 5'(LINES) && count <= 5'(LINES) && line < 5'(LINES));
+        for (int n = 0; n < 2; n++) begin
+            assert (f_t[n].line < 5'(LINES) && f_t[n].place != 2'd3);
+            if (g_v[n]) assert (inside_(f_t[n].line));
+            if (inside_(f_t[n].line)) assert (rob[f_t[n].line][f_t[n].place].v == g_v[n]);
+            if (g_v[n]) assert (rob[f_t[n].line][f_t[n].place].wx == g_x[n] && rob[f_t[n].line][f_t[n].place].wm == g_m[n] &&
+                                (rob[f_t[n].line][f_t[n].place].exc != X_NONE) == g_e[n] && way[f_t[n].line].eip[f_t[n].place] == g_eip[n]);
+            // The rules
+            if (head == f_t[n].line && ret[f_t[n].place]) assert (g_v[n] && !g_x[n] && !g_m[n] && !g_e[n]);
+            if (kill.v && age(f_t[n], head) > age(kill.tag, head) && head == f_t[n].line) assert (!ret[f_t[n].place]);
+            if (head == f_t[n].line && g_v[n] && ret_v && !ret[f_t[n].place]) assert (trap);
+            if (trap && head == f_t[n].line && g_v[n] && trap_eip == g_eip[n] && !ret[f_t[n].place] &&
+                (f_t[n].place == 2'd0 || ret[f_t[n].place - 2'd1])) assert (g_e[n]);
+        end
+        if (g_v == 2'b11 && g_first) begin
+            assert (age(f_t[0], head) < age(f_t[1], head));
+            if (head == f_t[1].line && ret[f_t[1].place]) assert (head == f_t[0].line && ret[f_t[0].place]);
+        end
+        if (g_v == 2'b11 && !g_first) assert (age(f_t[0], head) >= age(f_t[1], head));
+        if (trap || recover || kill.v) assert (!disp);
+        // A line whose places are all complete does not wait
+        if (count != 5'd0 && !kill.v && !(h[0].v && (h[0].wx || h[0].wm)) && !(h[1].v && (h[1].wx || h[1].wm)) &&
+            !(h[2].v && (h[2].wx || h[2].wm))) assert (ret_v);
+        if (restore) assert (count == 5'd0);
+    end
+    (* keep *) logic cov;                       // a place retires in front of one that faults, after a wrong branch
+    logic f_killed;
+    always_ff @(posedge clk) f_killed <= rst_n && (f_killed || kill.v);
+    assign cov = past && f_killed && trap && ret == 3'b001 && !recover;
+`endif
+endmodule

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Proofs of SCAN and ALIGN1 (formal plan). Each also needs a cover that can be reached.
+# Proofs of SCAN, ALIGN1, ICU, future file and integer queues (formal plan). Each also needs a cover that can be reached.
 set -eu
 cd "$(dirname "$0")/.."
 . scripts/common.sh
@@ -11,4 +11,9 @@ I="-verify -tempinduct -prove-asserts -seq 1 -maxsteps 1"
     echo "scan|k7_scan|src/k7_scan.sv|prove|$I"
     echo "scan-cover|k7_scan|src/k7_scan.sv|cover|-seq 5 -prove cov 0 -falsify"
     echo "align-cover|k7_align1 -D F_PART=5|src/k7_align1.sv|cover|-seq 5 -prove cov 0 -falsify"
-} | xargs -P "$JOBS" -d '\n' -I{} bash -c 'IFS="|" read -r -a a <<< "{}"; prove "${a[@]}"'
+    # With three lines and three registers
+    for m in k7_icu-0 k7_isched-{0..6} k7_ffile-{0..4}; do
+        echo "$m|${m%-*} -D F_SMALL -D F_PART=${m#*-}|src/${m%-*}.sv|prove|$I"
+    done
+    for m in k7_ffile k7_icu k7_isched; do echo "$m-cover|$m -D F_SMALL|src/$m.sv|cover|-seq 9 -prove cov 0 -falsify"; done
+} | grep -E "${PART:-.}" | xargs -P "$JOBS" -d '\n' -I{} bash -c 'IFS="|" read -r -a a <<< "{}"; prove "${a[@]}"'

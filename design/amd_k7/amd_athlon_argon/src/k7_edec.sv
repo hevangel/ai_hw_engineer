@@ -218,6 +218,7 @@ module k7_edec
                         if (mop.bv) mop.fr = mop.fw;
                         if (x[2:1] == 2'b01) mop.fr.c = 1'b1;
                         if (shift0) mop.fw = '0;
+                        mop.ssz = x[2:1] == 2'b01 && !(op[4] && !op[1]);    // 5 clocks
                     end
                     8'hc6, 8'hc7: begin
                         mop.op = I_MOV; mop.bi = 1'b1; mop.st = mem;

@@ -15,7 +15,9 @@ package k7_pkg;
         I_SIGN,                                 // CWD, CDQ
         I_BSWAP, I_BT, I_CMOV, I_SET, I_CLC, I_STC, I_CMC,
         I_JCC, I_JMP, I_JMPR,                   // JMPR: to the address in B
-        I_LEA, I_PREF, I_WAIT
+        I_LEA, I_PREF, I_WAIT,
+        // Only from microcode. A multiplication is in place 0; MULR behind it receives the high half (cc = 1) or the low one
+        I_MUL, I_IMUL, I_MULR
     } iop_t;
 
     // What stops an instruction. A MacroOp with one does nothing and traps when it retires
@@ -43,7 +45,7 @@ package k7_pkg;
         logic        fp;                        // for the floating-point unit
         iop_t        op;
         logic [1:0]  sz;                        // 1, 2, 4 bytes
-        logic        ssz;                       // MOVZX, MOVSX: the source has 1 or 2 bytes
+        logic        ssz;                       // MOVZX, MOVSX: the source has 1 or 2 bytes. RCL, RCR: not by 1
         logic        dv, av, bv;                // operands in registers
         reg_t        d, a, b;
         logic        dh, ah, bh;                // AH, CH, DH, BH
@@ -149,6 +151,124 @@ package k7_pkg;
         logic [47:0]      imm;
         logic [2:0]       ilen;
     } dec_t;
+
+    // ---- Integer core (specification 8) ----
+
+`ifdef F_SMALL                                  // for proofs
+    localparam int LINES = 3;
+    localparam int REGS  = 3;
+`else
+    localparam int LINES = 24;                  // of the ICU
+    localparam int REGS  = 24;                  // of the future and the architectural file
+`endif
+
+    // Names a MacroOp in flight, and its result
+    typedef struct packed {logic [4:0] line; logic [1:0] place;} tag_t;
+
+    // What comes back over a result bus. `own`: a loaded value that the MacroOp itself works on, not a register's
+    typedef struct packed {
+        logic        v, own;
+        tag_t        tag;
+        logic        dv;
+        reg_t        d;
+        logic [31:0] data;
+        flags_t      fw, f;
+    } res_t;
+
+    // A register or flag group as the future file knows it: the value, or who will make it
+    typedef struct packed {logic pend; tag_t tag; logic [31:0] val;} src_t;
+    typedef struct packed {logic [2:0] pend; tag_t [2:0] tag; flags_t val;} fsrc_t;
+
+    // Remove everything younger than `tag`, or everything
+    typedef struct packed {logic v, all; tag_t tag; logic [4:0] head;} kill_t;
+
+    // One entry of an integer queue. Operands: 0 is A, or B with a memory operand; 1 is B, or the index;
+    // 2 the base, ESP of a PUSH, or the old register of a multiplication; 3 the loaded value
+    typedef struct packed {
+        tag_t             tag;
+        logic             x, a, s;              // has arithmetic, an address, store data
+        logic [3:0]       nx, na;               // operands that these need
+        logic [2:0]       nf;                   // flag groups: C, SZAP, O
+        iop_t             op;
+        logic [1:0]       sz;
+        logic             ssz, ah, bh, dh, bi, ma, mb, agu, push, st;
+        logic [3:0]       cc;
+        flags_t           fw;
+        logic             dv;
+        reg_t             d;
+        logic [2:0]       seg;
+        logic [1:0]       scale;
+        logic             basev, idxv, a32;
+        logic [31:0]      disp, imm;
+        logic             dv2, hi2;             // the second result of a multiplication
+        reg_t             d2;
+        flags_t           fw2;
+        src_t [2:0]       r;
+        fsrc_t            f;
+    } ent_t;
+
+    // An operation on its way to the IEU or the multiplier
+    typedef struct packed {
+        tag_t        tag;
+        iop_t        op;
+        logic [1:0]  sz;
+        logic        ssz, ah, bh, dh, st;
+        logic [3:0]  cc;
+        flags_t      fw, f;
+        logic        dv;
+        reg_t        d;
+        logic [31:0] a, b, old, old2;           // old: the register whose other bits stay
+        logic        dv2, hi2;
+        reg_t        d2;
+        flags_t      fw2;
+        logic [31:0] imm;                       // branch distance
+    } xop_t;
+
+    // An address computation
+    typedef struct packed {
+        tag_t        tag;
+        logic        lea;
+        reg_t        d;
+        logic [2:0]  seg;
+        logic [1:0]  scale;
+        logic        a32;
+        logic [31:0] base, idx, disp;
+    } aop_t;
+
+    // What a branch was predicted to do
+    typedef struct packed {logic [31:0] next; logic taken; logic [31:0] target;} pred_t;
+
+    // To the load/store unit: a place in LS1, in program order
+    typedef struct packed {
+        logic       v, ld, st, pref, lock, own;
+        tag_t       tag;
+        reg_t       d;
+        logic [2:0] msz;
+        logic [3:0] kind;                       // of a prefetch
+    } lsd_t;
+    typedef struct packed {logic v; tag_t tag; logic [31:0] lin;} lsa_t;    // an address
+    typedef struct packed {logic v; tag_t tag; logic [31:0] data;} lss_t;   // store data
+
+    // Position in the ICU counted from the oldest line
+    function automatic logic [6:0] age(tag_t t, logic [4:0] head);
+        logic [5:0] n;
+        n = {1'b0, t.line} - {1'b0, head};
+        if (n[5]) n = n + 6'(LINES);
+        return {n[4:0], t.place};
+    endfunction
+    function automatic logic killed(tag_t t, kill_t k);
+        return k.v && (k.all || age(t, k.head) > age(k.tag, k.head));
+    endfunction
+    function automatic logic [4:0] line_inc(logic [4:0] l);
+        return l == 5'(LINES - 1) ? 5'd0 : l + 5'd1;
+    endfunction
+    // Flag groups: C, SZAP, O
+    function automatic logic [2:0] groups(flags_t f);
+        return {f.o, f.s | f.z | f.a | f.p, f.c};
+    endfunction
+    function automatic flags_t group_mask(logic [2:0] g);
+        return {g[2], {4{g[1]}}, g[0]};
+    endfunction
 
     // ---- Opcode map ----
     // `two`: `op` follows a 0Fh. `m`: the mod r/m byte, if there is one
