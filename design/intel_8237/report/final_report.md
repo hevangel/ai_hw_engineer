@@ -68,5 +68,6 @@ The `by_bytes`, `single_byte`, `preempt` and `cascade_access` ports were added
 for the 82378IB. With the inputs tied low, bounded model checking passes and
 the Verilator testbench passes (350723 checks). The unbounded ABC PDR task
 returned UNKNOWN with the tools used here, both with and without the change,
-so it was not re-established. Xezim and UVM were not rerun. The lint script's
+so it was not re-established. The cover task did not finish within ten
+minutes and was stopped. Xezim and UVM were not rerun. The lint script's
 testbench step needs a newer Verilator than 5.020.
