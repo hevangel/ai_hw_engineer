@@ -210,6 +210,72 @@ def balanced(n):
         push()
 
 
+def mask_status(a, wide):
+    # Unicorn keeps neither the exception flags nor C1
+    emit(b"\x66\x81\x25", struct.pack("<IH", a + (4 if wide else 2), 0x7d00))
+
+
+def clear_pointers(a, wide):
+    # the instruction and operand pointers are not kept by the core
+    for i in range(12 if wide else 6, 28 if wide else 14, 2):
+        emit(b"\x66\xc7\x05", struct.pack("<IH", a + i, 0))
+
+
+def read_back(a, n):
+    for i in range(0, n, 2):
+        emit(b"\x0f\xb7\x05", struct.pack("<I", a + i), 0x01, 0xc3, 0xc1, 0xc3, 0x07)   # ADD EBX, word; ROL
+
+
+def environment():
+    # FNSTENV, work that leaves the depth, FLDENV: the tags and TOP come back
+    a, wide = 0x44000 + 0x100 * rng.randrange(8), rng.random() < .7
+    p = b"" if wide else b"\x66"
+    emit(p)
+    mem(0xd9, 6, a)
+    mask_status(a, wide)
+    clear_pointers(a, wide)
+    read_back(a, 6)                               # control, status and tag words
+    balanced(rng.randrange(1, 6))
+    emit(p)
+    mem(0xd9, 4, a)
+    emit(0xdf, 0xe0, 0x01, 0xc3)
+
+
+def state():
+    # FNSAVE, work on the empty stack, FRSTOR
+    global depth
+    a, wide = 0x45000 + 0x100 * rng.randrange(8), rng.random() < .7
+    p = b"" if wide else b"\x66"
+    saved = depth
+    c = dst(2)                                    # not the initial control word, which FNSAVE brings back
+    emit(b"\x66\xc7\x05", struct.pack("<IH", c, 0x37f & ~0x300 | rng.choice([0, 2]) << 8 | rng.randrange(1, 4) << 10))
+    mem(0xd9, 5, c)                               # FLDCW
+    emit(p)
+    mem(0xdd, 6, a)
+    mem(0xd9, 7, c)                               # FNSTCW
+    read_back(c, 2)
+    mask_status(a, wide)
+    clear_pointers(a, wide)
+    read_back(a, 6)
+    depth = 0
+    for _ in range(rng.randrange(0, 5)):
+        step()
+    emit(p)
+    mem(0xdd, 4, a)
+    emit(0xdf, 0xe0, 0x01, 0xc3)
+    depth = saved
+
+
+def stack_ops():
+    global depth
+    if depth and rng.random() < .5:
+        emit(0xdd, 0xc0 + depth - 1)              # FFREE of the deepest
+        depth -= 1
+    else:
+        a, b = rng.choice([(0xf7, 0xf6), (0xf6, 0xf7)])
+        emit(0xd9, a, 0xdf, 0xe0, 0x01, 0xc3, 0xd9, b)    # FINCSTP, FDECSTP
+
+
 emit(b"\xdb\xe3")                                 # FNINIT
 for r in (0, 1, 2, 3, 6, 7):
     emit(0xb8 + r, struct.pack("<I", rng.getrandbits(32)))
@@ -219,8 +285,14 @@ for reg in (2, 3):                                # FICOM, then FICOMP which pop
     mem(0xde, reg, DATA + 0x800)
     emit(0xdf, 0xe0, 0x01, 0xc3)
 for _ in range(rng.randrange(20, 60)):
-    k = rng.randrange(10)
-    if k == 0:                                    # a branch on data: often mispredicted
+    k = rng.randrange(13)
+    if k == 10:
+        environment()
+    elif k == 11:
+        state()
+    elif k == 12:
+        stack_ops()
+    elif k == 0:                                  # a branch on data: often mispredicted
         emit(0xf7, 0xc3, struct.pack("<I", 1 << rng.choice([8, 10, 14, 0, 3])))   # TEST EBX, bit
         emit(0x0f, rng.choice([0x84, 0x85]), b"\0\0\0\0")
         at = len(code)

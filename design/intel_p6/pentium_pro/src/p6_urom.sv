@@ -367,7 +367,7 @@ module p6_urom
             // The stack pops after the second line, so both see the same ST0
             L_FST80: begin c = 2; seq = S_NEXT; next = L_FST80B; t = W(CV(FX_HIGH, '{FT0, Z0}, '{ST0, Z0}), EA(P_STA, NO0, Z3), SD('{ST0, Z0})); end
             L_FST80B: begin c = 1; t = W(EA(P_STA, NO0, Z1, N_DISP8), SD('{FT0, Z0})); end
-            L_SYSAS: begin c = 1; t = W(LEA('{T0, Z2}), A(P_NONE, X_ADD, O_, NO0, NO0, NO0)); t[1].n = N_FLT; t[1].m = M_EA; end
+            L_SYSAS: begin c = 1; t = W(LEA('{T0, ZA}), A(P_NONE, X_ADD, O_, NOV, NO0, NO0)); t[1].n = N_FLT; t[1].m = M_EA; end
             default: ;
         endcase
     end

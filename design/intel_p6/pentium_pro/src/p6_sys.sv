@@ -1,6 +1,7 @@
 // System state and the sequences that change it: exception and interrupt
 // delivery through interrupt and trap gates, IRET, MOV CR, LGDT, LIDT, LTR,
-// INVLPG, CLI and STI, segment register loads, far jumps, calls and returns
+// INVLPG, CLI and STI, segment register loads, far jumps, calls and returns, the
+// x87 environment and state (FNSTENV, FLDENV, FNSAVE, FRSTOR)
 // (V3 chapters 2 to 6). The last group also works without CR0.PE, and so do
 // POPF and, with a 16-bit code segment (real mode), interrupts through the
 // vector table and IRET (V3 chapter 17).
@@ -87,7 +88,17 @@ module p6_sys
     /* verilator lint_off UNUSEDSIGNAL */
     input  logic [10:0]   fsw,
     /* verilator lint_on UNUSEDSIGNAL */
-    input  logic [2:0]    ftop,
+    input  fps_t          fps,                   // the x87 register stack
+    input  logic          a16,                   // the memory operand has a 16-bit address
+    output logic [2:0]    fsel,                  // x87 register
+    output logic          fpwe,
+    output logic [79:0]   fpd,
+    input  logic [79:0]   frd,
+    output logic          fsw_we,
+    output logic [10:0]   fsw_d,
+    output logic          fps_we,                // load TOP and the empty slots
+    output logic [2:0]    fps_top,
+    output logic [7:0]    fps_empty,
     output logic          fsw_clex, fsw_init,
     // For the test bench: a system instruction has ended (1), an exception or
     // software interrupt has been delivered (2), a hardware interrupt (3)
@@ -100,7 +111,8 @@ module p6_sys
         GATE, GATEC, CSC, TSSR, TSSC, SSC, ACC1, ACC2, PUSH, COMMIT,
         POPC, RCS, ROUT, RSS, RACC1, RACC2, RET,
         DTR, TRD, DONE, SHUT, HALT, RSSC,
-        SEG, SEGD, SEGC, FAR, FARD, FARP, FARC, RINT, RPUSH, RDONE
+        SEG, SEGD, SEGC, FAR, FARD, FARP, FARC, RINT, RPUSH, RDONE,
+        FTAG, FENV, FENVD, FREG, FREGD, FREGH, FEND
     } st_t;
     st_t st, ret;
 
@@ -137,6 +149,7 @@ module p6_sys
     logic [31:0] reip, rnext;
     lreg_t       rdst;
     logic [2:0]  rseg;
+    logic        ra16;
     logic        wide;                           // 32-bit operands
     logic [2:0]  tgt;                            // segment register to load
     logic [3:0]  sop;                            // system instruction
@@ -263,7 +276,38 @@ module p6_sys
     assign stop_eip = reip;
 
     logic [15:0] sword;                          // ES and B stay 0: everything is masked
-    assign sword = {1'b0, fsw[2], ftop, fsw[1], fsw[3], fsw[0], 1'b0, fsw[4], fsw[10:5]};
+    assign sword = {1'b0, fsw[2], fps.top, fsw[1], fsw[3], fsw[0], 1'b0, fsw[4], fsw[10:5]};
+    // ------------------------------------------------------------------
+    // x87 environment (V2: seven words or doublewords) and registers ST0 to ST7.
+    // The instruction and operand pointers are not kept and read as zero
+    logic [2:0]  fi;                             // field or register
+    logic        fload, fall;                    // FLDENV, FRSTOR; with the registers
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [15:0] ftw, ncw, nsw;                  // not every bit of a word is kept
+    /* verilator lint_on UNUSEDSIGNAL */
+    logic [63:0] flo;
+    logic [31:0] fea, fenv, freg;
+    assign fea = base[rseg] + (ra16 ? {16'b0, t0[15:0]} : t0);
+    assign fenv = fea + (wide ? {27'b0, fi, 2'b0} : {28'b0, fi, 1'b0});
+    assign freg = fea + (wide ? 32'd28 : 32'd14) + {29'b0, fi} * 32'd10;
+    assign fsel = fps.map[st == FTAG ? fi : (fload ? nsw[13:11] : fps.top) + fi];
+    /* verilator lint_off UNUSEDSIGNAL */
+    function automatic logic [1:0] tag_of(input logic [79:0] x);
+    /* verilator lint_on UNUSEDSIGNAL */
+        if (x[78:0] == 0) return 2'd1;
+        if (x[78:64] == 0 || x[78:64] == 15'h7fff || !x[63]) return 2'd2;
+        return 2'd0;
+    endfunction
+    logic [15:0] fword;                          // field `fi` as it is stored
+    assign fword = fi == 0 ? fcw : fi == 1 ? sword : fi == 2 ? ftw : 16'h0;
+    assign fpwe = st == FREGH && fload;
+    assign fpd = {mrd[15:0], flo};
+    assign fsw_we = st == FEND && fload;
+    assign fsw_d = {nsw[5:0], nsw[6], nsw[9], nsw[14], nsw[10], nsw[8]};
+    assign fps_we = st == FEND && fload;
+    assign fps_top = nsw[13:11];
+    always_comb for (int i = 0; i < 8; i++) fps_empty[i] = ftw[2*i +: 2] == 2'b11;
+
     // Where things are written
     logic done_int, done_ret;
     assign done_int = st == COMMIT;
@@ -273,7 +317,8 @@ module p6_sys
         fl = {nfl[11], nfl[7], nfl[6], nfl[4], nfl[2], nfl[0]}; df_d = nfl[10];
         if (done_int || done_ret || st == RDONE) reg_we = 1;
         fsw_clex = 0; fsw_init = 0;
-        if (st == START && !hw && rcode[9:8] == 2'b01 && sop == 0) begin
+        if (st == FEND && !fload && fall) fsw_init = 1;
+        if (st == START && !hw && rcode[9:8] == 2'b01 && sop == 0 && !rcode[7]) begin
             if (sf == SX_FSTSW) begin
                 reg_we = 1; reg_w16 = 1; reg_r = 5'd0; reg_d = {16'b0, sword};
             end
@@ -322,9 +367,9 @@ module p6_sys
                 if (nmi_req) begin vec <= 8'd2; nmi_pend <= 0; nmi_blk <= 1; end
                 else vec <= intr_vec;
                 err <= 0; rcode <= 10'h3ff;
-            end else if (fault && (cr0[0] || real_ || (code[9:8] == 2'b01 && code[6:0] != 0))) begin
+            end else if (fault && (cr0[0] || real_ || (code[9:8] == 2'b01 && code[7:0] != 0))) begin
                 sti_shadow <= 0; hw <= 0;
-                rcode <= code; reip <= eip; rnext <= next; rdst <= dst; wide <= osz == 2; rseg <= oseg; dlv <= 0; swi <= 0; st <= DRAIN;
+                rcode <= code; reip <= eip; rnext <= next; rdst <= dst; wide <= osz == 2; rseg <= oseg; ra16 <= a16; dlv <= 0; swi <= 0; st <= DRAIN;
                 if (code == {2'b0, 8'd14}) begin cr2 <= f_cr2; pf_err <= f_err; end
             end
             DRAIN: if (sb_empty) begin st <= START; forget <= 1; end
@@ -338,11 +383,13 @@ module p6_sys
                 2'b10: if (cpl != 0) `RAISE(8'd13, 32'd0) else st <= HALT;
                 default: begin                   // system instructions
                     st <= DONE; go_la <= base[1] + rnext; ev <= 1; ev_eip <= reip;
-                    if (sop == 0 && sf == SX_POPF) begin st <= SEGC; ev <= 0; end
+                    if (sop == 0 && rcode[7]) begin
+                        ev <= 0; fi <= 0; fload <= rcode[5]; fall <= rcode[4]; st <= rcode[5] ? FENV : FTAG;
+                    end else if (sop == 0 && sf == SX_POPF) begin st <= SEGC; ev <= 0; end
                     else if (sop == 0 && sf == SX_FLDCW) fcw <= (t0[15:0] & 16'h1f3f) | 16'h0040;
                     else if (sop == 0 && sf == SX_FNINIT) fcw <= 16'h037f;
                     else if (sop == 0 && (sf == SX_FSTSW || sf == SX_FNCLEX)) ;
-                    else if (sop == 0 && sf == SX_FSTSWM) begin ev <= 0; `ACCESS(base[rseg] + t0, 4'd2, 1'b1, {48'b0, sword}, cpl != 3, SEGC) end
+                    else if (sop == 0 && sf == SX_FSTSWM) begin ev <= 0; `ACCESS(fea, 4'd2, 1'b1, {48'b0, sword}, cpl != 3, SEGC) end
                     else if (sop == 0) begin st <= SHUT; stop_vector <= 32'h100; ev <= 0; end
                     else if (sop inside {SY_CLI, SY_STI}) begin
                         if (cpl > iopl) begin ev <= 0; `RAISE(8'd13, 32'd0) end
@@ -467,6 +514,33 @@ module p6_sys
             end
 
             // --------------------------------------------------------------
+            // x87: the tags from the register contents, the environment, the registers
+            FTAG: begin
+                ftw[{fi, 1'b0} +: 2] <= fps.empty[fi] ? 2'b11 : tag_of(frd);
+                fi <= fi + 3'd1;
+                if (fi == 7) st <= FENV;
+            end
+            FENV: `ACCESS(fenv, wide ? 4'd4 : 4'd2, !fload, {48'b0, fword}, cpl != 3, FENVD)
+            FENVD: begin
+                if (fload && fi == 0) ncw <= mrd[15:0];
+                if (fload && fi == 1) nsw <= mrd[15:0];
+                if (fload && fi == 2) ftw <= mrd[15:0];
+                fi <= fi + 3'd1;
+                if (fi != 6) st <= FENV;
+                else begin fi <= 0; st <= fall ? FREG : FEND; end
+            end
+            // ASSUMPTION P26: a fault in the middle of FRSTOR leaves the registers
+            // already read; the environment is only taken over at the end
+            FREG: `ACCESS(freg, 4'd8, !fload, frd[63:0], cpl != 3, FREGD)
+            FREGD: begin flo <= mrd; `ACCESS(freg + 32'd8, 4'd2, !fload, {48'b0, frd[79:64]}, cpl != 3, FREGH) end
+            FREGH: begin fi <= fi + 3'd1; st <= fi == 7 ? FEND : FREG; end
+            FEND: begin
+                if (fload) fcw <= (ncw & 16'h1f3f) | 16'h0040;
+                else if (fall) fcw <= 16'h037f;          // FNSAVE initializes
+                else fcw <= fcw | 16'h003f;              // FNSTENV masks every exception
+                go_la <= base[1] + rnext; st <= DONE; ev <= 1; ev_eip <= reip;
+            end
+
             // Real mode: offset and segment from the table, three words pushed
             RINT: if ({22'b0, vec, 2'b11} > {16'b0, idt_limit}) begin st <= SHUT; stop_vector <= 32'h100; end
                   else `ACCESS(idt_base + {22'b0, vec, 2'b0}, 4'd4, 1'b0, 64'b0, 1'b0, RPUSH)

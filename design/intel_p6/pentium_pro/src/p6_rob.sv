@@ -55,6 +55,13 @@ module p6_rob
     // x87 status of the retired micro-ops
     input  logic          fsw_clex,              // FNCLEX
     input  logic          fsw_init,              // FNINIT
+    // ... and x87 registers and the status word, while the buffer is empty
+    input  logic [2:0]    sy_fsel,
+    input  logic          sy_fpwe,
+    input  logic [79:0]   sy_fpd,
+    output logic [79:0]   sy_frd,
+    input  logic          fsw_we,
+    input  logic [10:0]   fsw_d,
     output logic [10:0]   fsw                    // {PE UE OE ZE DE IE, SF, C1, C3 C2 C0}
 );
     typedef struct packed {
@@ -78,6 +85,7 @@ module p6_rob
         return t >= head ? {1'b0, t} - {1'b0, head} : {1'b0, t} + 7'(ROB_N) - {1'b0, head};
     endfunction
 
+    assign sy_frd = rrf[{2'b10, sy_fsel}];
     assign sy_esp = rrf[4][31:0]; assign sy_t0 = rrf[8][31:0]; assign sy_t1 = rrf[9][31:0]; assign sy_af = af;
     assign tail = add(head, cnt);
     assign room = 7'(ROB_N) - cnt;
@@ -191,6 +199,7 @@ module p6_rob
         end
         if (sy_we) begin rrf[sy_r][15:0] <= sy_d[15:0]; if (!sy_w16) rrf[sy_r][31:16] <= sy_d[31:16]; end
         if (sy_fwe) af <= sy_f;
+        if (sy_fpwe) rrf[{2'b10, sy_fsel}] <= sy_fpd;
         begin
             logic [10:0] s;
             s = fsw;
@@ -201,6 +210,7 @@ module p6_rob
             end
             if (fsw_clex) s[10:4] = 0;
             if (fsw_init) s = 0;
+            if (fsw_we) s = fsw_d;
             fsw <= rst_n ? s : 11'b0;
         end
         c = cnt;

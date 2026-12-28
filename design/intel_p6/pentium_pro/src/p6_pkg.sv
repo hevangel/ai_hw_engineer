@@ -37,7 +37,7 @@ package p6_pkg;
         logic [7:0]      empty;
     } fps_t;
     localparam fps_t FPS_RESET = '{top: 3'd0, map: {3'd7, 3'd6, 3'd5, 3'd4, 3'd3, 3'd2, 3'd1, 3'd0}, empty: 8'hff};
-    typedef enum logic [2:0] {FA_NONE, FA_PUSH, FA_POP, FA_POP2, FA_XCH} fpa_t;
+    typedef enum logic [2:0] {FA_NONE, FA_PUSH, FA_POP, FA_POP2, FA_XCH, FA_FREE, FA_INC, FA_DEC} fpa_t;
     function automatic fps_t fp_step(input fps_t s, input fpa_t a, input logic [2:0] i);
         fps_t n;
         logic [2:0] o;
@@ -47,6 +47,9 @@ package p6_pkg;
             FA_POP: begin n.empty[s.top] = 1; n.top = s.top + 3'd1; end
             FA_POP2: begin n.empty[s.top] = 1; n.empty[3'(s.top + 3'd1)] = 1; n.top = s.top + 3'd2; end
             FA_XCH: begin n.map[s.top] = s.map[o]; n.map[o] = s.map[s.top]; n.empty[s.top] = s.empty[o]; n.empty[o] = s.empty[s.top]; end
+            FA_FREE: n.empty[o] = 1;
+            FA_INC: n.top = s.top + 3'd1;
+            FA_DEC: n.top = s.top - 3'd1;
             default: ;
         endcase
         return n;
@@ -170,6 +173,8 @@ package p6_pkg;
     localparam logic [3:0] SY_IRET = 1, SY_MOVTCR = 2, SY_MOVFCR = 3, SY_LGDT = 4, SY_LIDT = 5, SY_INVLPG = 6, SY_LTR = 7, SY_CLI = 8, SY_STI = 9;
     // With the operation 0 and a field: more of them
     localparam logic [2:0] SX_POPF = 1, SX_FSTSW = 2, SX_FLDCW = 3, SX_FNINIT = 4, SX_FNCLEX = 5, SX_FSTSWM = 6;
+    // x87 environment and state: V_SYS | V_FENV | {load, all registers} << 4
+    localparam logic [9:0] V_FENV = 10'h80;
     // Segment loads and far transfers. The operand is in T0, a selector also in
     // T1; `d.sz` of the micro-op is the operand size
     localparam logic [3:0] SY_MOVSR = 10, SY_POPSR = 11, SY_LSEG = 12, SY_JMPF = 13, SY_CALLF = 14, SY_RETF = 15;

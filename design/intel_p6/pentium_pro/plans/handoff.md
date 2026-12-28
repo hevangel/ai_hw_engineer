@@ -32,7 +32,7 @@ repository; its own clocks have not changed since, and the comparison was not ru
 1. **Rest of step 6**: the CS limit on fetches and jumps and the checks of `p6_sys`'s own accesses; 16-bit gates and IRET
    in protected mode, call gates, task switches, virtual-8086 mode, the debug exception and the MTRRs.
 2. **x87** (rest of step 3): the common instructions run in the core (spec, section x87). Missing: unmasked exceptions
-   with #MF, #NM for CR0.EM and TS, FSAVE and FLDENV, BCD and the transcendentals (`p5_fpu_trans`). FXCH takes a micro-op
+   with #MF, #NM for CR0.EM and TS, the instruction and operand pointers, BCD and the transcendentals (`p5_fpu_trans`). FXCH takes a micro-op
    and a clock of the sequencer; the P6 has it for free.
 3. **Step 7, `p6_l2` and `p6_bus`**: private L2, bus in phases, snoops, deferred replies, and coherence of the instruction cache with stores.
    Changed code is not seen by the instruction cache today.

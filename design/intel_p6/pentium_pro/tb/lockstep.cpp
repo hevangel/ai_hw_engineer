@@ -408,9 +408,9 @@ int main(int argc, char **argv) {
             if (!((o | 1) == 0xf7 && (p[i + 1] >> 3 & 7) == 3)) lk = -1;
             uint64_t la = base + pc0; auto put = [&](uint8_t b) { uc_mem_write(uc, translate(um, cr3, ctl, la + lk), &b, 1); uc_ctl_remove_cache(uc, la, la + 16); };
             if (lk >= 0) put(0xf2);                 // no meaning for NEG, unlike a segment prefix
-            // C0, C2 and C3 are undefined after FSQRT (V2); Unicorn changes them
-            // for a negative operand
-            const bool fsqrt = fp_image && o == 0xd9 && p[i + 1] == 0xfa; uint32_t sw0 = 0;
+            // C0, C2 and C3 are undefined after FSQRT, FINCSTP and FDECSTP (V2);
+            // Unicorn changes them
+            const bool fsqrt = fp_image && o == 0xd9 && (p[i + 1] == 0xfa || p[i + 1] == 0xf6 || p[i + 1] == 0xf7); uint32_t sw0 = 0;
             if (fsqrt) uc_reg_read(uc, UC_X86_REG_FPSW, &sw0);
             do {
                 uc_err e = uc_emu_start(uc, base + upc, until, 0, 1);

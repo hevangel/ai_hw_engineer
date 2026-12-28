@@ -38,6 +38,12 @@ module p6_ooo
     output logic [5:0]    sy_af,
     input  logic          fsw_clex,
     input  logic          fsw_init,
+    input  logic [2:0]    sy_fsel,
+    input  logic          sy_fpwe,
+    input  logic [79:0]   sy_fpd,
+    output logic [79:0]   sy_frd,
+    input  logic          fsw_we,
+    input  logic [10:0]   fsw_d,
     output logic [10:0]   fsw
 );
     logic [6:0] room;

@@ -12,8 +12,9 @@ The Pentium II and III, and much later the Core line, build on this design.
 branch predictor, fetch unit, 4-1-1 decoders, microcode sequencer, integer units, memory order buffer and first-level caches
 form a core with the twelve pipeline stages of the P6 that runs 16- and 32-bit integer programs in lockstep with an emulator ([results](report/final_report.md)).
 Paging with its TLBs and page walker is in, exceptions and hardware interrupts go through the IDT in 32-bit protected mode,
-and segment registers load in real and protected mode. Real-mode interrupts and IRET work. x87, the code segment limit, task switches,
-the L2 cache and the bus are still missing, so it cannot boot a PC yet.
+and segment registers load in real and protected mode. Real-mode interrupts and IRET work, and so do the common x87 instructions with saving and restoring the state.
+The transcendentals, unmasked x87 exceptions, the code segment limit, task switches, the L2 cache and the bus are still
+missing, so it cannot boot a PC yet.
 
 [Specification](spec/spec.md) · [Implementation plan](plans/implementation_plan.md) ·
 [Test plan](plans/testplan.md) · [Handoff](plans/handoff.md) · [Report](report/final_report.md) · [Tracker #422](https://github.com/hevangel/ai_hw_engineer/issues/422)

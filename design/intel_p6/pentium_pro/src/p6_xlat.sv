@@ -168,7 +168,9 @@ module p6_xlat
                     0: begin l = L_FLD32; fa = FA_PUSH; end
                     2: l = L_FST32;
                     3: begin l = L_FST32; fa = FA_POP; end
+                    4: begin l = L_SYSAS; flt = V_SYS | V_FENV | 10'h20; end           // FLDENV
                     5: begin l = L_SYSM; flt = sy(SX_FLDCW, 0); end
+                    6: begin l = L_SYSAS; flt = V_SYS | V_FENV; end                     // FNSTENV
                     7: l = L_FSTCW;
                     default: flt = V_NOTYET;
                 endcase else case (x.rg)
@@ -179,6 +181,8 @@ module p6_xlat
                         6'o40: begin l = L_FUN; fx = FX_CHS; end
                         6'o41: begin l = L_FUN; fx = FX_ABS; end
                         6'o44: l = L_FTST;
+                        6'o66: begin l = L_FNOP; fa = FA_DEC; end                                    // FDECSTP
+                        6'o67: begin l = L_FNOP; fa = FA_INC; end                                    // FINCSTP
                         6'o45: l = L_FXAM;
                         6'o50: begin l = L_FLDC; fa = FA_PUSH; fc = 32'h3f800000; end                // FLD1
                         6'o56: begin l = L_FLDC; fa = FA_PUSH; end                                   // FLDZ
@@ -191,9 +195,12 @@ module p6_xlat
                     0: begin l = L_FLD64; fa = FA_PUSH; end
                     2: l = L_FST64;
                     3: begin l = L_FST64; fa = FA_POP; end
-                    7: if (x.as) begin l = L_SYSAS; flt = sy(SX_FSTSWM, 0); end else flt = V_NOTYET;
+                    4: begin l = L_SYSAS; flt = V_SYS | V_FENV | 10'h30; end           // FRSTOR
+                    6: begin l = L_SYSAS; flt = V_SYS | V_FENV | 10'h10; end           // FNSAVE
+                    7: begin l = L_SYSAS; flt = sy(SX_FSTSWM, 0); end
                     default: flt = V_NOTYET;
                 endcase else case (x.rg)
+                    0: begin l = L_FNOP; fa = FA_FREE; end
                     2: l = L_FSTR;
                     3: begin l = L_FSTR; fa = FA_POP; end
                     4: begin l = L_FCM; fx = FX_UCOM; end
