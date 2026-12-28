@@ -76,3 +76,34 @@ def check(panel):
     )
     assert s["fault"]
     print("ENIAC §2.3 all 85 cards, partial products and chained multiplication passed")
+
+    switches = [[i * i, i * (i + 1) // 2] for i in range(-2, 102)]
+
+    def table(stages):
+        return panel.control(
+            dict(
+                action="PATCH",
+                stages=stages,
+                passes=1,
+                card21=0,
+                card22=0,
+                switches=switches,
+            )
+        )
+
+    order = list(range(-2, 94)) + [94, 98, 95, 99, 96, 100, 97, 101]
+    for bank in "AB":
+        commands = table(f"TABLE {bank} -2 96\nTABLE {bank} PAIR 8")
+        s = panel.runner.act(commands + ["RUN 104"])
+        assert s["halted"] and not s["fault"] and s["memory"][1] == "100"
+        assert s["cards"] == [[bank, x, switches[x + 2][bank == "B"]] for x in order]
+    switches[0] = [-999999, 999999]
+    s = panel.runner.act(table("TABLE A -2 1\n2 A 3 1\nTABLE B -2 1") + ["RUN 5"])
+    assert s["memory"][3] == "19999000001" and s["cards"] == [
+        ["A", -2, -999999],
+        ["B", -1, 0],
+    ]
+    for off in range(-2, 3):
+        s = panel.runner.act(table(f"TABLE B {off} 1") + ["RUN 1"])
+        assert s["cards"] == [["B", off, switches[off + 2][1]]]
+    print("ENIAC §2.4 checked both banks, signed switches, offsets and scan order")

@@ -414,3 +414,26 @@ footer {
   font-size: 20px;
   color: var(--red);
 }
+
+#scanForm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+#scanForm label {
+  min-width: 120px;
+  max-width: 180px;
+}
+#scanForm select {
+  display: block;
+  padding: 8px;
+  width: 100%;
+  margin-top: 6px;
+}
+#tableDeck {
+  max-height: 10rem;
+  padding: 12px;
+  overflow: auto;
+  color: #27382c;
+  background: #eee1be;
+}

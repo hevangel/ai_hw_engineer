@@ -12,8 +12,21 @@ module system_top(
     wire last = patch[33];
     wire [40:0] sender = mem[source];
     wire [6:0] pass_count = mem[23][6:0];
-    assign observed = 96'(mem[address[4:0]]);
-    assign display = 96'({passes,sent,patch[34] ? mem[12] : mem[2]});
+    logic [24:0] switches [0:207];
+    logic punched;
+    logic [6:0] punched_row;
+    logic punched_bank;
+    wire lookup = patch[35];
+    wire paired = patch[4];
+    wire [2:0] offset = paired ? (sent[0] ? 4 : 0) : patch[3:1];
+    wire [6:0] argument = 7'(mem[1][7:4])*7'd10 + 7'(mem[1][3:0]);
+    wire [6:0] row = argument + 7'(offset);
+    wire [7:0] switch_addr = 8'(row) + (patch[0] ? 8'd104 : 0);
+    wire [24:0] entry = switches[switch_addr];
+    wire [7:0] addr = address[7:0];
+    assign observed = addr < 32 ? 96'(mem[addr[4:0]]) : 96'(switches[addr-32]);
+    assign display = 96'({punched, punched_bank, punched_row, passes,sent,
+                          patch[34] && !punched ? mem[12] : mem[2]});
 
     function automatic logic valid_digits(input logic [39:0] value);
         valid_digits = 1;
@@ -70,8 +83,10 @@ module system_top(
     wire negative = (factor[40] ^ multiplicand[40]) && factor != 0 && multiplicand != 0;
     wire overflow = factor == 41'h10000000000 && multiplicand == 41'h10000000000;
 
-    wire bad_patch = patch[40:35] != 0 || mem[23] == 0 || mem[23] > 99 ||
-        (pc == 7 && !last) || (multiply ? (patch[32:0] != 0 || overflow) :
+    wire bad_lookup = multiply || patch[25:5] != 0 || count == 0 || count > 99 ||
+        patch[3:1] > 4 || (paired && (count[0] || patch[3:1] != 0));
+    wire bad_patch = patch[40:36] != 0 || mem[23] == 0 || mem[23] > 99 ||
+        (pc == 7 && !last) || (lookup ? bad_lookup : multiply ? (patch[32:0] != 0 || overflow) :
         (source == 0 || source > 22 ||
         receivers == 0 || |(receivers & (20'b1 << (source-1))) ||
         count == 0 || count > 99));
@@ -83,11 +98,19 @@ module system_top(
             fault <= 0;
             sent <= 0;
             passes <= 0;
+            punched <= 0;
+            punched_row <= 0;
+            punched_bank <= 0;
         end else if (deposit) begin
-            if (address[4:0] >= 1 && address[4:0] <= 22 && !valid_digits(data[39:0]))
+            if (addr >= 32) begin
+                if (addr >= 240 || data[40:25] != 0 || !valid_digits({16'b0,data[23:0]}))
+                    fault <= 1;
+                else switches[addr-32] <= data[24:0];
+            end else if (address[4:0] >= 1 && address[4:0] <= 22 && !valid_digits(data[39:0]))
                 fault <= 1;
             else mem[address[4:0]] <= data[40:0];
         end else if (step && !halted && !fault) begin
+            punched <= 0;
             if (bad_patch) fault <= 1;
             else if (multiply && sent < 10) begin
                 mem[11] <= {1'b0,next_left[79:40]};
@@ -96,7 +119,13 @@ module system_top(
                 mem[14] <= {1'b0,next_right[39:0]};
                 sent <= sent+1;
             end else begin
-                if (multiply) begin
+                if (lookup) begin
+                    punched <= 1;
+                    punched_row <= row;
+                    punched_bank <= patch[0];
+                    mem[2] <= receive_word(0,{17'b0,entry[23:0]},entry[24]);
+                    if (!paired || sent[0]) mem[1] <= receive_word(mem[1],41'd1,0);
+                end else if (multiply) begin
                     mem[11] <= {negative,corrected};
                     mem[12] <= {1'b0,combined[39:0]};
                     mem[13] <= 0;

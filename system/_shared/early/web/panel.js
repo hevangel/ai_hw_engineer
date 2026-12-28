@@ -213,8 +213,63 @@ function drawMultiplier(s) {
     label(productDigits(11 + 2 * i), 391, y + 35, 24, "#ffca75");
   }
 }
+function tableActive(s) {
+  return (number(memory[24 + s.pc]) & (1n << 35n)) !== 0n;
+}
+function drawTable(s) {
+  const cards = s.cards;
+  const last = cards.at(-1);
+  box(28, 17, 584, 261, "#414940");
+  label(
+    "FUNCTION TABLE   /   " +
+      (last?.[0] || (number(memory[24 + s.pc]) & 1n ? "B" : "A")),
+    165,
+    47,
+    17,
+  );
+  label("CARDS   " + cards.length, 505, 47, 16, "#ffcd80");
+  box(48, 67, 544, 182, "#eee1be");
+  label("ROW", 101, 94, 14, "#473923");
+  label(last ? last[1] : "—", 101, 138, 30, "#473923");
+  label(last && last[2] < 0 ? "M" : "P", 101, 206, 31, "#473923");
+  const digits = last ? String(Math.abs(last[2])).padStart(6, "0") : "";
+  for (let k = 0; k < 6; k++) {
+    const x = 193 + 68 * k;
+    label(digits[k] || "·", x, 100, 25, "#3a352b");
+    for (let d = 0; d <= 9; d++) {
+      if (digits[k] === String(d)) box(x - 9, 111 + 13 * d, 18, 9, "#26332c");
+      else label(d, x, 119 + 13 * d, 11, "#8b805f");
+    }
+  }
+  label("LAST OUTPUT    /    SIX DECIMAL PLACES", 320, 268, 12);
+}
+const tableRows = [];
+function showSetting() {
+  const [a, b] = tableRows[$("switchRow").selectedIndex];
+  $("bankA").value = a;
+  $("bankB").value = b;
+}
 let patchState;
 if (c.fmt === "patch") {
+  $("address").max = 31;
+  for (let x = -2; x <= 101; x++) {
+    tableRows.push([x * x, (x * (x + 1)) / 2]);
+    $("switchRow").add(new Option(x, x));
+  }
+  showSetting();
+  $("switchRow").onchange = showSetting;
+  for (const [i, id] of ["bankA", "bankB"].entries())
+    $(id).oninput = () => {
+      tableRows[$("switchRow").selectedIndex][i] = $(id).valueAsNumber;
+    };
+  $("scanForm").onsubmit = (e) => {
+    e.preventDefault();
+    const bank = $("scanBank").value;
+    $("stages").value = "TABLE " + bank + " -2 96\nTABLE " + bank + " PAIR 8";
+    $("passes").value = 1;
+    $("inspectAcc").value = "2";
+    $("wireForm").requestSubmit();
+  };
   $("eniac").hidden = $("patchLesson").hidden = false;
   for (let i = 1; i <= 20; i++) $("inspectAcc").add(new Option(i, i));
   $("inspectAcc").value = "2";
@@ -230,6 +285,7 @@ if (c.fmt === "patch") {
     e.preventDefault();
     request("PATCH", {
       stages: $("stages").value,
+      switches: tableRows,
       passes: $("passes").valueAsNumber,
       card21: $("card21").valueAsNumber,
       card22: $("card22").valueAsNumber,
@@ -244,6 +300,33 @@ function updatePatch(s) {
   put("answer", value >= 1e10 ? value - 2e10 : value);
   const mul = multiplierActive(s);
   $("productPanel").hidden = !mul;
+  $("tableDeck").hidden = !s.cards.length;
+  put(
+    "tableDeck",
+    s.cards
+      .map(
+        ([bank, row, value], i) =>
+          String(i + 1).padStart(3) +
+          "   " +
+          bank +
+          "  " +
+          String(row).padStart(4) +
+          "   " +
+          String(value).padStart(7),
+      )
+      .join("\n"),
+  );
+  if (tableActive(s)) {
+    put("kind", "Operating manual · §2.4");
+    put("task", "Read the switch settings");
+    put(
+      "lesson",
+      "Each step reads one row and replaces accumulator 2. This card shows the most recent value. Open Function table to compare the readings in order.",
+    );
+    if (s.fault) put("error", "Check the table stage settings.");
+    draw(s);
+    return;
+  }
   if (mul) {
     put("kind", "Operating manual · §2.3");
     put("task", "Build a twenty-digit product");
@@ -775,6 +858,10 @@ function draw(s) {
       label("FRAMES READ    " + format(s.acc), 320, 256, 21);
       break;
     case "patch": {
+      if (tableActive(s)) {
+        drawTable(s);
+        break;
+      }
       if (multiplierActive(s)) {
         drawMultiplier(s);
         break;

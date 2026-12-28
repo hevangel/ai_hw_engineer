@@ -11,6 +11,19 @@ sys.path.insert(0, str(HERE.parent))
 from sim_host import Runner, Simulator, int_field, make_server, serve_forever
 
 
+def eniac_switches(rows):
+    """Load two banks of signed six-place switches, ordered from -2 to 101."""
+    if not isinstance(rows, list) or len(rows) != 104:
+        raise ValueError("The table needs 104 rows")
+    for i, row in enumerate(rows):
+        if not isinstance(row, list) or len(row) != 2:
+            raise ValueError(f"Row {i-2} needs A and B entries")
+        for bank, value in enumerate(row):
+            if type(value) is not int or abs(value) > 999999:
+                raise ValueError(f"Use signed six-digit integers in row {i-2}")
+            yield f"PUT {32+bank*104+i} {int(value<0)}{abs(value):06d}"
+
+
 def eniac_patch(body):
     """Translate labelled patch settings into switch deposits."""
     stages = body.get("stages")
@@ -22,8 +35,34 @@ def eniac_patch(body):
         value = int_field(body, f"card{i}", -9999999999, 9999999999)
         commands.append(f"PUT {i} {int(value < 0)}{value % 10000000000:010d}")
     lines = stages.strip().splitlines()
+    loaded = False
     for i, line in enumerate(lines):
         fields = line.upper().split()
+        if len(fields) == 4 and fields[0] == "TABLE":
+            _, bank, offset, repeat = fields
+            count = int(repeat)
+            if bank not in ("A", "B") or not 1 <= count <= 99:
+                raise ValueError("Choose bank A or B and 1–99 reads")
+            if offset == "PAIR":
+                if count % 2:
+                    raise ValueError("PAIR requires an even read count")
+                selector = 16
+            else:
+                if not -2 <= int(offset) <= 2:
+                    raise ValueError("Table offsets range from −2 to +2")
+                selector = (int(offset) + 2) << 1
+            if not loaded:
+                commands.extend(eniac_switches(body.get("switches")))
+                loaded = True
+            word = (
+                (1 << 35)
+                | ((i == len(lines) - 1) << 33)
+                | (count << 26)
+                | selector
+                | (bank == "B")
+            )
+            commands.append(f"PUT {24+i} {word:x}")
+            continue
         if fields == ["MUL"]:
             word = (1 << 34) | ((i == len(lines) - 1) << 33)
             commands.append(f"PUT {24+i} {word:x}")
@@ -99,6 +138,17 @@ class Panel:
         for row in state["trace"]:
             self.history.append(row)
             sample = int(row[1], 16)
+            if self.config["fmt"] == "patch" and sample & (1 << 63):
+                raw = int(format(sample & ((1 << 41) - 1), "x"))
+                value = raw - 20000000000 if raw >= 10000000000 else raw
+                self.cards.append(
+                    [
+                        "B" if sample & (1 << 62) else "A",
+                        ((sample >> 55) & 127) - 2,
+                        value,
+                    ]
+                )
+                self.cards = self.cards[-200:]
             if self.config["fmt"] == "listing" and sample & 64:
                 self.paper += self.config["charset"][sample & 63]
                 if sample & 128:
@@ -148,6 +198,8 @@ class Panel:
             self.runner.set_running(False)
         if not self.runner.running:
             state["memory"] = sim.command("WINDOW")["trace"]
+            if self.config["fmt"] == "patch":
+                state["memory"] = state["memory"][:32]
             watch = self.config["watch"]
             if watch >= len(state["memory"]):
                 state["watched"] = sim.command(f"GET {watch}")["word"]
@@ -242,6 +294,8 @@ class Panel:
             if not isinstance(body.get("word"), str):
                 raise ValueError("Expected hexadecimal digits")
             word = int(body["word"], 16)
+            if c["fmt"] == "patch" and addr >= 32:
+                raise ValueError("Use the function table editor for switch settings")
             if c["fmt"] == "patch" and 1 <= addr <= 22:
                 if any(ch not in "0123456789" for ch in f"{word:x}"):
                     raise ValueError(

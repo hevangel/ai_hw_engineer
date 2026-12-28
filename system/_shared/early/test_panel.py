@@ -300,6 +300,17 @@ def capture(root, browser):
             page.screenshot(
                 path=root / "assets/multiplier.jpg", quality=92, full_page=True
             )
+            page.click("#switchPanel summary")
+            page.click("#scanForm button")
+            wait("#kind", "Operating manual · §2.4")
+            page.click("#switchPanel summary")
+            page.click("#run")
+            wait("#status", "Stopped")
+            wait("#answer", "10201")
+            page.mouse.move(0, 0)
+            page.screenshot(
+                path=root / "assets/function-table.jpg", quality=92, full_page=True
+            )
         if c["id"] == "ibm_650":
             page.click("#deck")
             wait("#task", "Punch a table")
@@ -337,6 +348,20 @@ def capture(root, browser):
             page.click("#run")
             wait("#status", "Stopped")
             wait("#product", str(1111111111 * -8888888889))
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            page.click("#reset")
+            wait("#count", "0")
+            page.click("#switchPanel summary")
+            page.select_option("#switchRow", "101")
+            page.fill("#bankA", "-25")
+            page.click("#scanForm button")
+            wait("#kind", "Operating manual · §2.4")
+            page.click("#step")
+            wait("#answer", "4")
+            page.click("#run")
+            wait("#status", "Stopped")
+            wait("#answer", "-25")
+            assert len(page.inner_text("#tableDeck").splitlines()) == 104
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
             page.click("#reset")
             wait("#count", "0")

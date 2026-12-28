@@ -24,3 +24,9 @@ Section 2.3 on pages 8–9 gives 85 card settings and a choice of ten- or twenty
 All 85 settings passed. The [card 82 capture](../assets/multiplier.jpg) shows the largest positive pair. The regression also checks the first partial products, zero, the unrepresentable positive overflow, 100 seeded random signed pairs, consecutive MUL stages and transmission of the low half to a later stage. Browser checks cover card 82 at desktop width and negative card 83 at phone width.
 
 The model uses ten digit steps and one combination step. These are functional boundaries. Timing, rounding and mechanical card handling remain unverified.
+
+## Function table
+
+The §2.4 scan produced 104 readings on each of banks A and B. The test compared every bank, row and value against the expected order, including the alternating final eight reads. Separate programs exercised offsets −2 through +2, signed six-digit switches and forwarding a table result to another accumulator.
+
+The [desktop capture](../assets/function-table.jpg) shows the last square. The narrow browser test changed row 101 to −25, checked the first square and verified the changed final result and deck length. The host renders a simplified output card and retains the last 200 records. No physical punch timing is claimed.

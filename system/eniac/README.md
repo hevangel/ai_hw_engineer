@@ -49,10 +49,20 @@ C2 A 10 1
 MUL
 ```
 
+## Scan a function table
+
+![The last of 104 function-table readings on the ENIAC panel](assets/function-table.jpg)
+
+Open **Function table**, select A and press **Load scan**. Close the editor and press **Run** to reproduce the screenshot. Reopen it to inspect the 104 output cards. We supplied squares in A and triangular numbers in B. The [manual’s §2.4](https://bitsavers.trailing-edge.com/pdf/univOfPennsylvania/eniac/ENIAC_Operating_Manual_Jun46.pdf#page=12) describes how to check the settings and leaves the actual values to the operator.
+
+Accumulator 1 supplies the argument. The first 96 reads use an offset of −2, covering rows −2 through 93. The last four arguments each get two reads, one at −2 and one at +2. That visits rows 94, 98, 95, 99, 96, 100, 97 and 101. The last card shows 101² = 10,201.
+
+Choose row 101 and change A to −25. Load the scan again and run to verify your change. The editor keeps draft settings in this tab until you reload the page. To use the switches in another calculation, enter `TABLE B 0 5` as a program stage. Each read replaces accumulator 2 and advances the argument.
+
 ## Verification and boundaries
 
 Run `system/eniac/scripts/run_all.sh --capture` with Chromium and Python Playwright to reproduce the checks and screenshot. [The independent test](tb/accumulators.py) checks all twenty readings after every transmission.
 
-The [SystemVerilog](src/system_top.sv) implements a restricted stepper, signed decimal accumulator bank and full-precision multiplier. A broadcast takes one step. Multiplication takes ten digit steps and one combination step. The two constants stand in for card input. The physical reader, independent concurrent chains, product rounding, divider, function tables and pulse timing remain open. The panel is an interpretation of the accumulator front view.
+The [SystemVerilog](src/system_top.sv) implements a restricted stepper, a signed decimal accumulator bank, a full-precision multiplier and one two-bank function table. A broadcast takes one step. Multiplication takes ten digit steps and one combination step. The two constants stand in for card input. The physical reader, independent concurrent chains, product rounding, divider, two additional function tables and pulse timing remain open. The panel is an interpretation of the accumulator front view.
 
 [Specification](spec/spec.md) · [Implementation plan](plans/implementation_plan.md) · [Test plan](plans/testplan.md) · [Results](report/final_report.md) · [Shared host](../_shared/early/README.md)
