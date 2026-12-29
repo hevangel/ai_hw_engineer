@@ -1,0 +1,65 @@
+// Pentium Pro package at the transaction boundary. RESET follows V3 table
+// 8-1. The L2 tag sweep completes before the first reset-vector fetch.
+module p6_chip
+    import p6_pkg::*;
+#(parameter int L2_KB = 256, parameter int IOQ = 4) (
+    input  logic clk, rst_n,
+    input  logic intr, nmi,
+    input  logic [7:0] intr_vec,
+    output logic inta, ferr_n, halted,
+    output logic [31:0] vector, vector_eip, cr2,
+    output logic [3:0] pf_err,
+    output logic io_v, io_write,
+    output logic [15:0] io_port,
+    output logic [1:0] io_size,
+    output logic [31:0] io_wdata,
+    input  logic io_ready,
+    input  logic [31:0] io_rdata,
+    output logic req, own, write_line,
+    output logic [2:0] id,
+    output logic [35:3] pa,
+    input  logic grant, rsp, shared_line,
+    input  logic [1:0] response,
+    input  logic [2:0] rid,
+    input  logic [63:0] data_in,
+    input  logic snoop, invalidate,
+    input  logic [35:5] snoop_pa,
+    output logic snoop_ready, snoop_done, hit, hitm, data_v, intervention,
+    output logic [1:0] beat,
+    output logic [63:0] data_out,
+    input  logic data_ready
+);
+    sys_t rst_sys;
+    always_comb begin
+        rst_sys = '0;
+        rst_sys.efl = 2; rst_sys.fcw = 16'h037f;
+        rst_sys.sel[1] = 16'hf000;
+        rst_sys.base[1] = 32'hffff0000;
+        for (int i = 0; i < 6; i++) begin
+            rst_sys.limit[i] = 32'hffff;
+            rst_sys.attr[i] = 4'b0011;
+        end
+    end
+    logic ready;
+    logic rq_v, rq_own, rq_ready, rs_v, rs_shared, ev_v, ev_ready;
+    logic sn_v, sn_inv, sn_hitm, irq_v, irq_ready, irs_v, iinv_v;
+    logic [1:0] rq_id, rs_id, rs_chunk, irs_chunk;
+    logic [35:3] rq_pa, irq_pa;
+    logic [35:5] ev_pa, sn_pa, iinv_pa;
+    logic [63:0] rs_d, irs_d;
+    logic [255:0] ev_d, sn_d;
+    logic brq_v, brq_own, brq_ready, brs_v, brs_shared, bwb_v, bwb_ready;
+    logic [2:0] brq_id, brs_id;
+    logic [35:3] brq_pa;
+    logic [1:0] brs_chunk;
+    logic [63:0] brs_d;
+    logic [35:5] bwb_pa, bsn_pa;
+    logic [255:0] bwb_d, bsr_d;
+    logic bsn_v, bsn_inv, bsn_ready, bsr_v, bsr_hit, bsr_hitm;
+
+    /* verilator lint_off PINCONNECTEMPTY */
+    p6_core #(.POWER_ON(1)) core (.*, .rst_n(rst_n && ready), .rst_eip(32'hfff0), .sn_hit());
+    /* verilator lint_on PINCONNECTEMPTY */
+    p6_l2 #(.SETS(L2_KB * 8)) l2 (.*);
+    p6_bus #(.IOQ(IOQ)) bus (.*);
+endmodule

@@ -297,6 +297,9 @@ module p6_flow_ref
             end
             8'he2: begin put(ADDR(ECX, -32'd1)); jump(X_JNZ, R(ECX, aw), 0); end
             8'he3: jump(X_JZ, R(ECX, aw), 0);
+            [8'he4:8'he7], [8'hec:8'hef]:
+                put(F({14'b0, x.op[3] ? 8'd0 : x.imm[7:0], 6'h18, x.op[3], x.op[1],
+                       x.op[0] ? (x.os ? 2'd3 : 2'd2) : 2'd1}));
             8'he8: begin push(v, SI(nip)); jump(X_JMP, no, 0); bt = BT_CALL; end
             8'he9, 8'heb: jump(X_JMP, no, 0);
             8'hf4: put(F(V_HLT));

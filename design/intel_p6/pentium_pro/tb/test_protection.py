@@ -53,6 +53,14 @@ def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000):
         put(0x4040, "inc ebx; cmp ebx,2; jne 0x4040; cmp edx,2; jne bad; hlt; bad: ud2")
     if name.startswith("vm86_"):
         put(0x5100, bytes.fromhex("43 cd 30 0f 0b"))
+    if name.startswith("io_user"):
+        # 32-bit TSS with bitmap at 68h. Port 87h straddles two bytes.
+        struct.pack_into("<H", mem, 0x2666, 0x68)
+        if name != "io_user_short":
+            struct.pack_into("<H", mem, 0x1050, 0x79)
+        if name == "io_user_deny":
+            mem[0x2679] = 1
+        put(0x5100, "in ax,0x87; int 0x30; ud2")
     if name == "inner_call":
         struct.pack_into("<HHBBH", mem, 0x1800 + 8*vector, 0x5200, 8, 0, 0xee, 0)
         put(0x5200, "cmp ebx,1; jne bad; hlt; bad: ud2")
@@ -255,3 +263,22 @@ image("branch_step", "mov ecx,0x1d9; xor edx,edx; mov eax,3; wrmsr; "
 image("branch_exception", enable_lbr + "jmp 0x4040", 6,
       msr_equal(0x1dd, 0x400e) + msr_equal(0x1de, 0x4040)
       + msr_equal(0x1db, 0x4040) + msr_equal(0x1dc, 0x5000) + "hlt; bad: ud2")
+
+# The two bench ports delay acceptance and update only the selected bytes.
+image("io_immediate", "mov eax,0x12345678; out 0x80,eax; mov eax,0xabcdef98; "
+      "out 0x80,al; mov al,0; in al,0x80; cmp eax,0xabcdef98; jne bad; "
+      "in eax,0x80; cmp eax,0x12345698; jne bad; hlt; bad: ud2", 13, "ud2")
+image("io_dx", "mov edx,0xfe001234; mov eax,0x12345678; out dx,eax; "
+      "mov eax,0xabcdef98; out dx,ax; xor ax,ax; in ax,dx; "
+      "cmp eax,0xabcdef98; jne bad; in eax,dx; cmp eax,0x1234ef98; jne bad; "
+      "hlt; bad: ud2", 13, "ud2")
+image("io_break", "mov eax,8; mov cr4,eax; mov eax,0x80; mov dr1,eax; "
+      "mov eax,0x200004; mov dr7,eax; out 0x80,al; inc ebx", 1,
+      "test ebx,ebx; jnz bad; mov eax,dr6; test eax,2; jz bad; hlt; bad: ud2")
+for action in ("allow", "deny", "short"):
+    allowed = action == "allow"
+    image("io_user_" + action, "mov eax,0x50; ltr ax; push 0x23; push 0xa000; "
+          "push 2; push 0x43; push 0x5100; iretd", 0x30 if allowed else 13,
+          ("cmp ax,0xffff; jne bad; cmp dword ptr [esp],0x5105" if allowed else
+           "cmp dword ptr [esp],0; jne bad; cmp dword ptr [esp+4],0x5100")
+          + "; jne bad; hlt; bad: ud2", gate=0xee if allowed else 0x8e)

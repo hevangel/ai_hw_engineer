@@ -2,7 +2,7 @@
 // buffer and reservation station.
 module p6_ooo
     import p6_pkg::*;
-#(parameter int ROB_N = 40, parameter int RS_N = 20, parameter bit INORDER = 0) (
+#(parameter int ROB_N = 40, parameter int RS_N = 20, parameter bit INORDER = 0, parameter bit POWER_ON = 0) (
     input  logic          clk, rst_n,
     input  logic [ROB_N-1:0] code_store,        // store data tags that may modify fetched code
     input  uop_t [2:0]    q,
@@ -63,7 +63,7 @@ module p6_ooo
     iss_t [2:0] in;
 
     p6_rat #(.ROB_N(ROB_N)) u_rat (.*, .s_take(take));
-    p6_rob #(.ROB_N(ROB_N)) u_rob (.*, .al_n(q_pop));
+    p6_rob #(.ROB_N(ROB_N), .POWER_ON(POWER_ON)) u_rob (.*, .al_n(q_pop));
     assign empty = room == 7'(ROB_N) && s_v == 0;
     always_comb for (int i = 0; i < 3; i++) begin
         in[i].v = s_v[i]; in[i].tag = s_tag[i]; in[i].u = s_u[i];

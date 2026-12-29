@@ -261,3 +261,12 @@ passed in lockstep with randomized memory waits. The separate bus tests
 passed at IOQ=1 and IOQ=4. The updated decoder matched 1,169,867 micro-ops
 in the same 643,840-instruction sweep. Lint, the ROB control proof and
 generic synthesis of the bus, system and core wrappers passed.
+
+### Package reset and scalar I/O
+
+The package test (`scripts/run_reset.sh`) passed in 2,400 core clocks with a
+256 KiB L2, including tag initialization, 12 line reads and four I/O transfers.
+The ROM enters protected mode and halts at F012Bh. All 74 directed images
+passed with the transaction bus, including last-branch recording, branch
+stepping, scalar I/O and user-mode TSS bitmap checks. Both package sizes
+passed lint. The 512 KiB configuration has no reset timing result yet.

@@ -113,6 +113,10 @@ module p6_xlat
             8'he1: begin l = L_LOOPE; br = 1; direct = 1; end
             8'he2: begin l = L_LOOP; br = 1; direct = 1; end
             8'he3: begin l = L_JCXZ; br = 1; direct = 1; end
+            [8'he4:8'he7], [8'hec:8'hef]: begin
+                l = L_SYS;
+                flt = V_IO | {6'b0, x.op[3], x.op[1], !x.op[0] ? 2'd1 : x.os ? 2'd3 : 2'd2};
+            end
             8'he8: begin l = L_CALL; br = 1; direct = 1; bt = BT_CALL; end
             8'he9, 8'heb: begin l = L_JMP; br = 1; direct = 1; bt = BT_JUMP; end
             8'hf4: flt = V_HLT;

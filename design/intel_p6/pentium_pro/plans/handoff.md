@@ -31,7 +31,7 @@ repository; these historical measurements predate the latest system changes.
 
 ## Remaining work
 
-1. Task switching, I/O breakpoints, virtual interrupt extensions and memory types.
+1. Task switching, string I/O, virtual interrupt extensions and memory types.
 2. Verify x87 rounding, unmasked responses and latency against hardware. FXCH takes a sequencer clock.
 3. External pin timing, error signaling and interrupt acknowledge.
 4. Local APIC, machine check and remaining PMU events.
@@ -49,7 +49,9 @@ Open points in what exists:
 
 ## Where the missing parts connect
 
-In `src/p6_core.sv`:
+Start at `src/p6_chip.sv` for the package, including the power-on state, bus
+and I/O port handshakes. The lockstep bench instantiates `src/p6_core.sv`
+separately for configurable initial register and memory state.
 
 - `rst_sys` is the system state after reset, from the bench; `p6_sys` holds it from then on. An instruction that needs the
   system unit is a micro-op of port `P_NONE` with a code (`V_SYS | {field, SY_*}`), after one that puts its operand in T0.
@@ -65,6 +67,7 @@ The manuals are linked in the specification; keep them out of the repository.
 
 | Command | Purpose | Time on 4 cores |
 |---|---|---|
+| `scripts/run_reset.sh` | ROM through protected-mode stack and I/O transfers | varies |
 | `scripts/run_lint.sh` | Lint with `-Wall` | seconds |
 | `scripts/build_core.sh core` | Lockstep bench in `work/core` | 30 s |
 | `tb/test_paging.sh work/core/lockstep 30` | Programs with paging | about 2 min |

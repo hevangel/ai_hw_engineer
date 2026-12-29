@@ -123,7 +123,7 @@ module p6_fill
             N_SH: u.imm = x.op[4] ? 32'd1 : x.imm;
             N_CC: u.imm = {28'b0, x.op[3:0]};
             N_SEL: u.imm = {16'b0, sys.sel[x.rg]};
-            N_FLT: u.imm = {22'b0, flt};
+            N_FLT: u.imm = {14'b0, flt[9:4] == V_IO[9:4] && !flt[3] && |flt[1:0] ? x.imm[7:0] : 8'd0, flt};
             N_DISP: u.imm = x.disp;
             N_TGT: u.imm = tgt;
             N_IND: u.imm = x.hit ? x.tgt - sys.base[1] : nip;

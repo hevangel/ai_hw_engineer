@@ -22,7 +22,25 @@ Where they disagree, Intel's manuals win over MPR and FOG. FOG supplies measured
 ## Chip boundary
 
 The package holds two dies: the processor and its L2 cache (V2 table 2-1). The RTL models both.
-Parameter `L2_KB` is 256 (default) or 512. Default ratio 5/2, 60 MHz bus: the 150 MHz part.
+The synthesizable `p6_chip` contains the core, L2 and transaction bus. Parameter
+`L2_KB` is 256 (default) or 512. The 150 MHz part has a 60 MHz bus. The current
+handshake interface uses the core clock throughout.
+
+### Reset and I/O
+
+The package starts in real mode at F000:FFF0 with a hidden CS base of
+FFFF0000h (V3 table 8-1). EDX matches CPUID.1, EAX indicates a successful
+self-test and CR0 reads 60000010h. Cache disable and no-write-through are
+register state only. The test bench can separately inject a program state
+directly into `p6_core` for lockstep testing.
+
+IN and OUT accept an immediate port number or DX. On `io_v && io_ready` the
+device accepts one transfer of 1, 2 or 4 bytes (`io_size` is log2 of bytes).
+An input updates only the selected low bytes of EAX. After draining older
+stores, the sequencer checks the permission bitmap in the 32-bit TSS when
+CPL exceeds IOPL or the processor is in virtual-8086 mode. A missing or
+denied permission raises #GP before the device sees a request. INS and OUTS,
+including their repeat forms, remain open.
 
 ## Pipeline
 
@@ -232,7 +250,7 @@ comparison with earlier results.
 ## Real mode and POPF
 
 With CR0.PE clear and a 16-bit code segment, interrupts and exceptions go through the vector table (IDTR, at reset
-0 with limit 3FFh): FLAGS, CS and IP are pushed, IF and TF cleared. IRET returns, with either operand size. POPF
+0 with limit FFFFh in the package and 3FFh in the real-mode lockstep bench): FLAGS, CS and IP are pushed, IF and TF cleared. IRET returns, with either operand size. POPF
 loads the flags the privilege level may change. Task gates and hardware task switches remain open.
 
 ## Debug exceptions
@@ -244,7 +262,8 @@ Execution breakpoints compare at the ROB head. A fault saves RF so IRETD can
 resume for one instruction. Load and store address micro-ops record byte-range
 matches by ROB tag and only retiring accesses contribute to a data trap.
 When breakpoints are enabled retirement is restricted to one instruction per
-clock. I/O breakpoints and data accesses internal to the sequencer remain open.
+clock. CR4.DE enables I/O breakpoints on completed IN and OUT operations.
+Data accesses internal to the sequencer remain open.
 
 ## Architecture beyond the Pentium
 
@@ -293,7 +312,7 @@ The RTL marks each with `ASSUMPTION Pn`.
 | P19 | A PDPTE register is loaded at its first use after CR3 was written | V3 3.8 loads all four with CR3; to change with MOV CR3 |
 | P20 | A read-modify-write of a missing page reports a read (W/R = 0), because its load faults first | Not checked against a processor |
 | P21 | Delivery, IRET and the system instructions are sequenced by `p6_sys` and not by microcode | A design choice; only the clock counts differ |
-| P22 | The interrupt vector is on `intr_vec` in the clock of `inta` | The acknowledge cycles belong to the bus unit, which is missing |
+| P22 | The interrupt vector is on `intr_vec` in the clock of `inta` | The bus agent does not model interrupt acknowledge cycles |
 | P27 | The second-level cache replaces by a tree of three bits per set | Not published for the second level |
 | P26 | A fault in the middle of FRSTOR leaves the registers already read; the environment is taken over at the end | V2 does not describe the partial state |
 | P25 | FCMOVcc is one micro-op with two registers and the flags | The P6 takes two. Only the count differs |

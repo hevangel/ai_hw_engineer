@@ -4,7 +4,7 @@
 // table is only reset when the branch retires, as in the P6.
 module p6_rob
     import p6_pkg::*;
-#(parameter int ROB_N = 40) (
+#(parameter int ROB_N = 40, parameter bit POWER_ON = 0) (
     input  logic          clk, rst_n,
     input  logic [ROB_N-1:0] code_store,        // store data tags that may modify fetched code
     // Allocation, by the alias table
@@ -271,7 +271,9 @@ module p6_rob
         head <= add(head, 7'(rn));
         cnt <= c - 7'(rn);
         if (clear) begin cnt <= 0; bnd <= 1; end
-        if (!rst_n) begin head <= 0; cnt <= 0; bnd <= 1; af <= 0; rrf <= '0; end
+        if (!rst_n) begin head <= 0; cnt <= 0; bnd <= 1; af <= 0; rrf <= '0;
+            if (POWER_ON) rrf[2][31:0] <= 32'h617;  // same signature as CPUID.1
+        end
     end
 `ifdef FORMAL
     `include "p6_rob.svh"

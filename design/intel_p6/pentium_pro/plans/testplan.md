@@ -49,3 +49,12 @@ and snoop intervention under backpressure. For the integrated path run
 `python3 tb/test_protection.py work/bus/lockstep`. Include execution breakpoints
 across IRETD, aliases with both CR4.DE values, GD and a watchpoint spanning
 the end of an unaligned write. Check that a skipped load cannot raise #DB.
+
+## Package startup and I/O
+
+`scripts/run_reset.sh` assembles `tb/reset.S` into a ROM and runs it through
+`p6_chip` with a delayed bus agent in `tb/reset.cpp`. Check the first line address,
+the sequence and widths of all four port transfers, and final HLT. A failure in
+the ROM halts before all four transfers. The directed core tests also check
+partial-register inputs, TSS bitmap boundaries, access denial, I/O breakpoints,
+control-flow single stepping and the last branch and exception register pairs.

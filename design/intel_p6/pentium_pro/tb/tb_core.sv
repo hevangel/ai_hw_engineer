@@ -66,6 +66,24 @@ module tb_core
     logic [1:0] c_rq_id, c_rs_id, c_rs_chunk, c_irs_chunk; logic [35:3] c_rq_pa, c_irq_pa; logic [63:0] c_rs_d, c_irs_d;
     logic [35:5] c_ev_pa, c_sn_pa, c_iinv_pa; logic [255:0] c_ev_d, c_sn_d;
     logic core_rst_n;
+    // Two loopback ports with two wait states. Leave other ports high.
+    logic io_v, io_write, io_ready;
+    logic [1:0] io_size, io_wait;
+    logic [15:0] io_port;
+    logic [31:0] io_wdata, io_rdata;
+    logic [1:0][31:0] loopback;
+    assign io_ready = io_wait == 2;
+    assign io_rdata = io_port == 16'h80 ? loopback[0] : io_port == 16'h1234 ? loopback[1] : '1;
+    always_ff @(posedge clk) begin
+        if (!core_rst_n) begin loopback <= 0; io_wait <= 0; end
+        else if (io_v && !io_ready) io_wait <= io_wait + 1;
+        else begin
+            io_wait <= 0;
+            if (io_v && io_write && io_port inside {16'h80, 16'h1234})
+                for (int i = 0; i < 4; i++) if (i < (1 << io_size))
+                    loopback[io_port[12]][8*i +: 8] <= io_wdata[8*i +: 8];
+        end
+    end
     assign l2_on = L2;
     assign core_rst_n = rst_n && l2_ready;
     p6_core #(.BP(BP), .DECODERS(DECODERS), .INORDER(INORDER), .MSHR(MSHR), .FORWARD(FORWARD)) dut (.*, .rst_n(core_rst_n),

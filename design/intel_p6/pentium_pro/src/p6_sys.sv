@@ -21,10 +21,17 @@
 // Not there: task gates and task switches. These stop the core.
 module p6_sys
     import p6_pkg::*;
-(
+#(parameter bit POWER_ON = 0) (
     input  logic          clk, rst_n,
     input  sys_t          rst_sys,               // state after reset
     output sys_t          sys,
+    // A port access remains stable until accepted, after all older stores.
+    output logic          io_v, io_write,
+    output logic [15:0]   io_port,
+    output logic [1:0]    io_size,               // log2(bytes)
+    output logic [31:0]   io_wdata,
+    input  logic          io_ready,
+    input  logic [31:0]   io_rdata,
     // Interrupts
     input  logic          intr,
     input  logic [7:0]    intr_vec,
@@ -43,6 +50,7 @@ module p6_sys
     output logic          halted_if0,            // HLT with interrupts off: only NMI wakes it
     // The oldest micro-op
     input  logic          fault,
+    input  logic [7:0]    port_imm,
     input  logic [9:0]    code,                  // vector, V_SOFT | vector, V_SYS | {field, SY_*}
     input  logic [3:0]    f_err,                 // page fault: {RSVD, U, W, P}
     input  logic [31:0]   f_cr2,
@@ -123,7 +131,7 @@ module p6_sys
         POPC, RCS, ROUT, RSS, RACC1, RACC2, RET,
         DTR, LDTR, TRD, CPU_WRITE, DONE, SHUT, HALT, RSSC,
         SEG, SEGD, SEGC, FAR, FARD, FARP, FARC, RINT, RPUSH, RDONE,
-        FTAG, FENV, FENVD, FREG, FREGD, FREGH, FEND, VMSP, VMDS, VMGS, VMPUSH, MATH
+        FTAG, FENV, FENVD, FREG, FREGD, FREGH, FEND, VMSP, VMDS, VMGS, VMPUSH, MATH, IO_MAP, IO_BITS, IO_ACCESS
     } st_t;
     st_t st, ret;
 
@@ -134,6 +142,10 @@ module p6_sys
     logic [31:0] table_offset;
     logic [15:0] gdt_limit, idt_limit;
     logic [31:0] tr_limit;
+    logic tss32;
+    logic [16:0] bitmap_offset;
+    logic [15:0] port_mask;
+    logic [3:0] io_match;
     logic [5:0][15:0] sel;
     logic [5:0][1:0]  sdpl;                      // of the descriptor in each
     logic [5:0]       sconf;                     // ... conforming code: kept by an outward return
@@ -221,6 +233,16 @@ module p6_sys
         assign execute_enabled[i] = |dr7[i*2 +: 2] && dr7[16+i*4 +: 2] == 0;
         assign debug_match[i] = execute_enabled[i] && !eflh[2] && dr[i] == base[1] + head_eip;
     end
+    // CR4.DE enables port breakpoints (DR7 R/W = 10).
+    always_comb begin
+        logic [15:0] mask, lower;
+        for (int i = 0; i < 4; i++) begin
+            mask = 16'(dr7[18+4*i +: 2]);
+            lower = dr[i][15:0] & ~mask;
+            io_match[i] = cr4[3] && |dr7[2*i +: 2] && dr7[16+4*i +: 2] == 2 &&
+                          (lower - io_port < (16'd1 << io_size) || io_port - lower <= mask);
+        end
+    end
     assign hold = (cr0[0] || real_) && st == IDLE && !sti_shadow && (step_pending || |data_pending || intr_req || nmi_req || |debug_match);
     assign shadow = sti_shadow || tf || |execute_enabled || |data_enabled;
     logic accept;                                // the interrupt is taken in this clock
@@ -234,6 +256,12 @@ module p6_sys
     logic [3:0]  mlen, mdone;
     logic        mwr, msup;
     logic [63:0] mwd, mrd;
+    assign io_v = st == IO_ACCESS;
+    assign io_size = rcode[1:0] - 1;
+    assign io_write = rcode[2];
+    assign io_wdata = eax;
+    assign bitmap_offset = {1'b0, mrd[15:0]} + {4'b0, io_port[15:3]};
+    assign port_mask = (io_size == 0 ? 16'h1 : io_size == 1 ? 16'h3 : 16'hf) << io_port[2:0];
     logic [35:12] mpa;
     logic [31:0] cur;
     logic [3:0]  off, piece;
@@ -469,6 +497,11 @@ module p6_sys
         if (st == SEGC && sop == SY_POPSR) begin reg_we = 1; reg_d = spv(osize); end
         if (st == SEGC && sop == SY_LSEG) begin reg_we = 1; reg_r = rdst; reg_d = t0; reg_w16 = !wide; end
         if (st == FARC && sop == SY_CALLF) reg_we = 1;
+        if (io_v && io_ready && !io_write) begin
+            reg_we = 1; reg_r = 0;
+            reg_d = io_size == 0 ? {eax[31:8], io_rdata[7:0]} :
+                    io_size == 1 ? {eax[31:16], io_rdata[15:0]} : io_rdata;
+        end
         if (st == CPU_WRITE) begin
             reg_we = 1; reg_r = {3'b0, cpu_reg}; reg_d = cpu_data[cpu_reg];
         end
@@ -505,6 +538,7 @@ module p6_sys
         // A single instruction may retire over several cycles. Accumulate
         // matches only from committed accesses and drop them on a fault.
         data_partial <= data_partial | data_match;
+        if (io_v && io_ready) data_partial <= io_match;
         if (retired || (st == DONE && ev == 1)) begin
             data_pending <= data_partial | data_match;
             data_partial <= 0;
@@ -534,6 +568,7 @@ module p6_sys
                 else begin rcode <= 10'd1; hw <= 0; dr6[3:0] <= debug_match; end
             end else if (fault && (cr0[0] || real_ || (code[9:8] == 2'b01 && code[7:0] != 0))) begin
                 sti_shadow <= 0; hw <= 0;
+                io_port <= code[3] ? edx[15:0] : {8'b0, port_imm};
                 rcode <= code; reip <= eip; rnext <= next; rdst <= dst; wide <= osz == 2; rseg <= oseg; ra16 <= a16; dlv <= 0; swi <= 0; st <= DRAIN;
                 if (code == {2'b0, 8'd14}) begin cr2 <= f_cr2; pf_err <= f_err; end
             end
@@ -550,6 +585,12 @@ module p6_sys
                 default: begin                   // system instructions
                     st <= DONE; go_la <= base[1] + rnext; ev <= 1; ev_eip <= reip;
                     if (rcode >= V_MATH) begin ev <= 0; st <= MATH; end
+                    else if (rcode[9:4] == V_IO[9:4] && |rcode[1:0]) begin
+                        ev <= 0;
+                        if (!cr0[0] || (!vm && cpl <= iopl)) st <= IO_ACCESS;
+                        else if (!tss32 || tr_limit < 103) `RAISE(8'd13, 32'd0)
+                        else `ACCESS(tr_base + 102, 4'd2, 1'b0, 64'd0, 1'b1, IO_MAP)
+                    end
                     else if (rcode[9:4] == V_FROM_DR[9:4]) begin
                         if (dr_alias_fault) begin ev <= 0; `RAISE(8'd6, 32'd0) end
                         else if (dr7[13]) begin
@@ -634,6 +675,13 @@ module p6_sys
             endcase
 
             // EAX, ECX, EDX, EBX for CPUID. Other reads write EDX:EAX.
+            // V2, I/O permission bit map. A port can span two permission bytes. The second
+            // byte must be within the TSS even for a single-byte access.
+            IO_MAP: if (32'(bitmap_offset) + 1 > tr_limit) `RAISE(8'd13, 32'd0)
+                    else `ACCESS(tr_base + 32'(bitmap_offset), 4'd2, 1'b0, 64'd0, 1'b1, IO_BITS)
+            IO_BITS: if (|(mrd[15:0] & port_mask)) `RAISE(8'd13, 32'd0)
+                     else st <= IO_ACCESS;
+            IO_ACCESS: if (io_ready) begin ev <= 1; st <= DONE; end
             MATH: if (math_done) begin ev <= 1; st <= DONE; end
             CPU_WRITE: if (cpu_reg == (rcode == V_CPUID ? 3 : 2)) begin
                 ev <= 1; st <= DONE;
@@ -980,7 +1028,7 @@ module p6_sys
                 if (mrd[44] || (mrd[43:40] & 4'b0111) != 4'b0001 || mrd[41]) `RAISE(8'd13, sel_err(nsel, 1'b0))
                 else if (!mrd[47]) `RAISE(8'd11, sel_err(nsel, 1'b0))
                 else begin
-                    tr_base <= dbase(mrd); tr_limit <= mrd[55] ? {mrd[51:48], mrd[15:0], 12'hfff} : {12'b0, mrd[51:48], mrd[15:0]};
+                    tss32 <= mrd[43]; tr_base <= dbase(mrd); tr_limit <= mrd[55] ? {mrd[51:48], mrd[15:0], 12'hfff} : {12'b0, mrd[51:48], mrd[15:0]};
                     // the descriptor becomes busy
                     `ACCESS(gsel + 32'd5, 4'd1, 1'b1, {56'b0, mrd[47:42], 1'b1, mrd[40]}, 1'b1, DONE)
                     ev <= 1; ev_eip <= reip;
@@ -993,14 +1041,18 @@ module p6_sys
             data_pending <= 0; data_partial <= 0;
             dr <= 0; dr6 <= 32'hffff0ff0; dr7 <= 32'h400;
             step_before <= 0; step_pending <= 0; fcw <= rst_sys.fcw; st <= IDLE; dlv <= 0; swi <= 0; hw <= 0; nmi_q <= 0; nmi_pend <= 0; nmi_blk <= 0; sti_shadow <= 0; cr2 <= 0; pf_err <= 0;
-            cr0 <= {26'b0, rst_sys.ne, 5'h10} | {28'b0, rst_sys.ts, rst_sys.em, rst_sys.mp, rst_sys.pe} | {rst_sys.pg, 14'b0, rst_sys.wp, 16'b0};
+            cr0 <= POWER_ON ? 32'h60000010 : {26'b0, rst_sys.ne, 5'h10} | {28'b0, rst_sys.ts, rst_sys.em, rst_sys.mp, rst_sys.pe} | {rst_sys.pg, 14'b0, rst_sys.wp, 16'b0};
             cr4 <= {24'b0, rst_sys.pge, 1'b0, rst_sys.pae, rst_sys.pse, 4'b0};
             cr3 <= rst_sys.cr3; base <= rst_sys.base; cs32 <= rst_sys.cs32; ss32 <= rst_sys.ss32;
             eflh <= rst_sys.efl[31:14]; iopl <= rst_sys.efl[13:12]; ifl <= rst_sys.efl[9]; tf <= rst_sys.efl[8];
             cpl <= rst_sys.user ? 2'd3 : 2'd0;
             sel <= rst_sys.sel; sconf <= '0; slim <= rst_sys.limit; sattr <= rst_sys.attr;
             for (int s = 0; s < 6; s++) sdpl[s] <= rst_sys.sel[s][1:0];
-            ldt_base <= 0; ldt_limit <= 0; gdt_base <= 0; idt_base <= 0; tr_base <= 0; gdt_limit <= 0; idt_limit <= rst_sys.cs32 ? 16'h0 : 16'h3ff; tr_limit <= 0;
+            tss32 <= 0; io_port <= 0;
+            ldt_base <= 0; ldt_limit <= 0; gdt_base <= 0; idt_base <= 0; tr_base <= 0; gdt_limit <= POWER_ON ? 16'hffff : 0;
+            idt_limit <= POWER_ON ? 16'hffff : rst_sys.cs32 ? 16'h0 : 16'h3ff;
+            tr_limit <= POWER_ON ? 32'hffff : 0;
+            if (POWER_ON) ldt_limit <= 32'hffff;
         end
         `undef ACCESS
         `undef RAISE
