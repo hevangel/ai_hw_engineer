@@ -14,6 +14,6 @@
 4. Done: memory data through this chip. The controller's cache, posting and
    DRAM blocks keep only addresses, the cache SRAMs sit on HD, and PCI masters'
    data goes through the two PCI-side buffers.
-5. Left: BOFF# for a line written back while the processor drives HD
-   (controller spec A23), and byte parity on MD and HD, which the chip set
-   model ties off.
+5. Done in the controller: BOFF# for a line written back during a processor
+   write (controller spec, Backing the processor off).
+6. Left: byte parity on MD and HD, which the chip set leaves to this part.

@@ -11,6 +11,8 @@ module link_top (
     output logic [31:0]      d_o,
     input  wire logic        blast_n,
     output logic             brdy_n,
+    output logic             boff_n,
+    output logic             hd_driven,
     output logic             ken_n,
     output logic             intr,
     input  wire logic [15:0] irq,
@@ -65,7 +67,7 @@ module link_top (
 
     intel_420tx_host cdc (
         .clk, .rst_n, .ads_n, .m_io_n, .d_c_n, .w_r_n, .a, .be_n, .d_i, .d_o,
-        .blast_n, .smiact_n(1'b1), .brdy_n, .ken_n, .cpurst_req(), .init_req(),
+        .blast_n, .smiact_n(1'b1), .brdy_n, .boff_n, .hd_driven, .ken_n, .cpurst_req(), .init_req(),
         .deturbo(), .ras_n, .cas_n, .we_n, .ma, .md_i, .md_o, .md_oe(),
         .c_idx, .c_dw, .cd_o, .cd_i, .cwe_n, .coe_n, .ta_o, .ta_i, .valid_o,
         .valid_i, .twe_n, .dirty_o, .dirty_i, .dwe_n, .ahold, .eads_n, .a_o, .a_oe(), .memcs_n, .cbe_n_i(cbe_n),

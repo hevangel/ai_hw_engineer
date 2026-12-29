@@ -47,6 +47,8 @@ module saturn_486 (
     output logic             tc,
     // for the testbench to watch
     output logic             pci_frame_n, pci_irdy_n, pci_trdy_n, snoop_n,
+    output logic             backoff_n,    // BOFF#
+    output logic             hd_clash,     // both drive the processor data bus
     output logic             halted, shutdown, retire,
     output logic [31:0]      eip, cs_base
 );
@@ -57,6 +59,7 @@ module saturn_486 (
     logic [31:4] a_cdc;
     logic [3:0]  be_n;
     logic [31:0] d_cpu, d_cdc;
+    logic        d_cpu_oe, boff_n, hd_driven;
     logic        cpurst_req, init_req, alt_a20, alt_rst_n;
     // verilator lint_off UNUSEDSIGNAL
     logic [1791:0] debug_state;           // only EIP and CS are watched
@@ -74,16 +77,20 @@ module saturn_486 (
         .a20m_n(kbc_a20 || alt_a20), .ferr_n(), .flush_n(1'b1),
         .snoop_valid(1'b0), .snoop_addr('0), .ken_n, .bs8_n(1'b1),
         .bs16_n(1'b1), .ready_n(1'b1), .brdy_n, .hold(1'b0), .ahold, .eads_n,
-        .a_i(a_cdc), .boff_n(1'b1), .d_i(d_cdc), .dp_i('0), .hlda(), .breq(),
+        .a_i(a_cdc), .boff_n, .d_i(d_cdc), .dp_i('0), .hlda(), .breq(),
         .bus_oe(), .addr_oe(), .ads_n, .blast_n, .plock_n(),
         .lock_n(), .a_o(a_cpu), .be_n, .mio_o(mio), .dc_o(dc), .wr_o(wr),
         .pcd_o(), .pwt_o(), .d_o(d_cpu), .dp_o(), .dp_oe(), .pchk_n(),
-        .d_oe(), .retire, .halted, .shutdown, .debug_state);
+        .d_oe(d_cpu_oe), .retire, .halted, .shutdown, .debug_state);
 
     assign pci_frame_n = frame_n;
     assign pci_irdy_n = irdy_n;
     assign pci_trdy_n = trdy_n;
     assign snoop_n = eads_n;
+    assign backoff_n = boff_n;
+    // The processor model drives D from the ADS# clock; a real one from the
+    // next, so that clock is left out.
+    assign hd_clash = d_cpu_oe && ads_n && hd_driven;
     assign eip = debug_state[32*8 +: 32];
     assign cs_base = debug_state[32*17 +: 32];
 
@@ -107,7 +114,8 @@ module saturn_486 (
 
     intel_420tx_host cdc (
         .clk, .rst_n, .ads_n, .m_io_n(mio), .d_c_n(dc), .w_r_n(wr), .a(a_cpu),
-        .be_n, .d_i(d_cpu), .d_o(d_cdc), .blast_n, .smiact_n(1'b1), .brdy_n,
+        .be_n, .d_i(d_cpu_oe ? d_cpu : 32'hDEAD_BEEF), .d_o(d_cdc), .boff_n,
+        .hd_driven, .blast_n, .smiact_n(1'b1), .brdy_n,
         .ken_n, .cpurst_req, .init_req, .deturbo(), .ras_n, .cas_n, .we_n,
         .ma, .md_i, .md_o, .md_oe(), .c_idx, .c_dw, .cd_o, .cd_i, .cwe_n,
         .coe_n, .ta_o, .ta_i, .valid_o, .valid_i, .twe_n, .dirty_o, .dirty_i,

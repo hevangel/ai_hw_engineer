@@ -211,7 +211,7 @@ cache disabled and write-through selected, which only invalidates.
 | A20 | The CPU to PCI buffer is four dwords; only memory writes are posted; a burst needs rising consecutive addresses, and ends at STOP#; an abort of a posted write only sets the status bit | L names the buffer and the enables, not these details |
 | A21 | The memory buffer is four dwords; read around write compares 16-byte lines; a master's access is never posted or read around, and waits for it to empty | Own design |
 | A22 | One line of PCI write data is buffered and invalidated once; bursts stop at the line, and at once unless AD[1:0] is 00; 54h bit 0 is taken as it was at the address phase; bit 1 does not concern the target | L for the line boundary (STOP#); the rest own design |
-| A23 | The processor is off HD while a PCI master makes the SRAMs write a line back | BOFF# is not modelled; see The 82423TX |
+| A23 | A processor write cycle drives HD and is backed off for a PCI master's write back; a read or a special cycle does not drive HD and is not | See Backing the processor off |
 
 ## Interface notes
 
@@ -237,15 +237,31 @@ for a PCI master, no processor write data is taken and no read is finished,
 and a processor request does not start in the clock a hit's data is held.
 PCIDP is folded into PAR.
 
-ASSUMPTION A23: a PCI master may make the SRAMs write a line back while the
-processor is in a write cycle and drives HD itself. A board needs BOFF# (or
-data transceivers) there; this model keeps the two apart logically but does not
-drive BOFF#.
+### Backing the processor off
+
+A PCI master's access to a dirty line makes the SRAMs write the line back over
+HD. A processor in a write cycle drives HD itself, so BOFF# takes it off the
+bus: it floats its buses and, after BOFF# ends, runs the cycle again from ADS#.
+
+- BOFF# is driven only while a line is written back for a PCI master and the
+  processor has a write (memory or I/O) on the bus, including one whose ADS#
+  comes during the write back. Reads go on waiting for BRDY#.
+- The cache takes one clock before the SRAMs drive HD, for the processor to let
+  go.
+- From BOFF# to the ADS# that runs the cycle again there is no BRDY#, no
+  register or DRAM access is started from HD, and the posting buffers take
+  nothing from it. What was taken before BOFF# stands; the cycle is not done
+  twice.
+
+ASSUMPTION A23: special cycles leave HD floating (the repository's 486 model
+does), so a flush that writes lines back needs no BOFF#. The one-clock lead and
+the choice to back off only write cycles are this model's: the data sheet's
+BOFF# timing was not found.
 
 ## Not modelled
 
 Cache and DRAM parity, the L1 write-back mode (HITM#), burst SRAM timing, a PCI slave
 DEVSEL# faster than slow, fast back-to-back, retry and target abort as a slave,
 LOCK#, merging of byte writes, PCI read prefetch beyond one dword, parity checking
-(PERR#, SERR#), BOFF#, 8 and 16-bit bus sizing, deturbo,
+(PERR#, SERR#), 8 and 16-bit bus sizing, deturbo,
 SMI and stop grant handshakes, the features the summary adds for the 82424ZX.

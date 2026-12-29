@@ -52,3 +52,7 @@ Not proved: that a flush ends.
 
 The two data proofs model what is outside the block: HD and the SRAMs for the
 cache, and the 82423TX's memory post buffer for the posting buffer.
+
+BOFF#: on the processor bus, no BRDY# from BOFF# to the rerun, no DRAM request
+and nothing decoded from the floated bus; in the cache, BOFF# only for a PCI
+write back, from the clock before the SRAMs drive HD.

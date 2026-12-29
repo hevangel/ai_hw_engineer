@@ -3,6 +3,28 @@
 `scripts/run_all.sh` passed on 2026-12-26 (Verilator 5.020, SymbiYosys with
 Yices and Yosys 0.72).
 
+## 2026-12-29: BOFF#
+
+A line written back for a PCI master now takes a writing processor off the bus
+(spec, Backing the processor off; assumption A23).
+
+Lint, synthesis (7276 cells) and the formal blocks of both chips pass.
+Simulation: core 360, processor bus 281902 with 2051 back-offs, PCI master
+145918, end to end 16890 with 27 back-offs, DRAM controller 24014, PCI target
+790617, L2 5578772, CPU to PCI buffer 430406, arbiter, cache and memory buffer
+904975 checks; 0 failures. In saturn_486 the set-up firmware, which now keeps
+writing while a DMA reads its dirty lines, passes with BOFF# low for 148 and
+146 clocks in its two runs and no clock with both driving HD. The BIOS self test
+and FreeDOS boot with this change were still running when this was written.
+
+Injected bugs caught: no BOFF#, no lead clock, a DRAM request or a register
+access while backed off, BRDY# while backed off, and decode without the rerun.
+One is not caught: the CPU to PCI buffer taking data while backed off. It
+could only do so if the buffer were full at BOFF# and drained before the
+rerun, which it cannot while the PCI master owns the bus.
+
+Not covered: parity on HD and MD.
+
 ## 2026-12-28: all data through the 82423TX
 
 The controller has no memory or cache data pins. The 82423TX holds posted

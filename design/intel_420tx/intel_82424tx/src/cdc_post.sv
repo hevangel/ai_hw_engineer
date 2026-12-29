@@ -15,7 +15,8 @@ module cdc_post (
     // a PCI master's data is not yet visible: the processor's own cycle, which
     // may be a read of the device that wrote it, does not end until it is
     input  wire logic        hold,
-    // HD is taken by a cache line written back: no write data can be taken
+    // HD does not have the processor's data (a line is being written back, or
+    // the processor is backed off): none can be taken
     input  wire logic        hd_busy,
     // processor side, held until done
     input  wire logic        h_req,

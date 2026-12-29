@@ -25,6 +25,11 @@ static int wait_;                          // clocks left for the open request
 static bool open_;
 static Req held;
 static int inits;
+static bool bfm_boff, bfm_drives;
+// lines written back for a PCI master at random: BOFF# then, the SRAMs on HD
+// from the next clock, and the arbiter not the processor's
+static bool wb_random;
+static int wb_left, wb_age;
 
 static int flush_left = -1, flushes;
 static int snoop_at = -1;
@@ -42,7 +47,12 @@ static void tick() {
     d->dram_done = 0; d->pci_done = 0; d->pci_mabort = 0; d->pci_tabort = 0;
     d->eval();
     CHECK(!(d->dram_req && d->pci_req), "one downstream port at a time");
-    if (d->dram_req || d->pci_req) {
+    CHECK(!(bfm_drives && d->wb_busy), "one driver of HD");
+    // a PCI write's data is taken as its request is, as the posting buffer
+    // does it: not while the processor is backed off
+    const bool mine = d->pci_req && (open_ || !d->cpu_off)
+                      || d->dram_req && !wb_left;
+    if (mine) {
         Req r{bool(d->pci_req),
               d->pci_req ? uint32_t(d->pci_cmd) : uint32_t(d->dram_we),
               d->pci_req ? uint32_t(d->pci_ad) : uint32_t(d->dram_addr) << 2,
@@ -50,6 +60,7 @@ static void tick() {
               d->pci_req ? uint32_t(d->pci_wdata) : uint32_t(d->dram_wdata),
               d->pci_req ? 0u : uint32_t(d->dram_row)};
         if (!open_) { open_ = true; held = r; wait_ = std::rand() % 5; }
+        if (r.pci) r.wdata = held.wdata;
         CHECK(r.pci == held.pci && r.cmd == held.cmd && r.ad == held.ad
               && r.be == held.be && r.wdata == held.wdata, "request held");
         if (wait_ == 0) {
@@ -70,10 +81,23 @@ static void tick() {
             wait_--;
         }
     } else {
+        // only a request not yet granted is withdrawn or left
         CHECK(!open_, "request kept until done");
     }
     d->eval();
+    bfm_boff = !d->boff_n;
     d->clk = 1; d->eval(); d->clk = 0; d->eval();
+    // Set for the next clock. One starts only while DRAM is not serving the
+    // processor.
+    if (wb_left > 0) { wb_left--; wb_age++; }
+    if (!wb_left && wb_random && !(open_ && !held.pci) && !d->dram_req
+        && std::rand() % 12 == 0) {
+        wb_left = 2 + std::rand() % 12;
+        wb_age = 0;
+    }
+    d->wb_pci = wb_left > 0;
+    d->wb_busy = wb_left > 0 && wb_age > 0;
+    d->eval();
     inits += d->init_req;
 }
 
@@ -306,6 +330,49 @@ static void test_snoop_between_transfers() {
     }
 }
 
+// Every kind of cycle while PCI masters keep making lines be written back: each
+// write reaches its place exactly once and with its data, each read is right.
+static void test_backoff() {
+    reset();
+    outb(0xCF8, 0x10);                    // the registers, at C000h
+    wb_random = true;
+    const int before = bfm_backoffs;
+    std::map<uint32_t, uint32_t> flat;
+    for (int i = 0; i < 6000; i++) {
+        const uint32_t at = 0x2000 + 4 * (std::rand() % 8);
+        const uint32_t v = uint32_t(std::rand()) * 2654435761u;
+        log_.clear();
+        switch (std::rand() % 6) {
+        case 0: case 1:
+            cycle(MEMWR, at, 0xF, v);
+            flat[at >> 2] = v;
+            CHECK(log_.size() == 1 && log_[0].wdata == v, "one DRAM write");
+            CHECK(dram[at >> 2] == v, "DRAM written");
+            break;
+        case 2:
+            CHECK(cycle(MEMRD, at, 0xF).data[0] == flat[at >> 2], "DRAM read");
+            break;
+        case 3:                           // to PCI
+            cycle(IOWR, 0x300, 0xF, v);
+            CHECK(log_.size() == 1 && log_[0].pci && log_[0].wdata == v,
+                  "one PCI write");
+            break;
+        case 4: {                         // a register, C2h: free to use
+            cw(0x60, v);
+            CHECK(log_.empty() && cr(0x60) == uint8_t(v), "register written");
+            break;
+        }
+        default:
+            CHECK(cycle(IORD, 0x300, 0xF).data[0] == pci_read_value, "PCI read");
+            CHECK(log_.size() == 1, "one PCI read");
+        }
+    }
+    wb_random = false;
+    for (int i = 0; i < 40; i++) tick();
+    CHECK(bfm_backoffs - before > 500, "backed off");
+    std::printf("backed off %d times\n", bfm_backoffs - before);
+}
+
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     d = std::make_unique<Vcdc_bridge>();
@@ -316,6 +383,7 @@ int main(int argc, char **argv) {
     test_inta_and_special();
     test_snoop();
     test_snoop_between_transfers();
+    test_backoff();
     d->final();
     d.reset();
     std::printf("%s: %d checks, %d failures\n", fails ? "FAIL" : "PASS", checks, fails);

@@ -5,7 +5,8 @@ module host_props (input logic clk);
     (* anyseq *) logic [31:2] a;
     (* anyseq *) logic [3:0]  be_n;
     (* anyseq *) logic [31:0] d_i;
-    (* anyseq *) logic        hit_hold, wb_busy;
+    (* anyseq *) logic        hit_hold, wb_busy, wb_pci;
+    logic        boff_n, backed_off;
     logic        hd_take, hd_mem;
 
     logic        rst_n = 1'b0;

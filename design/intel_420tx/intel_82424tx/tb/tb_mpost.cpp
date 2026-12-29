@@ -151,6 +151,7 @@ int main(int argc, char **argv) {
             edge();
         }
         // finish what is in flight
+        d->h_req = cpu.on; d->t_req = pci.on;   // not the finished ones again
         for (int i = 0; i < 1000 && (cpu.on || pci.on); i++) {
             d->hold = 0;
             clock_(h, t, f);

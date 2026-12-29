@@ -83,7 +83,7 @@ module mpost_top (
         .alloc(h_alloc && !sel_b && !a_we), .thru(sel_b), .addr(a_addr),
         .row(a_row), .be(a_be), .done(a_done), .flush_req, .flush_done, .m_req(p_req), .m_thru(p_thru), .m_we(p_we),
         .m_code(p_code), .m_addr(p_addr), .m_row(p_row), .m_be(p_be),
-        .m_done(p_done), .hd_mem, .hit_hold, .wb_busy(), .v_addr, .v_ok,
+        .m_done(p_done), .hd_mem, .hit_hold, .wb_busy(), .wb_pci(), .v_addr, .v_ok,
         .v_row, .c_idx, .c_dw, .cwe_n, .coe_n, .ta_o, .ta_i, .valid_o,
         .valid_i, .twe_n, .dirty_o, .dirty_i, .dwe_n);
     cdc_mpost u_mpost (

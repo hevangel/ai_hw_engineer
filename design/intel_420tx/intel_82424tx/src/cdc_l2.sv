@@ -42,6 +42,9 @@ module cdc_l2 (
     output logic             hd_mem,       // the 82423TX drives the data read
     output logic             hit_hold,     // the SRAMs stay on HD after a hit
     output logic             wb_busy,      // the SRAMs drive a line written back
+    // a line is, or is about to be, written back for a PCI master: it starts a
+    // clock before the SRAMs drive HD, for BOFF#
+    output logic             wb_pci,
     // decoder, for the address of a line written back
     output logic [31:0]      v_addr,
     input  wire logic        v_ok,
@@ -62,7 +65,7 @@ module cdc_l2 (
 );
     typedef enum logic [3:0] {
         LIdle, LWait, LLook, LThru, LWbRd, LWbWr, LFill, LTag, LFlLook, LInval,
-        LPurge
+        LPurge, LBack
     } state_e;
     state_e      state_q;
     logic [1:0]  word_q;
@@ -111,6 +114,7 @@ module cdc_l2 (
 
     assign wb_busy = state_q == LWbRd || state_q == LWbWr;
     assign hd_mem  = state_q == LFill && m_done;
+    assign wb_pci  = state_q == LBack || wb_busy && thru && !flushing_q;
     assign c_idx = hit_hold ? idx_q : idx;
     assign c_dw  = hit_hold ? dw_q
                    : wb_busy || state_q == LFill ? word_q : addr[3:2];
@@ -166,7 +170,7 @@ module cdc_l2 (
                     word_q <= '0;
                     vtag_q <= ta_i;
                     if (thru) begin           // a PCI master
-                        if (hit && victim) state_q <= LWbRd;
+                        if (hit && victim) state_q <= LBack;
                         else state_q <= hit && we ? LPurge : LThru;
                     end else if (hit) state_q <= !we || wr_local ? LIdle : LThru;
                     else if (we || !alloc) state_q <= LThru;
@@ -186,6 +190,7 @@ module cdc_l2 (
                 end
                 LTag: state_q <= LLook;      // and hit
                 LPurge: state_q <= LThru;
+                LBack: state_q <= LWbRd;     // the processor lets go of HD
                 LFlLook: begin
                     word_q <= '0;
                     vtag_q <= ta_i;
@@ -292,10 +297,14 @@ module cdc_l2 (
     // the SRAMs stay on HD, at the same word, the clock after a hit
     always_ff @(posedge clk) if (f_past && rst_n) begin
         if ($past(rd_hit)) assert (!coe_n && $stable({c_idx, c_dw}));
+        // a write back for a PCI master is announced a clock ahead
+        if (wb_busy && !$past(wb_busy) && thru && !flushing_q)
+            assert ($past(wb_pci));
     end
 
     logic f_wb, f_filling, f_wrthru;
-    assign f_wb      = state_q == LWbRd || state_q == LWbWr;
+    assign f_wb      = state_q == LWbRd || state_q == LWbWr
+                       || state_q == LBack;
     assign f_filling = state_q == LFill || state_q == LTag;
     assign f_wrthru  = state_q == LThru && we && f_mine;
 
@@ -307,9 +316,12 @@ module cdc_l2 (
         if (hd_mem) assert (coe_n);
         if (m_req && m_we && !m_thru && !wb_busy) assert (coe_n);
         if (wb_busy) assert (!coe_n);
+        if (wb_busy && thru && !flushing_q) assert (wb_pci);
+        if (wb_pci) assert (thru && !flushing_q);
 
         // what must hold for that
-        assert (state_q <= LPurge);
+        assert (state_q <= LBack);
+        if (state_q == LBack) assert (req && thru && active && !flushing_q);
         if (!f_res) assert (f_dram == f_ref);
         if (f_res && !(f_filling && f_at)) begin
             assert (f_data == (f_wrthru ? f_merge(f_ref, wdata, be) : f_ref));

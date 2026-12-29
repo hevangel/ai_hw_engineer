@@ -18,6 +18,12 @@ module host_top #(
     input  wire logic        smiact_n,
     output logic             brdy_n,
     output logic             ken_n,
+    // a line written back for a PCI master, from the testbench
+    input  wire logic        wb_pci,
+    input  wire logic        wb_busy,
+    output logic             boff_n,
+    output logic             hd_driven,
+    output logic             cpu_off,      // backed off: not driving HD
     output logic             cpurst_req,
     output logic             init_req,
     output logic             deturbo,
@@ -65,9 +71,10 @@ module host_top #(
     output logic             a_oe,
     output logic [5:0]       dram_mode
 );
-    logic        hd_take, hd_mem, hd_oe, take_ad, hit_hold, wb_busy;
+    logic        hd_take, hd_mem, hd_oe, take_ad, hit_hold;
+    logic        backed_off;
+    assign cpu_off = backed_off;
     assign hit_hold = 1'b0;              // no cache SRAMs here
-    assign wb_busy  = 1'b0;
     logic [31:0] c_d_o, h_d_o;
 
     cdc_bridge #(.CPU_TYPE(CPU_TYPE), .L2_STRAP(L2_STRAP)) u_bridge (
@@ -90,4 +97,5 @@ module host_top #(
         .fpe(1'b0), .pmode(1'b0), .dpupe_n(), .pcidp());
 
     assign d_o = hd_oe ? h_d_o : c_d_o;
+    assign hd_driven = hd_oe || wb_busy;
 endmodule

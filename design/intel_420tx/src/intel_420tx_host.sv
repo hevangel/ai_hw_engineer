@@ -3,8 +3,6 @@
 // control) and the 82423TX (all data paths). HD, AD and the control wires
 // between the chips are joined here; the cache's data SRAMs sit on HD (cd_i
 // from them, cd_o to them).
-// ASSUMPTION: A23 (82424TX spec): while a PCI master makes the SRAMs write a
-// line back, the processor is off HD (BOFF# is not modelled).
 module intel_420tx_host #(
     parameter logic [2:0] CPU_TYPE = 3'b010,
     parameter logic [2:0] L2_STRAP = 3'b111
@@ -23,6 +21,8 @@ module intel_420tx_host #(
     input  wire logic        smiact_n,
     output logic             brdy_n,
     output logic             ken_n,
+    output logic             boff_n,
+    output logic             hd_driven,  // not a pin: for the board's checks
     output logic             cpurst_req,
     output logic             init_req,
     output logic             deturbo,
@@ -92,7 +92,7 @@ module intel_420tx_host #(
         .clk(clk), .rst_n(rst_n), .ads_n(ads_n), .m_io_n(m_io_n),
         .d_c_n(d_c_n), .w_r_n(w_r_n), .a(a), .be_n(be_n), .d_i(d_i),
         .d_o(c_d_o), .blast_n(blast_n), .smiact_n(smiact_n), .brdy_n(brdy_n),
-        .ken_n(ken_n), .cpurst_req(cpurst_req), .init_req(init_req),
+        .ken_n(ken_n), .boff_n(boff_n), .cpurst_req(cpurst_req), .init_req(init_req),
         .deturbo(deturbo), .ras_n(ras_n), .cas_n(cas_n), .we_n(we_n), .ma(ma),
         .c_idx(c_idx), .c_dw(c_dw),
         .cwe_n(cwe_n), .coe_n(coe_n), .ta_o(ta_o),
@@ -117,6 +117,7 @@ module intel_420tx_host #(
     // registers, the 82424TX)
     assign hd   = !coe_n ? cd_i : h_d_oe ? h_d_o : d_i;
     assign cd_o = hd;
+    assign hd_driven = !coe_n || h_d_oe;
     assign d_o  = !coe_n ? cd_i : h_d_oe ? h_d_o : c_d_o;
 
     intel_82423tx u_dpu (
