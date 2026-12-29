@@ -127,6 +127,7 @@ module p6_fill
                 u.imm = {22'b0, flt};
                 // Only the CD ib encoding looks up the TSS redirection map.
                 if (flt[9:8] == 3 && sys.efl[17] && x.op == 8'hcd) u.imm[10] = 1;
+                if (flt[9:4] == V_SLDT[9:4] && |flt[3:0]) u.imm[13:10] = {x.os, x.seg};
                 if (flt[9:4] == V_IO[9:4] && !flt[3] && |flt[1:0]) u.imm[17:10] = x.imm[7:0];
                 if (flt[9:4] == V_STRIO[9:4] && flt[3]) u.imm[14:10] = {x.seg, !x.as, |x.rep};
             end

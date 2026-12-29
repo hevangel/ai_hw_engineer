@@ -142,6 +142,9 @@ module p6_sys
     logic [31:0] table_offset;
     logic [15:0] gdt_limit, idt_limit;
     logic [31:0] tr_limit;
+    logic [15:0] tr_sel, ldt_sel;
+    logic [47:0] descriptor_value;
+    logic [3:0] descriptor_bytes;
     logic tss32;
     logic [16:0] bitmap_offset;
     logic [15:0] port_mask;
@@ -176,6 +179,16 @@ module p6_sys
     lreg_t       rdst;
     logic [2:0]  rseg;
     logic        ra16;
+    always_comb begin
+        descriptor_bytes = rcode == V_SGDT || rcode == V_SIDT ? 6 : 2;
+        case (rcode[2:0])
+            1: descriptor_value = {32'd0, ldt_sel};
+            2: descriptor_value = {32'd0, tr_sel};
+            3: descriptor_value = {16'd0, cr0};
+            4: descriptor_value = {gdt_base, gdt_limit};
+            default: descriptor_value = {idt_base, idt_limit};
+        endcase
+    end
     assign table_offset = ra16 ? {16'b0, t0[15:0]} : t0;
     logic        wide;                           // 32-bit operands
     logic [2:0]  tgt;                            // segment register to load
@@ -524,6 +537,10 @@ module p6_sys
             reg_d = io_size == 0 ? {eax[31:8], io_rdata[7:0]} :
                     io_size == 1 ? {eax[31:16], io_rdata[15:0]} : io_rdata;
         end
+        if (st == START && !hw && (rcode == V_SMSW ||
+            (protected_segments && (rcode == V_SLDT || rcode == V_STR)))) begin
+            reg_we = 1; reg_r = rdst; reg_w16 = !wide; reg_d = descriptor_value[31:0];
+        end
         if (st == CPU_WRITE) begin
             reg_we = 1; reg_r = {3'b0, cpu_reg}; reg_d = cpu_data[cpu_reg];
         end
@@ -597,6 +614,9 @@ module p6_sys
                     rseg <= code[2] ? port_imm[4:2] : 3'd0;
                     ra16 <= port_imm[1];
                 end
+                if (code[9:4] == V_SLDT[9:4] && |code[3:0]) begin
+                    rseg <= port_imm[2:0]; wide <= port_imm[3];
+                end
                 if (code == {2'b0, 8'd14}) begin cr2 <= f_cr2; pf_err <= f_err; end
             end
             DRAIN: if (sb_empty) begin st <= START; forget <= 1; end
@@ -621,6 +641,19 @@ module p6_sys
                         if (!cr0[0] || (!vm && cpl <= iopl)) st <= io_string ? IO_MEM : IO_ACCESS;
                         else if (!tss32 || tr_limit < 103) `RAISE(8'd13, 32'd0)
                         else `ACCESS(tr_base + 102, 4'd2, 1'b0, 64'd0, 1'b1, IO_MAP)
+                    end
+                    else if (rcode[9:4] == V_SLDT[9:4] && |rcode[3:0]) begin
+                        if (!protected_segments && rcode[2:0] inside {3'd1, 3'd2}) begin
+                            ev <= 0; `RAISE(8'd6, 32'd0)
+                        end else if (rcode == V_LMSW) begin
+                            if (cpl != 0) begin ev <= 0; `RAISE(8'd13, 32'd0) end
+                            else cr0[3:0] <= {t0[3:1], cr0[0] | t0[0]};
+                        end else if (rcode[3]) begin
+                            ev <= 0;
+                            if (seg_fault(table_offset, slim[rseg], sattr[rseg], 1, 8'(descriptor_bytes)))
+                                `RAISE(rseg == 2 ? 8'd12 : 8'd13, 32'd0)
+                            else `ACCESS(fea, descriptor_bytes, 1'b1, {16'b0, descriptor_value}, cpl != 3, DTR)
+                        end
                     end
                     else if (rcode[9:4] == V_FROM_DR[9:4]) begin
                         if (dr_alias_fault) begin ev <= 0; `RAISE(8'd6, 32'd0) end
@@ -703,7 +736,7 @@ module p6_sys
                         end
                         SY_LTR: begin
                             ev <= 0; nsel <= t0[15:0];
-                            if (sf == 1 && t0[15:2] == 0) begin ldt_limit <= 0; ev <= 1; end
+                            if (sf == 1 && t0[15:2] == 0) begin ldt_sel <= t0[15:0]; ldt_limit <= 0; ev <= 1; end
                             else if (t0[15:2] == 0 || t0[2] || !in_table(t0[15:0])) `RAISE(8'd13, sel_err(t0[15:0], 1'b0))
                             else `ACCESS(gdt_base + {16'b0, t0[15:3], 3'b0}, 4'd8, 1'b0, 64'b0, 1'b1, sf == 1 ? LDTR : TRD)
                         end
@@ -1084,7 +1117,8 @@ module p6_sys
 
             // --------------------------------------------------------------
             DTR: begin
-                if (sop == SY_LGDT) begin gdt_limit <= mrd[15:0]; gdt_base <= wide ? mrd[47:16] : {8'b0, mrd[39:16]}; end
+                if (rcode[9:4] == V_SLDT[9:4]) ; // descriptor store completed
+                else if (sop == SY_LGDT) begin gdt_limit <= mrd[15:0]; gdt_base <= wide ? mrd[47:16] : {8'b0, mrd[39:16]}; end
                 else begin idt_limit <= mrd[15:0]; idt_base <= wide ? mrd[47:16] : {8'b0, mrd[39:16]}; end
                 st <= DONE; ev <= 1; ev_eip <= reip;
             end
@@ -1092,7 +1126,7 @@ module p6_sys
                 if (mrd[44:40] != 5'd2) `RAISE(8'd13, sel_err(nsel, 1'b0))
                 else if (!mrd[47]) `RAISE(8'd11, sel_err(nsel, 1'b0))
                 else begin
-                    ldt_base <= dbase(mrd); ldt_limit <= dlim(mrd);
+                    ldt_sel <= nsel; ldt_base <= dbase(mrd); ldt_limit <= dlim(mrd);
                     st <= DONE; ev <= 1; ev_eip <= reip;
                 end
             end
@@ -1100,7 +1134,7 @@ module p6_sys
                 if (mrd[44] || (mrd[43:40] & 4'b0111) != 4'b0001 || mrd[41]) `RAISE(8'd13, sel_err(nsel, 1'b0))
                 else if (!mrd[47]) `RAISE(8'd11, sel_err(nsel, 1'b0))
                 else begin
-                    tss32 <= mrd[43]; tr_base <= dbase(mrd); tr_limit <= mrd[55] ? {mrd[51:48], mrd[15:0], 12'hfff} : {12'b0, mrd[51:48], mrd[15:0]};
+                    tr_sel <= nsel; tss32 <= mrd[43]; tr_base <= dbase(mrd); tr_limit <= mrd[55] ? {mrd[51:48], mrd[15:0], 12'hfff} : {12'b0, mrd[51:48], mrd[15:0]};
                     // the descriptor becomes busy
                     `ACCESS(gsel + 32'd5, 4'd1, 1'b1, {56'b0, mrd[47:42], 1'b1, mrd[40]}, 1'b1, DONE)
                     ev <= 1; ev_eip <= reip;
@@ -1120,7 +1154,7 @@ module p6_sys
             cpl <= rst_sys.user ? 2'd3 : 2'd0;
             sel <= rst_sys.sel; sconf <= '0; slim <= rst_sys.limit; sattr <= rst_sys.attr;
             for (int s = 0; s < 6; s++) sdpl[s] <= rst_sys.sel[s][1:0];
-            tss32 <= 0; io_port <= 0;
+            tr_sel <= 0; ldt_sel <= 0; tss32 <= 0; io_port <= 0;
             ldt_base <= 0; ldt_limit <= 0; gdt_base <= 0; idt_base <= 0; tr_base <= 0; gdt_limit <= POWER_ON ? 16'hffff : 0;
             idt_limit <= POWER_ON ? 16'hffff : rst_sys.cs32 ? 16'h0 : 16'h3ff;
             tr_limit <= POWER_ON ? 32'hffff : 0;

@@ -262,8 +262,17 @@ module p6_xlat
             8'h08, 8'h09, [8'h18:8'h1f]: l = L_NOP;   // INVD, WBINVD, reserved NOPs, also the long NOP 1F
             8'h0b, 8'hff: ;
             // LLDT, LTR, LGDT, LIDT, INVLPG, MOV CR
-            8'h00: if (x.rg inside {3'd2, 3'd3}) begin l = x.mem ? L_SYSM : L_SYSR; flt = sy({2'b0, !x.rg[0]}, SY_LTR); end else flt = V_NOTYET;
-            8'h01: if (x.mem && x.rg inside {3'd2, 3'd3, 3'd7}) begin
+            8'h00: if (x.rg <= 1) begin
+                    l = x.mem ? L_SYSA : L_SYSD;
+                    flt = (x.rg[0] ? V_STR : V_SLDT) | (x.mem ? 10'd8 : 10'd0);
+                end else if (x.rg inside {3'd2, 3'd3}) begin l = x.mem ? L_SYSM : L_SYSR; flt = sy({2'b0, !x.rg[0]}, SY_LTR); end else flt = V_NOTYET;
+            8'h01: if (x.mem && x.rg <= 1) begin
+                    l = L_SYSA; flt = x.rg[0] ? V_SIDT : V_SGDT;
+                end else if (x.rg == 4) begin
+                    l = x.mem ? L_SYSA : L_SYSD; flt = V_SMSW | (x.mem ? 10'd8 : 10'd0);
+                end else if (x.rg == 6) begin
+                    l = x.mem ? L_SYSM : L_SYSR; flt = V_LMSW;
+                end else if (x.mem && x.rg inside {3'd2, 3'd3, 3'd7}) begin
                     l = L_SYSA; flt = sy(x.seg, x.rg == 2 ? SY_LGDT : x.rg == 3 ? SY_LIDT : SY_INVLPG);
                 end else flt = V_NOTYET;
             8'ha0, 8'ha8: l = L_PUSHSR;

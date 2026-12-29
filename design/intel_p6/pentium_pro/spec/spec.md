@@ -144,7 +144,7 @@ counts as a miss. Accessed bits are set by speculative walks too.
 ## Exceptions and system instructions
 
 With CR0.PE, `p6_sys` delivers exceptions and software interrupts through 32-bit interrupt and trap gates and
-executes IRETD, MOV to and from CR0, CR2, CR3 and CR4, LGDT, LIDT, LTR, INVLPG, CLI and STI (V3 chapters 2 to 6).
+executes IRETD, MOV to and from CR0, CR2, CR3 and CR4, LGDT, LIDT, SGDT, SIDT, LLDT, LTR, SLDT, STR, SMSW, LMSW, INVLPG, CLI and STI (V3 chapters 2 to 6).
 The 32-bit flat test mode with CR0.PE clear stops on exceptions. Real mode uses the vector table.
 The protected-mode sequencer handles
 

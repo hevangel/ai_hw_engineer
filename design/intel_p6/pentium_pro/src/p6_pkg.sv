@@ -179,6 +179,10 @@ package p6_pkg;
     localparam logic [9:0] V_MATH = 10'h1e0;    // D9 E0..FF plus low five bits
     // With the operation 0 and a field: more of them
     localparam logic [2:0] SX_POPF = 1, SX_FSTSW = 2, SX_FLDCW = 3, SX_FNINIT = 4, SX_FNCLEX = 5, SX_FSTSWM = 6, SX_CLTS = 7;
+    // Descriptor register queries and machine status word. Bit 3
+    // distinguishes stores from register reads.
+    localparam logic [9:0] V_SLDT = 10'h1b1, V_STR = 10'h1b2, V_SMSW = 10'h1b3,
+                           V_LMSW = 10'h1b4, V_SGDT = 10'h1bc, V_SIDT = 10'h1bd;
     // x87 environment and state: V_SYS | V_FENV | {load, all registers} << 4
     // Scalar I/O uses the low nibble above the environment operation
     // 180h. {port in DX, output, size (1 byte, 2 word, 3 dword)}.

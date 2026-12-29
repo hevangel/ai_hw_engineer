@@ -345,3 +345,22 @@ image("pvi", "mov eax,2; mov cr4,eax; mov eax,0x50; ltr ax; "
       "push 0x23; push 0xa000; push 2; push 0x43; push 0x5100; iretd", 0x30,
       "and eax,0x80200; cmp eax,0x80000; jne bad; test ecx,0x80200; jnz bad; "
       "hlt; bad: ud2", gate=0xee)
+
+# Pseudo-descriptor writes span lines and must touch exactly six bytes.
+image("store_tables", "mov byte ptr [0x6425],0x7e; .byte 15,1,5; .long 0x641f; "
+      ".byte 15,1,13; .long 0x643d; cmp word ptr [0x641f],95; jne bad; "
+      "cmp dword ptr [0x6421],0x1000; jne bad; cmp byte ptr [0x6425],0x7e; jne bad; "
+      "cmp word ptr [0x643d],511; jne bad; cmp dword ptr [0x643f],0x1800; jne bad; "
+      "hlt; bad: ud2", 13, "ud2")
+image("store_selectors", "mov eax,0x30; lldt ax; mov eax,0x50; ltr ax; "
+      ".byte 15,0,5; .long 0x6400; .byte 15,0,13; .long 0x6402; "
+      "cmp dword ptr [0x6400],0x500030; jne bad; mov eax,0xbeef0000; "
+      ".byte 0x66,15,0,0xc0; cmp eax,0xbeef0030; jne bad; "
+      ".byte 15,0,0xc8; cmp eax,0x50; jne bad; xor eax,eax; lldt ax; "
+      ".byte 15,0,0xc3; test ebx,ebx; jnz bad; hlt; bad: ud2", 13, "ud2")
+image("machine_status", "mov eax,0x0e; .byte 15,1,0xf0; .byte 15,1,0xe1; "
+      "cmp ecx,0x1f; jne bad; mov word ptr [0x6400],0; .byte 15,1,53; .long 0x6400; "
+      ".byte 15,1,37; .long 0x6402; cmp word ptr [0x6402],0x11; jne bad; "
+      "hlt; bad: ud2", 13, "ud2")
+image("store_limit", "mov eax,0x38; mov ds,ax; .byte 15,1,5; .long 0xb", 13,
+      "cmp dword ptr [esp],0; jne bad; hlt; bad: ud2")
