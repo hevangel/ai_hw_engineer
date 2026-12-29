@@ -45,6 +45,10 @@ def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000):
                 "mov eax,0x4100; xor ebx,ebx; .byte 0xea; .long %d; .short 0x18" % at)
     put(at, body + "; ud2")
     put(0x5000, handler)
+    if name == "branch_exception":
+        put(0x4040, "ud2")
+    if name == "branch_step":
+        put(0x4060, "ud2")
     if name == "debug_execute":
         put(0x4040, "inc ebx; cmp ebx,2; jne 0x4040; cmp edx,2; jne bad; hlt; bad: ud2")
     if name.startswith("vm86_"):
@@ -233,3 +237,21 @@ for name, ctrl, access, check in [
 image("debug_skip", "mov eax,0x6000; mov dr2,eax; mov eax,0x0f000010; mov dr7,eax; "
       "mov ecx,0x100; xor edx,edx; mov eax,0x1000; div ecx; cmp eax,16; je skip; "
       "mov edx,[0x6000]; skip: mov edx,[0x6004]; hlt", 1, "ud2")
+
+# V3 10.4.3–5. BTF ignores ordinary instructions and a not-taken
+# conditional. The taken indirect transfer traps at its target. The
+# debug handler must see the branch pair intact with BTF and LBR clear.
+def msr_equal(msr, value):
+    return f"mov ecx,{msr}; rdmsr; cmp eax,{value}; jne bad; test edx,edx; jne bad; "
+
+
+enable_lbr = "mov ecx,0x1d9; xor edx,edx; mov eax,1; wrmsr; "
+image("branch_step", "mov ecx,0x1d9; xor edx,edx; mov eax,3; wrmsr; "
+      "mov edi,0x4060; push 0x102; popfd; inc ebx; cmp ebx,1; jne bad; "
+      "jmp edi; bad: ud2", 1,
+      "cmp ebx,1; jne bad; cmp dword ptr [esp],0x4060; jne bad; "
+      + msr_equal(0x1d9, 0) + msr_equal(0x1db, 0x401f) + msr_equal(0x1dc, 0x4060)
+      + "hlt; bad: ud2")
+image("branch_exception", enable_lbr + "jmp 0x4040", 6,
+      msr_equal(0x1dd, 0x400e) + msr_equal(0x1de, 0x4040)
+      + msr_equal(0x1db, 0x4040) + msr_equal(0x1dc, 0x5000) + "hlt; bad: ud2")

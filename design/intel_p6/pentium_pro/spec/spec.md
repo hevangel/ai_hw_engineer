@@ -204,6 +204,15 @@ invalidation: an instruction fetch first snoops the data cache for newer data, a
 line the instruction cache has, or the eviction of such a line, invalidates it there. A snoop that takes the data of a
 pending eviction cancels the eviction.
 
+## Last branch recording
+
+DEBUGCTLMSR (1D9h) implements LBR and BTF (V3 10.4). A retiring taken branch
+writes the instruction and target offsets to 1DBh and 1DCh. A non-debug
+exception or interrupt copies that pair to 1DDh and 1DEh before recording the
+interrupted instruction and handler. Debug entry preserves the pairs and clears
+both controls. BTF with TF steps on control transfers. Trace messages and the
+performance monitoring pins remain open.
+
 ## Bus transactions
 
 With `tb_core.BUS=1`, `p6_bus` sits below L2. A granted address starts a read

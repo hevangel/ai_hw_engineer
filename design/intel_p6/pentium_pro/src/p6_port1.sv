@@ -42,6 +42,9 @@ module p6_port1
             end
             default: ;
         endcase
+        // Branch micro-ops have no destination register. Keep the actual
+        // target in the result field for last-branch recording at retirement.
+        if (e.u.br) wb.d[31:0] = target;
         if (e.u.br && wb.taken && target > cs_limit) begin
             wb.fault = 1;
             wb.bad = 0;

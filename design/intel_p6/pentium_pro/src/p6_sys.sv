@@ -31,7 +31,8 @@ module p6_sys
     input  logic          nmi,
     output logic          inta,
     output logic          hold,                  // stop at the next instruction boundary
-    input  logic [31:0]   head_eip,
+    input  logic [31:0]   head_eip, branch_target,
+    input  logic          branch_taken,
     input  logic [3:0]    data_match,
     output logic [3:0][31:0] dr,
     output logic [15:0]   data_ctrl,
@@ -174,9 +175,16 @@ module p6_sys
     logic        swi, dlv, hw;                      // INT n; a delivery is under way
     logic [3:0][31:0] cpu_result, cpu_data;
     logic [1:0] cpu_reg;
-    logic cpu_gp;
+    logic cpu_gp, btf, far_transfer, delivered;
+    assign delivered = st == DONE && ev[1];
+    assign far_transfer = st == DONE && ev == 1 && rcode[9:7] == 3'b010 &&
+                          sop inside {SY_JMPF, SY_CALLF, SY_RETF, SY_IRET};
     p6_msr u_msr (.clk, .rst_n, .halted(st == HALT), .execute(st == START && !hw), .op(rcode),
         .eax, .ecx, .edx, .cpl, .tsd(cr4[2]), .pce(cr4[8]), .insns, .uops, .branches,
+        .btf, .transfer(branch_taken || delivered || far_transfer),
+        .exception(delivered), .debug_trap(delivered && ev_vec == 1),
+        .source_ip(branch_taken ? head_eip : ev_eip),
+        .target_ip(branch_taken ? branch_target : go_la - base[1]),
         .gp(cpu_gp), .result(cpu_result));
 
     // The event being delivered
@@ -504,9 +512,10 @@ module p6_sys
         if (dlv || (st == IDLE && fault && code[9:8] != 2'b01)) data_partial <= 0;
         // The trap belongs to the instruction which started with TF set.
         // Take it at the actual successor, even across a misprediction.
-        if (retired) begin eflh[2] <= 0; sti_shadow <= 0; step_pending <= tf; end
-        if (st == DONE && ev == 1 && !sti_shadow) step_pending <= step_before;
-        if (st == IDLE && fault) step_before <= tf;
+        if (retired) begin eflh[2] <= 0; sti_shadow <= 0; step_pending <= tf && (!btf || branch_taken); end
+        if (st == DONE && ev == 1 && !sti_shadow) step_pending <= step_before && (!btf || far_transfer);
+        if (delivered && ev_vec != 1 && btf && step_before) step_pending <= 1;
+        if (st == IDLE && (take || fault)) step_before <= tf;
         if (st == DONE && ev == 1 && rcode != (V_SYS | 10'(SY_IRET))) eflh[2] <= 0;
         ev <= 0; forget <= 0; tlb_flush <= 0; tlb_flush_all <= 0; tlb_inv <= 0;
         case (st)

@@ -5,6 +5,9 @@ module p6_msr
 (
     input logic clk, rst_n, execute, halted,
     input logic [9:0] op,
+    input logic transfer, exception, debug_trap,
+    input logic [31:0] source_ip, target_ip,
+    output logic btf,
     input logic [31:0] eax, ecx, edx,
     input logic [1:0] cpl,
     input logic tsd, pce,
@@ -17,7 +20,28 @@ module p6_msr
     logic [1:0][31:0] sel;
     logic [1:0][1:0] events;
     logic [1:0] qualified, prev;
-    logic wr;
+    logic wr, lbr;
+    logic [31:0] branch_from, branch_to, int_from, int_to;
+    // V3 10.4.3. #DB freezes the previous pair before handler entry.
+    always_ff @(posedge clk) begin
+        if (wr) case (ecx)
+            32'h1d9: {btf, lbr} <= eax[1:0];
+            32'h1db: branch_from <= eax;
+            32'h1dc: branch_to <= eax;
+            32'h1dd: int_from <= eax;
+            32'h1de: int_to <= eax;
+            default: ;
+        endcase
+        if (debug_trap) begin lbr <= 0; btf <= 0; end
+        else if (lbr && transfer) begin
+            if (exception) begin int_from <= branch_from; int_to <= branch_to; end
+            branch_from <= source_ip; branch_to <= target_ip;
+        end
+        if (!rst_n) begin
+            lbr <= 0; btf <= 0; branch_from <= 0; branch_to <= 0;
+            int_from <= 0; int_to <= 0;
+        end
+    end
     assign wr = execute && op == V_WRMSR && !gp;
     always_comb begin
         gp = 0; rd = 0; result = 0;
@@ -37,6 +61,14 @@ module p6_msr
                 gp = cpl != 0;
                 case (ecx)
                     32'h10: rd = tsc;
+                    32'h1d9: begin
+                        rd = {62'b0, btf, lbr};
+                        if (op == V_WRMSR && (edx != 0 || eax[31:2] != 0)) gp = 1;
+                    end
+                    32'h1db: rd = {32'b0, branch_from};
+                    32'h1dc: rd = {32'b0, branch_to};
+                    32'h1dd: rd = {32'b0, int_from};
+                    32'h1de: rd = {32'b0, int_to};
                     32'hc1, 32'hc2: rd = {24'b0, pmc[!ecx[0]]};
                     32'h186, 32'h187: begin
                         rd = {32'b0, sel[ecx[0]]};
