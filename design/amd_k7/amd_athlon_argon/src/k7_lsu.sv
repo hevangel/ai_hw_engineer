@@ -40,12 +40,13 @@ module k7_lsu
     output logic [2:0]         m_rid,
     // Miss unit
     output logic [1:0]         rq_v, rq_mod, rq_up,
+    output logic [1:0]         rq_move,         // it may take the line from another place in the cache
     output pline_t [1:0]       rq_line,
     output logic [1:0][14:12]  rq_col,
     input  logic [1:0]         rq_got,
     input  logic [1:0][2:0]    rq_id,
     input  logic [5:0]         mab_ready,
-    input  logic               mab_free,
+    input  logic               mab_free, gave_up,
     input  logic               ln_v,
     input  dline_t             ln,
     output logic               ln_go, ln_r, ln_hit, ln_m,
@@ -106,8 +107,11 @@ module k7_lsu
     logic            urgent, w_fail;
     op_t [1:0]       x, a, c;
     logic            ln_a_v, ln_c_v;
-    // Second tries are chosen one clock before
-    op_t [1:0]       p;
+    logic            first_v, first_hold;       // the oldest access
+    logic [4:0]      first_i;
+    pline_t [1:0]    first_line;
+    // Second tries are chosen one clock before: a queue, or the older one could wait forever
+    op_t [1:0]       p, p_n;
     logic [1:0]      p_go;
     always_comb begin
         op_t [6:0]  w;
@@ -121,7 +125,7 @@ module k7_lsu
         end
         ln_go = ln_v && used == '0;
         if (ln_go) used = 2'b11;
-        // Walker, second tries, stores if they are urgent, LS1
+        // Walker, stores if they are urgent, second tries, LS1, stores
         w = '0;
         w[0] = make(K_WALK, 5'd0, '{lin: {m_a[31:3], 3'd0}, pv: 1'b1, page: {2{m_a[35:12]}}, sd: m_or, senior: 1'b1, default: '0});
         w[0].v = m_v;
@@ -133,12 +137,13 @@ module k7_lsu
         for (int s = 0; s < 9; s++) begin
             int   n;
             logic ok;
-            n  = s < 7 ? s : s - 4;             // stores at the end again
+            n  = s == 0 ? 0 : s < 3 ? s + 2 : s < 5 ? s - 2 : s < 7 ? s : s - 4;     // stores early or at the end
             ok = w[n].v && !go[n];
-            if (n == 3 || n == 4) ok = ok && (s < 7 ? urgent : 1'b1);
+            if (s == 1 || s == 2) ok = ok && urgent;
             if (n == 4) ok = ok && go[3];
             if (n == 6) ok = ok && go[5];
-            if (!used[0]) begin
+            if (ln_v && w[n].split) ;                                   // the line needs both ports at last
+            else if (!used[0]) begin
                 // Port 0 writes before port 1
                 if (ok && !clash(w[n], x[1]) && !(writes(w[n]) && writes(x[1]))) begin x[0] = w[n]; used[0] = 1'b1; go[n] = 1'b1; end
             end else if (!used[1]) begin
@@ -147,6 +152,8 @@ module k7_lsu
                     x[1].after = w[n].k == K_WRITE && x[0].v && x[0].k == K_WRITE;
                 end
             end
+            // The walker and the oldest access do not lose twice: nothing else begins, so the next clock is theirs (A38)
+            if (ok && !go[n] && (n == 0 || (n < 5 && first_v && first_i == w[n].i))) used = 2'b11;
         end
         m_go = go[0]; p_go = go[2:1]; wr_go = go[4:3]; q_go = go[6:5];
         in_v = q_go; in = q;
@@ -155,12 +162,19 @@ module k7_lsu
     function automatic logic gone(op_t o);      // removed, or a store behind one that could not write
         return (o.k inside {K_LOAD, K_PROBE} && !o.t.senior && killed(o.t.tag, kill)) || (o.k == K_WRITE && w_fail);
     endfunction
-    always_comb for (int n = 0; n < 2; n++) try_go[n] = try_v[n] && (!p[n].v || p_go[n]);
-    always_ff @(posedge clk) begin
-        for (int n = 0; n < 2; n++) begin
-            if (p_go[n] || gone(p[n])) p[n].v <= 1'b0;
-            if (try_go[n]) p[n] <= make(tries[n].load ? K_LOAD : K_PROBE, try_i[n], tries[n]);
+    always_comb begin
+        logic [1:0] k;
+        p_n = '0; k = '0;
+        for (int n = 0; n < 2; n++) if (p[n].v && !p_go[n]) begin
+            p_n[k[0]] = p[n]; p_n[k[0]].v = !gone(p[n]); k = k + 2'd1;
         end
+        for (int n = 0; n < 2; n++) begin
+            try_go[n] = try_v[n] && !k[1];
+            if (try_go[n]) begin p_n[k[0]] = make(tries[n].load ? K_LOAD : K_PROBE, try_i[n], tries[n]); k = k + 2'd1; end
+        end
+    end
+    always_ff @(posedge clk) begin
+        p <= p_n;
         if (!rst_n) p <= '0;
     end
 
@@ -280,6 +294,8 @@ module k7_lsu
             rq_mod[n]  = d[n].o.k == K_WRITE || d[n].o.t.st || d[n].o.t.pw || (d[n].o.k == K_WALK && writes_q[n]);
             rq_up[n]   = d[n].hit;
             rq_line[n] = {d[n].page, 6'(where(d[n].o) >> 6)};
+            rq_move[n] = d[n].o.k == K_WALK ? !(first_hold && (rq_line[n] == first_line[0] || rq_line[n] == first_line[1]))
+                                            : first_v && first_i == d[n].o.i;
             rq_col[n]  = 3'(where(d[n].o) >> 12);
         end
     always_comb
@@ -362,10 +378,11 @@ module k7_lsu
                   .try_v, .try_i, .try_(tries), .try_go, .wr_v, .wr_i, .wr(wrs), .wr_go, .urgent,
                   .tr_v, .tr_part({a[1].part, a[0].part}), .tr_i(a_i), .tr_page(a_page), .tr_ok,
                   .s_i(c_i), .s_take, .s_wait, .s_data, .s_on, .s_d, .s_line(cl_line),
-                  .w_v, .w_part, .w_i(c_i), .w_here, .w_fail, .r_v, .r, .ready(mab_ready), .free(mab_free),
+                  .w_v, .w_part, .w_i(c_i), .w_here, .w_fail, .r_v, .r, .ready(mab_ready), .free(mab_free), .gave_up,
                   .tm_v(tn.v), .tm_lin(tn.lin), .tm_wr(tn.wr), .tm_dirty(tn.dirty), .tm_pref(tn.pref), .tm_tag(tn.tag),
                   .td_done(td), .td_fault(tf), .td_lin(tq.lin), .td_wr(tq.wr), .td_tag(tq.tag),
-                  .st_v, .st_fault, .st_sync, .st_tag, .cs_line, .cb_line, .cs_busy, .cb_busy, .cs_wait, .empty(empty2));
+                  .st_v, .st_fault, .st_sync, .st_tag, .cs_line, .cb_line, .cs_busy, .cb_busy, .cs_wait, .empty(empty2),
+                  .first_v, .first_i, .first_hold, .first_line);
     k7_dcache u_dc (.clk, .rst_n, .in(dp), .hit, .wrote, .st, .q(q64), .line(dl), .line_hit(ln_hit), .line_m(ln_m), .line_a(ln_a),
                     .line_d(ln_d), .snoop(look), .found, .found_set);
 endmodule

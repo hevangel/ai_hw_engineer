@@ -33,6 +33,14 @@ planted_2.FAULTS = [
     ("k7_lru", "n[j][i] = 1'b0;", "", "prove ^lru[|]"),
     # Code that changes
     ("k7_ls2", "if (r[p].sync) q[r[p].i].sync <= 1'b1;", "", "code"),
+    # The right of way of the oldest access (A38)
+    ("k7_miss", "&& nf == F_DATA && !m[ni].move;", "&& 1'b0;", "aliases"),
+    ("k7_miss", "last <= turn; end", "end", "aliases"),
+    ("k7_miss", "== M_FILL)) m[rq_id[p]].col <= rq_col[p];", "== M_FILL)) ;", "aliases"),
+    ("k7_miss", "(rq_move[p] ? left : left & (left - 6'd1)) != '0", "left != '0", "aliases"),
+    ("k7_lsu", "&& first_v && first_i == w[n].i))) used = 2'b11;", "&& 1'b0))) used = 2'b11;", "aliases"),
+    ("k7_ls2", "|| cs_wait || dispute;", "|| cs_wait;", "aliases"),
+    ("k7_lsu", "p <= p_n;", "p <= p_n[1].v && p_n[0].v ? {p_n[0], p_n[1]} : p_n;", "aliases"),
     ("k7_icu", "if (h[k].sync) begin", "if (1'b0) begin", "code"),
     ("k7_icu", "trap_exc = X_SYNC; trap_eip = after(hw, 2'(k)); go = 1'b0;", "trap_exc = X_SYNC; trap_eip = after(hw, 2'(k));", "prove k7_icu-0"),
 ]

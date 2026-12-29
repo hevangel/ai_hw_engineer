@@ -28,7 +28,7 @@
 #include <vector>
 typedef unsigned u32;
 typedef unsigned long long u64;
-enum { M32 = 1, SLOW = 2, PROBES = 4, TRACE = 8, SHARED = 16, WARM = 32 };
+enum { M32 = 1, SLOW = 2, PROBES = 4, TRACE = 8, SHARED = 16, WARM = 32, CALM = 64 };
 
 static Vtb_l1 t;
 static unsigned char blob[65536];
@@ -87,7 +87,7 @@ int main() {
         load_cr3(cr3);
         for (int i = 0; i < 3; i++) { t.clk = 0; t.eval(); t.clk = 1; t.eval(); }
         t.rst_n = 1;
-        t.tell = flags & TRACE ? 1 : 0;
+        t.tell = flags & TRACE ? 1 : 0; t.calm = flags & CALM ? 1 : 0;
         int c = 1, idle = 0, micro = 0, probing = 0, ending = 0, calm = 0;
         u64 seen = 0;
         unsigned done = 0, after = 0;
@@ -166,7 +166,7 @@ int main() {
                     printf(" %u\n", t.arch_f);
                 }
                 state = fresh = false;
-                if (!ending && (quit || done >= count)) ending = 1;
+                if (!ending && (quit || done >= count)) { ending = 1; t.calm = 1; }
             }
             if (ending == 1 && t.quiet) {
                 bool busy = t.mr_v || t.mw_v;

@@ -1,7 +1,7 @@
 # AMD Athlon Model 1: test plan
 
 **State:** decode path, pipe, lengths, MacroOps, integer latencies and timing, forwarding, caches, TLBs, paging, code that changes
-itself and random integer programs are tested
+itself, disputes for lines and random integer programs are tested
 (`scripts/run_sim.sh`, [report](../report/final_report.md)). All else here has not run yet.
 
 ## References, all independent of the RTL
@@ -26,6 +26,7 @@ difference is always traced to its cause.
 - Direct and vector path instructions next to each other in every order, and lines with one, two and three places used.
 - All 72, 18 and 36 entries, 88 FP registers, 12 and 32 load/store entries full, then a mispredicted branch or a fault.
 - Each forwarding rule with a store of every size and offset; two accesses to one bank in one clock.
+- Accesses across two lines through different linear addresses, so many that they dispute the lines: the program has to end.
 - Probes at every state of a line, also while it is a victim, in LS2, or between a request and its data.
 - Data returned out of order, with every wrap order; credits at zero; probe queue full.
 - Disconnection cancelled in each state of DS-G figure 7.

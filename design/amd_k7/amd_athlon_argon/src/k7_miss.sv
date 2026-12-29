@@ -9,12 +9,14 @@ module k7_miss
     // From the ports of the D-cache in RESP
     input  logic [1:0]         rq_v, rq_mod,    // the line will be written
     input  logic [1:0]         rq_up,           // the line is there, but must not be written
+    input  logic [1:0]         rq_move,         // the line may be taken from another place in the D-cache
     input  pline_t [1:0]       rq_line,
     input  logic [1:0][14:12]  rq_col,          // of the linear address
     output logic [1:0]         rq_got,          // buffer `rq_id` has it or will have it
     output logic [1:0][2:0]    rq_id,
     output logic [5:0]         ready,           // what waited for this buffer may try again
-    output logic               free,
+    output logic               free, free1,     // two or more are free; one is
+    output logic               gave_up,         // somebody has not got its line because it may not move it
     // Whole lines in the D-cache
     output logic               ln_v,
     output dline_t             ln,              // valid from the grant until it is done
@@ -60,7 +62,7 @@ module k7_miss
     typedef struct packed {
         logic        v;
         mst_t        s;
-        logic        mod, up;
+        logic        mod, up, move;
         pline_t      line;
         logic [14:12] col;
         logic [7:0]  got;
@@ -81,7 +83,8 @@ module k7_miss
         logic [5:0] left;
         for (int i = 0; i < 6; i++) empty[i] = !m[i].v;
         left = empty;
-        free = empty != '0;
+        free1 = empty != '0;
+        free = (empty & (empty - 6'd1)) != '0;                          // the last one is kept for the oldest access
         for (int p = 0; p < 2; p++) begin
             logic code;
             same[p] = '0; alloc[p] = 1'b0; rq_id[p] = '0; rq_got[p] = 1'b0;
@@ -94,7 +97,7 @@ module k7_miss
             if (rq_v[p]) begin
                 if (same[p] != '0) rq_got[p] = 1'b1;
                 else if (p == 1 && alloc[0] && rq_line[1] == rq_line[0]) begin rq_got[1] = 1'b1; rq_id[1] = rq_id[0]; end
-                else if (left != '0 && !code) begin
+                else if ((rq_move[p] ? left : left & (left - 6'd1)) != '0 && !code) begin
                     rq_got[p] = 1'b1; alloc[p] = 1'b1;
                     for (int i = 5; i >= 0; i--) if (left[i]) rq_id[p] = 3'(i);
                     left[rq_id[p]] = 1'b0;
@@ -135,6 +138,24 @@ module k7_miss
             if (m[i].v && m[i].line == pb_line && (m[i].s == M_FILL || m[i].got != '0)) probe_ok = 1'b0;
         end
         for (int i = 0; i < 2; i++) if (im_v[i] && im_line[i] == pb_line && is[i] == G_DATA) probe_ok = 1'b0;
+    end
+
+    // The buffers take turns: accesses that give up and come again must not keep the others from being looked for
+    logic [2:0] last, turn;
+    logic       turn_v;
+    always_comb begin
+        turn_v = 1'b0; turn = '0;
+        for (int k = 6; k >= 1; k--) begin
+            logic [3:0] i;
+            i = 4'(last) + 4'(k);
+            if (i >= 4'd6) i = i - 4'd6;
+            if (m[i[2:0]].v && m[i[2:0]].s == M_LOOK) begin turn_v = 1'b1; turn = i[2:0]; end
+        end
+    end
+
+    always_comb begin
+        gave_up = ns == N_LOOK && !(l_act && l_fill) && found && nf == F_DATA && !m[ni].move;
+        for (int p = 0; p < 2; p++) if (rq_v[p] && rq_move[p] && same[p][ni]) gave_up = 1'b0;       // it has just joined
     end
 
     // Before that, the I-cache waits for the D-cache
@@ -183,13 +204,18 @@ module k7_miss
     always_ff @(posedge clk) begin
         // Misses
         for (int p = 0; p < 2; p++) if (rq_v[p]) begin
-            if (alloc[p]) m[rq_id[p]] <= '{v: 1'b1, s: rq_up[p] ? M_ASK : M_LOOK, mod: rq_mod[p], up: rq_up[p], line: rq_line[p],
+            if (alloc[p]) m[rq_id[p]] <= '{v: 1'b1, s: rq_up[p] ? M_ASK : M_LOOK, mod: rq_mod[p], up: rq_up[p], move: rq_move[p], line: rq_line[p],
                                            col: rq_col[p], got: '0, st: L_I};
             else if (rq_got[p] && rq_mod[p]) begin
                 // Not yet asked for: ask for more. Not if this is the request in this clock
                 if (m[rq_id[p]].v && m[rq_id[p]].s inside {M_LOOK, M_ASK} && !(mr_v && mr_id == rq_id[p])) m[rq_id[p]].mod <= 1'b1;
                 if (!m[rq_id[p]].v) m[rq_id[p]].mod <= 1'b1;            // port 0 takes the buffer in this clock
             end
+        end
+        // Who may move the line also says where it goes, if it is not on its way already
+        for (int p = 0; p < 2; p++) if (rq_v[p] && rq_got[p] && rq_move[p]) begin
+            m[rq_id[p]].move <= 1'b1;
+            if (!(m[rq_id[p]].v && m[rq_id[p]].s == M_FILL)) m[rq_id[p]].col <= rq_col[p];
         end
         c_hold <= mr_v && !mr_ready; c_q <= mr_id;
         if (mr_v && mr_ready) begin
@@ -244,15 +270,15 @@ module k7_miss
         unique case (ns)
             N_IDLE: begin
                 n_hit <= 1'b0; n_data <= 1'b0;
-                for (int i = 5; i >= 0; i--) if (m[i].v && m[i].s == M_LOOK) begin
-                    ns <= N_LOOK; nf <= F_DATA; ni <= 3'(i); nl <= m[i].line;
-                end
+                if (turn_v) begin ns <= N_LOOK; nf <= F_DATA; ni <= turn; nl <= m[turn].line; last <= turn; end
                 if (code_ok) begin ns <= N_LOOK; nf <= F_CODE; ni <= 3'(ic); nl <= im_line[ic]; end
                 if (probe_ok && !pb_done) begin ns <= N_LOOK; nf <= F_PROBE; nl <= pb_line; n_inv <= pb_inv; end
             end
             N_LOOK: if (!(l_act && l_fill)) begin                       // no line comes in just now
                 nset <= found_set;
                 ns <= found ? N_REMOVE : N_DONE;
+                // ASSUMPTION A38: only the oldest access moves a line inside the D-cache. The others give up and try again
+                if (gave_up) begin ns <= N_IDLE; m[ni].v <= 1'b0; end
             end
             N_REMOVE: ;
             N_DONE: begin
@@ -266,7 +292,7 @@ module k7_miss
         if (!rst_n) begin
             for (int i = 0; i < 6; i++) m[i].v <= 1'b0;
             is <= {G_LOOK, G_LOOK}; ns <= N_IDLE; vh <= '0; vc <= '0; vn <= '0; l_act <= 1'b0; l_fly <= 1'b0; c_hold <= 1'b0; ic <= 1'b0;
-            pb_done <= 1'b0;
+            pb_done <= 1'b0; last <= '0;
         end
     end
 endmodule

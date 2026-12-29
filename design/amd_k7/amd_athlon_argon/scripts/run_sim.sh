@@ -13,7 +13,7 @@ build() {
         { tail -n 30 "work/build_$1.log"; exit 1; }
 }
 DECODE="map stream rate integer x87 table rules" CORE="tables latency throughput random misses faults real"
-L1="timing sizes flat paging pae code"             # with load/store unit, caches and translation
+L1="timing sizes flat paging pae code aliases"             # with load/store unit, caches and translation
 PART=${PART:-$CORE $DECODE $L1 l1-tables l1-real}
 list=
 for p in $PART; do

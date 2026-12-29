@@ -16,7 +16,7 @@ import test_core as tc
 from test_core import ALL, REGS, SEGS, UD, flags_of, page_bytes
 
 SIM = sys.argv[1]
-M32, SLOW, PROBES, TRACE, SHARED = 1, 2, 4, 8, 16           # flags of l1.cpp
+M32, SLOW, PROBES, TRACE, SHARED, CALM = 1, 2, 4, 8, 16, 64 # flags of l1.cpp
 PG, WP, PSE, PAE, PGE, USER = 32, 16, 8, 4, 2, 1            # modes
 P, W, U, A, D, PS, G = 1, 2, 4, 0x20, 0x40, 0x80, 0x100
 FULL = 0xFFFFFFFF
@@ -249,7 +249,9 @@ class Oracle:
                 name = i.mnemonic
                 paged, to_cr3 = p.modes & PG, i.opcode[:2] == [0x0F, 0x22] and i.modrm >> 3 & 7 == 3
                 special = name == "invlpg" and not p.modes & USER or to_cr3 and paged
-                if not special and (shape(i) not in self.known or i.prefix[0]):
+                # LOCK and REP: from the bytes, as Capstone forgets one of two
+                locked = re.match(rb"[\x26\x2e\x36\x3e\x64-\x67]*[\xf0\xf2\xf3]", code)
+                if not special and (shape(i) not in self.known or locked):
                     limit = len(states) - 1                 # not for this comparison
                     break
                 if not self.d and any(o.type == capstone.x86.X86_OP_MEM for o in i.operands) and tc.Oracle.wraps(self, i):
@@ -553,8 +555,36 @@ def split(code, at, frames):
     return out
 
 
+def aliases(rng):
+    """Accesses across two lines, to a few lines through 16 linear pages: each wants lines that others have just moved to
+    another place in the D-cache (specification 9.3, A38)."""
+    flags = M32 | SLOW * (rng.random() < 0.5) | PROBES * (rng.random() < 0.5) | SHARED * (rng.random() < 0.5)
+    eip, base, frames, bits = 0x40000, 0x400000, rng.sample(range(0x200, 0x300), rng.choice([1, 2, 3])), P | W | U | A | D
+    p = Program(flags, eip, rng.randrange(1 << 30), PG, 0x100000)
+    code = b"".join(bytes([0xB8 + i]) + rng.getrandbits(32).to_bytes(4, "little") for i in range(8))
+    writes, lines = rng.choice([0, 0, 0.1, 0.3]), rng.sample([1, 2, 3, 4, 63, 64], 3)
+    own = rng.random() < 0.5                                    # stores have a pair of lines of their own
+    few = rng.choice([0, 0, 0.5, 0.8])                          # with few accesses LS2 does not fill
+    for _ in range(rng.choice([rng.randrange(18, 40), rng.randrange(40, 200)])):
+        if rng.random() < few:
+            code += b"\x40"                                      # INC EAX
+            continue
+        store = rng.random() < writes
+        at = base + 0x1000 * rng.randrange(15) + 64 * (rng.choice(lines) if not own else lines[0] if store else rng.choice(lines[1:])) - rng.randrange(1, 4)
+        code += bytes([0x89 if store else 0x8B, rng.randrange(8) << 3 | 5]) + at.to_bytes(4, "little")
+    p.code = code + UD
+    entry = lambda x: x.to_bytes(4, "little")
+    p.memory = [(0x100000, entry(0x101000 | bits) + entry(0x102000 | bits)),
+                (0x101000, b"".join(entry(i << 12 | bits) for i in range(1024))),
+                (0x102000, b"".join(entry(rng.choice(frames) << 12 | bits & ~rng.choice([0, 0, D, A | D])) for i in range(16))), (eip, p.code)]
+    p.memory += [(f << 12, rng.randbytes(4096)) for f in frames]
+    return p
+
+
 def one(rng, part):
     """A random program."""
+    if part == "aliases":
+        return aliases(rng)
     flags = M32 if part != "real" else 0
     flags |= SLOW * (rng.random() < 0.7) | PROBES * (rng.random() < 0.5) | SHARED * (rng.random() < 0.5)
     modes, cr3, bases, sels, alias, extra, t = 0, 0, [0] * 6, [0] * 6, None, [], None
@@ -670,7 +700,7 @@ def second(code, setup=b"", memory=(), pad=28):
     body = head + code
     loop = b"\x90" * 300 + b"\x4c\x0f\x85" + (-(len(body) + 307) & FULL).to_bytes(4, "little")
     eip = 0x40000
-    p = Program(M32 | TRACE, eip, 1)
+    p = Program(M32 | TRACE | CALM, eip, 1)
     p.memory = [(eip, start + body + loop + UD)] + list(memory)
     p.zero = [a for a in range(0, 0x30)]
     end = eip + len(start) + len(body) + len(loop) - 1
@@ -808,7 +838,7 @@ def test_sizes(rng, count):
         nonlocal cases
         cases += 1
         cr3, tables = identity(modes, big) if modes else (0, [])
-        p = Program(M32 | TRACE, 0x40000, 1, modes, cr3)
+        p = Program(M32 | TRACE | CALM, 0x40000, 1, modes, cr3)
         p.memory = tables + [(0x40000, code)] + list(more)
         p.zero = sorted(set(zero))
         if change:
@@ -899,6 +929,11 @@ def test_code(rng, count):
     random_part(rng, count, "code")
 
 
+def test_aliases(rng, count):
+    """Split accesses that dispute lines."""
+    random_part(rng, count, "aliases")
+
+
 def test_real(rng, count):
     """16-bit code with segment bases."""
     random_part(rng, count, "real")
@@ -924,7 +959,7 @@ def main():
     seed, count = int(sys.argv[2]), int(sys.argv[3])
     if sys.argv[4:5] == ["show"]:                            # show PART NUMBER
         return show(seed, sys.argv[5], int(sys.argv[6]))
-    for part in sys.argv[4:] or "flat paging pae code real".split():
+    for part in sys.argv[4:] or "flat paging pae code aliases real".split():
         globals()["test_" + part](random.Random("%d %s" % (seed, part)), count)
 
 

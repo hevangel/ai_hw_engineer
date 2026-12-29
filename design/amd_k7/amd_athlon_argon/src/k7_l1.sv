@@ -82,12 +82,12 @@ module k7_l1
     logic [35:3]           m_a;
     logic [63:0]           m_or, m_rd;
     logic [2:0]            m_rid;
-    logic [1:0]            rq_v, rq_mod, rq_up, rq_got, im_v;
+    logic [1:0]            rq_v, rq_mod, rq_up, rq_move, rq_got, im_v;
     pline_t [1:0]          rq_line, im_line;
     logic [1:0][14:12]     rq_col;
     logic [1:0][2:0]       rq_id;
     logic [5:0]            ready;
-    logic                  free, ln_v, ln_go, ln_r, ln_hit, ln_m, found, im_dv, im_did, ic_inv;
+    logic                  free, free1, gave_up, ln_v, ln_go, ln_r, ln_hit, ln_m, found, im_dv, im_did, ic_inv;
     dline_t                ln;
     logic [511:0]          ln_d;
     logic [8:0]            found_set;
@@ -104,13 +104,13 @@ module k7_l1
     k7_lsu u_lsu (.clk, .rst_n, .mode, .tlb_flush, .tlb_flush_all, .tlb_inv, .tlb_lin, .ls_free, .lsd, .lsa, .lss, .lsf, .ldr, .ldq,
         .ld_miss, .ld_exc, .st_v, .st_sync, .st_tag, .st_exc, .kill, .safe, .old_v, .old, .pf(ls_pf), .empty(ls_empty),
         .tw_v(tw_v[0]), .tw_lin(tw_lin[0]), .tw_wr(tw_wr[0]), .tw_dirty(tw_dirty[0]), .tw_done(tw_done[0]), .tw_fault, .tw_code, .tw_t,
-        .m_v, .m_a, .m_or, .m_go, .m_rv, .m_rok, .m_rgot, .m_rd, .m_rid, .rq_v, .rq_mod, .rq_up, .rq_line, .rq_col, .rq_got, .rq_id,
-        .mab_ready(ready), .mab_free(free), .ln_v, .ln, .ln_go, .ln_r, .ln_hit, .ln_m, .ln_a, .ln_d, .look, .found, .found_set,
+        .m_v, .m_a, .m_or, .m_go, .m_rv, .m_rok, .m_rgot, .m_rd, .m_rid, .rq_v, .rq_mod, .rq_up, .rq_move, .rq_line, .rq_col, .rq_got, .rq_id,
+        .mab_ready(ready), .mab_free(free), .gave_up, .ln_v, .ln, .ln_go, .ln_r, .ln_hit, .ln_m, .ln_a, .ln_d, .look, .found, .found_set,
         .cl_line, .cl_hit, .cs_line, .cb_line, .cs_busy, .cb_busy, .cs_wait);
     k7_walk u_walk (.clk, .rst_n, .mode, .rq_v(tw_v), .rq_lin(tw_lin), .rq_wr(tw_wr), .rq_dirty(tw_dirty), .rq_done(tw_done),
         .fault(tw_fault), .code(tw_code), .t(tw_t), .m_v, .m_a, .m_or, .m_go, .r_v(m_rv), .r_ok(m_rok), .r_d(m_rd), .r_got(m_rgot),
-        .r_id(m_rid), .mab_ready(ready), .mab_free(free));
-    k7_miss u_miss (.clk, .rst_n, .rq_v, .rq_mod, .rq_up, .rq_line, .rq_col, .rq_got, .rq_id, .ready, .free, .ln_v, .ln, .ln_go, .ln_r,
+        .r_id(m_rid), .mab_ready(ready), .mab_free(free1));
+    k7_miss u_miss (.clk, .rst_n, .rq_v, .rq_mod, .rq_up, .rq_move, .rq_line, .rq_col, .rq_got, .rq_id, .ready, .free, .free1, .gave_up, .ln_v, .ln, .ln_go, .ln_r,
         .ln_hit, .ln_m, .ln_a, .ln_d, .look, .found, .found_set, .im_v, .im_line, .im_ask(cb_line), .im_busy(cb_busy), .im_dv, .im_did,
         .im_dn, .im_d, .ic_inv, .ic_line, .mr_v, .mr_cmd, .mr_id, .mr_line, .mr_ready, .ma_v, .ma_id, .ma_n, .ma_d, .ma_st, .mw_v,
         .mw_probe, .mw_line, .mw_n, .mw_d, .mw_ready, .pb_v, .pb_inv, .pb_line, .pb_done, .pb_hit, .pb_data);

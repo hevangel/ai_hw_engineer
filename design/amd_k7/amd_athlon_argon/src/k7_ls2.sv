@@ -47,6 +47,7 @@ module k7_ls2
     input  result_t [1:0]      r,
     input  logic [5:0]         ready,           // miss buffers
     input  logic               free,
+    input  logic               gave_up,
     // Translation again
     output logic               tm_v,
     output logic [31:0]        tm_lin,
@@ -63,7 +64,12 @@ module k7_ls2
     input  pline_t             cs_line, cb_line,
     output logic               cs_busy, cb_busy,
     input  logic               cs_wait,         // the fetch waits for a store
-    output logic               empty
+    output logic               empty,
+    // The access that nothing may hold up: the oldest store that is permitted, else the oldest MacroOp
+    output logic               first_v,
+    output logic [4:0]         first_i,
+    output logic               first_hold,      // it needs these lines now
+    output logic [1:0][35:6]   first_line
 );
     typedef struct packed {
         logic        v;                         // not complete
@@ -82,6 +88,7 @@ module k7_ls2
     ent_t2 [N-1:0] q;
     logic  [4:0]   head;
     logic  [5:0]   count;
+    logic          dispute;
     logic          failed;                      // w_fail in the clock before
 
     function automatic logic [15:0] bytes(lsq_t a);
@@ -125,7 +132,7 @@ module k7_ls2
             unique case (q[i].w)
                 W_NONE:  awake[i] = 1'b1;
                 W_MAB:   awake[i] = ready[q[i].on[2:0]];
-                W_ANY:   awake[i] = free;
+                W_ANY:   awake[i] = free || (first_v && first_i == 5'(i));
                 W_DATA:  awake[i] = !older || q[q[i].on].a.sdv;
                 W_WRITE: awake[i] = !older;
                 default: awake[i] = 1'b0;
@@ -156,7 +163,7 @@ module k7_ls2
             end else stop = 1'b1;
         end
         for (int p = 0; p < 2; p++) begin try_[p] = what(q[try_i[p]]); wr[p] = what(q[wr_i[p]]); end
-        urgent = count >= 6'd24 || cs_wait;         // ASSUMPTION A31
+        urgent = count >= 6'd24 || cs_wait || dispute;         // ASSUMPTION A31
         for (int i = 0; i < N; i++) if (q[i].v && q[i].w == W_WRITE) urgent = 1'b1;
     end
 
@@ -230,6 +237,20 @@ module k7_ls2
         end
     end
 
+    // ---- Which one is first (ASSUMPTION A38) ----
+    always_comb begin
+        first_v = 1'b0; first_i = '0;
+        for (int i = N - 1; i >= 0; i--) if (q[at[i]].v && 6'(i) < count && !q[at[i]].senior && old_v && old == q[at[i]].a.tag) begin
+            first_v = 1'b1; first_i = at[i];
+        end
+        for (int i = N - 1; i >= 0; i--) if (q[at[i]].v && 6'(i) < count && q[at[i]].senior && q[at[i]].a.st) begin
+            first_v = 1'b1; first_i = at[i];
+        end
+        first_line[0] = {q[first_i].page[0], q[first_i].a.lin[11:6]};
+        first_line[1] = split(q[first_i].a) ? {q[first_i].page[1], second(q[first_i].a)[11:6]} : first_line[0];
+    end
+    assign first_hold = first_v && q[first_i].pv && q[first_i].w != W_TLB;
+
     // ---- The fetch ----
     always_comb begin
         cs_busy = 1'b0; cb_busy = 1'b0;
@@ -302,10 +323,12 @@ module k7_ls2
             q[next[p]] <= '{v: 1'b1, a: in[p], busy: 1'b1, w: W_NONE, default: '0};
         end
         failed <= w_fail;
+        // Accesses that give up try again at once. They must not keep the oldest store from the ports
+        dispute <= gave_up || (dispute && first_v && q[first_i].senior);
         head  <= head + 5'(pop);
         count <= (kill.v && in_v == '0 ? (last < 6'(pop) ? 6'(pop) : last) : count) - 6'(pop) + 6'(in_v[0]) + 6'(in_v[1]);
         if (!rst_n) begin
-            head <= '0; count <= '0;
+            head <= '0; count <= '0; dispute <= 1'b0;
             for (int i = 0; i < N; i++) q[i].v <= 1'b0;
         end
     end

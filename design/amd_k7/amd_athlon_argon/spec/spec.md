@@ -406,8 +406,8 @@ buffers LS1 and LS2 that OPT p. 227 names. It describes one embodiment, so rules
   parts may lie in two lines or pages. A misaligned access inside 8 bytes costs nothing by itself (FOG).
 - **Second try.** What missed, waited or was not translated tries again from LS2 when its reason has gone, oldest first.
 - **Order of ports**: second part of an access; line fills and removals, which need both ports; page walker; second tries;
-  LS1; finished stores. Stores come before LS1 if a load or the fetch waits for one, or if LS2 is three quarters full (MPR 26 Oct 1998
-  gives the principle, not the limit; A31).
+  LS1; finished stores. Stores come before second tries if a load or the fetch waits for one, or if LS2 is three quarters full (MPR
+  26 Oct 1998 gives the principle, not the limit; A31), or after a dispute (9.3).
 
 ### 9.2 Stores and forwarding
 
@@ -433,6 +433,15 @@ A prefetch waits for a store in the same 64 bytes (OPT p. 84).
 - **Index** is linear address bits 14:6, as the tags are read while the address is translated (MPR 26 Oct 1998: "in parallel"). Bits 14:12 are translated,
   so a line can lie in eight places. A miss therefore looks through all eight in a third copy of the tags, which
   probes use too, and first removes the line from another place (A33).
+- **Who may move a line** from one of these places to another: only the *oldest access*, which is the oldest store that is permitted, or
+  else the oldest incomplete MacroOp; and the page walker, if the oldest access does not need that line. The others give up and try again.
+  Otherwise accesses across two lines, through different linear addresses, can take the lines from each other forever (A38). For
+  the same reason the oldest access and the walker
+  - find a miss buffer: the last free one is kept for them;
+  - say where the line goes if they join a miss of somebody else;
+  - do not lose a port twice: if they can not have one, nothing else begins in this clock. Second tries queue up, and after somebody
+    has given up, permitted stores come before them.
+  The search for these places serves the six misses in turn.
 - **States** M, O, E, S, I. A store needs M or E and leaves M. From S or O it asks for the right to write, without data.
 - **Six misses** of different lines at a time. Further accesses to the same line wait for the same miss. Hits go on meanwhile.
 - **Fill** in one clock, together with reading the line that goes. LRU chooses, invalid first. A line in M or O goes to
@@ -527,6 +536,7 @@ Each gets an `ASSUMPTION:` comment where it is built.
 | A35 | A page fault is confirmed by a second run of the instruction | Method not published. Without it a fault could be reported for a page that an older store has just made present |
 | A36 | The exclusion holds for loads as well as stores | OPT names thrashing for any sharing of a line; LSP proposes exclusion |
 | A37 | Sixteen lines of code in flight | Number not published. More make the fetch wait |
+| A38 | The oldest access has a right of way: only it, or the page walker, moves a line inside the D-cache, and nothing keeps it from buffers and ports | Not published. Something must end the dispute of accesses through different linear addresses; without it programs stop forever |
 
 A11 and A26 are the only ones that can change a computed result.
 

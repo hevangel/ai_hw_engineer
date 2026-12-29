@@ -5,6 +5,7 @@ module tb_l1
     parameter int SEEN = 42
 ) (
     input  logic              clk, rst_n,
+    input  logic              calm,                 // no flushes of the TLBs at odd times
     input  logic              tell,                 // print each clock's events
     input  logic              stop,                 // no new instructions
     input  int                clock,
@@ -59,7 +60,7 @@ module tb_l1
     input  logic [29:0]       pb_line,
     output logic              pb_done, pb_hit, pb_data,
     output logic [SEEN-1:0]   seen,
-    output logic [7:0]        bad                   // rules of the specification that are broken
+    output logic [9:0]        bad                   // rules of the specification that are broken
 );
     cmd_t        cmd;
     pmode_t      mode;
@@ -95,7 +96,7 @@ module tb_l1
     always_comb for (int i = 0; i < 8; i++) arch[i] = file[i];
     assign temp = file[8];
 
-    k7_l1 u_l1 (.clk, .rst_n, .mode, .d32, .cs_base(seg_base[1]), .tlb_flush, .tlb_flush_all(!tell && clock[9:0] == 10'd77), .tlb_inv, .tlb_lin, .go, .go_eip,
+    k7_l1 u_l1 (.clk, .rst_n, .mode, .d32, .cs_base(seg_base[1]), .tlb_flush, .tlb_flush_all(!calm && clock[9:0] == 10'd77), .tlb_inv, .tlb_lin, .go, .go_eip,
         .flush, .win_v, .win, .win_ready(win_ready && !stop), .bp_eip, .bp_taken, .bp_last, .bp_target, .redo, .redo_eip,
         .redo_cl(info.redo_cl), .redirect, .redirect_eip, .kill_cl, .ret_cl, .trap, .ret(ret != 3'd0), .trap_exc, .trap_eip, .exc_v,
         .exc(exc_), .exc_pf(pf), .ls_free, .lsd, .lsa, .lss, .lsf, .ldr, .ldq, .ld_miss, .ld_exc, .st_v, .st_sync, .st_tag,
@@ -139,6 +140,15 @@ module tb_l1
 `define FE u_l1.u_fetch
 `define TG u_l1.u_lsu.u_dc.u_tags
 `define DC u_l1.u_lsu.u_dc
+    logic [5:0] hold;
+    logic [7:0] late;                           // clocks that the oldest access has waited for a port
+    logic       waits;
+    always_comb begin
+        waits = `L2.can[`L2.first_i] || (`L2.wr_v[0] && `L2.wr_i[0] == `L2.first_i && !`L2.wr_go[0]);
+        for (int n = 0; n < 2; n++) waits = waits || (`LS.p[n].v && `LS.p[n].i == `L2.first_i && !`LS.p_go[n]);
+        waits = waits && `L2.first_v;
+    end
+    always_ff @(posedge clk) late <= rst_n && waits ? late + 8'(late != '1) : '0;
     always_comb begin
         logic clash_;
         clash_ = 1'b0;
@@ -195,6 +205,10 @@ module tb_l1
             bad[2] = bad[2] || (st_v[n] && 5'(age(st_tag[n], kill.head) >> 2) >= u_int.u_icu.count && !killed(st_tag[n], kill));
         end
         bad[3] = `MU.vc > 4'd8;
+        // The right of way (A38): a buffer is left for the oldest access and the walker, and it does not wait long for a port
+        for (int i = 0; i < 6; i++) hold[i] = `MU.m[i].v && !`MU.m[i].move;
+        bad[8] = &hold;
+        bad[9] = late > 8'd24;                        // 12 at most in all tests
         bad[4] = `FE.cl_n > 5'd16;
         bad[5] = `L2.count > 6'd32;
         // What the proofs assume: one line alone uses the D-cache, and it is not there before it comes
