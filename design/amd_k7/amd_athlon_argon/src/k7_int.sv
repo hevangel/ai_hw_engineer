@@ -28,7 +28,12 @@ module k7_int
     input  logic [1:0]       st_v,              // address and data of a store are complete, or a prefetch is done
     input  tag_t [1:0]       st_tag,
     input  exc_t [1:0]       st_exc,
+    input  logic [1:0]       st_sync,           // it changes code in flight
     output kill_t            kill,              // forget these
+    output cl_t              kill_cl, ret_cl,   // lines of code: of the wrong branch, of the last MacroOp that retires
+    output logic [2:0]       safe,              // of the oldest line: complete, and everything before, too
+    output logic             old_v,
+    output tag_t             old,               // the oldest incomplete MacroOp
     // Retirement
     output logic             ret_v,
     output logic [2:0]       ret, ret_st,
@@ -171,7 +176,8 @@ module k7_int
     k7_ffile u_ff (.clk, .rst_n, .rd, .rs, .fs, .disp, .line, .wr, .wd, .fw, .res, .ret, .ret_dv, .ret_d, .ret_val, .ret_fw, .ret_f,
                    .restore, .arch, .arch_f);
     k7_icu u_icu (.clk, .rst_n, .ready(icu_ready), .line, .disp, .mop(in), .wx, .wm, .wr, .wd, .fw, .info, .res, .ld_exc,
-                  .st_v, .st_tag, .st_exc, .br_tag(x_tag), .br_pred(pred), .kill(wrong_q), .kill_eip(redirect_eip), .head,
+                  .st_v, .st_tag, .st_exc, .st_sync, .kill_cl, .ret_cl, .safe, .old_v, .old,
+                  .br_tag(x_tag), .br_pred(pred), .kill(wrong_q), .kill_eip(redirect_eip), .head,
                   .ret_v, .ret, .ret_dv, .ret_st, .ret_d, .ret_val, .ret_fw, .ret_f, .ret_eip, .restore, .trap, .trap_exc, .trap_eip);
     assign ret_line = head;
 endmodule

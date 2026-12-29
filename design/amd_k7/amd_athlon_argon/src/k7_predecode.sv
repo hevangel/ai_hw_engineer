@@ -12,7 +12,8 @@ module k7_predecode
     input  logic            d32,            // CS.D
     input  logic [7:0][7:0] b,
     output logic [7:0]      s, e, f,
-    output bkind_t [7:0]    kind
+    output bkind_t [7:0]    kind,
+    output logic            mid             // the last instruction goes on behind these bytes
 );
     typedef enum logic [2:0] {S_FIRST, S_TWO, S_MODRM, S_SIB, S_TAIL} st_t;
     typedef struct packed {
@@ -76,6 +77,8 @@ module k7_predecode
             end
         end
     end
+
+    assign mid = c.n != 4'd0;
 
     always_ff @(posedge clk)
         if (!rst_n) q <= FRESH;

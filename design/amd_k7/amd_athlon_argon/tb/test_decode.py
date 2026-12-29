@@ -675,6 +675,13 @@ def test_rules(rng, count):
         lines, redos = simulate(SIM, [(3 | 1024, 0x100, 1, at, 100, {}, b"".join(body))])[0]
         places = [p for line in lines for p in line.places][:len(body)]
         assert redos == 1 and [p.len for p in places] == [len(b) for b in body], "end bits missing, offset %d" % at
+    # Wrong bits that make 15 bytes one instruction: too long only with fourteen prefixes in front of the one taken for the opcode
+    for first in ("6640", "2e90", "66672e0fa2", "f04003", "40", "660f0d03"):
+        for at in range(16):
+            code = h(first) + b"\x90" * 24
+            lines, redos = simulate(SIM, [(3 | 2048, 0x100, 1, at, 100, {}, code)])[0]
+            assert redos == 1 and all(p.exc != "X_LONG" for line in lines for p in line.places), (first, at, redos)
+            assert lines[0].redo or lines[0].places, first
     # A fault behind a whole instruction whose end bit is missing is not a fault of this instruction
     for code in ("8b448304", "90", "b844332211", "2e2e0fa2", "d9f1"):
         for at in range(8):

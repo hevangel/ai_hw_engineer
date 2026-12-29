@@ -384,7 +384,104 @@ architectural file. Stores may write the cache after that.
 - **Exception.** Noted in the ICU. When its line is the oldest and the places in front of it are complete, these retire, the exception
   is reported with the address of its instruction, and everything else is removed. The same copy follows.
 
-## 9. Assumptions
+## 9. Load/store unit, caches and translation
+
+Sources beyond section 3: LSP is [US 6473832](https://patents.google.com/patent/US6473832B1/en), AMD's patent on a load/store unit with the
+buffers LS1 and LS2 that OPT p. 227 names. It describes one embodiment, so rules that rest on it alone are assumptions.
+
+### 9.1 Path of an access
+
+| Clock | Stage | Work |
+| --- | --- | --- |
+| 8 | S | LS1 picks up to two in program order, in the clock of the address if nothing older waits. LS2 and the page walker compete for the two ports |
+| 9 | A | Translation in the L1 TLB, the address goes to the D-cache |
+| 10 | $ | Tags, one row of each of the eight banks, search in LS2, data on the result bus |
+| 11 | RESP | Hit, miss, wait or fault becomes known |
+
+- **LS1**: 12 entries, given out at dispatch in program order. An entry leaves for LS2 when it goes to the cache, whatever comes out (LSP).
+- **LS2**: 32 entries in program order. An entry stays until it is complete and everything older in LS2 is, too (A29).
+- **Both ports** take loads and stores. A bank reads or writes one row per clock: a second access to the same bank with other
+  address bits 14:6 waits one clock (A30). Two stores write in one clock only with 32 bits at most (OPT p. 227).
+- **Across 8 bytes**: two accesses in two clocks on one port. The value comes one clock later, as OPT p. 8 and FOG say. The
+  parts may lie in two lines or pages. A misaligned access inside 8 bytes costs nothing by itself (FOG).
+- **Second try.** What missed, waited or was not translated tries again from LS2 when its reason has gone, oldest first.
+- **Order of ports**: second part of an access; line fills and removals, which need both ports; page walker; second tries;
+  LS1; finished stores. Stores come before LS1 if a load or the fetch waits for one, or if LS2 is three quarters full (MPR 26 Oct 1998
+  gives the principle, not the limit; A31).
+
+### 9.2 Stores and forwarding
+
+- A store goes to the cache early, for its tags and translation only. It is complete for the ICU when address, permission and data are there.
+- **Permission to write** comes from the ICU per MacroOp: everything older is complete and has no exception (MPR: "no instruction preceding
+  it in program order will take an exception"). The whole line need not be complete: a load of the same line may wait for this store.
+- Stores write in program order.
+- A load compares itself with all older stores in LS2, by doubleword and physical address. If the page of a store is not known yet, its
+  offset decides. The youngest store that touches one of the same doublewords counts:
+
+| Youngest older store in the same doubleword | Load |
+| --- | --- |
+| Same start, load not wider, both aligned, not from AH, BH, CH, DH, data there | Takes the data, without delay |
+| The same, but data not there yet | Tries again when they are |
+| Any other | Tries again when this store has written the cache |
+
+The comparison by doubleword follows OPT p. 87 to 90, which advises against any other load from the same doubleword (A32).
+A prefetch waits for a store in the same 64 bytes (OPT p. 84).
+
+### 9.3 D-cache
+
+- **Index** is linear address bits 14:6, as the tags are read while the address is translated (MPR 26 Oct 1998: "in parallel"). Bits 14:12 are translated,
+  so a line can lie in eight places. A miss therefore looks through all eight in a third copy of the tags, which
+  probes use too, and first removes the line from another place (A33).
+- **States** M, O, E, S, I. A store needs M or E and leaves M. From S or O it asks for the right to write, without data.
+- **Six misses** of different lines at a time. Further accesses to the same line wait for the same miss. Hits go on meanwhile.
+- **Fill** in one clock, together with reading the line that goes. LRU chooses, invalid first. A line in M or O goes to
+  one of eight victim buffers and from there to memory. A read of this line waits until it is written.
+- **Probes** take M to O and E to S, or anything to I. Data are given from M and O.
+- A fill never brings a line that the I-cache holds (9.5).
+
+### 9.4 Translation
+
+| | I | D |
+| --- | --- | --- |
+| L1, 4 KB | 16, fully associative | 24, fully associative |
+| L1, 2 and 4 MB | 8, fully associative | 8, 4-way |
+| L2, 4 KB only | 256, 4-way | 256, 4-way |
+
+All LRU (SP). An L1 miss looks into L2, then the page walker reads the tables through the D-cache, one walk at a time.
+
+- **Tables**: 32-bit entries with 4 KB, and 4 MB if CR4.PSE; 64-bit entries with 4 KB and 2 MB if CR4.PAE, from four PDPTEs in registers.
+- **Rights**: user and write must be allowed at both levels. Supervisor writes ignore the write bit if CR0.WP is 0.
+- **Accessed** is set by any walk that ends in a translation, even if the instruction is removed later. **Dirty** is set only when the store is the oldest
+  incomplete MacroOp. Reading, checking and setting is one access to the cache (locked; OPT table 9).
+- **Reserved bits** that are 1 give a page fault with bit 3 of the code: bits 21:13 of a 4 MB and 20:13 of a 2 MB entry, bits 63:36 of
+  every 64-bit entry (A34).
+- **Page fault**: CR2 and the error code of the oldest one are kept. No refusal comes from a TLB: the walker looks again first. The
+  first time, the instruction is started again alone, when all older stores are in the cache; only if it
+  faults again the fault counts. So a store to a page table entry that makes a page present needs nothing behind it (A35).
+- **Flush**: all but global entries; all; the entries of one linear address, of any size.
+- With CR0.PG = 0 linear is physical.
+
+### 9.5 I-cache and code that changes
+
+- A window of 16 aligned bytes per clock, with predecode bits, from the byte on that was asked for.
+- **A miss** asks for its line and for the next one of the same page, if it is not there (OPT p. 207 and 209); two misses at a time.
+- **Predecoding** follows the line, eight bytes per clock, from the byte on that was asked for, or on from the line in front if that was the
+  last one predecoded. A **redo** of the decoders repeats it in the cache, from the instruction on until the end of its line, and into
+  the next one if the instruction goes on there.
+- **Exclusion.** A line is never in both L1 caches (LSP; OPT p. 85: "unnecessary castout of code/data"). A miss of
+  one cache removes the line from the other, with data if changed (A36). It waits until all accesses in LS2 to this line are complete.
+- **Changed code.** Sixteen lines that were fetched last are remembered until their instructions have retired. A store that hits one of them is
+  completed as a *sync*: it retires, everything younger is removed, and fetch starts again behind it. A line
+  for which LS2 still has a store is not fetched. Together with the exclusion no instruction behind a store executes old
+  bytes, whatever the linear address (LSP "SMC check"; A37).
+
+### 9.6 Memory side
+
+One request per clock: read, read to write, right to write, read of code, write of a line. Eight bytes per clock each way, answers in any order. L2 and
+bus come behind this in steps 5 and 6. Until then all memory is cached as WB, and LOCK, machine checks for parity and the order of loads against
+probes are open (steps 5, 6, 7c).
+
+## 10. Assumptions
 
 Each gets an `ASSUMPTION:` comment where it is built.
 
@@ -418,10 +515,19 @@ Each gets an `ASSUMPTION:` comment where it is built.
 | A26 | Undefined flags: A is 0 after logic, shifts and multiplications; O after a shift by more than 1 follows the rule for 1; S, Z and P after a multiplication are those of the low half | No source. Tests ignore them |
 | A27 | A line is dispatched whole or not at all | OPT calls the ICU "fixed-issue" with lines of three |
 | A28 | The multiplier starts one operation per clock | OPT p. 211 calls it pipelined. FOG measured 2 to 2.5 clocks between independent multiplications; whether microcode is the reason must be seen in step 7 |
+| A29 | LS2 is a ring; its places are free again in order | LSP keeps all accesses, hits too, for the order of loads. Limits only how much waits |
+| A30 | Two accesses to one bank conflict unless bits 14:6 are equal | OPT for K8 (25112) states it so for the same organization |
+| A31 | Stores get priority at 24 used entries of LS2 | MPR: "occasionally store priority is boosted" |
+| A32 | False dependences are found per doubleword | OPT p. 90 gives the advice, not the comparator |
+| A33 | D- and I-cache are indexed by linear address, and one place at most holds a line | MPR: in parallel with translation. The third tag port is documented, its width is not |
+| A34 | Reserved bits are checked as in AMD's later manuals | No K7 document lists them |
+| A35 | A page fault is confirmed by a second run of the instruction | Method not published. Without it a fault could be reported for a page that an older store has just made present |
+| A36 | The exclusion holds for loads as well as stores | OPT names thrashing for any sharing of a line; LSP proposes exclusion |
+| A37 | Sixteen lines of code in flight | Number not published. More make the fetch wait |
 
 A11 and A26 are the only ones that can change a computed result.
 
-## 10. Differences that make a new core necessary
+## 11. Differences that make a new core necessary
 
 | | K6-2 | Athlon |
 | --- | --- | --- |
@@ -435,7 +541,7 @@ A11 and A26 are the only ones that can change a computed result.
 
 None of the K6's core files can therefore be used. Test programs and reference models are.
 
-## 11. Open questions
+## 12. Open questions
 
 1. Addresses and fields of the L2, SYSCFG, IORR and TOP_MEM registers (21656). Until then, OPT table 16 with RdMem and
    WrMem in the fixed MTRRs has no published encoding, and DRAM and devices are told apart by parameter.

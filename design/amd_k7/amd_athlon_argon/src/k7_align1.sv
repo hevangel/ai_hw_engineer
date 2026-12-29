@@ -67,6 +67,7 @@ module k7_align1
             z = q[to[k][4:3]];
             out[k] = '0;
             out[k].eip = a.eip + 32'(from[k][2:0]);
+            out[k].cl  = a.cl;
             out[k].len = 4'(to[k] - from[k] + 5'd1);
             // A byte that could not be fetched does not count
             out[k].exc = to[k][2:0] == z.hi ? z.exc : X_NONE;

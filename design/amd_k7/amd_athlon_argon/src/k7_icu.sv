@@ -19,6 +19,7 @@ module k7_icu
     input  logic [1:0]        st_v,
     input  tag_t [1:0]        st_tag,
     input  exc_t [1:0]        st_exc,
+    input  logic [1:0]        st_sync,          // the store changes code in flight: stop behind it
     // Predictions for the branches that the queues pick
     input  tag_t [2:0]        br_tag,
     output pred_t [2:0]       br_pred,
@@ -26,6 +27,11 @@ module k7_icu
     input  kill_t             kill,             // in the clock after E
     input  logic [31:0]       kill_eip,         // where the branch really goes
     output logic [4:0]        head,
+    output cl_t               kill_cl,          // line of code of the wrong branch
+    // The oldest line: complete MacroOps with nothing incomplete before them, and the first incomplete one
+    output logic [2:0]        safe,
+    output logic              old_v,
+    output tag_t              old,
     // Retirement
     output logic              ret_v,
     output logic [2:0]        ret, ret_dv, ret_st,
@@ -33,13 +39,14 @@ module k7_icu
     output logic [2:0][31:0]  ret_val,
     output flags_t [2:0]      ret_fw, ret_f,
     output logic [31:0]       ret_eip,          // of the instruction behind the last one that retires
+    output cl_t               ret_cl,           // line of code of the last one that retires
     output logic              restore,
     output logic              trap,
     output exc_t              trap_exc,
     output logic [31:0]       trap_eip
 );
     typedef struct packed {
-        logic        v, wx, wm;
+        logic        v, wx, wm, sync;
         exc_t        exc;
         logic        dv;
         reg_t        d;
@@ -49,6 +56,7 @@ module k7_icu
     typedef struct packed {
         logic [2:0][31:0] eip;
         logic [2:0][3:0]  len;
+        cl_t [2:0]        cl;
         logic [2:0]       taken;
         logic [31:0]      target;
     } path_t;
@@ -84,17 +92,24 @@ module k7_icu
         h  = rob[head];
         hw = way[head];
         go = 1'b1; ret = '0; trap = 1'b0; trap_exc = X_NONE; trap_eip = hw.eip[0]; ret_eip = hw.eip[0];
+        ret_cl = hw.cl[0]; old_v = 1'b0; old = '{line: head, place: 2'd0};
         for (int k = 0; k < 3; k++) if (h[k].v && go) begin
             if (h[k].exc != X_NONE) begin
                 trap = 1'b1; trap_exc = h[k].exc; trap_eip = hw.eip[k]; go = 1'b0;
-            end else if (h[k].wx || h[k].wm) go = 1'b0;
-            else begin
+            end else if (h[k].wx || h[k].wm) begin
+                go = 1'b0; old_v = 1'b1; old.place = 2'(k);
+            end else begin
                 ret[k]  = 1'b1;
                 ret_eip = hw.taken[k] ? goal(hw, 2'(k)) : after(hw, 2'(k));
+                ret_cl  = hw.cl[k];
+                if (h[k].sync) begin trap = 1'b1; trap_exc = X_SYNC; trap_eip = after(hw, 2'(k)); go = 1'b0; end
             end
         end
         // In the clock after a wrong branch its line still has the places that will be removed
-        if (count == 5'd0 || (kill.v && kill.tag.line == head)) begin go = 1'b0; trap = 1'b0; end
+        if (count == 5'd0 || (kill.v && kill.tag.line == head)) begin
+            go = 1'b0; trap = 1'b0; ret = '0; old_v = 1'b0;
+        end
+        safe  = ret;
         ret_v = go || trap;
         if (!ret_v) ret = '0;
         for (int k = 0; k < 3; k++) begin
@@ -102,6 +117,8 @@ module k7_icu
             ret_val[k] = val[head][k]; ret_f[k] = flg[head][k];
         end
     end
+
+    assign kill_cl = way[kill.tag.line].cl[kill.tag.place];
 
     // ---- State ----
     logic [5:0] sum;
@@ -117,9 +134,9 @@ module k7_icu
         if (disp) begin
             for (int k = 0; k < 3; k++) begin
                 rob[line][k] <= '{v: mop[k].v, wx: wx[k], wm: wm[k], exc: mop[k].exc, dv: wr[k], d: wd[k],
-                                  st: mop[k].st && mop[k].exc == X_NONE, fw: fw[k]};
+                                  st: mop[k].st && mop[k].exc == X_NONE, fw: fw[k], sync: 1'b0};
             end
-            way[line] <= '{eip: info.eip, len: info.len, taken: info.taken, target: info.target};
+            way[line] <= '{eip: info.eip, len: info.len, cl: info.cl, taken: info.taken, target: info.target};
         end
         for (int i = 0; i < 8; i++) if (res[i].v) begin
             if (i < 6) rob[res[i].tag.line][res[i].tag.place].wx <= 1'b0;
@@ -134,6 +151,7 @@ module k7_icu
         for (int i = 0; i < 2; i++) if (st_v[i]) begin
             rob[st_tag[i].line][st_tag[i].place].wm <= 1'b0;
             if (st_exc[i] != X_NONE) rob[st_tag[i].line][st_tag[i].place].exc <= st_exc[i];
+            if (st_sync[i]) rob[st_tag[i].line][st_tag[i].place].sync <= 1'b1;
         end
         if (kill.v)
             for (int k = 0; k < 3; k++) if (2'(k) > kill.tag.place) rob[kill.tag.line][k].v <= 1'b0;

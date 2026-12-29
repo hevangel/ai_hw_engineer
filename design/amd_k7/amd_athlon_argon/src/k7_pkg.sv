@@ -23,11 +23,16 @@ package k7_pkg;
     // What stops an instruction. A MacroOp with one does nothing and traps when it retires
     typedef enum logic [2:0] {
         X_NONE, X_UD, X_NM, X_LONG,             // X_LONG: more than 15 bytes
-        X_LIMIT, X_PAGE                         // of the fetch
+        X_LIMIT, X_PAGE,                        // of the fetch
+        X_DPAGE,                                // page fault of a load or store
+        X_SYNC                                  // no exception: a store changed code in flight (specification 9.5)
     } exc_t;
 
     // Flags, as masks
     typedef struct packed {logic o, s, z, a, p, c;} flags_t;
+
+    // One of the sixteen lines of code that are in flight (specification 9.5)
+    typedef logic [3:0] cl_t;
 
     // Floating-point operations. FC_MMX: `fop` is the byte after 0Fh; FC_NOW: the last byte
     typedef enum logic [1:0] {FC_X87, FC_MMX, FC_NOW} fcls_t;
@@ -77,6 +82,7 @@ package k7_pkg;
     typedef struct packed {
         logic [2:0][31:0] eip;
         logic [2:0][3:0]  len;
+        cl_t [2:0]        cl;
         logic [2:0]       taken;                // predicted taken
         logic [31:0]      target;               // of the last taken one; of one before it: the next place's EIP
         logic             vec;                  // vector path: place 0 has the operands for the microcode
@@ -86,6 +92,7 @@ package k7_pkg;
         logic [15:0]      imm2;                 // selector of a far pointer
         logic             redo;                 // fetch again, with new predecode bits
         logic [31:0]      redo_eip;
+        cl_t              redo_cl;
     } info_t;
 
     // Modes that the decoder depends on. They change only together with a flush
@@ -101,6 +108,7 @@ package k7_pkg;
 
     typedef struct packed {
         exc_t             exc;                  // the byte at `last` could not be fetched
+        cl_t              cl;                   // line of code it comes from
         logic [31:0]      eip;                  // of byte 0
         logic [3:0]       first, last;
         logic             taken;                // a branch that ends at `last` is predicted taken
@@ -112,6 +120,7 @@ package k7_pkg;
     // One quadword with at most three instruction ends, in the buffers of ALIGN1
     typedef struct packed {
         exc_t             exc;                  // of the byte at `hi`
+        cl_t              cl;
         logic [31:0]      eip;
         logic [2:0]       lo, hi;
         logic             taken;
@@ -124,6 +133,7 @@ package k7_pkg;
     typedef struct packed {
         logic             v;
         exc_t             exc;                  // the byte behind the last one could not be fetched
+        cl_t              cl;                   // of its first byte
         logic             bad;                  // the predecode bits make no sense
         logic [31:0]      eip;
         logic [3:0]       len, npfx;
@@ -137,6 +147,7 @@ package k7_pkg;
     typedef struct packed {
         logic             v;
         exc_t             exc;
+        cl_t              cl;
         logic             bad, vec;
         logic [31:0]      eip;
         logic [3:0]       len;
@@ -241,6 +252,7 @@ package k7_pkg;
     // To the load/store unit: a place in LS1, in program order
     typedef struct packed {
         logic       v, ld, st, pref, lock, own;
+        logic       hb;                         // store data from AH, BH, CH or DH
         tag_t       tag;
         reg_t       d;
         logic [2:0] msz;
@@ -248,6 +260,93 @@ package k7_pkg;
     } lsd_t;
     typedef struct packed {logic v; tag_t tag; logic [31:0] lin;} lsa_t;    // an address
     typedef struct packed {logic v; tag_t tag; logic [31:0] data;} lss_t;   // store data
+
+    typedef struct packed {logic v; tag_t tag; logic [63:0] data;} lsf_t;   // the same from the floating-point unit
+
+    // ---- Load/store unit and caches (specification 9) ----
+
+    typedef logic [35:12] page_t;               // physical
+    typedef logic [35:6]  pline_t;
+    typedef enum logic [2:0] {L_I, L_S, L_E, L_O, L_M} moesi_t;
+    typedef enum logic [1:0] {L_FILL, L_CAST, L_SHARE, L_UP} lop_t;         // what is done with a whole line
+    typedef enum logic [1:0] {K_LOAD, K_PROBE, K_WRITE, K_WALK} acc_t;      // an access through a port
+    typedef enum logic [2:0] {C_RD, C_RDM, C_UP, C_RDI} cmd_t;              // read, to write, right to write, code
+
+    // What waits in LS1, on its way to LS2
+    typedef struct packed {
+        tag_t        tag;
+        logic        ld, st, pref, own, hb;
+        logic        pw;                        // PREFETCHW
+        reg_t        d;
+        logic [2:0]  msz;
+        logic [31:0] lin;
+        logic        sdv;
+        logic [63:0] sd;
+    } lsq_t;
+
+    // Why an access tries again: line missing, no miss buffer, data of a store, a store to be written, translation
+    typedef enum logic [2:0] {W_NONE, W_MAB, W_ANY, W_DATA, W_WRITE, W_TLB} wait_t;
+
+    // An entry of LS2 as it goes to a port, and what comes out
+    typedef struct packed {
+        tag_t        tag;
+        logic        own;
+        reg_t        d;
+        logic [2:0]  msz;
+        logic [31:0] lin;
+        logic        load, st, pref, pw, senior;
+        logic        pv;                        // `page` is valid, for both parts
+        page_t [1:0] page;
+        logic        bad;                       // page fault
+        logic        half;                      // the first part is written already
+        logic [63:0] sd;
+    } try_t;
+    typedef struct packed {
+        logic [4:0]  i;
+        wait_t       w;
+        logic [4:0]  on;
+        logic        part;
+        logic        wok, sync, loaded, probed;
+    } result_t;
+
+    // One of the two ports of the D-cache in $
+    typedef struct packed {
+        logic        v, rd, wr, or_;            // or_: write the old value with the bits of `d` set
+        logic        after;                     // writes only if port 0 does
+        logic [8:0]  set;
+        page_t       page;
+        logic [2:0]  bank;
+        logic [7:0]  be;
+        logic [63:0] d;
+    } dport_t;
+    typedef struct packed {
+        logic         v;
+        lop_t         op;
+        logic [8:0]   set;
+        page_t        page;
+        moesi_t       st;
+        logic [511:0] d;
+    } dline_t;
+
+    // The modes of translation
+    typedef struct packed {
+        logic             pg, wp, pse, pae, pge, user;
+        logic [31:5]      cr3;
+        logic [3:0][35:12] pdpte;
+        logic [3:0]       pdpte_v;
+    } pmode_t;
+    typedef struct packed {
+        page_t page;                            // of the 4 KB that were asked for
+        logic  u, w, d, g, big;
+    } trans_t;
+    typedef struct packed {logic [31:0] cr2; logic [3:0] code;} pf_t;       // RSVD, U, W, P
+
+    // The quadword address and the bytes of both parts of an access
+    function automatic logic [15:0] bytes_of(logic [2:0] off, logic [2:0] msz);
+        logic [15:0] m;
+        m = msz == 3'd0 ? 16'h1 : msz == 3'd1 ? 16'h3 : msz == 3'd2 ? 16'hf : 16'hff;
+        return m << off;
+    endfunction
 
     // Position in the ICU counted from the oldest line
     function automatic logic [6:0] age(tag_t t, logic [4:0] head);

@@ -61,6 +61,7 @@ module k7_align2
         // Checks
         out.v   = in.v;
         out.eip = in.eip;
+        out.cl  = in.cl;
         out.len = in.len;
         out.vec = in.vec;
         out.exc = in.exc;
@@ -71,7 +72,8 @@ module k7_align2
             out.bad = out.bad || (in.npfx != in.len && (op_pfx || total <= 5'(in.len)));
         else if (op_pfx || total > 5'd15) begin
             out.exc = X_LONG;
-            out.bad = out.bad || in.len != 4'd15;
+            // A prefix as the opcode: too long only if fourteen of them are in front of it
+            out.bad = out.bad || in.len != 4'd15 || (op_pfx && in.npfx != 4'd14);
         end else
             out.bad = out.bad || total != 5'(in.len) || in.vec != kind[0] ||
                 (in.taken && branch_kind(out.two, out.op, out.m) == B_NONE);

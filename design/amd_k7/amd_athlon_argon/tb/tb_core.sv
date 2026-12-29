@@ -57,44 +57,14 @@ module tb_core
     logic       v, ready;
     mode_t      mode;
     assign mode = '{d32: d32, ss32: d32, default: '0};
-    assign in = '{exc: X_NONE, eip: in_eip, first: in_first, last: in_last, taken: in_taken, target: in_target,
+    assign in = '{exc: X_NONE, cl: '0, eip: in_eip, first: in_first, last: in_last, taken: in_taken, target: in_target,
                   b: in_b, s: in_s, e: in_e, f: in_f};
     k7_predecode u_pre (.clk(pclk), .rst_n, .en(p_en), .start(p_start), .pos(p_pos), .d32, .b(p_b), .s(p_s), .e(p_e), .f(p_f),
                         .kind());
     k7_decode u_dec (.clk, .rst_n, .flush, .mode, .in_v, .in, .in_ready, .out_v(v), .out(dec), .info, .out_ready(ready));
 
-    // Multiplications stand for the microcode of step 7; everything else of the vector path is an invalid opcode
-    always_comb begin
-        logic [2:0] x, rm;
-        logic       one, mem;
-        line = dec;
-        x = info.modrm[5:3]; rm = info.modrm[2:0];
-        mem = info.modrm[7:6] != 2'b11;
-        one = info.opc[7:1] == 7'h7b;
-        if (info.vec) begin
-            line[1] = '0; line[2] = '0;
-            line[0].nop = 1'b0; line[0].bi = 1'b0; line[0].dv = 1'b0; line[0].fw = '0; line[0].fr = '0;
-            if ((info.opc == 8'haf || info.opc inside {8'h69, 8'h6b} || (one && x[2:1] == 2'b10)) &&
-                    (!mem || dec[0].sz == 2'd2)) begin
-                line[0].op = one && !x[0] ? I_MUL : I_IMUL;
-                line[0].av = 1'b1; line[0].a = one ? R_AX : 5'(x); line[0].ah = 1'b0;
-                line[0].bv = !mem; line[0].mb = mem; line[0].ld = mem;
-                line[1].v = 1'b1; line[1].op = I_MULR; line[1].sz = dec[0].sz; line[1].fw = '1;
-                if (one) begin
-                    line[0].dv = 1'b1; line[0].d = R_AX;
-                    line[1].dv = dec[0].sz != 2'd0; line[1].d = R_DX; line[1].cc = 4'd1;
-                    if (dec[0].sz == 2'd1) begin line[0].basev = 1'b1; line[0].base = R_DX; end
-                end else begin
-                    line[1].dv = 1'b1; line[1].d = 5'(x); line[1].cc = 4'd0;
-                    if (dec[0].sz == 2'd1) begin line[0].basev = 1'b1; line[0].base = 5'(x); end
-                    if (info.opc != 8'haf) begin
-                        line[0].bi = 1'b1; line[0].bv = 1'b0; line[0].mb = 1'b0; line[0].ma = mem;
-                        line[0].a = 5'(rm); line[0].av = !mem;
-                    end
-                end
-            end else line[0].exc = X_UD;
-        end
-    end
+    info_t path;
+    tb_micro u_micro (.dec, .info, .line, .path);
 
     lsd_t [2:0] lsd;
     lsa_t [2:0] lsa;
@@ -103,18 +73,13 @@ module tb_core
     exc_t       texc;
     kill_t      kill;
     logic [REGS-1:0][31:0] file;
-    // Microcode gives all its places the address of the instruction. MULR is not an instruction of its own
-    info_t path;
+    // MULR is not an instruction of its own
     logic [LINES-1:0] pair;
-    always_comb begin
-        path = info;
-        if (info.vec) for (int k = 1; k < 3; k++) begin path.eip[k] = info.eip[0]; path.len[k] = info.len[0]; end
-        instructions = 2'(ret[0]) + 2'(ret[1] && !pair[ret_line]) + 2'(ret[2]);
-    end
+    always_comb instructions = 2'(ret[0]) + 2'(ret[1] && !pair[ret_line]) + 2'(ret[2]);
     always_ff @(posedge clk) if (u_int.disp) pair[u_int.line] <= info.vec;
     k7_int u_int (.clk, .rst_n, .in_v(v), .in(line), .info(path), .in_ready(ready), .seg_base, .redirect, .redirect_eip, .trap,
                   .trap_exc(texc), .trap_eip, .ls_free, .lsd, .lsa, .lss, .ldr, .ld_miss,
-                  .ld_exc({exc_t'(ld_exc[1]), exc_t'(ld_exc[0])}), .st_v, .st_tag, .st_exc({exc_t'(st_exc[1]), exc_t'(st_exc[0])}),
+                  .ld_exc({exc_t'(ld_exc[1]), exc_t'(ld_exc[0])}), .st_v, .st_tag, .st_exc({exc_t'(st_exc[1]), exc_t'(st_exc[0])}), .st_sync('0),
                   .kill, .ret_v, .ret, .ret_st, .ret_eip, .ret_line, .arch(file), .arch_f);
     assign redo = v && ready && info.redo;
     assign redo_eip = info.redo_eip;

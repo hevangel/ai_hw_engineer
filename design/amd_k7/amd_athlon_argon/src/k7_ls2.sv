@@ -1,0 +1,312 @@
+// LS2: 32 accesses that have been to the cache, in program order (specification 9.1 and 9.2).
+//
+// It remembers what each one still needs, finds the store that a load depends on, and chooses what goes to the cache again.
+// ASSUMPTION A29: a ring; its places are free again in order.
+module k7_ls2
+    import k7_pkg::*;
+#(
+    parameter int N = 32
+) (
+    input  logic               clk, rst_n,
+    input  kill_t              kill,
+    input  logic [4:0]         line,            // the oldest line of the ICU
+    input  logic [2:0]         safe,
+    input  logic               old_v,
+    input  tag_t               old,
+    // From LS1
+    output logic [1:0]         room,            // how many may come
+    output logic [1:0][4:0]    next,            // the places that they get
+    input  logic [1:0]         in_v,
+    input  lsq_t [1:0]         in,
+    input  lss_t [2:0]         lss,
+    input  lsf_t               lsf,
+    // Second tries of loads and tags; stores that write the cache
+    output logic [1:0]         try_v, wr_v,
+    output logic [1:0][4:0]    try_i, wr_i,
+    output try_t [1:0]         try_, wr,
+    input  logic [1:0]         try_go, wr_go,
+    output logic               urgent,          // stores first
+    // Translation, at the end of A
+    input  logic [1:0]         tr_v, tr_part,
+    input  logic [1:0][4:0]    tr_i,
+    input  page_t [1:0]        tr_page,
+    input  logic [1:0]         tr_ok,           // now all parts are translated
+    // Search for loads and prefetches, in $
+    input  logic [1:0][4:0]    s_i,
+    output logic [1:0]         s_take, s_wait, s_data,     // take `s_d`; or wait for the data, or for the store itself
+    output logic [1:0][4:0]    s_on,
+    output logic [1:0][63:0]   s_d,
+    output logic [1:0][1:0][35:6] s_line,       // the lines that the access touches
+    // A store that has written: the first part, or all
+    input  logic [1:0]         w_v, w_part,     // w_part: only the first part
+    input  logic [1:0][4:0]    w_i,
+    input  logic [1:0]         w_here,          // a store is in $
+    input  logic               w_fail,          // one of them could not write: those behind it have to try again
+    // Results, in RESP
+    input  logic [1:0]         r_v,
+    input  result_t [1:0]      r,
+    input  logic [5:0]         ready,           // miss buffers
+    input  logic               free,
+    // Translation again
+    output logic               tm_v,
+    output logic [31:0]        tm_lin,
+    output logic               tm_wr, tm_dirty, tm_pref,
+    output tag_t               tm_tag,
+    input  logic               td_done, td_fault,           // the answer, perhaps to an earlier request
+    input  logic [31:0]        td_lin,
+    input  logic               td_wr,
+    input  tag_t               td_tag,
+    // To the ICU: stores and prefetches that are complete
+    output logic [1:0]         st_v, st_fault, st_sync,
+    output tag_t [1:0]         st_tag,
+    // From the fetch: a store to this line, any access to that line
+    input  pline_t             cs_line, cb_line,
+    output logic               cs_busy, cb_busy,
+    input  logic               cs_wait,         // the fetch waits for a store
+    output logic               empty
+);
+    typedef struct packed {
+        logic        v;                         // not complete
+        lsq_t        a;
+        page_t [1:0] page;
+        logic        pv, wok;                   // translated; may be written
+        logic        busy;                      // on its way through a port
+        wait_t       w;
+        logic [4:0]  on;                        // miss buffer or store
+        logic        part;                      // which part could not be translated
+        logic        loaded, probed, told, sync, bad;
+        logic        senior;                    // the ICU has permitted it
+        logic        half;                      // the first part has written the cache
+    } ent_t2;
+    ent_t2 [N-1:0] q;
+    logic  [4:0]   head;
+    logic  [5:0]   count;
+    logic          failed;                      // w_fail in the clock before
+
+    function automatic logic [15:0] bytes(lsq_t a);
+        return bytes_of(a.lin[2:0], a.msz);
+    endfunction
+    function automatic logic split(lsq_t a);
+        return bytes(a) >> 8 != '0;
+    endfunction
+    function automatic logic [3:0] dwords(lsq_t a);         // of both quadwords
+        logic [15:0] b;
+        b = bytes(a);
+        return {b[15:12] != '0, b[11:8] != '0, b[7:4] != '0, b[3:0] != '0};
+    endfunction
+    function automatic logic [11:3] second(lsq_t a);        // offset of the second quadword
+        return a.lin[11:3] + 9'd1;
+    endfunction
+    function automatic logic [31:0] lacks(lsq_t a, logic part);
+        return part ? {a.lin[31:3] + 29'd1, 3'd0} : a.lin;
+    endfunction
+    function automatic logic aligned(lsq_t a);
+        return a.msz == 3'd0 || (a.msz == 3'd1 && !a.lin[0]) || (a.msz == 3'd2 && a.lin[1:0] == '0) || (a.msz == 3'd3 && a.lin[2:0] == '0);
+    endfunction
+    function automatic try_t what(ent_t2 e);
+        return '{tag: e.a.tag, own: e.a.own, d: e.a.d, msz: e.a.msz, lin: e.a.lin, load: e.a.ld && !e.loaded, st: e.a.st, pref: e.a.pref,
+                 pw: e.a.pw, senior: e.senior, pv: e.pv, page: e.page, bad: e.bad, half: e.half, sd: e.a.sd};
+    endfunction
+
+    // The ring, oldest first
+    logic [N-1:0][4:0] at;
+    always_comb for (int i = 0; i < N; i++) at[i] = head + 5'(i);
+    assign next  = {5'(head + count[4:0] + 5'd1), 5'(head + count[4:0])};
+    assign room  = count >= 6'd32 ? 2'd0 : count == 6'd31 ? 2'd1 : 2'd2;
+    assign empty = count == '0;
+
+    // ---- What may try again ----
+    logic [N-1:0] can, need, awake, store;
+    always_comb
+        for (int i = 0; i < N; i++) begin
+            logic older;                        // the store that it waits for is still there
+            older = q[q[i].on].v && q[q[i].on].a.st && 5'(q[i].on - head) < 5'(5'(i) - head);
+            unique case (q[i].w)
+                W_NONE:  awake[i] = 1'b1;
+                W_MAB:   awake[i] = ready[q[i].on[2:0]];
+                W_ANY:   awake[i] = free;
+                W_DATA:  awake[i] = !older || q[q[i].on].a.sdv;
+                W_WRITE: awake[i] = !older;
+                default: awake[i] = 1'b0;
+            endcase
+            store[i] = q[i].v && q[i].a.st && !q[i].bad;
+            need[i]  = q[i].v && !q[i].busy && !(q[i].bad && !q[i].a.ld) && ((q[i].a.ld && !q[i].loaded) || !q[i].probed);
+            can[i]   = need[i] && awake[i] && !killed_(i);
+        end
+    // It is complete, and so is everything before it: it stays, also if the next place traps in this clock
+    function automatic logic permitted(int i);
+        return q[i].a.tag.line == line && safe[q[i].a.tag.place];
+    endfunction
+    function automatic logic killed_(int i);
+        return !q[i].senior && !permitted(i) && killed(q[i].a.tag, kill);
+    endfunction
+    always_comb begin
+        logic [1:0] n;
+        logic       stop;
+        try_v = '0; try_i = '0; n = '0;
+        for (int i = 0; i < N; i++) if (can[at[i]] && 6'(i) < count && !n[1]) begin
+            try_v[n[0]] = 1'b1; try_i[n[0]] = at[i]; n = n + 2'd1;
+        end
+        // Stores in order: the two oldest ones that are not under way. After a failure nothing until it is known which one waits
+        wr_v = '0; wr_i = '0; n = '0; stop = w_fail || failed;
+        for (int i = 0; i < N; i++) if (store[at[i]] && 6'(i) < count && !(q[at[i]].senior && q[at[i]].busy) && !n[1] && !stop) begin
+            if (q[at[i]].senior && q[at[i]].told && awake[at[i]]) begin
+                wr_v[n[0]] = 1'b1; wr_i[n[0]] = at[i]; n = n + 2'd1;
+            end else stop = 1'b1;
+        end
+        for (int p = 0; p < 2; p++) begin try_[p] = what(q[try_i[p]]); wr[p] = what(q[wr_i[p]]); end
+        urgent = count >= 6'd24 || cs_wait;         // ASSUMPTION A31
+        for (int i = 0; i < N; i++) if (q[i].v && q[i].w == W_WRITE) urgent = 1'b1;
+    end
+
+    // ---- The youngest older store in the same doublewords. ASSUMPTION A32 ----
+    always_comb
+        for (int p = 0; p < 2; p++) begin
+            ent_t2        l, s;
+            logic [N-1:0] m;
+            logic [4:0]   on;
+            logic [63:0]  d;
+            logic         dv, near_;
+            l = q[s_i[p]];
+            for (int i = 0; i < N; i++) begin
+                s = q[i];
+                m[i] = 1'b0;
+                for (int x = 0; x < 2; x++) for (int y = 0; y < 2; y++) begin
+                    logic [11:3] a, b;
+                    logic [1:0]  da, db;
+                    a  = x == 0 ? l.a.lin[11:3] : second(l.a);
+                    b  = y == 0 ? s.a.lin[11:3] : second(s.a);
+                    da = dwords(l.a)[2 * x +: 2]; db = dwords(s.a)[2 * y +: 2];
+                    near_ = l.a.pref ? a[11:6] == b[11:6] && da != '0 && db != '0 : a == b && (da & db) != '0;
+                    if (near_ && (!s.pv || l.page[x] == s.page[y])) m[i] = 1'b1;
+                end
+                m[i] = m[i] && s.v && s.a.st && 5'(5'(i) - head) < 5'(s_i[p] - head);
+            end
+            on = '0;
+            for (int i = 0; i < N; i++) if (m[at[i]]) on = at[i];
+            s = q[on];
+            dv = s.a.sdv; d = s.a.sd;
+            for (int k = 0; k < 3; k++) if (lss[k].v && lss[k].tag == s.a.tag && !s.senior) begin dv = 1'b1; d = {32'd0, lss[k].data}; end
+            if (lsf.v && lsf.tag == s.a.tag && !s.senior) begin dv = 1'b1; d = lsf.data; end
+            near_ = s.pv && s.a.lin[11:0] == l.a.lin[11:0] && l.a.msz <= s.a.msz && aligned(l.a) && aligned(s.a) && !s.a.hb && !l.a.pref;
+            s_on[p]   = on;
+            s_take[p] = m != '0 && near_ && dv;
+            s_data[p] = m != '0 && near_ && !dv;
+            s_wait[p] = m != '0 && !near_;
+            s_d[p]    = d;
+            s_line[p] = {{l.page[1], second(l.a)[11:6]}, {l.page[0], l.a.lin[11:6]}};
+        end
+
+    // ---- Translation: the oldest one that lacks it. The dirty bit waits until nothing can stop the store ----
+    logic [4:0] ti;
+    always_comb begin
+        tm_v = 1'b0; ti = '0;
+        for (int i = N - 1; i >= 0; i--)
+            if (q[at[i]].v && q[at[i]].w == W_TLB && 6'(i) < count && !(q[at[i]].pv && !(old_v && old == q[at[i]].a.tag))) begin
+                tm_v = 1'b1; ti = at[i];
+            end
+        tm_lin   = lacks(q[ti].a, q[ti].part);
+        tm_wr    = q[ti].a.st;
+        tm_pref  = q[ti].a.pref;
+        tm_dirty = q[ti].a.st && old_v && old == q[ti].a.tag && (q[ti].pv || !split(q[ti].a));   // the other page may fault
+        tm_tag   = q[ti].a.tag;
+    end
+
+    // ---- The ICU ----
+    logic [1:0][4:0] ci;
+    logic [N-1:0]    ripe;
+    always_comb begin
+        logic [1:0] n;
+        for (int i = 0; i < N; i++)
+            ripe[i] = q[i].v && !q[i].told && !q[i].a.ld && (q[i].bad || (q[i].probed && (q[i].a.pref || (q[i].wok && q[i].a.sdv)))) ||
+                      (q[i].v && !q[i].told && q[i].a.ld && q[i].a.st && q[i].loaded && !q[i].bad && q[i].probed && q[i].wok && q[i].a.sdv);
+        st_v = '0; ci = '0; n = '0;
+        for (int i = 0; i < N; i++) if (ripe[at[i]] && 6'(i) < count && !n[1]) begin
+            st_v[n[0]] = !killed_(32'(at[i])); ci[n[0]] = at[i]; n = n + 2'd1;
+        end
+        for (int k = 0; k < 2; k++) begin
+            st_tag[k] = q[ci[k]].a.tag; st_fault[k] = q[ci[k]].bad && !q[ci[k]].a.pref; st_sync[k] = q[ci[k]].sync && !q[ci[k]].bad;
+        end
+    end
+
+    // ---- The fetch ----
+    always_comb begin
+        cs_busy = 1'b0; cb_busy = 1'b0;
+        for (int i = 0; i < N; i++) begin
+            logic [35:6] a, b;
+            a = {q[i].page[0], q[i].a.lin[11:6]};
+            b = split(q[i].a) ? {q[i].page[1], second(q[i].a)[11:6]} : a;
+            if (q[i].v && q[i].pv && q[i].a.st && (a == cs_line || b == cs_line)) cs_busy = 1'b1;
+            if (q[i].v && q[i].pv && (a == cb_line || b == cb_line)) cb_busy = 1'b1;
+        end
+    end
+
+    // ---- State ----
+    logic [N-1:0] die;
+    logic [5:0]   last;                         // places up to the last one that stays
+    logic [2:0]   pop;
+    always_comb begin
+        last = '0;
+        for (int i = 0; i < N; i++) begin
+            die[i] = q[i].v && killed_(i);
+            if (q[at[i]].v && !killed_(32'(at[i])) && 6'(i) < count) last = 6'(i) + 6'd1;
+        end
+        pop = 3'd4;
+        for (int i = 3; i >= 0; i--) if (6'(i) >= count || q[at[i]].v) pop = 3'(i);
+    end
+    always_ff @(posedge clk) begin
+        for (int i = 0; i < N; i++) begin
+            for (int k = 0; k < 3; k++)
+                if (lss[k].v && lss[k].tag == q[i].a.tag && !q[i].senior) begin q[i].a.sdv <= 1'b1; q[i].a.sd <= {32'd0, lss[k].data}; end
+            if (lsf.v && lsf.tag == q[i].a.tag && !q[i].senior) begin q[i].a.sdv <= 1'b1; q[i].a.sd <= lsf.data; end
+            if (permitted(i)) q[i].senior <= 1'b1;
+            if (q[i].w != W_TLB && awake[i]) q[i].w <= W_NONE;
+            if (q[i].w == W_TLB && lacks(q[i].a, q[i].part) >> 12 == td_lin >> 12) begin
+                if (td_done) q[i].w <= W_NONE;
+                if (td_fault && q[i].a.tag == td_tag && q[i].a.st == td_wr && !q[i].senior) begin q[i].w <= W_NONE; q[i].bad <= 1'b1; end
+            end
+        end
+        for (int p = 0; p < 2; p++) begin
+            if (try_go[p]) q[try_i[p]].busy <= 1'b1;
+            if (wr_go[p]) q[wr_i[p]].busy <= 1'b1;
+            if (tr_v[p]) q[tr_i[p]].page[tr_part[p]] <= tr_page[p];
+            if (tr_v[p] && tr_ok[p]) q[tr_i[p]].pv <= 1'b1;
+            if (st_v[p]) begin
+                q[ci[p]].told <= 1'b1;
+                if (q[ci[p]].a.pref) q[ci[p]].v <= 1'b0;
+            end
+        end
+        if (w_fail) for (int i = 0; i < N; i++)
+            if (q[i].senior && q[i].a.st && !(w_here[0] && w_i[0] == 5'(i)) && !(w_here[1] && w_i[1] == 5'(i))) q[i].busy <= 1'b0;
+        for (int p = 0; p < 2; p++) begin
+            if (w_v[p]) begin
+                if (w_part[p]) q[w_i[p]].half <= 1'b1;
+                else q[w_i[p]].v <= 1'b0;
+            end
+            if (r_v[p]) begin
+                q[r[p].i].busy <= 1'b0;
+                q[r[p].i].w    <= r[p].w;
+                q[r[p].i].on   <= r[p].on;
+                q[r[p].i].part <= r[p].part;
+                if (r[p].wok) q[r[p].i].wok <= 1'b1;
+                if (r[p].sync) q[r[p].i].sync <= 1'b1;
+                if (r[p].loaded) begin
+                    q[r[p].i].loaded <= 1'b1;
+                    if (!q[r[p].i].a.st || q[r[p].i].bad) q[r[p].i].v <= 1'b0;
+                end
+                if (r[p].probed) q[r[p].i].probed <= 1'b1;
+            end
+        end
+        for (int i = 0; i < N; i++) if (die[i]) q[i].v <= 1'b0;
+        for (int p = 0; p < 2; p++) if (in_v[p]) begin
+            q[next[p]] <= '{v: 1'b1, a: in[p], busy: 1'b1, w: W_NONE, default: '0};
+        end
+        failed <= w_fail;
+        head  <= head + 5'(pop);
+        count <= (kill.v && in_v == '0 ? (last < 6'(pop) ? 6'(pop) : last) : count) - 6'(pop) + 6'(in_v[0]) + 6'(in_v[1]);
+        if (!rst_n) begin
+            head <= '0; count <= '0;
+            for (int i = 0; i < N; i++) q[i].v <= 1'b0;
+        end
+    end
+endmodule

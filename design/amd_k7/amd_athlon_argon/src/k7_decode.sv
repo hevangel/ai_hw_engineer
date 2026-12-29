@@ -42,10 +42,12 @@ module k7_decode
         for (int i = 0; i < 3; i++) begin
             about.eip[i]   = ed[i].eip;
             about.len[i]   = ed[i].len;
+            about.cl[i]    = ed[i].cl;
             about.taken[i] = ed[i].v && ed[i].taken;
             if (ed[i].v && ed[i].bad && !about.redo) begin
                 about.redo     = 1'b1;
                 about.redo_eip = ed[i].eip;
+                about.redo_cl  = ed[i].cl;
             end
             if (!about.redo) line[i] = mop[i];
             else about.taken[i] = 1'b0;

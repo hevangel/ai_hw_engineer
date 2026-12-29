@@ -2,7 +2,7 @@
 //   FLAGS EIP SEED OFFSET LINES NPRED [AT TARGET]... HEXBYTES
 // FLAGS: 1 CS.D, 2 SS.B, 4 EM, 8 TS, 16 MP, 32 holes in the fetch, stalls and late flushes, 64 random predecode bits,
 //        128 predecode bits from another entry point, 256 page fault behind the program, 512 limit there,
-//        1024 no end bit in the first 19 bytes
+//        1024 no end bit in the first 19 bytes, 2048 one instruction of 15 bytes without a prefix, whatever is there
 // The program lies at OFFSET in memory and starts there. AT, TARGET: a predicted branch ends AT, offsets from the start.
 // Prints the lines (tb_decode.sv), at most LINES, then "." and the number of redos.
 #include "Vtb_decode.h"
@@ -57,6 +57,7 @@ int main() {
                 if (kind == 0) { S[i] = rng() & 1; E[i] = rng() & 1; F[i] = rng() & 1; }
                 else if (rng() % 12 == 0) { if (kind == 1 || rng() & 1) S[i] ^= 1; if (rng() & 1) E[i] ^= 1; else F[i] ^= 1; }
         }
+        if (flags & 2048) for (unsigned i = off; i < off + 15 && i < unsigned(N); i++) { S[i] = i == off; E[i] = i == off + 14; F[i] = 0; }
         if (flags & 1024) for (unsigned i = off; i < off + 19 && i < unsigned(N); i++) E[i] = 0;
         t.flush = 1; clock_(); t.flush = 0;
         int at = off, redos = 0, redo_at = -1, wait = 0;    // a redo that has not been obeyed yet

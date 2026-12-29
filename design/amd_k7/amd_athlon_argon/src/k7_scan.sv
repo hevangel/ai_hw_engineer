@@ -24,6 +24,7 @@ module k7_scan
         base  = {x.first[3], 3'd0};
         p     = '0;
         p.eip = x.eip + 32'(base);
+        p.cl  = x.cl;
         for (int i = 0; i < 8; i++) begin
             p.b[i] = x.b[base | 4'(i)];
             p.s[i] = x.s[base | 4'(i)];

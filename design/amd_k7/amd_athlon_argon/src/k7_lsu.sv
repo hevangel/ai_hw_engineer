@@ -1,0 +1,371 @@
+// Load/store unit: LS1, LS2, D-TLB and D-cache around two ports with the stages S, A, $ and RESP (specification 9.1).
+module k7_lsu
+    import k7_pkg::*;
+(
+    input  logic               clk, rst_n,
+    input  pmode_t             mode,
+    input  logic               tlb_flush, tlb_flush_all, tlb_inv,
+    input  logic [31:12]       tlb_lin,
+    // Integer core
+    output logic [3:0]         ls_free,
+    input  lsd_t [2:0]         lsd,
+    input  lsa_t [2:0]         lsa,
+    input  lss_t [2:0]         lss,
+    input  lsf_t               lsf,
+    output res_t [1:0]         ldr,             // in $
+    output logic [1:0][63:0]   ldq,             // the same with 64 bits
+    output logic [1:0]         ld_miss,         // in RESP
+    output exc_t [1:0]         ld_exc,
+    output logic [1:0]         st_v, st_sync,
+    output tag_t [1:0]         st_tag,
+    output exc_t [1:0]         st_exc,
+    input  kill_t              kill,
+    input  logic [2:0]         safe,
+    input  logic               old_v,
+    input  tag_t               old,
+    output pf_t                pf,              // of the oldest page fault
+    output logic               empty,
+    // Page walker: translations, and its accesses
+    output logic               tw_v,
+    output logic [31:12]       tw_lin,
+    output logic               tw_wr, tw_dirty,
+    input  logic               tw_done, tw_fault,
+    input  logic [3:0]         tw_code,
+    input  trans_t             tw_t,
+    input  logic               m_v,
+    input  logic [35:3]        m_a,
+    input  logic [63:0]        m_or,
+    output logic               m_go, m_rv, m_rok, m_rgot,
+    output logic [63:0]        m_rd,
+    output logic [2:0]         m_rid,
+    // Miss unit
+    output logic [1:0]         rq_v, rq_mod, rq_up,
+    output pline_t [1:0]       rq_line,
+    output logic [1:0][14:12]  rq_col,
+    input  logic [1:0]         rq_got,
+    input  logic [1:0][2:0]    rq_id,
+    input  logic [5:0]         mab_ready,
+    input  logic               mab_free,
+    input  logic               ln_v,
+    input  dline_t             ln,
+    output logic               ln_go, ln_r, ln_hit, ln_m,
+    output pline_t             ln_a,
+    output logic [511:0]       ln_d,
+    input  pline_t             look,
+    output logic               found,
+    output logic [8:0]         found_set,
+    // Fetch: its lines in flight; stores to a line, accesses to a line
+    output logic [1:0][1:0][35:6] cl_line,
+    input  logic [1:0][1:0]    cl_hit,
+    input  pline_t             cs_line, cb_line,
+    output logic               cs_busy, cb_busy,
+    input  logic               cs_wait
+);
+    // An access, or one half of it, on its way through a port
+    typedef struct packed {
+        logic        v;
+        acc_t        k;
+        logic [4:0]  i;                         // place in LS2
+        try_t        t;
+        logic        split, part;               // two parts; this is the second one
+        logic        after;                     // a store that writes only if port 0 does
+    } op_t;
+    function automatic logic [31:0] where(op_t o);
+        return o.part ? {o.t.lin[31:3] + 29'd1, 3'd0} : o.t.lin;
+    endfunction
+    function automatic logic banks(op_t o);     // needs data, not only tags
+        return o.v && o.k != K_PROBE;
+    endfunction
+    function automatic logic writes(op_t o);
+        return o.v && (o.k == K_WRITE || (o.k == K_WALK && o.t.sd != '0));
+    endfunction
+    // Not in one clock (ASSUMPTION A30)
+    function automatic logic clash(op_t x, op_t y);
+        logic [31:0] a, b;
+        a = where(x); b = where(y);
+        if (!banks(x) || !banks(y)) return 1'b0;
+        if (writes(x) && writes(y) && (a[5:3] == b[5:3] || x.t.msz > 3'd2 || y.t.msz > 3'd2 || x.split || y.split)) return 1'b1;
+        return a[5:3] == b[5:3] && a[14:6] != b[14:6];
+    endfunction
+    function automatic op_t make(acc_t k, logic [4:0] i, try_t t);
+        op_t o;
+        o = '{v: 1'b1, k: k, i: i, t: t, split: bytes_of(t.lin[2:0], t.msz) >> 8 != '0, part: 1'b0, after: 1'b0};
+        if (k == K_WRITE && t.half) o.part = 1'b1;
+        return o;
+    endfunction
+    function automatic try_t fresh(lsq_t a);
+        return '{tag: a.tag, own: a.own, d: a.d, msz: a.msz, lin: a.lin, load: a.ld, st: a.st, pref: a.pref, pw: a.pw, senior: 1'b0,
+                 pv: 1'b0, page: '0, bad: 1'b0, half: 1'b0, sd: a.sd};
+    endfunction
+
+    // ---- S: who gets the ports ----
+    logic [1:0]      q_v, q_go, room, try_v, try_go, wr_v, wr_go, in_v;
+    lsq_t [1:0]      q, in;
+    logic [1:0][4:0] next, try_i, wr_i;
+    try_t [1:0]      tries, wrs;
+    logic            urgent, w_fail;
+    op_t [1:0]       x, a, c;
+    logic            ln_a_v, ln_c_v;
+    // Second tries are chosen one clock before
+    op_t [1:0]       p;
+    logic [1:0]      p_go;
+    always_comb begin
+        op_t [6:0]  w;
+        logic [6:0] go;
+        logic [1:0] used;
+        x = '0; used = '0; go = '0;
+        // The second part of an access keeps its port
+        for (int n = 0; n < 2; n++) if (a[n].v && a[n].split && !a[n].part) begin
+            x[n] = a[n]; x[n].part = 1'b1; x[n].after = 1'b0;
+            used[n] = 1'b1;
+        end
+        ln_go = ln_v && used == '0;
+        if (ln_go) used = 2'b11;
+        // Walker, second tries, stores if they are urgent, LS1
+        w = '0;
+        w[0] = make(K_WALK, 5'd0, '{lin: {m_a[31:3], 3'd0}, pv: 1'b1, page: {2{m_a[35:12]}}, sd: m_or, senior: 1'b1, default: '0});
+        w[0].v = m_v;
+        for (int n = 0; n < 2; n++) begin
+            w[1 + n] = p[n];
+            w[3 + n] = make(K_WRITE, wr_i[n], wrs[n]); w[3 + n].v = wr_v[n];
+            w[5 + n] = make(q[n].ld ? K_LOAD : K_PROBE, next[n], fresh(q[n])); w[5 + n].v = q_v[n] && room > 2'(n);
+        end
+        for (int s = 0; s < 9; s++) begin
+            int   n;
+            logic ok;
+            n  = s < 7 ? s : s - 4;             // stores at the end again
+            ok = w[n].v && !go[n];
+            if (n == 3 || n == 4) ok = ok && (s < 7 ? urgent : 1'b1);
+            if (n == 4) ok = ok && go[3];
+            if (n == 6) ok = ok && go[5];
+            if (!used[0]) begin
+                // Port 0 writes before port 1
+                if (ok && !clash(w[n], x[1]) && !(writes(w[n]) && writes(x[1]))) begin x[0] = w[n]; used[0] = 1'b1; go[n] = 1'b1; end
+            end else if (!used[1]) begin
+                if (ok && !clash(w[n], x[0])) begin
+                    x[1] = w[n]; used[1] = 1'b1; go[n] = 1'b1;
+                    x[1].after = w[n].k == K_WRITE && x[0].v && x[0].k == K_WRITE;
+                end
+            end
+        end
+        m_go = go[0]; p_go = go[2:1]; wr_go = go[4:3]; q_go = go[6:5];
+        in_v = q_go; in = q;
+        for (int n = 0; n < 2; n++) if (gone(x[n])) x[n].v = 1'b0;
+    end
+    function automatic logic gone(op_t o);      // removed, or a store behind one that could not write
+        return (o.k inside {K_LOAD, K_PROBE} && !o.t.senior && killed(o.t.tag, kill)) || (o.k == K_WRITE && w_fail);
+    endfunction
+    always_comb for (int n = 0; n < 2; n++) try_go[n] = try_v[n] && (!p[n].v || p_go[n]);
+    always_ff @(posedge clk) begin
+        for (int n = 0; n < 2; n++) begin
+            if (p_go[n] || gone(p[n])) p[n].v <= 1'b0;
+            if (try_go[n]) p[n] <= make(tries[n].load ? K_LOAD : K_PROBE, try_i[n], tries[n]);
+        end
+        if (!rst_n) p <= '0;
+    end
+
+    // ---- A: translation ----
+    logic [1:0]        t_v, t_wr, t_ok, t_clean, a_ok, a_clean;
+    logic [1:0][31:12] t_lin;
+    page_t [1:0]       t_page, a_page;
+    logic [1:0]        tr_v, tr_ok, c_ok, c_clean;
+    page_t [1:0]       c_page;
+    logic [1:0][4:0]   a_i, c_i;
+    always_comb
+        for (int n = 0; n < 2; n++) begin
+            t_lin[n] = 20'(where(a[n]) >> 12);
+            t_v[n]   = a[n].v && a[n].k inside {K_LOAD, K_PROBE};
+            t_wr[n]  = a[n].t.st;
+            a_page[n]  = a[n].t.pv ? a[n].t.page[a[n].part] : t_page[n];
+            a_ok[n]    = a[n].t.pv || t_ok[n];
+            a_clean[n] = t_clean[n] || !t_ok[n];   // saved pages do not tell if the dirty bit is set
+            tr_v[n]  = t_v[n] && a_ok[n];
+            tr_ok[n] = !a[n].split || (a[n].part && c_ok[n]);
+            a_i[n]   = a[n].i;
+            c_i[n]   = c[n].i;
+        end
+
+    // ---- $ ----
+    dport_t [1:0]      dp;
+    logic [1:0]        hit, wrote, cv, last, s_take, s_wait, s_data, w_here;
+    moesi_t [1:0]      st;
+    logic [1:0][63:0]  q64, low, s_d;
+    logic [1:0][4:0]   s_on;
+    typedef struct packed {
+        logic       v, last;
+        op_t        o;
+        logic       ok, clean, hit, able;       // able: it may be written
+        logic       take, wait_, data, sync;
+        logic [4:0] on;
+        page_t      page;
+        logic       done;                       // written, or read for the walker
+    } res3_t;
+    res3_t [1:0] d;
+    dline_t      dl;
+    always_comb begin
+        dl = ln; dl.v = ln_c_v;
+        for (int n = 0; n < 2; n++) begin
+            logic [15:0]  be;
+            logic [127:0] sd;
+            logic [31:0]  at;
+            at      = where(c[n]);
+            cv[n]   = c[n].v && !(c[n].k inside {K_LOAD, K_PROBE} && !c[n].t.senior && killed(c[n].t.tag, kill));
+            last[n] = !c[n].split || c[n].part;
+            be = bytes_of(c[n].t.lin[2:0], c[n].t.msz);
+            sd = 128'(c[n].t.sd) << {c[n].t.lin[2:0], 3'd0};
+            dp[n] = '{v: cv[n] && c_ok[n] && !c[n].t.bad, rd: c[n].k inside {K_LOAD, K_WALK}, wr: writes(c[n]), or_: c[n].k == K_WALK,
+                      after: c[n].after, set: at[14:6], page: c_page[n], bank: at[5:3], be: c[n].part ? be[15:8] : be[7:0],
+                      d: c[n].k == K_WALK ? c[n].t.sd : c[n].part ? sd[127:64] : sd[63:0]};
+            w_here[n] = c[n].v && c[n].k == K_WRITE;
+        end
+    end
+    assign w_fail = (w_here & ~wrote) != '0;
+    always_comb
+        for (int n = 0; n < 2; n++) begin
+            logic [63:0] v;
+            // Loaded data
+            v = 64'((c[n].split ? {q64[n], low[n]} : {64'd0, q64[n]}) >> {c[n].t.lin[2:0], 3'd0});
+            if (s_take[n]) v = s_d[n];
+            unique case (c[n].t.msz)
+                3'd0:    v = {56'd0, v[7:0]};
+                3'd1:    v = {48'd0, v[15:0]};
+                3'd2:    v = {32'd0, v[31:0]};
+                default: ;
+            endcase
+            ldq[n] = v;
+            ldr[n] = '{v: cv[n] && c[n].k == K_LOAD && last[n], own: c[n].t.own, tag: c[n].t.tag, dv: !c[n].t.own, d: c[n].t.d,
+                       data: v[31:0], default: '0};
+        end
+    logic [1:0] w_v, w_part;
+    assign w_v    = w_here & wrote;
+    assign w_part = ~last;
+
+    always_ff @(posedge clk) begin
+        for (int n = 0; n < 2; n++) begin
+            a[n] <= x[n];
+            c[n] <= a[n]; c[n].v <= a[n].v && !gone(a[n]);
+            c_ok[n] <= a_ok[n]; c_clean[n] <= a_clean[n]; c_page[n] <= a_page[n];
+            low[n] <= q64[n];
+            d[n] <= '{v: cv[n], last: last[n], o: c[n], ok: c_ok[n], clean: c_clean[n], hit: hit[n], able: hit[n] && st[n] inside {L_M, L_E},
+                      take: s_take[n], wait_: s_wait[n], data: s_data[n], sync: cl_hit[n][0] || (c[n].split && cl_hit[n][1]), on: s_on[n],
+                      page: c_page[n], done: c[n].k == K_WALK && !writes(c[n]) ? hit[n] : wrote[n]};
+            d[n].o.t.sd <= q64[n];              // the walker takes it from here
+        end
+        ln_a_v <= ln_go; ln_c_v <= ln_a_v;
+        if (!rst_n) begin
+            for (int n = 0; n < 2; n++) begin a[n].v <= 1'b0; c[n].v <= 1'b0; d[n].v <= 1'b0; end
+            ln_a_v <= 1'b0; ln_c_v <= 1'b0;
+        end
+    end
+    assign ln_r = ln_c_v;
+
+    // ---- RESP ----
+    // What the first part found out
+    typedef struct packed {logic ok, clean, miss, got, wait_, data; logic [2:0] id; logic [4:0] on;} half_t;
+    half_t [1:0]   h, h_q;
+    logic [1:0]    r_v;
+    result_t [1:0] r;
+    logic [1:0]    alive, miss;
+    always_comb
+        for (int n = 0; n < 2; n++) begin
+            alive[n] = d[n].v && !(d[n].o.k inside {K_LOAD, K_PROBE} && !d[n].o.t.senior && killed(d[n].o.t.tag, kill));
+            unique case (d[n].o.k)
+                K_LOAD:  miss[n] = !d[n].hit && !(d[n].last && d[n].take);
+                K_PROBE: miss[n] = d[n].o.t.st || d[n].o.t.pw ? !d[n].able : !d[n].hit;
+                K_WRITE: miss[n] = !d[n].able;
+                default: miss[n] = !d[n].done;
+            endcase
+            rq_v[n]    = alive[n] && d[n].ok && !d[n].o.t.bad && miss[n];
+            rq_mod[n]  = d[n].o.k == K_WRITE || d[n].o.t.st || d[n].o.t.pw || (d[n].o.k == K_WALK && writes_q[n]);
+            rq_up[n]   = d[n].hit;
+            rq_line[n] = {d[n].page, 6'(where(d[n].o) >> 6)};
+            rq_col[n]  = 3'(where(d[n].o) >> 12);
+        end
+    always_comb
+        for (int n = 0; n < 2; n++) begin
+            half_t f;                           // both parts together
+            h[n] = '{ok: d[n].ok, clean: d[n].clean, miss: miss[n], got: rq_got[n], wait_: d[n].wait_, data: d[n].data, id: rq_id[n], on: d[n].on};
+            f = h[n];
+            if (d[n].o.split && d[n].o.k != K_WRITE) begin
+                f.ok = f.ok && h_q[n].ok; f.clean = f.clean || h_q[n].clean; f.miss = f.miss || h_q[n].miss;
+                if (h_q[n].miss) begin f.got = h_q[n].got; f.id = h_q[n].id; end
+                // The store may have written between the parts
+                if (h_q[n].wait_ || h_q[n].data) begin f.wait_ = h_q[n].wait_; f.data = h_q[n].data; f.on = h_q[n].on; end
+            end
+            // The result
+            r[n] = '{i: d[n].o.i, w: W_NONE, on: f.on, part: d[n].o.split && h_q[n].ok && !(h[n].ok && h_q[n].clean), default: '0};
+            r_v[n] = alive[n] && d[n].last && d[n].o.k inside {K_LOAD, K_PROBE};
+            ld_miss[n] = 1'b0; ld_exc[n] = X_NONE;
+            if (d[n].o.k == K_LOAD) begin
+                if (d[n].o.t.bad) begin r[n].loaded = 1'b1; ld_exc[n] = r_v[n] ? X_DPAGE : X_NONE; end
+                else begin
+                    if (!f.ok) r[n].w = W_TLB;
+                    else if (f.wait_) r[n].w = W_WRITE;
+                    else if (f.data) r[n].w = W_DATA;
+                    else if (f.miss) begin r[n].w = f.got ? W_MAB : W_ANY; r[n].on = 5'(f.id); end
+                    else r[n].loaded = 1'b1;
+                    ld_miss[n] = r_v[n] && !r[n].loaded;
+                end
+            end else begin
+                if (!f.ok) r[n].w = W_TLB;
+                else if (d[n].o.t.pref && (f.wait_ || f.data)) r[n].w = W_WRITE;
+                else if (d[n].o.t.pref && f.miss && !f.got) r[n].w = W_ANY;
+                else r[n].probed = d[n].o.t.pref;
+            end
+            // A store may write as soon as the dirty bit is set
+            if (d[n].o.t.st && r[n].w == W_NONE && !d[n].o.t.bad) begin
+                r[n].sync = d[n].sync;
+                if (f.clean) r[n].w = W_TLB;
+                else begin r[n].probed = 1'b1; r[n].wok = 1'b1; end
+            end
+            if (d[n].o.k == K_WRITE) begin      // not written
+                r_v[n] = d[n].v && !d[n].done;
+                r[n] = '{i: d[n].o.i, w: d[n].able ? W_NONE : rq_got[n] ? W_MAB : W_ANY, on: 5'(rq_id[n]), default: '0};
+            end
+        end
+    logic [1:0] writes_q;
+    always_ff @(posedge clk) begin h_q <= h; for (int n = 0; n < 2; n++) writes_q[n] <= writes(c[n]); end
+    always_comb begin
+        logic n;
+        n = d[1].v && d[1].o.k == K_WALK;
+        m_rv = (d[0].v && d[0].o.k == K_WALK) || n;
+        m_rok = d[n].done; m_rd = d[n].o.t.sd; m_rgot = rq_got[n]; m_rid = rq_id[n];
+    end
+
+    // ---- Translation of what missed ----
+    typedef struct packed {logic v; logic [31:0] lin; logic wr, dirty, pref; tag_t tag;} tm_t;
+    tm_t        tq, tn;
+    logic       td, tf, pf_v;
+    logic [3:0] t_code;
+    tag_t       pf_tag;
+    always_ff @(posedge clk) begin
+        if (!tq.v) begin tq <= tn; tq.v <= tn.v && !killed(tn.tag, kill); end
+        else if (td || tf || (!tq.dirty && killed(tq.tag, kill))) tq.v <= 1'b0;
+        if (pf_v && killed(pf_tag, kill)) pf_v <= 1'b0;
+        if (tf && !tq.pref && !killed(tq.tag, kill) && (!pf_v || killed(pf_tag, kill) || age(tq.tag, kill.head) < age(pf_tag, kill.head)))
+            begin pf_v <= 1'b1; pf_tag <= tq.tag; pf <= '{cr2: tq.lin, code: t_code}; end
+        if (!rst_n) begin tq.v <= 1'b0; pf_v <= 1'b0; end
+    end
+    k7_tlb #(.P(2), .SMALL(24), .SETS(2)) u_tlb (.clk, .rst_n, .mode, .flush(tlb_flush), .flush_all(tlb_flush_all), .inv(tlb_inv),
+        .inv_lin(tlb_lin), .v(t_v), .lin(t_lin), .wr(t_wr), .ok(t_ok), .clean(t_clean), .page(t_page),
+        .mq_v(tq.v), .mq_lin(tq.lin[31:12]), .mq_wr(tq.wr), .mq_dirty(tq.dirty), .done(td), .fault(tf), .code(t_code),
+        .wk_v(tw_v), .wk_lin(tw_lin), .wk_wr(tw_wr), .wk_dirty(tw_dirty), .wk_done(tw_done), .wk_fault(tw_fault), .wk_code(tw_code),
+        .wk_t(tw_t));
+
+    // ---- Queues and cache ----
+    logic [1:0] st_fault;
+    logic       empty2;
+    assign empty = empty2 && ls_free == 4'd12;
+    always_comb for (int n = 0; n < 2; n++) st_exc[n] = st_fault[n] ? X_DPAGE : X_NONE;
+    k7_ls1 u_ls1 (.clk, .rst_n, .free(ls_free), .in(lsd), .lsa, .lss, .lsf, .kill, .v(q_v), .out(q), .go(q_go));
+    k7_ls2 u_ls2 (.clk, .rst_n, .kill, .line(kill.head), .safe, .old_v, .old, .room, .next, .in_v, .in, .lss, .lsf,
+                  .try_v, .try_i, .try_(tries), .try_go, .wr_v, .wr_i, .wr(wrs), .wr_go, .urgent,
+                  .tr_v, .tr_part({a[1].part, a[0].part}), .tr_i(a_i), .tr_page(a_page), .tr_ok,
+                  .s_i(c_i), .s_take, .s_wait, .s_data, .s_on, .s_d, .s_line(cl_line),
+                  .w_v, .w_part, .w_i(c_i), .w_here, .w_fail, .r_v, .r, .ready(mab_ready), .free(mab_free),
+                  .tm_v(tn.v), .tm_lin(tn.lin), .tm_wr(tn.wr), .tm_dirty(tn.dirty), .tm_pref(tn.pref), .tm_tag(tn.tag),
+                  .td_done(td), .td_fault(tf), .td_lin(tq.lin), .td_wr(tq.wr), .td_tag(tq.tag),
+                  .st_v, .st_fault, .st_sync, .st_tag, .cs_line, .cb_line, .cs_busy, .cb_busy, .cs_wait, .empty(empty2));
+    k7_dcache u_dc (.clk, .rst_n, .in(dp), .hit, .wrote, .st, .q(q64), .line(dl), .line_hit(ln_hit), .line_m(ln_m), .line_a(ln_a),
+                    .line_d(ln_d), .snoop(look), .found, .found_set);
+endmodule

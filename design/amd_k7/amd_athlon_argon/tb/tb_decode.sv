@@ -32,7 +32,7 @@ module tb_decode
     info_t      info;
     bkind_t [7:0] kind;
     assign mode = '{d32: d32, ss32: ss32, em: em, ts: ts, mp: mp};
-    assign in = '{exc: exc_t'(in_exc), eip: in_eip, first: in_first, last: in_last, taken: in_taken, target: in_target,
+    assign in = '{exc: exc_t'(in_exc), cl: '0, eip: in_eip, first: in_first, last: in_last, taken: in_taken, target: in_target,
                   b: in_b, s: in_s, e: in_e, f: in_f};
     k7_predecode u_pre (.clk, .rst_n, .en(p_en), .start(p_start), .pos(p_pos), .d32, .b(p_b), .s(p_s), .e(p_e), .f(p_f),
                         .kind);

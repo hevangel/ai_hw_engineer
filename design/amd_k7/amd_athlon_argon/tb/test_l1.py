@@ -1,0 +1,825 @@
+#!/usr/bin/env python3
+"""Tests of the whole processor so far: fetch, decoders, integer core, load/store unit, caches and page walks.
+
+usage: test_l1.py SIMULATOR SEED COUNT [part ...]       parts: flat paging pae code real tables rules
+"""
+import random
+import re
+import subprocess
+import sys
+
+import capstone
+import unicorn
+from unicorn import x86_const as ux
+
+import test_core as tc
+from test_core import ALL, REGS, SEGS, UD, flags_of, page_bytes
+
+SIM = sys.argv[1]
+M32, SLOW, PROBES, TRACE, SHARED = 1, 2, 4, 8, 16           # flags of l1.cpp
+PG, WP, PSE, PAE, PGE, USER = 32, 16, 8, 4, 2, 1            # modes
+P, W, U, A, D, PS, G = 1, 2, 4, 0x20, 0x40, 0x80, 0x100
+FULL = 0xFFFFFFFF
+MODIFY = "add or adc sbb and sub xor inc dec not neg rol ror rcl rcr shl sal shr sar".split()     # also read what they write
+
+
+class Program:
+    def __init__(self, flags, eip, seed, modes=0, cr3=0, bases=(0,) * 6):
+        self.flags, self.eip, self.seed, self.modes, self.cr3, self.bases = flags, eip, seed, modes, cr3, bases
+        self.count, self.pred, self.handlers, self.zero, self.memory, self.sels = 1 << 30, {}, [], [], [], [0] * 6
+
+    def text(self):
+        out = ["P %d %x %d %d %d %x %s" % (self.flags, self.eip, self.seed, self.count, self.modes, self.cr3, " ".join(map(str, self.bases)))]
+        out += ["B %x %x" % x for x in self.pred.items()] + ["H %x" % x for x in self.handlers] + ["Z %x" % x for x in self.zero]
+        return "\n".join(out + ["M %x %s" % (a, b.hex()) for a, b in self.memory] + ["X", ""])
+
+
+class Run:
+    def __init__(self):
+        self.states, self.writes, self.bits, self.traps, self.events, self.clocks, self.seen, self.error = [], [], [], [], [], 0, 0, None
+
+
+def simulate(programs):
+    p = subprocess.run([SIM], input="".join(p.text() for p in programs), capture_output=True, text=True)
+    result, r = [], Run()
+    for line in p.stdout.splitlines():
+        kind, *w = line.split()
+        if kind == "!":
+            r.error = r.error or line
+            continue
+        if kind == "B":
+            continue
+        w = tuple(map(int, w))
+        if kind == ".":
+            r.clocks, r.seen = w
+            result.append(r)
+            r = Run()
+        else:
+            {"R": r.states, "W": r.writes, "O": r.bits, "E": r.traps}.get(kind, r.events).append(w if kind in "RWOE" else (kind,) + w)
+    assert p.returncode == 0 and len(result) == len(programs), "simulator stopped in program %d: %s" % (len(result), p.stderr[-300:])
+    return result
+
+
+# ---------------------------------------------------------------- the oracle
+
+class Fault(Exception):
+    def __init__(self, addr, code):
+        self.addr, self.code = addr, code
+
+
+GROUPS = {(x,) for x in (0x80, 0x81, 0x83, 0xC0, 0xC1, 0xC6, 0xC7, 0xD0, 0xD1, 0xD2, 0xD3, 0xF6, 0xF7, 0xFE, 0xFF, 0x8F)} | {(0x0F, 0xBA), (0x0F, 0x0D), (0x0F, 0x18)}
+
+
+def shape(i):
+    """What decides if the test programs may contain an instruction."""
+    op = tuple(i.opcode[:2]) if i.opcode[0] == 0x0F else (i.opcode[0],)
+    has = i.modrm_offset != 0
+    return op, i.prefix[2] == 0x66, has and i.modrm >> 6 == 3, has and op in GROUPS and i.modrm >> 3 & 7
+
+
+def shapes(d32):
+    """Changed code may become anything; what test_core.py does not know (FPU, microcode) ends a program."""
+    md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32 if d32 else capstone.CS_MODE_16)
+    md.detail = True
+    build, known = tc.Builder(random.Random(1), d32), set()
+    for row in tc.ARITH + tc.MULS:
+        for _ in range(60):
+            known.add(shape(next(md.disasm(build.insn(row), 0))))
+    for cc in range(16):
+        known |= {((0x70 + cc,), False, False, False), ((0x0F, 0x80 + cc), False, False, False)}
+    known |= {((0x0F, op), False, False, x) for op, n in ((0x0D, 2), (0x18, 4)) for x in range(n)}       # prefetches
+    return known | {((x,), False, False, False) for x in (0xE9, 0xEB)} | {((0xFF,), False, True, 4)}
+
+
+class Oracle:
+    """Unicorn, one instruction at a time. Translation is done here, from the tables in memory (Intel's and AMD's rules)."""
+    SLOTS = 2048
+
+    def __init__(self, d32):
+        self.d = d32
+        self.md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32 if d32 else capstone.CS_MODE_16)
+        self.md.detail = True
+        self.cache, self.known = {}, shapes(d32)
+
+    def reset(self):
+        self.uc = uc = unicorn.Uc(unicorn.UC_ARCH_X86, unicorn.UC_MODE_32 if self.d else unicorn.UC_MODE_16)
+        uc.ctl_set_tlb_mode(unicorn.UC_TLB_VIRTUAL)
+        uc.mem_map(0, self.SLOTS << 12)
+        uc.hook_add(unicorn.UC_HOOK_TLB_FILL, self.fill)
+        uc.hook_add(unicorn.UC_HOOK_MEM_WRITE, self.write)
+        self.slot = {}
+
+    # Physical memory: page frames get places in Unicorn's memory when they are used
+    def place(self, a):
+        s = self.slot.get(a >> 12)
+        if s is None:
+            s = self.slot[a >> 12] = len(self.slot)
+            assert s < self.SLOTS - 3
+            self.uc.mem_write(s << 12, page_bytes(a >> 12))
+        return s << 12 | a & 4095
+
+    def load(self, a, n):
+        return int.from_bytes(self.uc.mem_read(self.place(a), n), "little")
+
+    def set_bits(self, a, n, old, bits):
+        new = old | bits
+        if new != old:
+            self.undo.append((a, n, old))
+            self.uc.mem_write(self.place(a), new.to_bytes(n, "little"))
+            for i in range(8):
+                if (new & ~old) >> i & 1:
+                    self.bits.setdefault((a + i // 8, 1 << i % 8), len(self.states) - 1)
+
+    def translate(self, lin, wr, effect=True):
+        """Physical address, or Fault. effect: sets accessed and dirty bits."""
+        m = self.p.modes
+        if not m & PG:
+            return lin
+        code = (2 if wr else 0) | (4 if m & USER else 0)
+        if m & PAE:
+            if not self.pdpt[lin >> 30] & P:
+                raise Fault(lin, code)
+            n, pde_a = 8, (self.pdpt[lin >> 30] & 0xFFFFFF000) + (lin >> 21 & 511) * 8
+        else:
+            n, pde_a = 4, (self.cr3 & 0xFFFFF000) + (lin >> 22) * 4
+        pde = self.load(pde_a, n)
+        if not pde & P:
+            raise Fault(lin, code)
+        big = pde & PS and m & (PAE | PSE)
+        if pde >> 36 or (big and pde & (0x1FE000 if m & PAE else 0x3FE000)):
+            raise Fault(lin, code | 9)
+        rights, last, last_a = pde, pde, pde_a
+        if not big:
+            last_a = (pde & 0xFFFFFF000) + ((lin >> 12 & 511) * 8 if m & PAE else (lin >> 12 & 1023) * 4)
+            last = self.load(last_a, n)
+            if not last & P:
+                raise Fault(lin, code)
+            if last >> 36:
+                raise Fault(lin, code | 9)
+            rights = pde & last
+        if (m & USER and not rights & U) or (wr and not rights & W and m & (USER | WP)):
+            raise Fault(lin, code | 1)
+        if effect:
+            if not big:
+                self.set_bits(pde_a, n, pde, A)
+            self.set_bits(last_a, n, self.load(last_a, n), A | (D if wr else 0))
+        size = 12 if not big else 21 if m & PAE else 22
+        return (last & 0xFFFFFFFFF & -(1 << size)) | lin & (1 << size) - 1
+
+    def fill(self, uc, va, access, entry, x):
+        va &= FULL
+        try:
+            if access == 18:                                # done by run()
+                entry.paddr = self.SLOTS - (2 if va >> 12 == self.at else 3) << 12
+                entry.perms = unicorn.UC_PROT_EXEC
+                return True
+            wr = access == 17 or self.modify
+            entry.paddr = self.place(self.translate(va, wr)) & ~4095
+            entry.perms = unicorn.UC_PROT_WRITE if access == 17 else unicorn.UC_PROT_READ
+            if access == 17:
+                self.lins.setdefault(entry.paddr >> 12, va >> 12)
+            return True
+        except Fault as f:                                  # `va` is the beginning of the page
+            if self.first >> 12 == va >> 12:
+                f.addr = self.first
+            self.fault = self.fault or f
+            return False
+        except Exception as e:                              # would be lost in the callback
+            self.error = e
+            return False
+
+    def write(self, uc, kind, addr, n, value, x):
+        value &= (1 << 8 * n) - 1
+        addr = self.lins[addr >> 12] << 12 | addr & 4095    # the hook has the address after translation
+        while n:
+            addr &= FULL
+            k = min(n, 8 - (addr & 7))
+            self.writes.append((addr, k, value & (1 << 8 * k) - 1))
+            addr, n, value = addr + k, n - k, value >> 8 * k
+
+    def fetch(self, lin):
+        """The instruction there, or Fault."""
+        code = b""
+        for a, n in ((lin, min(15, 4096 - (lin & 4095))), (lin + 4095 & FULL & ~4095, 15 - min(15, 4096 - (lin & 4095)))):
+            if n:
+                code += bytes(self.uc.mem_read(self.place(self.translate(a, False)), n))
+                key = code[:15]
+                i = self.cache.get(key)
+                if i is None:
+                    i = next(self.md.disasm(code, 0), None)
+                    self.cache[key] = i
+                if i is not None:
+                    return code, i
+        return code, None
+
+    def run(self, p, limit):
+        """states, writes, traps. A state: EIP, registers, flags, mask of the defined flags."""
+        self.reset()
+        uc, self.p, self.cr3 = self.uc, p, p.cr3
+        for page in p.zero:
+            uc.mem_write(self.place(page << 12), bytes(4096))
+        for a, b in p.memory:
+            while b:
+                n = min(len(b), 4096 - (a & 4095))
+                uc.mem_write(self.place(a), b[:n])
+                a, b = a + n, b[n:]
+        self.load_pdpt()
+        for r in REGS:
+            uc.reg_write(r, 0)
+        if not self.d:
+            for r, v in zip(SEGS, p.sels):
+                uc.reg_write(r, v)
+        uc.reg_write(ux.UC_X86_REG_EFLAGS, 2)
+        eip, undef, handlers, self.error = p.eip, 0, list(p.handlers), None
+        states, writes, traps, self.bits = [(eip, [0] * 8, 0, ALL)], [], [], {}
+        self.states = states
+        while len(states) <= limit:
+            lin = eip + p.bases[1] & FULL
+            self.fault, self.writes, self.lins, self.undo, name = None, [], {}, [], "?"
+            try:
+                code, i = self.fetch(lin)
+                if i is None and re.match(rb"[\x26\x2e\x36\x3e\x64-\x67]*\x0f[\x0d\x18]", code):
+                    limit = len(states) - 1                 # reserved prefetches, which Capstone does not know: test_decode.py
+                    break
+                if i is None or i.mnemonic == "ud2":
+                    traps.append((1, eip, 0, 0))
+                    break
+                name = i.mnemonic
+                paged, to_cr3 = p.modes & PG, i.opcode[:2] == [0x0F, 0x22] and i.modrm >> 3 & 7 == 3
+                special = name == "invlpg" and not p.modes & USER or to_cr3 and paged
+                if not special and (shape(i) not in self.known or i.prefix[0]):
+                    limit = len(states) - 1                 # not for this comparison
+                    break
+                if not self.d and any(o.type == capstone.x86.X86_OP_MEM for o in i.operands) and tc.Oracle.wraps(self, i):
+                    limit = len(states) - 1
+                    break
+                if name == "invlpg":
+                    eip += i.size
+                elif to_cr3:
+                    self.cr3, eip = uc.reg_read(REGS[i.modrm & 7]), eip + i.size
+                    self.load_pdpt()
+                else:
+                    self.modify = name in MODIFY and i.operands[0].type == capstone.x86.X86_OP_MEM
+                    self.first = self.address(i)
+                    cl = uc.reg_read(ux.UC_X86_REG_CL) & 31
+                    uc.ctl(unicorn.UC_CTL_TLB_FLUSH, unicorn.UC_CTL_IO_WRITE)
+                    uc.ctl_flush_tb()
+                    # It runs from a copy of its bytes: Unicorn stops in front of a store into the code that it has translated
+                    self.at = lin >> 12
+                    k = min(i.size, 4096 - (lin & 4095))
+                    uc.mem_write((self.SLOTS - 2 << 12) + (lin & 4095), code[:k])
+                    if k < i.size:
+                        uc.mem_write(self.SLOTS - 3 << 12, code[k:i.size])
+                    try:
+                        uc.emu_start(eip if self.d else lin, FULL, count=1)
+                    except unicorn.UcError:
+                        assert self.fault or self.error, "%s at %x, %s" % (name, eip, code.hex())
+                    if self.error:
+                        raise self.error
+                    if self.fault:
+                        raise self.fault
+                    eip = uc.reg_read(ux.UC_X86_REG_EIP)
+                    undef = tc.Oracle.undefined(i, cl, undef)
+            except Fault as f:
+                traps.append((5 if name == "?" else 6, eip, f.addr, f.code))
+                # The first page of an access whose second page faults does not become dirty, and need not be marked as accessed
+                for a, n, old in reversed(self.undo):
+                    uc.mem_write(self.place(a), old.to_bytes(n, "little"))
+                self.bits = {b: k for b, k in self.bits.items() if k < len(states) - 1 or b[1] != D}
+                if not handlers:
+                    break
+                eip = handlers.pop(0)
+                uc.reg_write(ux.UC_X86_REG_EIP, eip)
+                continue
+            states.append((eip, [uc.reg_read(r) for r in REGS], uc.reg_read(ux.UC_X86_REG_EFLAGS) & ALL, ALL & ~undef))
+            writes += [(len(states) - 1, self.translate(a, True, False), n, v) for a, n, v in self.writes]
+        else:
+            limit = len(states) - 1
+        self.ended = len(states) - 1 < limit
+        return states, writes, traps
+
+    def address(self, i):
+        """Linear address of the memory operand, or of what a PUSH writes."""
+        get = lambda r: self.uc.reg_read(getattr(ux, "UC_X86_REG_" + i.reg_name(r).upper())) if r else 0
+        for o in i.operands:
+            if o.type == capstone.x86.X86_OP_MEM:
+                ea = get(o.mem.base) + get(o.mem.index) * o.mem.scale + o.mem.disp
+                return ea & (FULL if i.addr_size == 4 else 0xFFFF)
+        return self.uc.reg_read(ux.UC_X86_REG_ESP) - (2 if i.prefix[2] == 0x66 else 4) & FULL
+
+    def load_pdpt(self):
+        if self.p.modes & PAE:
+            self.pdpt = [self.load((self.cr3 & ~31) + 8 * i, 8) for i in range(4)]
+
+
+# ---------------------------------------------------------------- programs
+
+SEEN = {i: s for i, s in enumerate((
+    ("a load gets data of a store", "flat paging pae code real"), ("a load waits for a store to be written", "flat paging pae real"),
+    ("a load waits for the data of a store", "flat"), ("bank conflict", "flat paging"), ("LS2 is full", "flat"),
+    ("a store can not write", "flat paging"), ("a second part and another access", "flat paging"),
+    ("two stores write", "flat paging"), ("all miss buffers are used", "flat"),
+    ("the right to write is asked for", "flat paging"), ("several victims", ""), ("a line in another colour", "paging pae"),
+    ("code that was data", "code"), ("a probe gets data", "flat paging"), ("a probe finds a clean line", "flat paging"),
+    ("a store changes code in flight", "code"), ("a data page fault is confirmed", "paging pae"),
+    ("a code page fault is confirmed", "paging pae"), ("a fault was not real", ""), ("code page fault", "paging pae"),
+    ("data page fault", "paging pae"), ("predecoding again over the end of a line", "flat"),
+    ("the fetch waits for a store", "code"), ("sixteen lines of code in flight", "flat paging"),
+    ("bits of a table in a line that is not writable", "paging"), ("a walk is given up", "paging pae"),
+    ("stores first because LS2 is nearly full", "flat"), ("a second try waits", "flat"), ("hit in the L2 TLB", "paging pae"),
+    ("a dirty bit is set", "paging pae"), ("synchronisation", "code"), ("two code misses", "flat"),
+    ("the line of a victim is there", ""), ("LS2 frees four places", "flat"), ("the walker waits for a port", "paging"),
+    ("a page fault is removed", "paging pae"), ("the right to write is refused", ""),
+    ("both lines of a split access miss", "flat paging"), ("a probe waits", ""), ("a table changes during a walk", "")))}
+
+
+class Builder(tc.Builder):
+    """The programs of test_core.py and more: values for registers, stores into code, changed page tables, MOV CR3."""
+    def __init__(self, rng, d32, near, extra=(), **kw):
+        super().__init__(rng, d32, **kw)
+        self.near, self.extra, self.reloads, self.targets, self.stores = near, extra, [], [], []
+
+    def value(self):
+        rng = self.rng
+        v = rng.choice([self.near + rng.randrange(-64, 64)] * 5 + [self.near + rng.randrange(-4096, 4096), rng.getrandbits(5)])
+        return (v & (FULL if self.d else 0x7FFF)).to_bytes(4, "little")
+
+    def reload(self, regs):
+        return b"".join((b"" if self.d else b"\x66") + bytes([0xB8 + r]) + self.value() for r in regs)
+
+    def unit(self):
+        rng = self.rng
+        if rng.random() < 0.15:
+            b = self.reload(rng.sample(range(8), rng.choice([2, 3, 4, 8])))
+            self.reloads.append(b)
+            return b
+        if self.extra and rng.random() < 0.25:
+            kind = rng.choice(self.extra)
+            if kind == "code":
+                token = rng.randbytes(4)
+                if rng.random() < 0.4:                      # an instruction to be changed
+                    self.targets.append(token)
+                    return bytes([0xB8 + rng.randrange(8)]) + token
+                if rng.random() < 0.3:                      # a store near code
+                    return bytes([0x89, 0x05 | rng.randrange(8) << 3]) + self.late(token, "near")
+                return b"\xc6\x05" + self.late(token, "code") + rng.randbytes(1)
+            return kind(rng)
+        if rng.random() < 0.05:                             # PREFETCH, PREFETCHW, PREFETCHNTA to T2
+            op, x = rng.choice([(0x0D, 0), (0x0D, 1), (0x0D, 1), (0x18, rng.randrange(4))])
+            m = 0x40 | x << 3 | rng.choice([0, 1, 2, 3, 5, 6, 7])
+            return (b"" if self.d else b"\x67") + bytes([0x0F, op, m]) + rng.randbytes(1)
+        return super().unit()
+
+    def late(self, token, what):
+        self.stores.append((token, what))
+        return token
+
+    def finish(self, code, base, alias):
+        """Puts the addresses into the stores to code."""
+        rng = self.rng
+        at = [code.index(t) for t in self.targets if t in code]
+        for token, what in self.stores:
+            i = code.index(token)
+            ahead = [x for x in at if x > i] or at
+            if what == "code" and at:
+                x = rng.choice(ahead[:3] + at) + rng.randrange(4)
+            else:                                           # behind the program
+                x = len(code) + 8 + rng.randrange(40)
+            a = base + x
+            if alias is not None and rng.random() < 0.5:
+                a = alias + (a & 0xFFF) if a >> 12 == base >> 12 else a
+            code = code[:i] + (a & FULL).to_bytes(4, "little") + code[i + 4:]
+        return code
+
+
+class Tables:
+    """Page tables of one or two directories in physical memory."""
+    def __init__(self, rng, modes, frames):
+        self.rng, self.m, self.frames, self.mem, self.big = rng, modes, frames, {}, 21 if modes & PAE else 22
+        self.n = 8 if modes & PAE else 4
+        self.tables, self.zero, self.tops = {}, [], []
+
+    def frame(self):
+        f = self.frames.pop()
+        self.zero.append(f)
+        return f
+
+    def top(self):
+        i = next(i for i, f in enumerate(self.frames) if f < 1 << 20)       # CR3 has 32 bits
+        self.zero.append(self.frames[i])
+        a = self.frames.pop(i) << 12
+        if self.m & PAE:
+            a += 32 * self.rng.randrange(128)
+            for i in range(4):
+                self.mem[a + 8 * i] = self.frame() << 12 | P
+        self.tops.append(a)
+        return a
+
+    def pde(self, top, lin):
+        if self.m & PAE:
+            return (self.mem[top + 8 * (lin >> 30)] & ~4095) + (lin >> 21 & 511) * 8
+        return top + (lin >> 22) * 4
+
+    def map(self, top, lin, entry):
+        """Returns the address of the entry of the page."""
+        a = self.pde(top, lin)
+        if a not in self.mem or self.mem[a] & PS:
+            self.mem[a] = self.frame() << 12 | P | W | U | self.rng.choice([0, A])
+        a = (self.mem[a] & 0xFFFFFF000) + ((lin >> 12 & 511) * 8 if self.m & PAE else (lin >> 12 & 1023) * 4)
+        self.mem[a] = entry
+        return a
+
+    def memory(self):
+        return [(a, v.to_bytes(self.n, "little")) for a, v in self.mem.items()]
+
+
+def paged(rng, modes, extra):
+    """A program with page tables: code, data around one address with synonyms, and perhaps large pages everywhere else."""
+    high = 24 if modes & PAE and rng.random() < 0.5 else 20
+    frames = rng.sample(range(16, 1 << high), 64)
+    frames[:2] = [f & 0xFFFFF | 16 for f in frames[:2]]
+    t = Tables(rng, modes, frames)
+    code_at, near = rng.randrange(0x08000000, 0xF0000000), rng.getrandbits(32)
+    if rng.random() < 0.3:                                  # a page ends in the middle of the program
+        code_at = code_at & ~4095 | rng.randrange(0xE00, 0x1000)
+    if near >> 22 == code_at >> 22 or not 0x10000 < near < 0xFFFF0000:
+        return None
+    alias, window = rng.randrange(0x100, 0xFFF00) << 12, rng.randrange(0x100, 0xFFF00) << 12
+    code_f, data_f = [frames.pop() for _ in range(4)], [frames.pop() for _ in range(4)]
+    glob = G if modes & PGE else 0
+    background = rng.random() < 0.5 and modes & (PSE | PAE)
+    edits, tops = [], [t.top()] + ([t.top()] if rng.random() < 0.4 else [])
+    bits = lambda: rng.choice([0, A, A, A | D, A | D])
+
+    def data_entry():
+        e = rng.choice(data_f) << 12 | bits() | rng.choice([P | W | U] * 10 + [P | U, P | U, P | W, P, 0, W | U])
+        if modes & PAE and rng.random() < 0.02:
+            e |= 1 << rng.randrange(36, 63)
+        return e
+    for top in tops:
+        if background:
+            for lin in range(0, 1 << 32, 1 << t.big):
+                if rng.random() < 0.8:
+                    f = rng.randrange(1 << high - (t.big - 12)) << t.big
+                    if rng.random() < 0.01:
+                        f |= 1 << rng.randrange(13, t.big - 1)
+                    t.mem[t.pde(top, lin)] = f | PS | bits() | rng.choice([P | W | U] * 6 + [P | U, P | W])
+    # The code is the same in both directories
+    for i, f in enumerate(code_f):
+        e = f << 12 | P | U | rng.choice([0, W]) | bits() | rng.choice([0, glob])
+        if i and rng.random() < 0.3:
+            e &= ~rng.choice([P, U])
+        for top in tops:
+            t.map(top, code_at + (i << 12), e)
+    for top in tops:
+        if alias >> 12 not in range(code_at >> 12, (code_at >> 12) + 4):
+            t.map(top, alias, code_f[0] << 12 | P | W | U | bits())
+        if near >> t.big != 0 and not (background and rng.random() < 0.3):
+            for i in range(-3, 4):
+                a = t.map(top, near + (i << 12), data_entry())
+                edits.append((top, near + (i << 12), a))
+    # A window to the tables of the data
+    pages = sorted({a >> 12 for _, _, a in edits})[:4]
+    for top in tops:
+        for i, f in enumerate(pages):
+            t.map(top, window + (i << 12), f << 12 | P | W | U | bits())
+
+    region = rng.randrange(0x100, 0xFFF00) << 12
+    far = lambda a, b: abs(a - b) >> 22 > 1
+    if rng.random() < 0.4 and far(region, near) and far(region, alias) and far(region, window) and far(region, code_at) and not background:
+        for top in tops:
+            for i in range(40):
+                t.map(top, region + (i << 12), rng.choice(data_f) << 12 | P | W | U | bits())
+
+        def tour(rng):
+            """More pages than the first TLB has, twice."""
+            at, r = [region + (i << 12) + rng.randrange(0xFFC) for i in range(rng.choice([26, 34]))], rng.randrange(8)
+            return b"".join(bytes([0x8B, 5 | r << 3]) + a.to_bytes(4, "little") for a in at + at[:12])
+    else:
+        tour = None
+
+    def edit(rng):
+        """A store to an entry, then INVLPG. Without it only if the entry was not present; that is seen when it runs."""
+        top, lin, a = rng.choice(edits)
+        if a >> 12 not in pages:
+            return b"\x90"
+        w = window + (pages.index(a >> 12) << 12) + (a & 4095)
+        e = data_entry()
+        inv = b"\x0f\x01\x3d" + ((lin & ~4095 | rng.randrange(4096)) & FULL).to_bytes(4, "little")
+        return b"\xc7\x05" + w.to_bytes(4, "little") + (e & FULL).to_bytes(4, "little") + inv
+
+    def open_(rng):
+        """Makes a page present, reads it at once; no INVLPG. Right only for an entry that is not present all the time before."""
+        top, lin, a = closed
+        w = window + (pages.index(a >> 12) << 12) + (a & 4095)
+        e = data_f[0] << 12 | P | W | U | A | D             # it may run again, and then the TLB has the entry
+        return b"\xc7\x05" + w.to_bytes(4, "little") + (e & FULL).to_bytes(4, "little") + b"\x8b\x05" + ((lin & ~4095 | 0x84) & FULL).to_bytes(4, "little")
+
+    def cr3(rng):
+        r = rng.randrange(8)
+        return bytes([0xB8 + r]) + (rng.choice(tops) | rng.choice([0, 0x18])).to_bytes(4, "little") + bytes([0x0F, 0x22, 0xD8 | r])
+    kinds = [tour] if tour else []
+    if "code" in extra:
+        kinds.append("code")
+    closed = [x for x in edits if not t.mem[x[2]] & P and x[2] >> 12 in pages]
+    if closed and rng.random() < 0.5:
+        closed = closed[0]
+        edits = [x for x in edits if x[1] >> 12 != closed[1] >> 12]
+        kinds.append(open_)
+    if not modes & USER:
+        kinds += [cr3] * (1 + 2 * (len(tops) > 1)) + ([edit] * 3 if edits else [])
+    elif len(tops) > 1:
+        pass
+    if alias >> t.big in (near >> t.big, window >> t.big, code_at >> t.big) or window >> t.big in (near >> t.big, code_at >> t.big):
+        return None
+    memory = lambda code: t.memory() + [(f << 12 | (code_at & 4095 if i == 0 else 0), part) for i, (f, part) in enumerate(split(code, code_at, code_f))]
+    return code_at, near, alias, kinds, tops[0], t, memory
+
+
+def split(code, at, frames):
+    out = []
+    for f in frames:
+        n = 4096 - (at & 4095)
+        out.append((f, code[:n]))
+        code, at = code[n:], at + n
+        if not code:
+            break
+    return out
+
+
+def one(rng, part):
+    """A random program."""
+    flags = M32 if part != "real" else 0
+    flags |= SLOW * (rng.random() < 0.7) | PROBES * (rng.random() < 0.5) | SHARED * (rng.random() < 0.5)
+    modes, cr3, bases, sels, alias, extra, t = 0, 0, [0] * 6, [0] * 6, None, [], None
+    if part in ("paging", "pae") or (part == "code" and rng.random() < 0.5):
+        modes = PG | rng.choice([0, WP]) | rng.choice([0, USER]) | rng.choice([0, PSE]) | rng.choice([0, PGE])
+        if part == "pae" or (part == "code" and rng.random() < 0.3):
+            modes |= PAE
+        made = paged(rng, modes, [part])
+        if made is None:
+            return None
+        eip, near, alias, extra, cr3, t, memory = made
+    elif part == "real":
+        eip, near = rng.randrange(0x100, 0x8000), rng.randrange(0x100, 0x7000)
+        sels = [rng.randrange(0x1000, 0xE000) for _ in range(6)]
+        if rng.random() < 0.3:
+            sels[3] = 0
+        bases = [s << 4 for s in sels]
+    else:
+        eip, near = rng.randrange(0x10000000, 0xE0000000), rng.randrange(0x10000, 0xFFFF0000)
+        extra = ["code"] if part == "code" else []
+    b = Builder(rng, part != "real", near, extra, mul=0.03, mem=rng.choice([0.5, 0.9]))
+    start = b.reload(rng.sample(range(8), 8))
+    body, pred = b.program(rng.randrange(8, 70), eip + len(start))
+    code = start + body
+    if part == "code":
+        code = b.finish(code, eip, alias)
+    p = Program(flags, eip, rng.randrange(1 << 30), modes, cr3, bases)
+    p.sels, p.code = sels, code
+    p.pred = {a + len(start) + eip + bases[1] & FULL: x + len(start) + eip & FULL for a, x in pred.items()}
+    places = [eip + code.index(r) for r in b.reloads if r in code] or [eip]
+    p.handlers = [rng.choice(places) for _ in range(rng.choice([0, 3, 12]))]
+    if t:
+        p.memory, p.zero = memory(code), t.zero
+    else:
+        p.memory = [(eip + bases[1], code)]
+    return p
+
+
+def random_part(rng, count, name):
+    oracle, programs, info = Oracle(name != "real"), [], []
+    while len(programs) < count:
+        p = one(rng, name)
+        if p is None:
+            continue
+        states, writes, traps = oracle.run(p, 250)
+        n = len(states) - 1
+        if n < 25:
+            continue
+        p.count = n + 200 if oracle.ended else n - 12
+        programs.append(p)
+        info.append((states, writes, traps, oracle.bits, oracle.ended))
+    total = clocks = seen = faults = 0
+    for p, (states, writes, traps, bits, ended), r in zip(programs, info, simulate(programs)):
+        what = "%s, seed %d, flags %d, modes %d, cr3 %x, %d programs before" % (name, p.seed, p.flags, p.modes, p.cr3, programs.index(p))
+
+        def near(n):
+            out = []
+            for e, g, *_ in states[max(0, n - 8):n + 1]:
+                b = p.code[e - p.eip:e - p.eip + 15]
+                i = next(oracle.md.disasm(b, e), None)
+                out.append("%x %s %s | %s" % (e, i.mnemonic if i else "?", i.op_str if i else "", " ".join("%x" % v for v in g)))
+            return "\n" + "\n".join(out)
+        last = 0
+        for n, eip, *regs, f in r.states:
+            assert n < len(states), "went on after the end, " + what
+            want = states[n]
+            assert (eip, regs) == (want[0], want[1]), "after %d instructions: EIP %x %s\nUnicorn %x %s\n%s %s" % (
+                n, eip, ["%x" % v for v in regs], want[0], ["%x" % v for v in want[1]], what + near(n), r.error)
+            assert flags_of(f) & want[3] == want[2] & want[3], "after %d instructions: flags %x, Unicorn %x of %x, %s" % (
+                n, flags_of(f), want[2], want[3], what + near(n))
+            last = n
+        have = ["%d %x %x %x" % x for x in r.traps]
+        want = ["%d %x %x %x" % (x if x[0] != 1 else (1, x[1], 0, 0)) for x in traps]
+        have = [h if not h.startswith("1 ") else "%s 0 0" % " ".join(h.split()[:2]) for h in have]
+        assert have == want[:len(have)] and (not ended or len(have) == len(want)), "exceptions %s, expected %s, after %d, %s %s" % (
+            have, want, last, what + near(last), r.error)
+        assert last >= min(p.count, len(states) - 1), "only %d of %d instructions, %s, %s" % (last, len(states) - 1, r.error, what + near(last))
+        mine = []
+        for a, be, d in r.writes:
+            k = (be & -be).bit_length() - 1
+            size = be.bit_count()
+            mine.append((a + k, size, d >> 8 * k & (1 << 8 * size) - 1))
+        for i, w in enumerate(writes):
+            if i >= len(mine):
+                assert w[0] > last, "store %d is missing, %s, %s" % (i, what + near(w[0]), r.error)
+                break
+            assert mine[i] == w[1:], "store %d of instruction %d: %s, expected %s, %s" % (
+                i, w[0], ["%x" % x for x in mine[i]], ["%x" % x for x in w[1:]], what + near(w[0]))
+        assert r.error is None, "%s, %s" % (r.error, what + near(last))
+        dirty = {(a + i // 8, 1 << i % 8) for a, d in r.bits for i in range(64) if d >> i & 1}
+        wrong = {x for x in dirty if x[1] == D} - set(bits)
+        assert not wrong, "dirty bits that nobody wrote: %s, %s" % ([("%x" % a, d) for a, d in wrong], what)
+        if ended and not p.modes & PGE:         # global translations outlive MOV CR3: no accessed bits in the new tables
+            wrong = set(bits) - dirty
+            assert not wrong, "bits that were not set: %s, %s" % ([("%x" % a, d, bits[a, d]) for a, d in wrong], what + near(min(bits[x] for x in wrong)))
+        total, clocks, seen, faults = total + last, clocks + r.clocks, seen | r.seen, faults + len(r.traps)
+    missing = [s[0] for i, s in SEEN.items() if not seen >> i & 1 and name in s[1].split()]
+    print("PASS: %s, %d programs, %d instructions, %d exceptions, %d of %d situations%s" % (
+        name, count, total, faults, seen.bit_count(), len(SEEN), ", not yet: %s" % missing if missing else ""))
+    assert not missing or count < 300, "%s never reached: %s" % (name, missing)
+
+
+# ---------------------------------------------------------------- timing
+
+def second(code, setup=b"", memory=(), pad=28):
+    """The events of code that runs twice, the second time from the caches: {instruction's offset: {stage: [clocks]}}.
+    ESP counts; registers begin with the values of `setup` both times."""
+    start = b"\xbc\x02\x00\x00\x00"
+    head = setup + b"\x90" * pad + b"\xeb"                    # a jump, so that the code begins with a window and a line
+    gap = -(len(start) + len(head) + 1) % 16
+    head += bytes([gap]) + b"\x90" * gap
+    body = head + code
+    loop = b"\x90" * 300 + b"\x4c\x0f\x85" + (-(len(body) + 307) & FULL).to_bytes(4, "little")
+    eip = 0x40000
+    p = Program(M32 | TRACE, eip, 1)
+    p.memory = [(eip, start + body + loop + UD)] + list(memory)
+    p.zero = [a for a in range(0, 0x30)]
+    end = eip + len(start) + len(body) + len(loop) - 1
+    first = eip + len(start) + len(head)
+    p.pred = {end: eip + len(start), first - gap - 1: first}
+    r = simulate([p])[0]
+    assert r.error is None, r.error
+    out, tags = {}, {}
+    for e in sorted((e for e in r.events if e[0] in "DIGAXLSMTC"), key=lambda e: (e[1], e[0] == "D")):     # a tag may be free and used again
+        if e[0] == "D":
+            out[e[3] - first] = tags[e[2]] = {"D": [e[1]]}          # the last time counts
+            if e[3] == first:
+                place = e[2] & 3
+        elif e[2] in tags:
+            tags[e[2]].setdefault(e[0], []).append(e[1])
+    return out if place == 0 else second(code, setup, memory, pad + 1)      # it has to begin a line
+
+
+def table(name, code, expect, setup, memory=()):
+    """As in test_core.py: one string per instruction, a column per clock, in the letters of OPT p. 228."""
+    at, start, events = 0, None, second(b"".join(code), setup, memory)
+    for number, (b, want) in enumerate(zip(code, expect), 1):
+        s = events[at]
+        at += len(b)
+        start = start or s["D"][0] - 1
+        have = {}
+
+        def put(clock, letter):
+            have[clock - start] = have.get(clock - start, "") + letter
+        put(s["D"][0], "D")
+        if "G" in s:
+            a = s["S"][0]
+            put(s["G"][0], "I"), put(s["A"][0], "&"), put(a, "S"), put(a + 1, "A"), put(a + 2, "$")
+            assert s.get("L", [a + 2]) == [a + 2] and "M" not in s, "%s, instruction %d: %s" % (name, number, s)
+        if "I" in s:
+            put(s["I"][-1], "I")
+            for c in range(s["I"][-1] + 1, s.get("X", [s["I"][-1] + 4])[-1] + 1):
+                put(c, "E")
+        want = {c: w for c, w in enumerate(want.split(), 1) if w != "."}
+        assert have == want, "%s, instruction %d: %s, expected %s" % (name, number, have, want)
+
+
+def test_tables(rng, count):
+    """OPT tables 7 and 8 again, now with the caches."""
+    h = bytes.fromhex
+    regs = lambda **v: b"".join(bytes([0xB8 + tc.NAMES.index(k)]) + x.to_bytes(4, "little") for k, x in v.items())
+    table("OPT table 7", [h(x) for x in ("0fafc1", "46", "bff4070000", "03fb", "c1e008", "83c80f", "43", "03f2")],
+          ["D I E E E E", ". D I E", ". D I E", ". D . I E", ". . D . . I E", ". . D . . . I E", ". . D . I E", ". . . D I E"], b"")
+    rest = [h(x) for x in ("8b39", "2b4214", "c1f805", "034f04", "83e31f", "8b3500f10000", "0b4c8608")]
+    printed = ["D I E", "D I &S A $", "D I &S A $I E", ". D . . . I E", ". D . . I &S A $I E", ". D I E",
+               ". . D I & S A $", ". . D . . . . I &S A $I E"]
+    table("OPT table 8", [h("4d")] + rest, printed, regs(ax=0, cx=0x10000, dx=0x11000, bx=5, bp=0, si=0, di=0),
+          [(0x10000, b"\x08")])                               # instructions 5 and 7 use different banks
+    print("PASS: tables, OPT tables 7 and 8 from the caches, all clocks")
+
+
+def test_timing(rng, count):
+    """What specification 9.1 to 9.3 says about clocks. EBX = 10000h, ECX = 11223344h, memory is zero there."""
+    h, n = bytes.fromhex, 0
+    setup = h("bb00000100 b944332211 be00000100 bf00000100".replace(" ", ""))
+
+    def run(text):
+        code = [h(x) for x in text.split()]
+        e, at, out = second(b"".join(code), setup), 0, []
+        for b in code:
+            out.append(e[at])
+            at += len(b)
+        return out
+    use = lambda s: s["L"][-1] - s["G"][0]              # address operation to data
+    # Load, and a load that is split between two quadwords: one clock more
+    for text, want in (("8b03", 3), ("8b4305", 4), ("668b4307", 4), ("8a4307", 3), ("8b433d", 4), ("8b4304", 3)):
+        s = run(text)[0]
+        assert use(s) == want and "M" not in s, "%s: %s" % (text, s)
+        n += 1
+    # Two loads in one clock: the same bank only with the same set (ASSUMPTION A30)
+    for text, late in (("8b03 8b5308", 0), ("8b03 8b5304", 0), ("8b03 8b5340", 1), ("8b03 8b9300010000", 1), ("8b03 8b5348", 0),
+                       ("8b03 8b9300800000", 0), ("8b03 8b9308800000", 0)):
+        a, b = run(text)
+        assert b["L"][-1] - a["L"][-1] == late, "%s: %s %s" % (text, a, b)
+        n += 1
+    # Forwarding (OPT p. 86 to 90): store, load; True: from the store, False: only when the store has written
+    for text, forward in (
+            ("890b 8b03", True), ("890b 668b03", True), ("890b 8a03", True), ("66890b 668b03", True), ("66890b 8a03", True),
+            ("880b 8a03", True), ("890b 8b4304", None), ("890b 8b4308", None),
+            ("66890b 8b03", False), ("880b 8b03", False), ("880b 668b03", False),                  # narrow to wide
+            ("890b 668b4302", False), ("890b 8a4301", False), ("890b 8a4303", False),              # not at the beginning
+            ("894b02 8b4302", False), ("894b01 8a4301", False), ("66894b03 668b4303", False),      # misaligned
+            ("882b 8a03", False),                                                                  # AH, BH, CH, DH
+            ("890b 8b8300100000", None), ("890b 8b8300800000", None)):                             # another page
+        store, load = run(text)
+        good = "M" not in load and use(load) <= 4
+        assert "C" in store, "%s: %s %s" % (text, store, load)
+        wrote = store["C"][-1]
+        if forward is False:
+            assert load["S"][-1] > wrote and "M" in load, "%s: %s %s" % (text, store, load)
+        else:
+            assert good and load["S"][-1] < wrote, "%s: %s %s" % (text, store, load)
+        n += 1
+    # The value is there: no time to compare, the random programs do that. A store waits for its data, a load for them
+    store, load = run("0fafc9 890b 8b03")[1:]
+    assert load["M"] and load["L"][-1] > store["T"][-1] and load["S"][-1] < store["C"][-1], (store, load)
+    # Two stores per clock into different banks, one into the same
+    for text, late in (("890b 894b08", 0), ("890b 894b04", 1), ("890b 894b48", 0)):
+        a, b = run(text)
+        assert b["C"][-1] - a["C"][-1] == late, "%s: %s %s" % (text, a, b)
+        n += 1
+    print("PASS: timing, %d cases of loads and stores" % (n + 1))
+
+
+def test_flat(rng, count):
+    """No paging."""
+    random_part(rng, count, "flat")
+
+
+def test_paging(rng, count):
+    """Tables with 32-bit entries, changed while the program runs."""
+    random_part(rng, count, "paging")
+
+
+def test_pae(rng, count):
+    random_part(rng, count, "pae")
+
+
+def test_code(rng, count):
+    """Stores into the code, also through another linear address."""
+    random_part(rng, count, "code")
+
+
+def test_real(rng, count):
+    """16-bit code with segment bases."""
+    random_part(rng, count, "real")
+
+
+def show(seed, part, number):
+    """For debugging: one program of a part with all events."""
+    rng, programs = random.Random("%d %s" % (seed, part)), []
+    oracle = Oracle(part != "real")
+    while len(programs) <= number:
+        p = one(rng, part)
+        if p is not None:
+            n = len(oracle.run(p, 250)[0]) - 1
+            if n >= 25:
+                p.count = n + 200 if oracle.ended else n - 12
+                programs.append(p)
+    p = programs[number]
+    p.flags |= TRACE
+    print(subprocess.run([SIM], input=p.text(), capture_output=True, text=True).stdout)
+
+
+def main():
+    seed, count = int(sys.argv[2]), int(sys.argv[3])
+    if sys.argv[4:5] == ["show"]:                            # show PART NUMBER
+        return show(seed, sys.argv[5], int(sys.argv[6]))
+    for part in sys.argv[4:] or "flat paging pae code real".split():
+        globals()["test_" + part](random.Random("%d %s" % (seed, part)), count)
+
+
+if __name__ == "__main__":
+    main()
