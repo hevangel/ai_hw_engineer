@@ -441,6 +441,8 @@ A prefetch waits for a store in the same 64 bytes (OPT p. 84).
   - say where the line goes if they join a miss of somebody else;
   - do not lose a port twice: if they can not have one, nothing else begins in this clock. Second tries queue up, and after somebody
     has given up, permitted stores come before them.
+    A permitted store that nothing waits for still goes last (9.1). This ends, as LS2 frees no place behind it: each younger
+    access takes one, and at 24 places stores come first (A31).
   The search for these places serves the six misses in turn.
 - **States** M, O, E, S, I. A store needs M or E and leaves M. From S or O it asks for the right to write, without data.
 - **Six misses** of different lines at a time. Further accesses to the same line wait for the same miss. Hits go on meanwhile.

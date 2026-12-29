@@ -141,14 +141,17 @@ module tb_l1
 `define TG u_l1.u_lsu.u_dc.u_tags
 `define DC u_l1.u_lsu.u_dc
     logic [5:0] hold;
-    logic [7:0] late;                           // clocks that the oldest access has waited for a port
-    logic       waits;
+    logic [7:0] late, slow;                     // clocks that the oldest access has waited for a port; slow: also a store without urgency
+    logic       waits, needed;
     always_comb begin
-        waits = `L2.can[`L2.first_i] || (`L2.wr_v[0] && `L2.wr_i[0] == `L2.first_i && !`L2.wr_go[0]);
-        for (int n = 0; n < 2; n++) waits = waits || (`LS.p[n].v && `LS.p[n].i == `L2.first_i && !`LS.p_go[n]);
-        waits = waits && `L2.first_v;
+        needed = `L2.can[`L2.first_i];
+        for (int n = 0; n < 2; n++) needed = needed || (`LS.p[n].v && `LS.p[n].i == `L2.first_i && !`LS.p_go[n]);
+        waits = `L2.first_v && (needed || (`L2.wr_v[0] && `L2.wr_i[0] == `L2.first_i && !`L2.wr_go[0]));
     end
-    always_ff @(posedge clk) late <= rst_n && waits ? late + 8'(late != '1) : '0;
+    always_ff @(posedge clk) begin
+        late <= rst_n && waits && (needed || `L2.urgent) ? late + 8'(late != '1) : '0;
+        slow <= rst_n && waits ? slow + 8'(slow != '1) : '0;
+    end
     always_comb begin
         logic clash_;
         clash_ = 1'b0;
@@ -208,7 +211,7 @@ module tb_l1
         // The right of way (A38): a buffer is left for the oldest access and the walker, and it does not wait long for a port
         for (int i = 0; i < 6; i++) hold[i] = `MU.m[i].v && !`MU.m[i].move;
         bad[8] = &hold;
-        bad[9] = late > 8'd24;                        // 12 at most in all tests
+        bad[9] = late > 8'd24 || slow > 8'd128;       // a store without urgency goes last (A31): 35 clocks seen; the rest waits 12 at most
         bad[4] = `FE.cl_n > 5'd16;
         bad[5] = `L2.count > 6'd32;
         // What the proofs assume: one line alone uses the D-cache, and it is not there before it comes
