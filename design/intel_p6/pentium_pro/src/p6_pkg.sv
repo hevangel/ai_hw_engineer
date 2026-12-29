@@ -209,7 +209,7 @@ package p6_pkg;
         logic [5:0][3:0]  attr;                  // ... {B, expand-down, writable, readable}
         logic [15:0]      fcw;                   // x87 control word
         logic             pe, pg, wp, em, ts, mp, ne;            // CR0
-        logic             pse, pae, pge;         // CR4
+        logic             pse, pae, pge, vme;         // CR4
         logic             user;                  // CPL 3
         logic [31:0]      cr3;
     } sys_t;

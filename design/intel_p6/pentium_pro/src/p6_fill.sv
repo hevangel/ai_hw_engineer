@@ -125,6 +125,8 @@ module p6_fill
             N_SEL: u.imm = {16'b0, sys.sel[x.rg]};
             N_FLT: begin
                 u.imm = {22'b0, flt};
+                // Only the CD ib encoding looks up the TSS redirection map.
+                if (flt[9:8] == 3 && sys.efl[17] && x.op == 8'hcd) u.imm[10] = 1;
                 if (flt[9:4] == V_IO[9:4] && !flt[3] && |flt[1:0]) u.imm[17:10] = x.imm[7:0];
                 if (flt[9:4] == V_STRIO[9:4] && flt[3]) u.imm[14:10] = {x.seg, !x.as, |x.rep};
             end
@@ -143,7 +145,12 @@ module p6_fill
             N_KV: u.imm = v == 2 ? k << 2 : k << 1;
             N_NIP: u.imm = nip;
             N_STEP: u.imm = df ? -(32'd1 << w) : 32'd1 << w;
-            N_EFL: u.imm = {sys.efl[31:18], 2'b0, sys.efl[15:11], df, sys.efl[9:0]} & 32'hfffff72a;
+            N_EFL: begin
+                u.imm = {sys.efl[31:18], 2'b0, sys.efl[15:11], df, sys.efl[9:0]} & 32'hfffff72a;
+                if (sys.efl[17] && sys.vme && sys.efl[13:12] != 3) begin
+                    u.imm[13:12] = 3; u.imm[9] = sys.efl[19];
+                end
+            end
             N_OFF: u.imm = off;
             N_RET: u.imm = ret;
             N_BT: u.imm = v == 2 ? 32'd5 : 32'd4;

@@ -44,7 +44,7 @@ module p6_xlat
         else if (!x.tb && ((x.op[7:3] == 5'b11011 && (sys.em || sys.ts)) ||
                            (x.op == 8'h9b && sys.mp && sys.ts))) flt = 7;
         else if (x.bad) flt = 13;
-        else if (!x.tb && sys.efl[17] && sys.efl[13:12] != 3 && x.op[7:1] == 7'h4e) flt = 13;
+        else if (!x.tb && sys.efl[17] && sys.efl[13:12] != 3 && (!sys.vme || x.os) && x.op[7:1] == 7'h4e) flt = 13;
         else if (!x.tb) case (x.op) inside
             [8'h00:8'h3f], [8'h80:8'h83]: if (!x.op[7] && x.op[2:1] == 3) begin
                 if (x.op[5] && x.op[0]) l = x.op[4] ? L_AAA : L_DAA;

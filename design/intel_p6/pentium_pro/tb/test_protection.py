@@ -53,6 +53,24 @@ def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000):
         put(0x4040, "inc ebx; cmp ebx,2; jne 0x4040; cmp edx,2; jne bad; hlt; bad: ud2")
     if name.startswith("vm86_"):
         put(0x5100, bytes.fromhex("43 cd 30 0f 0b"))
+    if name.startswith("vme_"):
+        # TSS at 2600h. The 32-byte redirection map starts at 2680h.
+        # INT 30 goes through the guest IVT, INT 31 goes to the monitor.
+        struct.pack_into("<H", mem, 0x1050, 0xa0)
+        struct.pack_into("<H", mem, 0x2666, 0xa0)
+        mem[0x2686] = 2
+        struct.pack_into("<HH", mem, 0xc0, 0x200, 0x500)
+        put(0x5200, bytes.fromhex("43 9c 5a cf"))  # INC BX, PUSHF, POP DX, IRET
+        guest = {
+            "vme_return": "fb 9c 58 fa 9c 59 50 9d cd 30 cd 31",
+            "vme_pending": "fb",
+            "vme_popf": "68 02 02 9d",
+            "vme_pushfd": "66 9c",
+            "vme_ring0": "cd 31",
+        }
+        put(0x5100, bytes.fromhex(guest[name] + " 0f 0b"))
+    if name == "pvi":
+        put(0x5100, "sti; pushfd; pop eax; cli; pushfd; pop ecx; int 0x30; ud2")
     if name.startswith("io_user"):
         # 32-bit TSS with bitmap at 68h. Port 87h straddles two bytes.
         struct.pack_into("<H", mem, 0x2666, 0x68)
@@ -303,3 +321,27 @@ image("io_str_fault", "mov eax,0x38; mov ds,ax; mov esi,0x10; "
       "mov edx,0x80; mov ecx,2; .byte 0xf3,0x6e", 13,
       "cmp dword ptr [esp],0; jne bad; cmp esi,0x10; jne bad; cmp ecx,2; jne bad; "
       "hlt; bad: ud2")
+
+# In VM86 with VME enabled and low IOPL, PUSHF exposes VIF in bit 9.
+# Direct INT clears VIF in the virtual handler and IRET restores it.
+def enter_vm(flags):
+    return ("mov eax,1; mov cr4,eax; mov eax,0x50; ltr ax; "
+            "push 0x700; push 0x600; push 0x400; push 0x300; "
+            f"push 0x200; push 0x900; push {flags}; push 0x500; push 0x100; iretd")
+
+
+image("vme_return", enter_vm(0x20002), 13,
+      "cmp dword ptr [esp+4],0x10a; jne bad; cmp ebx,1; jne bad; "
+      "and eax,0x3200; cmp eax,0x3200; jne bad; and ecx,0x3200; cmp ecx,0x3000; jne bad; "
+      "test edx,0x200; jnz bad; test dword ptr [esp+12],0x80000; jz bad; "
+      "cmp dword ptr [esp+16],0x900; jne bad; hlt; bad: ud2")
+for op, ip, sp in [("pending", 0x100, 0x900), ("popf", 0x103, 0x8fe), ("pushfd", 0x100, 0x900)]:
+    image("vme_" + op, enter_vm(0x120002), 13,
+          f"cmp dword ptr [esp+4],{ip}; jne bad; cmp dword ptr [esp+16],{sp}; jne bad; "
+          "test dword ptr [esp+12],0x80000; jnz bad; hlt; bad: ud2")
+image("vme_ring0", enter_vm(0x23002), 0x31,
+      "cmp dword ptr [esp],0x102; jne bad; hlt; bad: ud2", gate=0xee)
+image("pvi", "mov eax,2; mov cr4,eax; mov eax,0x50; ltr ax; "
+      "push 0x23; push 0xa000; push 2; push 0x43; push 0x5100; iretd", 0x30,
+      "and eax,0x80200; cmp eax,0x80000; jne bad; test ecx,0x80200; jnz bad; "
+      "hlt; bad: ud2", gate=0xee)

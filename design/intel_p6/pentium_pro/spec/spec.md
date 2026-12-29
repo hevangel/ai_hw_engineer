@@ -258,6 +258,15 @@ With CR0.PE clear and a 16-bit code segment, interrupts and exceptions go throug
 0 with limit FFFFh in the package and 3FFh in the real-mode lockstep bench): FLAGS, CS and IP are pushed, IF and TF cleared. IRET returns, with either operand size. POPF
 loads the flags the privilege level may change. Task gates and hardware task switches remain open.
 
+### Virtual interrupts
+
+CR4.VME enables the TSS redirection bitmap for INT n from VM86. A clear bit
+routes to the guest vector table at linear zero. A set bit selects protected
+delivery at IOPL 3 or #GP at lower IOPL. In low-IOPL VM86 the 16-bit forms
+of PUSHF, POPF and IRET use VIF for the interrupt enable state. CR4.PVI also
+enables virtual CLI and STI at CPL 3 in protected mode. Enabling virtual
+interrupts with VIP set faults before updating flags or the stack pointer.
+
 ## Debug exceptions
 
 TF requests a trap at the actual successor of the stepped instruction. DR0–DR3
