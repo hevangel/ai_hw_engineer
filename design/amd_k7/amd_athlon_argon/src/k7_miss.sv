@@ -153,6 +153,7 @@ module k7_miss
         end
     end
 
+    logic       l_fly, l_fill, l_act;           // l_act: chosen, the grant may come
     always_comb begin
         gave_up = ns == N_LOOK && !(l_act && l_fill) && found && nf == F_DATA && !m[ni].move;
         for (int p = 0; p < 2; p++) if (rq_v[p] && rq_move[p] && same[p][ni]) gave_up = 1'b0;       // it has just joined
@@ -164,7 +165,6 @@ module k7_miss
                                (ns == N_IDLE && code_ok && ic == 1'(i)));
 
     // ---- Whole lines: a fill, or the removal ----
-    logic       l_fly, l_fill, l_act;           // l_act: chosen, the grant may come
     logic [2:0] l_id;
     logic [5:0] full;
     always_comb for (int i = 0; i < 6; i++) full[i] = m[i].v && m[i].s == M_FILL;

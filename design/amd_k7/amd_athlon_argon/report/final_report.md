@@ -147,7 +147,11 @@ and probes at any time. `tb/tb_micro.sv` stands for the microcode of INVLPG and 
 | `flat`, `paging`, `pae`, `code`, `real`: random programs with addresses that overlap, prefetches, 64-bit loads and stores, synonyms, tables that the program changes, INVLPG, MOV CR3, page faults in data and code, stores into code just ahead | Unicorn for each instruction; the page walk is written again in Python from the manuals. Compared are registers, flags, EIP, each store with its physical address, exceptions with CR2 and error code, accessed and dirty bits, and all of memory at the end | PASS, seed 1, 5 times 700 programs |
 | `aliases`: up to 200 accesses each, all across two lines or pages, to a few lines through 16 linear pages | As above; and that the program ends | PASS |
 
-@SEEDS@
+Ten new seeds (421 to 430), each with 700 programs in each of the six random parts: PASS, 42,000 programs, 4,559,912 instructions,
+93,032 exceptions. Ten seeds of step 3 (401 to 410) pass again, too. Earlier sets of ten found the defects below; after each change
+of the RTL a set with new seeds was run. In the last set one program broke a rule of the bench, not of the design: a finished store that is
+not urgent goes last (A31) and may wait longer than the 24 clocks that the rule allowed. It now has its own limit, 128 clocks; 35
+is the longest wait seen. All 60 parts were then run again.
 
 The random parts must reach 36 situations out of a list of 42, or they fail (`SEEN` in `tb/test_l1.py`): LS2 and all miss buffers full,
 a probe that finds a line in each state, a store that changes code in flight, a walk given up, and others. Rules that hold in
@@ -165,11 +169,16 @@ every clock are checked too, among them everything that the proofs assume.
 
 ## Planted faults of step 4
 
-@FAULTS@
+34 of 34 found, and two of step 3 again whose modules changed. The first runs missed five. One changed a bit of LS2 that turned out to be
+useless; it is gone. The permission of user code is now also proved (`tlb-3`). Three concerned the right of way (A38): `aliases` got short
+and thin programs, and the bench checks in every clock that a miss buffer is left for the oldest access and that it does not
+wait long for a port.
 
 ## Lint and synthesis of step 4
 
-No warnings, latches or loops. @SYNTH@
+Lint gives no warnings. Synthesis finds no latches or loops in the units. Generic gates: LS1 20,239, page walker 1,055, LRU 94. The miss
+unit (1,403 cells), the TLB (3,744) and the D-cache with all 512 sets (2,351) are only mapped to generic cells. The check of the
+whole, `k7_l1` with 16 sets, is still running.
 
 ## Defects found on the way in step 4
 
@@ -190,6 +199,7 @@ No warnings, latches or loops. @SYNTH@
 | `aliases`, written because of these two | Four more ways to stop the oldest access forever: second tries came before a store that has to write; the younger of two waiting tries went first; an access joined a miss that put the line where somebody else wanted it; the port next to it was always busy with the same bank |
 | Reading, after these | Miss buffers and the ports for a line fill could be kept away in the same manner |
 | Ten more seeds | An instruction loads and then stores; its page has gone from the tables when the store wants the dirty bit. The fault was not reported, and the program stopped forever. `sizes` has a test for it now |
+| Synthesis | `k7_miss` used two signals above their declaration, which Verilator accepts. Moving the line left the generated simulation the same |
 | Proof | A flush in the same clock as INVLPG left the entry of a global page in the L2 TLB |
 | Cover of a proof | The first proof of LS2 was empty: its arbitrary variables had no driver |
 
