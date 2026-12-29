@@ -176,9 +176,9 @@ wait long for a port.
 
 ## Lint and synthesis of step 4
 
-Lint gives no warnings. Synthesis finds no latches or loops in the units. Generic gates: LS1 20,239, page walker 1,055, LRU 94. The miss
-unit (1,403 cells), the TLB (3,744) and the D-cache with all 512 sets (2,351) are only mapped to generic cells. The check of the
-whole, `k7_l1` with 16 sets, is still running.
+Lint gives no warnings. Synthesis finds no latches or loops. Generic gates: LS1 20,239, page walker 1,055, LRU 94. The miss
+unit (1,403 cells), the TLB (3,744) and the D-cache with all 512 sets (2,351) are only mapped to generic cells. So is the
+whole, `k7_l1` with fetch, LS2 and all caches but 16 D-cache sets: 41,270 cells. Its check takes about an hour.
 
 ## Defects found on the way in step 4
 

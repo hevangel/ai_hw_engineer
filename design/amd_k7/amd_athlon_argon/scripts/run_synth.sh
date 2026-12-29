@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Synthesis of each unit to gates, and of the largest and of the pipelines to generic cells. k7_l1 contains LS2, the caches
-# and the fetch. It has 16 instead of 512 sets here, as the check of 512 takes minutes: k7_dcache alone gets that. Needs a Yosys with read_slang.
+# and the fetch. It has 16 instead of 512 sets here, and its check still takes an hour: k7_dcache alone gets 512. Needs a Yosys with read_slang.
 set -eu
 cd "$(dirname "$0")/.."
 . scripts/common.sh
