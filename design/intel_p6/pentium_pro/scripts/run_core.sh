@@ -15,6 +15,7 @@ verilator --binary -j 4 -O3 --timing -Wno-fatal -Wno-lint -Wno-style --timescale
 work/decode/Vtb_decode +n=${DECODE:-100} > work/decode.log || true
 grep "PASS" work/decode.log || { grep -A9 "FAIL" work/decode.log; exit 1; }
 printf '%s\n' "core" "nobp -GBP=0" "dec1 -GDECODERS=1" "inorder -GINORDER=1" "nofwd -GFORWARD=0" "block -GMSHR=1" "nol2 -GL2=0" | JOBS=2 xargs -P 2 -L1 bash scripts/build_core.sh
+python tb/test_protection.py work/core/lockstep
 # one VARIANT SEED MODE OPTIONS...
 cat > work/one.sh <<'S'
 v=$1; s=$2; m=$3; shift 3; f=work/prog/$v-$s-$m

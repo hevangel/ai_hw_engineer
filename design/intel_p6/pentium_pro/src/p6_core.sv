@@ -1,9 +1,8 @@
 // Pentium Pro processor core: front end, out-of-order engine, execution
 // units and the memory order buffer with the data cache.
 //
-// With CR0.PE, exceptions go through the IDT (p6_sys). Without it, the core
-// stops and reports the vector. Not there yet: segment limits and loads,
-// task switches, x87.
+// Protected-mode exceptions use the IDT. Real-mode code uses the IVT.
+// The flat 32-bit test configuration reports exceptions to the bench.
 module p6_core
     import p6_pkg::*;
 #(parameter bit BP = 1, parameter int DECODERS = 3, parameter int ROB_N = 40, parameter int RS_N = 20, parameter bit INORDER = 0,
@@ -53,6 +52,8 @@ module p6_core
     sys_t sys;
     logic sbusy, sgo, sstop, sm_v, sm_wr, sm_sup, sc_v, sc_wr, sc_ack, sabort, sfl, sinv, sflush, sflush_all, sdf, swe;
     logic [31:0] sgo_la, svec, seip, sm_la, sinv_la, sreg_d, sesp, st0; logic [35:3] sc_pa; logic [7:0] sc_be; logic [63:0] sc_wd;
+    logic [31:0] sy_eax, sy_ecx, sy_edx;
+    logic [1:0] insns, branches, uops;
     logic [31:0] st1; logic sw16; logic [5:0] sfl_d, saf; lreg_t sreg_r; logic [1:0] sev; logic [7:0] sev_vec; logic [31:0] sev_err, sev_eip;
     logic [9:0] code; logic [3:0] ferr; logic [31:0] fcr2;
 
@@ -90,11 +91,14 @@ module p6_core
         .restart(go || dgo), .restart_rsp(go ? go_rsp : dgo_rsp));
 
     logic it_v; logic [31:0] it_la; logic ic_v, ic_hit; logic [35:4] ic_pa; logic [127:0] ic_d;
+    logic [ROB_N-1:0] code_store;
+    logic fetch_wait, cache_hit;
+    assign ic_hit = cache_hit && !fetch_wait;
     insn_t [2:0] x; logic [1:0] x_n, x_room;
     p6_fetch #(.BP(BP)) u_fetch (.clk, .rst_n, .d32(sys.cs32), .go(go || dgo), .go_la(go ? go_la : dgo_la), .stop(fault || at_boundary || stopped || (sbusy && !sgo)),
         .bp_req, .bp_use, .bp_la, .bp_hit, .bp_off, .bp_tgt, .bp_known, .bp_rsp, .bp_rsp_b,
         .t_v(it_v), .t_la(it_la), .t_hit(it_hit), .t_fault(it_fault), .t_pa(it_pa), .ic_v, .ic_pa, .ic_hit, .ic_d, .x, .x_n, .x_room, .empty(fetch_empty));
-    p6_icache u_icache (.clk, .rst_n, .v(ic_v), .pa(ic_pa), .hit(ic_hit), .d(ic_d), .rq_v(irq_v), .rq_pa(irq_pa), .rq_ready(irq_ready),
+    p6_icache u_icache (.clk, .rst_n, .v(ic_v && !fetch_wait), .pa(ic_pa), .hit(cache_hit), .d(ic_d), .rq_v(irq_v), .rq_pa(irq_pa), .rq_ready(irq_ready),
         .rs_v(irs_v), .rs_chunk(irs_chunk), .rs_d(irs_d), .inv((sn_v && sn_inv) || iinv_v), .inv_pa(iinv_v ? iinv_pa : sn_pa));
 
     uop_t [2:0] q; logic [1:0] q_n, q_pop;
@@ -105,11 +109,11 @@ module p6_core
     logic [4:0] ready, lb_room, sb_room; iss_t [4:0] iss; tag_t tail, head, restart_tag, nuke_tag;
     logic [1:0] fin_v, fin_fault; tag_t [1:0] fin_tag;
     logic [2:0] rt_v; tag_t [2:0] rt_tag; uop_t [2:0] rt_u;
-    p6_ooo #(.ROB_N(ROB_N), .RS_N(RS_N), .INORDER(INORDER)) u_ooo (.clk, .rst_n, .q, .q_n, .q_pop, .lb_room, .sb_room, .tail, .ready, .iss, .wb,
+    p6_ooo #(.ROB_N(ROB_N), .RS_N(RS_N), .INORDER(INORDER)) u_ooo (.clk, .rst_n, .code_store, .q, .q_n, .q_pop, .lb_room, .sb_room, .tail, .ready, .iss, .wb,
         .fin_v, .fin_tag, .fin_fault, .hold, .shadow, .at_boundary, .int_take(at_boundary), .rt_v, .rt_tag, .rt_u, .nuke, .nuke_tag, .refetch, .boundary(), .restart, .clear, .fault, .flush, .restart_tag, .head, .empty,
-        .fsw_clex, .fsw_init, .fsw, .sy_fsel(fsel), .sy_fpwe(fpwe), .sy_fpd(fpd), .sy_frd(frd), .fsw_we, .fsw_d, .sy_we(swe), .sy_w16(sw16), .sy_t1(st1), .sy_r(sreg_r), .sy_d(sreg_d), .sy_fwe(sfl), .sy_f(sfl_d), .sy_esp(sesp), .sy_t0(st0), .sy_af(saf));
+        .fsw_clex, .fsw_init, .fsw, .sy_fsel(fsel), .sy_fpwe(fpwe), .sy_fpd(fpd), .sy_frd(frd), .fsw_we, .fsw_d, .sy_we(swe), .sy_w16(sw16), .sy_t1(st1), .sy_r(sreg_r), .sy_d(sreg_d), .sy_fwe(sfl), .sy_f(sfl_d), .sy_eax, .sy_ecx, .sy_edx, .sy_esp(sesp), .sy_t0(st0), .sy_af(saf));
     p6_port0 #(.ROB_N(ROB_N)) u_p0 (.clk, .rst_n, .ready(ready[0]), .iss(iss[0]), .wb(wb[0]), .head, .restart, .clear, .restart_tag, .fcw(sys.fcw));
-    p6_port1 u_p1 (.clk, .rst_n, .ready(ready[1]), .iss(iss[1]), .wb(wb[1]), .target(jtgt), .br(jv), .bu(ju));
+    p6_port1 u_p1 (.cs_limit(sys.limit[1]), .clk, .rst_n, .ready(ready[1]), .iss(iss[1]), .wb(wb[1]), .target(jtgt), .br(jv), .bu(ju));
 
     // Address units: two registers, a scale, an offset and the segment base
     iss_t e2, e3, e4;
@@ -126,13 +130,7 @@ module p6_core
     // Limit and access rights of the segment (V3 4.5). A null segment has none
     function automatic logic violates(input iss_t i, input logic wr);
     /* verilator lint_on UNUSEDSIGNAL */
-        logic [31:0] o, last, l;
-        logic [3:0]  a;
-        o = offset(i); last = o + (32'd1 << i.u.op[1:0]) - 32'd1;
-        a = sys.attr[i.u.seg]; l = sys.limit[i.u.seg];
-        if (wr ? !a[1] : !a[0]) return 1;
-        if (a[2]) return o <= l || last < o || (!a[3] && last[31:16] != 0);
-        return o > l || last > l;
+        return seg_fault(offset(i), sys.limit[i.u.seg], sys.attr[i.u.seg], wr, 8'd1 << i.u.op[1:0]);
     endfunction
     logic [ROB_N-1:0] seg_bad;                   // of the memory micro-op with that tag
     always_ff @(posedge clk) begin
@@ -146,7 +144,7 @@ module p6_core
     end
     logic [1:0] t_v; logic [1:0][31:0] t_la;
     assign ready[4] = 1;
-    p6_mob #(.ROB_N(ROB_N), .MSHR(MSHR), .FORWARD(FORWARD)) u_mob (.clk, .rst_n, .al_u(q), .al_n(q_pop), .tail, .lb_room, .sb_room,
+    p6_mob #(.ROB_N(ROB_N), .MSHR(MSHR), .FORWARD(FORWARD)) u_mob (.clk, .rst_n, .fetch_v(ic_v), .fetch_reset(refetch || sgo), .fetch_line(ic_pa[35:5]), .fetch_wait, .code_store, .al_u(q), .al_n(q_pop), .tail, .lb_room, .sb_room,
         .ld_ready(ready[2]), .sta_ready(ready[3]), .ld_v(e2.v), .ld_tag(e2.tag), .ld_la(agu(e2)), .sta_v(e3.v), .sta_tag(e3.tag), .sta_la(agu(e3)),
         .std_v(e4.v), .std_tag(e4.tag), .std_d(e4.b[63:0]), .t_v, .t_la, .t_hit, .t_fault,
         .t_pa, .t_wake, .seg_bad, .t_old, .w_v(cw_v), .w_pa(cw_pa), .w_hi, .w_set(cw_set), .w_exp, .w_ack(cw_ack), .w_d,
@@ -183,16 +181,24 @@ module p6_core
     // request that came from the decoder
     always_comb begin
         code = rt_u[0].port == P_NONE ? rt_u[0].imm[9:0] : rt_u[0].port == P_0 ? 10'd0 :
-               !seg_bad[rt_tag[0]] ? 10'd14 : rt_u[0].seg == 3'd2 ? 10'd12 : 10'd13;
+               rt_u[0].port == P_1 ? 10'd13 : !seg_bad[rt_tag[0]] ? 10'd14 : rt_u[0].seg == 3'd2 ? 10'd12 : 10'd13;
         fcr2 = rt_u[0].port == P_NONE ? i_cr2 : d_cr2;
         ferr = rt_u[0].port == P_NONE ? i_err : d_err;
     end
     logic [31:0] scr2; logic [3:0] serr;
-    assign retired = (rt_v[0] && rt_u[0].last) || (rt_v[1] && rt_u[1].last) || (rt_v[2] && rt_u[2].last);
+    always_comb begin
+        insns = 0; uops = 0; branches = 0;
+        for (int i = 0; i < 3; i++) if (rt_v[i]) begin
+            uops += 1;
+            insns += 2'(rt_u[i].last);
+            branches += 2'(rt_u[i].br);
+        end
+    end
+    assign retired = insns != 0;
     logic kind_sy;                               // p6_sys takes it
     assign kind_sy = fault && (sys.pe || !sys.cs32 || (code[9:8] == 2'b01 && code[7:0] != 0));
     p6_sys u_sys (.clk, .rst_n, .rst_sys, .sys, .intr, .intr_vec, .nmi, .inta, .hold, .take(at_boundary), .retired, .shadow, .halted_if0, .fault, .code, .f_err(ferr), .f_cr2(fcr2), .eip(rt_u[0].eip), .next(rt_u[0].next), .dst(rt_u[0].d.r), .oseg(rt_u[0].seg), .osz(rt_u[0].d.sz), .t1(st1), .reg_w16(sw16),
-        .sb_empty, .fsw, .fps, .a16(rt_u[0].a16), .fsel, .fpwe, .fpd, .frd, .fsw_we, .fsw_d, .fps_we, .fps_top, .fps_empty, .fsw_clex, .fsw_init, .df, .esp(sesp), .t0(st0), .af(saf), .reg_we(swe), .reg_r(sreg_r), .reg_d(sreg_d), .fl_we(sfl), .fl(sfl_d), .df_d(sdf),
+        .sb_empty, .fsw, .fps, .a16(rt_u[0].a16), .fsel, .fpwe, .fpd, .frd, .fsw_we, .fsw_d, .fps_we, .fps_top, .fps_empty, .fsw_clex, .fsw_init, .df, .eax(sy_eax), .ecx(sy_ecx), .edx(sy_edx), .insns, .uops, .branches, .esp(sesp), .t0(st0), .af(saf), .reg_we(swe), .reg_r(sreg_r), .reg_d(sreg_d), .fl_we(sfl), .fl(sfl_d), .df_d(sdf),
         .busy(sbusy), .m_v(sm_v), .m_wr(sm_wr), .m_sup(sm_sup), .m_la(sm_la), .m_hit(sm_wr ? mm_hit[1] : mm_hit[0]),
         .m_fault(sm_wr ? mm_fault[1] : mm_fault[0]), .m_pa(sm_wr ? t_pa[1] : t_pa[0]), .m_cr2(d_cr2), .m_err(d_err), .forget(sabort),
         .tlb_flush(sflush), .tlb_flush_all(sflush_all), .tlb_inv(sinv), .inv_la(sinv_la),

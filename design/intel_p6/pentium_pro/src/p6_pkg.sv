@@ -72,6 +72,7 @@ package p6_pkg;
         logic [31:0] imm;
         logic [1:0]  fw, fr;                     // flag groups written and read: {others, CF}
         logic        br;                         // branch: may be mispredicted
+        logic [1:0]  check_br;                   // distance to branch before committing side effects
         logic        first, last;                // of an instruction
         logic        flush;                      // restart fetching after retirement
         logic        fault;                      // exception found by the front end
@@ -171,13 +172,25 @@ package p6_pkg;
     // vector, or one of these
     localparam logic [9:0] V_SYS = 10'h100, V_HLT = 10'h200, V_SOFT = 10'h300;   // V_SYS alone: not implemented yet
     localparam logic [3:0] SY_IRET = 1, SY_MOVTCR = 2, SY_MOVFCR = 3, SY_LGDT = 4, SY_LIDT = 5, SY_INVLPG = 6, SY_LTR = 7, SY_CLI = 8, SY_STI = 9;
+    localparam logic [9:0] V_CPUID = 10'h1c1, V_WRMSR = 10'h1c2, V_RDTSC = 10'h1c3, V_RDMSR = 10'h1c4, V_RDPMC = 10'h1c5;
     // With the operation 0 and a field: more of them
-    localparam logic [2:0] SX_POPF = 1, SX_FSTSW = 2, SX_FLDCW = 3, SX_FNINIT = 4, SX_FNCLEX = 5, SX_FSTSWM = 6;
+    localparam logic [2:0] SX_POPF = 1, SX_FSTSW = 2, SX_FLDCW = 3, SX_FNINIT = 4, SX_FNCLEX = 5, SX_FSTSWM = 6, SX_CLTS = 7;
     // x87 environment and state: V_SYS | V_FENV | {load, all registers} << 4
     localparam logic [9:0] V_FENV = 10'h80;
     // Segment loads and far transfers. The operand is in T0, a selector also in
     // T1; `d.sz` of the micro-op is the operand size
     localparam logic [3:0] SY_MOVSR = 10, SY_POPSR = 11, SY_LSEG = 12, SY_JMPF = 13, SY_CALLF = 14, SY_RETF = 15;
+
+    // V3 4.5. Check the full byte range before truncating the linear address.
+    function automatic logic seg_fault(input logic [31:0] offset, limit,
+                                      input logic [3:0] attr, input logic wr,
+                                      input logic [7:0] count);
+        logic [32:0] last;
+        last = {1'b0, offset} + 33'(count) - 33'd1;
+        if (wr ? !attr[1] : !attr[0]) return 1;
+        if (attr[2]) return offset <= limit || last > (attr[3] ? 33'hffffffff : 33'hffff);
+        return last > {1'b0, limit};
+    endfunction
 
     // State that is not renamed. Changing it restarts fetching.
     typedef struct packed {
@@ -188,7 +201,7 @@ package p6_pkg;
         logic [5:0][31:0] limit;                 // ... the last offset, or for expand-down the last one below
         logic [5:0][3:0]  attr;                  // ... {B, expand-down, writable, readable}
         logic [15:0]      fcw;                   // x87 control word
-        logic             pe, pg, wp;            // CR0
+        logic             pe, pg, wp, em, ts, mp;            // CR0
         logic             pse, pae, pge;         // CR4
         logic             user;                  // CPL 3
         logic [31:0]      cr3;

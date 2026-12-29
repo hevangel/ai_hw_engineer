@@ -36,7 +36,13 @@ module p6_xlat
         fx = FX_ADD; fa = FA_NONE; fc = 0;
         f = x.op[7] ? x.rg : x.op[5:3];          // operation of an ALU opcode
         two = f == 2 || f == 3;                  // needs the carry: ADC, SBB, also RCL, RCR
-        if (x.pf) flt = 14;
+        // Check the complete byte span, including prefixes, before decoding.
+        if (x.la - sys.base[1] > sys.limit[1]) flt = 13;
+        else if (x.pf) flt = 14;
+        else if (x.nla - sys.base[1] - 32'd1 > sys.limit[1] ||
+                 x.nla - sys.base[1] - 32'd1 < x.la - sys.base[1]) flt = 13;
+        else if (!x.tb && ((x.op[7:3] == 5'b11011 && (sys.em || sys.ts)) ||
+                           (x.op == 8'h9b && sys.mp && sys.ts))) flt = 7;
         else if (x.bad) flt = 13;
         else if (!x.tb) case (x.op) inside
             [8'h00:8'h3f], [8'h80:8'h83]: if (!x.op[7] && x.op[2:1] == 3) begin
@@ -236,11 +242,14 @@ module p6_xlat
             8'hd6, 8'hf1: ;
             default: flt = V_NOTYET;
         endcase else case (x.op) inside
+            8'ha2: begin l = L_SYS; flt = V_CPUID; end
+            [8'h30:8'h33]: begin l = L_SYS; flt = V_WRMSR + 10'(x.op[1:0]); end
+            8'h06: begin l = L_SYS; flt = sy(SX_CLTS, 0); end
             8'h08, 8'h09, [8'h18:8'h1f]: l = L_NOP;   // INVD, WBINVD, reserved NOPs, also the long NOP 1F
             8'h0b, 8'hff: ;
-            // LTR; LGDT, LIDT, INVLPG; MOV CR. 16-bit forms are not there yet
-            8'h00: if (x.rg == 3) begin l = x.mem ? L_SYSM : L_SYSR; flt = sy(0, SY_LTR); end else flt = V_NOTYET;
-            8'h01: if (x.mem && x.os && x.as && x.rg inside {3'd2, 3'd3, 3'd7}) begin
+            // LLDT, LTR, LGDT, LIDT, INVLPG, MOV CR
+            8'h00: if (x.rg inside {3'd2, 3'd3}) begin l = x.mem ? L_SYSM : L_SYSR; flt = sy({2'b0, !x.rg[0]}, SY_LTR); end else flt = V_NOTYET;
+            8'h01: if (x.mem && x.rg inside {3'd2, 3'd3, 3'd7}) begin
                     l = L_SYSA; flt = sy(x.seg, x.rg == 2 ? SY_LGDT : x.rg == 3 ? SY_LIDT : SY_INVLPG);
                 end else flt = V_NOTYET;
             8'ha0, 8'ha8: l = L_PUSHSR;

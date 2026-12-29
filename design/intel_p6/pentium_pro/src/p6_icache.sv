@@ -32,8 +32,8 @@ module p6_icache (
         ch = 0; w = 0;
         for (int i = 0; i < 4; i++) if (vl[pa[10:5]][i] && tg[pa[10:5]][i] == pa[35:11]) begin ch = 1; w = 2'(i); end
         d = pa[4] ? da[pa[10:5]][w][255:128] : da[pa[10:5]][w][127:0];
-        hit = ch;
-        if (bv && ba[35:5] == pa[35:5] && got[{pa[4], 1'b0}] && got[{pa[4], 1'b1}]) begin
+        hit = ch && !(inv && inv_pa == pa[35:5]);
+        if (bv && !drop && !(inv && inv_pa == pa[35:5]) && ba[35:5] == pa[35:5] && got[{pa[4], 1'b0}] && got[{pa[4], 1'b1}]) begin
             hit = 1; d = pa[4] ? bd[255:128] : bd[127:0];
         end
         rw = lru[pa[10:5]][0] ? {1'b1, lru[pa[10:5]][2]} : {1'b0, lru[pa[10:5]][1]};

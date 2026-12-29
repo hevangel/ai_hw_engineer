@@ -166,7 +166,7 @@ module p6_fetch
             ldn.rsp[i] = h[i] ? (c[0].term ? c[0].rsp : c[1].rsp) : second[4'(en[i] - 5'd1)] ? c[1].rsp_b : c[0].rsp_b;
         end
         ldn_n = fit[2] ? 2'd3 : fit[1] ? 2'd2 : {1'b0, fit[0]};
-        e = 6'(o0) + 6'(fit[2] ? en[2] : fit[1] ? en[1] : fit[0] ? en[0] : 5'd0);
+        e = 6'(o0) + {1'b0, fit[2] ? en[2] : fit[1] ? en[1] : fit[0] ? en[0] : 5'd0};
         strip = !fit[0] && il[0].more && va >= 2;
         if (strip) e = 6'(o0) + 6'd1;
         off_n = e[3:0]; drop = e[5:4]; fresh_n = fresh && !fit[0] && !strip;

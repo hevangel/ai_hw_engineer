@@ -85,6 +85,18 @@ module p6_decode
         p6_fill #(.SIMPLE(N == 1)) u_fill (.t(t[i]), .x, .sys, .df, .nip, .tgt, .off, .ret, .it0, .it1, .ent, .flt, .fps, .fx, .fa(N == 1 ? FA_NONE : fa), .fc, .u(f[i]));
         always_comb begin
             u[i] = f[i];
+            if (l == L_SYSA && i == 1) u[i].a16 = !x.as;
+            // Keep stores and register updates speculative until a taken
+            // near transfer has passed the CS check. Let operand loads retire
+            // first so a page fault can still reach the head of the ROB.
+            if (sys.limit[1] != 32'hffffffff) case (l)
+                L_CALL, L_CALL_R: if (i == 0) u[i].check_br = 3;
+                L_CALL_SP, L_CALL_M: if (i == 1) u[i].check_br = 3;
+                L_RET, L_RETI: if (i == 1) u[i].check_br = 1;
+                L_LOOP: if (i == 0) u[i].check_br = 1;
+                L_LOOPE, L_LOOPNE: if (i == 0) u[i].check_br = 2;
+                default: ;
+            endcase
             u[i].eip = ip; u[i].next = nip; u[i].rsp = x.rsp; u[i].df = df_n; u[i].bt = bt;
             u[i].first = i == 0 && !(N > 1 && go_on);
             u[i].last = 3'(i + 1) == n && (seq == S_END || seq == S_LOOP);

@@ -7,7 +7,7 @@ module tb_exec;
     logic [1:0] ready; iss_t [1:0] iss = '0; wb_t [1:0] wb; logic [31:0] target;
     tag_t head = 0, restart_tag = 0; logic restart = 0, clear = 0;
     p6_port0 p0 (.clk, .rst_n, .ready(ready[0]), .iss(iss[0]), .wb(wb[0]), .head, .restart, .clear, .restart_tag, .fcw(16'h037f));
-    p6_port1 p1 (.clk, .rst_n, .ready(ready[1]), .iss(iss[1]), .wb(wb[1]), .target, .br(), .bu());
+    p6_port1 p1 (.cs_limit('1), .clk, .rst_n, .ready(ready[1]), .iss(iss[1]), .wb(wb[1]), .target, .br(), .bu());
 
     typedef struct {int op, sz; logic [79:0] a, b, d; logic [5:0] f, fo, fm; logic [31:0] imm; bit fault, jcc, ptaken; int at, cancelled;} vec_t;
     vec_t v; vec_t pend [40]; bit busy [40]; int fd, n = 0, done = 0, dropped = 0, now = 0, seed; bit have = 0;

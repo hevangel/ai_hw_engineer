@@ -310,7 +310,7 @@ module p6_urom
             L_CX8D: begin c = 1; t = W(CC(P_01, T52, '{EDX, Z2}, F_O), SEL('{EDX, Z2}, T52, T12, N_K, 5)); end
             // System instructions: the operand into T0, then the micro-op that p6_sys takes
             L_SYSR: begin c = 1; t = W(MOV('{T0, Z2}, '{RM, Z2}), A(P_NONE, X_ADD, O_, NO0, NO0, NO0)); t[1].n = N_FLT; end
-            L_SYSA: begin c = 1; t = W(LEA('{T0, Z2}), A(P_NONE, X_ADD, O_, NO0, NO0, NO0)); t[1].n = N_FLT; end
+            L_SYSA: begin c = 1; t = W(LEA('{T0, ZA}), A(P_NONE, X_ADD, O_, NOV, NO0, NO0)); t[1].n = N_FLT; end
             L_SYSM: begin c = 1; t = W(EA(P_LD, '{T0, Z1}, Z1), A(P_NONE, X_ADD, O_, NO0, NO0, NO0)); t[1].n = N_FLT; end
             L_MOVSEG_M: begin c = 1; t = W(EA(P_STA, NO0, Z1), SI(N_SEL)); end
             L_PUSHSR: begin c = 2; t = W(PSH, SI(N_SELO), SPD); end

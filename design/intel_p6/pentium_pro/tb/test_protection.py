@@ -1,0 +1,120 @@
+"""Self-checking protected-mode images for cases Unicorn does not model.
+
+Each image has one successful HLT. A wrong frame or missing fault executes
+UD2 with no #UD or #DF gate installed, which must fail the bench.
+"""
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+from keystone import Ks, KS_ARCH_X86, KS_MODE_32
+
+ks = Ks(KS_ARCH_X86, KS_MODE_32)
+out = Path("work/protection")
+out.mkdir(parents=True, exist_ok=True)
+
+
+def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000):
+    mem = bytearray(0x10000)
+    struct.pack_into("<IIII", mem, 0xffe0, 0x3000, 32, 0, 32)
+    # Flat code and data, bounded 32-bit code, user data, 16-bit code.
+    for i, d in enumerate([0, 0xcf9b000000ffff, 0xcf93000000ffff,
+                           0x409b00000040ff, 0xcff3000000ffff, 0x9b000000ffff,
+                           0x82002400000f, 0x4093000000000f,
+                           0xcffb000000ffff, 0xec0200085000, 0x890026000067,
+                           0xaaaa840000285000]):
+        struct.pack_into("<Q", mem, 0x1000 + 8*i, d)
+    # LDT at 2400h with a based data segment (index zero is valid)
+    # and a code segment. Both start with the accessed bit clear.
+    struct.pack_into("<QQ", mem, 0x2400, 0x409200600000ff, 0x409a000000ffff)
+    struct.pack_into("<I", mem, 0x6000, 0x12345678)
+    struct.pack_into("<HIHI", mem, 0x2000, 95, 0x1000, 511, 0x1800)
+    struct.pack_into("<HHBBH", mem, 0x1800 + 8*vector, 0x5000, selector, 0, gate,
+                     0xaaaa if gate < 0x88 else 0)
+
+    struct.pack_into("<IH", mem, 0x2604, 0x9000, 0x10)
+
+    def put(addr, data):
+        if isinstance(data, str):
+            data = bytes(ks.asm(data, addr)[0])
+        mem[addr:addr+len(data)] = data
+
+    put(0x3000, "mov esp,0x8000; .byte 15,1,21; .long 0x2000; .byte 15,1,29; .long 0x2006; mov ecx,2; "
+                "mov eax,0x4100; xor ebx,ebx; .byte 0xea; .long %d; .short 0x18" % at)
+    put(at, body + "; ud2")
+    put(0x5000, handler)
+    if name == "inner_call":
+        struct.pack_into("<HHBBH", mem, 0x1800 + 8*vector, 0x5200, 8, 0, 0xee, 0)
+        put(0x5200, "cmp ebx,1; jne bad; hlt; bad: ud2")
+        put(0x5100, "push 22; push 11; .byte 0x9a; .long 0; .short 0x4b; "
+                    "cmp esp,0xa000; jne bad; int 0x30; bad: ud2")
+    path = out / (name + ".bin")
+    path.write_bytes(mem)
+    subprocess.run([sys.argv[1], "-free", "-n", "20000", str(path)], check=True)
+
+
+for op, body, at in [
+        ("jmp", "jmp 0x4100", 0x4000), ("jcc", "je 0x4100", 0x4000),
+        ("call", "call 0x4100", 0x4000), ("indirect", "call eax", 0x4000),
+        ("loop", "loop 0x4100", 0x40f0), ("span", "mov eax,123", 0x40fc),
+        ("fallthrough", "nop", 0x40ff)]:
+    ip = 0x4100 if op == "fallthrough" else at
+    image(op, body, 13, f"cmp esp,0x7ff0; jne bad; cmp ecx,2; jne bad; "
+          f"cmp dword ptr [esp],0; jne bad; cmp dword ptr [esp+4],{ip}; jne bad; "
+          "cmp dword ptr [esp+8],0x18; jne bad; hlt; bad: ud2", at=at)
+
+for gate in (0x86, 0x87):
+    # 16-bit handler increments BX and returns to 32-bit code with IRET.
+    image(f"gate{gate:x}", "int 0x30; cmp ebx,1; jne bad; cmp esp,0x8000; jne bad; "
+          "hlt; bad: ud2", 0x30, bytes.fromhex("43 cf"), gate, 0x28)
+
+for cr0, op in [(0x15, "fld1"), (0x19, "fninit"), (0x1b, "wait")]:
+    image(f"nm{cr0:x}", f"mov eax,{cr0}; mov cr0,eax; {op}", 7,
+          "cmp dword ptr [esp],0x4008; jne bad; hlt; bad: ud2")
+image("wait", "mov eax,0x19; mov cr0,eax; wait; hlt", 7, "ud2")
+image("clts", "mov eax,0x19; mov cr0,eax; clts; fld1; hlt", 7, "ud2")
+image("ldt", "mov eax,0x30; lldt ax; mov eax,4; mov fs,ax; mov edx,fs:[0]; "
+      "cmp edx,0x12345678; jne bad; test byte ptr [0x2405],1; jz bad; "
+      "hlt; bad: ud2", 13, "ud2")
+image("ldt_null", "mov eax,0x30; lldt ax; xor eax,eax; lldt ax; mov eax,4; mov fs,ax",
+      13, "cmp dword ptr [esp],4; jne bad; hlt; bad: ud2")
+image("ldt_bound", "mov eax,0x30; lldt ax; mov eax,0x14; mov fs,ax",
+      13, "cmp dword ptr [esp],0x14; jne bad; hlt; bad: ud2")
+image("ldt_code", "mov eax,0x30; lldt ax; .byte 0xea; .long 0x5000; .short 12",
+      13, "test byte ptr [0x240d],1; jz bad; hlt; bad: ud2")
+image("env_bound", "mov eax,0x38; mov ds,ax; fnstenv [0]", 13,
+      "cmp dword ptr [esp],0; jne bad; hlt; bad: ud2")
+image("dtr_bound", "mov eax,0x38; mov ds,ax; lgdt [12]", 13,
+      "cmp dword ptr [esp],0; jne bad; hlt; bad: ud2")
+image("far_bound", ".byte 0x9a; .long 0x4100; .short 0x18", 13,
+      "cmp esp,0x7ff0; jne bad; hlt; bad: ud2")
+for sel, handler in [(0x48, bytes.fromhex("43 cb")), (0x58, bytes.fromhex("43 cb"))]:
+    image(f"call_gate{sel:x}", f".byte 0x9a; .long 0; .short {sel}; cmp ebx,1; jne bad; "
+          "cmp esp,0x8000; jne bad; hlt; bad: ud2", 0x30, handler)
+image("jump_gate", ".byte 0xea; .long 0; .short 0x48", 0x30,
+      "cmp esp,0x8000; jne bad; hlt; bad: ud2")
+image("inner_call", "mov eax,0x50; ltr ax; push 0x23; push 0xa000; push 2; push 0x43; "
+      "push 0x5100; iretd", 0x30,
+      "cmp esp,0x8fe8; jne bad; cmp dword ptr [esp+8],11; jne bad; "
+      "cmp dword ptr [esp+12],22; jne bad; inc ebx; .byte 0xca,8,0; bad: ud2")
+
+# Replace a prefetched NOP with INC EBX. Repeat across a line boundary
+# with a store covering the final byte of one line and the next byte.
+image("smc", "mov byte ptr [0x4007],0x43; nop; cmp ebx,1; jne bad; hlt; bad: ud2",
+      0x30, "ud2")
+image("smc_split", "mov word ptr [0x401f],0x4343; nop; nop; cmp ebx,2; jne bad; hlt; bad: ud2",
+      0x30, "ud2", at=0x4016)
+
+image("cpuid", "xor eax,eax; cpuid; cmp eax,2; jne bad; cmp ebx,0x756e6547; jne bad; "
+      "cmp ecx,0x6c65746e; jne bad; cmp edx,0x49656e69; jne bad; mov eax,1; cpuid; "
+      "cmp eax,0x617; jne bad; mov eax,2; cpuid; cmp edx,0x420a06; jne bad; hlt; bad: ud2",
+      0x30, "ud2")
+image("tsc", "mov ecx,16; mov edx,7; xor eax,eax; wrmsr; rdtsc; cmp edx,7; jne bad; "
+      "mov ebx,eax; rdmsr; cmp eax,ebx; jbe bad; hlt; bad: ud2", 0x30, "ud2")
+image("pmc", "mov ecx,0xc2; mov eax,-1; xor edx,edx; wrmsr; mov ecx,1; rdpmc; "
+      "cmp eax,-1; jne bad; cmp edx,255; jne bad; mov ecx,0x186; xor edx,edx; "
+      "mov eax,0x4200c0; wrmsr; nop; nop; xor ecx,ecx; rdpmc; "
+      "cmp eax,3; jne bad; hlt; bad: ud2", 0x30, "ud2")
+for name, code in [("bad_pmc", "mov ecx,2; rdpmc"), ("bad_msr", "mov ecx,-1; rdmsr")]:
+    image(name, code, 13, "cmp dword ptr [esp+4],0x4005; jne bad; hlt; bad: ud2")

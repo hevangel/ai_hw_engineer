@@ -4,6 +4,7 @@ module p6_ooo
     import p6_pkg::*;
 #(parameter int ROB_N = 40, parameter int RS_N = 20, parameter bit INORDER = 0) (
     input  logic          clk, rst_n,
+    input  logic [ROB_N-1:0] code_store,        // store data tags that may modify fetched code
     input  uop_t [2:0]    q,
     input  logic [1:0]    q_n,
     output logic [1:0]    q_pop,
@@ -34,6 +35,7 @@ module p6_ooo
     input  logic [31:0]   sy_d,
     input  logic          sy_fwe,
     input  logic [5:0]    sy_f,
+    output logic [31:0]   sy_eax, sy_ecx, sy_edx,
     output logic [31:0]   sy_esp, sy_t0, sy_t1,
     output logic [5:0]    sy_af,
     input  logic          fsw_clex,

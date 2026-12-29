@@ -1,0 +1,21 @@
+// Retirement is an in-order prefix. Interrupt and recovery controls
+// are arbitrary, including simultaneous exceptions and mispredictions.
+always_comb begin
+    assert (rt_v == 0 || rt_v == 1 || rt_v == 3 || rt_v == 7);
+    assert (7'(rn) <= cnt);
+    if (fault || refetch) assert (clear && rt_v == 0);
+    if (clear) assert (!restart);
+    if (hold && bnd) assert (rt_v == 0);
+    if (head < 6'(ROB_N)) begin
+        for (int i = 0; i < 3; i++) if (rt_v[i]) begin
+            assert (rt_tag[i] < 6'(ROB_N));
+            assert (rob[rt_tag[i]].done && !rob[rt_tag[i]].fault);
+            if (i != 0) assert (!rob[rt_tag[i]].taken);
+            if (rt_u[i].check_br != 0) begin
+                assert (7'(i) + 7'(rt_u[i].check_br) < cnt);
+                assert (rob[add(rt_tag[i], 7'(rt_u[i].check_br))].done);
+                assert (!rob[add(rt_tag[i], 7'(rt_u[i].check_br))].fault);
+            end
+        end
+    end
+end

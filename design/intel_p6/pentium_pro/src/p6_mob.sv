@@ -14,6 +14,10 @@ module p6_mob
 #(parameter int ROB_N = 40, parameter int LB_N = 16, parameter int SB_N = 12,
   parameter int MSHR = 4, parameter bit FORWARD = 1) (
     input  logic          clk, rst_n,
+    input  logic          fetch_v, fetch_reset,
+    input  logic [35:5]   fetch_line,
+    output logic          fetch_wait,
+    output logic [ROB_N-1:0] code_store,
     // Allocation with the alias table, in program order
     input  uop_t [2:0]    al_u,
     input  logic [1:0]    al_n,
@@ -137,6 +141,28 @@ module p6_mob
     assign lb_room = 5'(LB_N) - ln;
     assign sb_room = 5'(SB_N) - sn;
     assign sb_empty = sn == 0;
+
+    // Conservative record of code pages seen since the last pipeline flush.
+    // Physical page numbers catch aliases. Collisions only cause a replay.
+    // A fetch racing an already retired store must also wait for ownership
+    // and the corresponding I-cache invalidation, even on a new page.
+    logic [255:0] fetched;
+    always_ff @(posedge clk) begin
+        if (fetch_v) fetched[fetch_line[19:12]] <= 1;
+        if (!rst_n || fetch_reset) fetched <= 0;
+    end
+    always_comb begin
+        fetch_wait = 0; code_store = 0;
+        for (int e = 0; e < SB_N; e++) begin
+            logic same_line;
+            same_line = sb[e].pa0 == fetch_line || (sb[e].split && sb[e].pa1 == fetch_line);
+            if (!(sb[e].v && sb[e].av && sb[e].dtv)) continue;
+            if (sb[e].senior) fetch_wait |= same_line;
+            else if ((fetch_v && same_line) || fetched[sb[e].pa0[19:12]] ||
+                     (sb[e].split && fetched[sb[e].pa1[19:12]]))
+                code_store[sb[e].dtag] = 1;
+        end
+    end
 
     // ------------------------------------------------------------------
     // Cache: 128 sets, two ways, 32-byte lines, MESI
@@ -323,7 +349,7 @@ module p6_mob
         logic [63:0] m;
         logic [511:0] dd;
         cpa = cpart ? sb[sh].pa1 : sb[sh].pa0;
-        m = 64'((9'd1 << bytes(sb[sh].sz)) - 9'd1) << sb[sh].la[4:0];
+        m = ((64'd1 << bytes(sb[sh].sz)) - 64'd1) << sb[sh].la[4:0];
         dd = 512'(sb[sh].d) << {sb[sh].la[4:0], 3'b0};
         cm = cpart ? m[63:32] : m[31:0]; cd = cpart ? dd[511:256] : dd[255:0];
         chit = 0; cw = 0; cneed = 0;

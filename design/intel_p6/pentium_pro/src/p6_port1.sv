@@ -12,6 +12,7 @@ module p6_port1
     input  logic clk, rst_n,
     output logic ready,
     input  iss_t iss,
+    input  logic [31:0] cs_limit,
     output wb_t  wb,
     output logic [31:0] target,                  // with wb.bad: where to go on
     output logic        br,                      // a branch of the program, for the predictor
@@ -29,7 +30,7 @@ module p6_port1
                 wb.bad = wb.taken != e.u.ptaken;
                 target = wb.taken ? e.u.imm : e.u.next;
             end
-            X_JMP: wb.taken = 1;
+            X_JMP: begin wb.taken = 1; target = e.u.imm; end
             X_JIND: begin
                 wb.taken = 1; target = e.a[31:0];
                 wb.bad = e.a[31:0] != e.u.imm;
@@ -41,6 +42,10 @@ module p6_port1
             end
             default: ;
         endcase
+        if (e.u.br && wb.taken && target > cs_limit) begin
+            wb.fault = 1;
+            wb.bad = 0;
+        end
     end
     // Not the exits of repeated string instructions
     assign br = e.v && e.u.br;

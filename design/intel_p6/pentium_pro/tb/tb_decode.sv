@@ -45,7 +45,7 @@ module tb_decode;
         int guard;
         x = '0; x.v = 1; {x.tb, x.op} = op; x.rg = rg; x.rm = rm; x.mem = mem;
         {x.os, x.as, x.rep, df, x.hit} = 6'($urandom); if (x.rep == 1) x.rep = 0;
-        sys.ss32 = 1'($urandom); sys.cs32 = 1'($urandom); sys.efl = $urandom;
+        sys.limit[1] = '1; sys.ss32 = 1'($urandom); sys.cs32 = 1'($urandom); sys.efl = $urandom;
         for (int i = 0; i < 6; i++) begin sys.base[i] = $urandom; sys.sel[i] = 16'($urandom); end
         x.la = $urandom; x.nla = x.la + 32'($urandom_range(15, 1)); x.tgt = $urandom; x.rsp = {$urandom, $urandom};
         x.base = anyr(); x.idx = anyr(); x.sc = 2'($urandom); x.seg = 3'($urandom_range(5)); x.disp = $urandom;

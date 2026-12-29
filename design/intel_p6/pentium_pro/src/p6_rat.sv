@@ -177,4 +177,7 @@ module p6_rat
             lo <= '0; hi <= '0; uz <= 0; cin <= 0; oin <= 0; ct <= 0; ot <= 0; s_v <= 0; left <= 0; wait_clear <= 0;
         end
     end
+`ifdef FORMAL
+    `include "p6_rat.svh"
+`endif
 endmodule

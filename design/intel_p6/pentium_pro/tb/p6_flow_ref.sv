@@ -342,15 +342,21 @@ module p6_flow_ref
             8'hd6, 8'hf1: put(F(6));
             default: put(F(V_NOTYET));
         endcase else case (x.op) inside
+            8'ha2: put(F(32'h1c1));
+            8'h30: put(F(32'h1c2));
+            8'h31: put(F(32'h1c3));
+            8'h32: put(F(32'h1c4));
+            8'h33: put(F(32'h1c5));
+            8'h06: put(F(sy(7, 0)));  // CLTS
             8'h08, 8'h09: put(A(P_01, X_MOV, no, no, no, 2, 0, 0));  // INVD, WBINVD
             8'h0b: put(F(6));
-            8'h00: if (x.rg != 3) put(F(V_NOTYET)); else begin           // LTR
+            8'h00: if (x.rg != 3 && x.rg != 2) put(F(V_NOTYET)); else begin  // LLDT, LTR
                 if (m) put(EA(P_LD, T(0, 1), 1)); else put(MOV(T(0, 2), X(x.rm, 2)));
-                put(F(sy(0, 7)));
+                put(F(sy(x.rg == 2 ? 1 : 0, 7)));
             end
-            8'h01: if (m && x.os && x.as && x.rg inside {3'd2, 3'd3, 3'd7}) begin   // LGDT, LIDT, INVLPG
-                t = A(P_0, X_LEA, T(0, 2), x.base, x.idx, 2, 0, 0); t.op = 7'(X_LEA) | {5'b0, x.sc}; t.imm = x.disp; put(t);
-                put(F(sy(x.seg, x.rg == 2 ? 4 : x.rg == 3 ? 5 : 6)));
+            8'h01: if (m && x.rg inside {3'd2, 3'd3, 3'd7}) begin   // LGDT, LIDT, INVLPG
+                t = A(P_0, X_LEA, T(0, aw), x.base, x.idx, aw, 0, 0); t.op = 7'(X_LEA) | {5'b0, x.sc}; t.imm = x.disp; put(t);
+                t = F(sy(x.seg, x.rg == 2 ? 4 : x.rg == 3 ? 5 : 6)); t.a16 = !x.as; put(t);
             end else put(F(V_NOTYET));
             8'ha0, 8'ha8: push(v, SI({16'b0, sys.sel[x.op[5:3]]}));
             8'ha1, 8'ha9: begin put(RA(P_LD, T(0, v), v, R(ESP, sw), 0, 3'd2)); put(F(sy(x.op[5:3], 11))); end

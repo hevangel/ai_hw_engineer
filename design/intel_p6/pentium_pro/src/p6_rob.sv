@@ -6,6 +6,7 @@ module p6_rob
     import p6_pkg::*;
 #(parameter int ROB_N = 40) (
     input  logic          clk, rst_n,
+    input  logic [ROB_N-1:0] code_store,        // store data tags that may modify fetched code
     // Allocation, by the alias table
     input  uop_t [2:0]    q,
     input  logic [1:0]    al_n,
@@ -50,6 +51,7 @@ module p6_rob
     input  logic [31:0]   sy_d,
     input  logic          sy_fwe,
     input  logic [5:0]    sy_f,
+    output logic [31:0]   sy_eax, sy_ecx, sy_edx,
     output logic [31:0]   sy_esp, sy_t0, sy_t1,
     output logic [5:0]    sy_af,
     // x87 status of the retired micro-ops
@@ -86,6 +88,7 @@ module p6_rob
     endfunction
 
     assign sy_frd = rrf[{2'b10, sy_fsel}];
+    assign sy_eax = rrf[0][31:0]; assign sy_ecx = rrf[1][31:0]; assign sy_edx = rrf[2][31:0];
     assign sy_esp = rrf[4][31:0]; assign sy_t0 = rrf[8][31:0]; assign sy_t1 = rrf[9][31:0]; assign sy_af = af;
     assign tail = add(head, cnt);
     assign room = 7'(ROB_N) - cnt;
@@ -128,15 +131,31 @@ module p6_rob
     // Retirement
     logic [1:0] rn;
     logic bnd;
+    logic replay, replay_next;
     assign boundary = bnd;
     always_comb begin
         logic stop;
         tag_t t;
+        replay_next = replay;
         rt_v = 0; rn = 0; stop = 0; fault = 0; flush = 0; clear = 0; refetch = 0;
         for (int i = 0; i < 3; i++) begin
+            tag_t j;
             t = add(head, 7'(i));
             rt_tag[i] = t; rt_u[i] = rou[t];
+            j = add(t, 7'(rou[t].check_br));
+            // Finish the writing instruction, including any trailing
+            // register updates. Replay from the actual successor at head.
+            if (i == 0 && replay && bnd && cnt != 0 && !hold) begin
+                refetch = 1; clear = 1; stop = 1;
+            end
             if (7'(i) >= cnt || !rob[t].done) stop = 1;
+            if (!stop && rou[t].check_br != 0) begin
+                if (7'(i) + 7'(rou[t].check_br) >= cnt || !rob[j].done) stop = 1;
+                else if (rob[j].fault && !rob[t].fault) begin
+                    stop = 1;
+                    if (i == 0) begin fault = 1; clear = 1; rt_u[i] = rou[j]; end
+                end
+            end
             // Interrupts are taken between instructions
             if (hold && (i == 0 ? bnd : rt_u[i-1].last)) stop = 1;
             if (shadow && i != 0 && rt_u[i-1].last) stop = 1;
@@ -152,11 +171,14 @@ module p6_rob
             end
             if (!stop) begin
                 rt_v[i] = 1; rn = 2'(i) + 2'd1;
+                if (code_store[t]) replay_next = 1;
+                if (replay_next && rou[t].last) stop = 1;
                 if (rou[t].flush) begin flush = 1; clear = 1; stop = 1; end
                 if (rob[t].bad) begin clear = 1; stop = 1; end
             end
         end
         if (int_take) clear = 1;
+        if (fault || refetch || int_take) replay_next = 0;
     end
 
     // In a block of its own: `int_take` may depend on `at_boundary`
@@ -175,6 +197,7 @@ module p6_rob
 
     always_ff @(posedge clk) begin
         logic [6:0] c;
+        replay <= rst_n && replay_next;
         for (int i = 0; i < 3; i++) if (2'(i) < al_n) begin
             rou[add(tail, 7'(i))] <= q[i];
             rob[add(tail, 7'(i))] <= '0;
@@ -221,4 +244,7 @@ module p6_rob
         if (clear) begin cnt <= 0; bnd <= 1; end
         if (!rst_n) begin head <= 0; cnt <= 0; bnd <= 1; af <= 0; rrf <= '0; end
     end
+`ifdef FORMAL
+    `include "p6_rob.svh"
+`endif
 endmodule

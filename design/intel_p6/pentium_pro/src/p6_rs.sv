@@ -123,4 +123,7 @@ module p6_rs
         if (!rst_n) for (int e = 0; e < RS_N; e++) rs[e].i.v <= 0;
         if (!rst_n) older <= '0;
     end
+`ifdef FORMAL
+    `include "p6_rs.svh"
+`endif
 endmodule
