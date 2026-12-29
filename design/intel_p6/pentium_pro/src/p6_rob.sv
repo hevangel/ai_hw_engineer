@@ -53,7 +53,7 @@ module p6_rob
     input  logic [31:0]   sy_d,
     input  logic          sy_fwe,
     input  logic [5:0]    sy_f,
-    output logic [31:0]   sy_eax, sy_ecx, sy_edx, sy_esi, sy_edi,
+    output logic [31:0]   sy_eax, sy_ecx, sy_edx, sy_esi, sy_edi, sy_ebx, sy_ebp,
     output logic [31:0]   sy_esp, sy_t0, sy_t1,
     output logic [5:0]    sy_af,
     // x87 status of the retired micro-ops
@@ -93,6 +93,7 @@ module p6_rob
     endfunction
 
     assign sy_frd = rrf[{2'b10, sy_fsel}];
+    assign sy_ebx = rrf[3][31:0]; assign sy_ebp = rrf[5][31:0];
     assign sy_esi = rrf[6][31:0]; assign sy_edi = rrf[7][31:0];
     assign sy_eax = rrf[0][31:0]; assign sy_ecx = rrf[1][31:0]; assign sy_edx = rrf[2][31:0];
     assign sy_esp = rrf[4][31:0]; assign sy_t0 = rrf[8][31:0]; assign sy_t1 = rrf[9][31:0]; assign sy_af = af;

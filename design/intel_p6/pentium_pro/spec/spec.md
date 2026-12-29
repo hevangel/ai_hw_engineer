@@ -169,7 +169,7 @@ selectors. MOV to and POP of a segment register, LDS, LES, LSS, LFS, LGS, far JM
 `p6_sys`, with or without CR0.PE. In protected mode they check the descriptor (type, privilege, presence), set its
 accessed bit and keep its base; an outward RET or IRET makes the data segments null that the outer level may not
 use. MOV SS and POP SS hold interrupts off for one instruction. LLDT loads the LDT cache. Call gates can switch stacks and copy parameters.
-Task gates and hardware task switching remain open. IRETD can restore a virtual-8086 frame.
+IRETD can restore a virtual-8086 frame.
 An interrupt leaving virtual-8086 mode saves the four additional selectors.
 
 Every load and store address is checked against the limit and the rights of its segment: expand-up and expand-down,
@@ -252,11 +252,26 @@ bus clock ratios, error signaling and interrupt acknowledge cycles are open.
 Memory types are also open. The direct line bench remains the default for
 comparison with earlier results.
 
+## Task switches
+
+The system unit accepts far CALL and JMP to an available TSS or task gate,
+interrupts and exceptions through IDT task gates, and IRET with NT set
+(V3 chapter 6). It reads the incoming 16-bit or 32-bit TSS before saving
+the outgoing state. CALL and interrupt delivery write a backlink, set NT
+and retain the caller's busy bit. JMP and nested IRET release the old TSS.
+The new task owns faults during segment reload. A switch sets CR0.TS,
+clears local breakpoint enables, and reloads CR3 for a paged 32-bit task.
+The TSS trap bit requests #DB before the first instruction.
+
+A fault partway through the outgoing TSS or busy-bit writes can leave
+partial writes. Recovery across page faults during a switch and the
+ordering of simultaneous selector faults need further testing.
+
 ## Real mode and POPF
 
 With CR0.PE clear and a 16-bit code segment, interrupts and exceptions go through the vector table (IDTR, at reset
 0 with limit FFFFh in the package and 3FFh in the real-mode lockstep bench): FLAGS, CS and IP are pushed, IF and TF cleared. IRET returns, with either operand size. POPF
-loads the flags the privilege level may change. Task gates and hardware task switches remain open.
+loads the flags the privilege level may change.
 
 ### Virtual interrupts
 

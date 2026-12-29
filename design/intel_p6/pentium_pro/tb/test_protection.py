@@ -53,6 +53,40 @@ def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000):
         put(0x4040, "inc ebx; cmp ebx,2; jne 0x4040; cmp edx,2; jne bad; hlt; bad: ud2")
     if name.startswith("vm86_"):
         put(0x5100, bytes.fromhex("43 cd 30 0f 0b"))
+    if name.startswith("task_"):
+        # Second TSS at 2700h and a GDT task gate. Only the task tests
+        # extend the GDT so the existing bounds cases remain unchanged.
+        struct.pack_into("<H", mem, 0x2000, 0x6f)
+        desc = {"task_16": 0x81002700002b, "task_busy": 0x8b0027000067,
+                "task_short": 0x890027000066, "task_absent": 0x090027000067}.get(name, 0x890027000067)
+        struct.pack_into("<QQ", mem, 0x1060, desc, 0x850000600000)
+        if name == "task_16":
+            struct.pack_into("<15H", mem, 0x270e, 0x5200, 2, 0x18, 0, 0, 0, 0x8800, 0, 0,
+                             0, 0x10, 0x28, 0x10, 0x10, 0)
+            put(0x5200, bytes.fromhex("a3 00 65 cf"))  # MOV [6500h], AX / IRET
+        elif name not in ("task_busy", "task_short", "task_absent"):
+            struct.pack_into("<19I", mem, 0x271c, 0, 0x5200, 2, 0x9988, 3, 4, 5, 0x8800,
+                             7, 8, 9, 0x10, 8, 0x10, 0x10, 0, 0, 0, int(name == "task_trap"))
+            if name == "task_error":
+                # #GP through an IDT task gate. The CPU pushes only its
+                # error code on the new task's stack.
+                put(0x5200, "cmp esp,0x87fc; jne bad; cmp dword ptr [esp],0x70; jne bad; "
+                    "cmp word ptr [0x2700],0x50; jne bad; hlt; bad: ud2")
+            elif name == "task_bad_link":
+                put(0x5200, "mov word ptr [0x2700],8; iretd; ud2")
+            elif name == "task_bad_ds":
+                struct.pack_into("<H", mem, 0x2754, 0x70)
+                put(0x5200, "ud2")
+            elif name == "task_trap":
+                put(0x5200, "ud2")
+            else:
+                check = ("test ecx,0x4000; jnz bad; cmp byte ptr [0x1055],0x89; jne bad; hlt"
+                         if name == "task_jump" else
+                         "test ecx,0x4000; jz bad; cmp word ptr [0x2700],0x50; jne bad; "
+                         "cmp byte ptr [0x1055],0x8b; jne bad; mov ebx,0xdead; iretd")
+                put(0x5200, "cmp eax,0x9988; jne bad; cmp esp,0x8800; jne bad; "
+                    "cmp byte ptr [0x1065],0x8b; jne bad; cmp esi,8; jne bad; "
+                    "cmp dword ptr [0x2634],0x1234; jne bad; pushfd; pop ecx; " + check + "; bad: ud2")
     if name.startswith("vme_"):
         # TSS at 2600h. The 32-byte redirection map starts at 2680h.
         # INT 30 goes through the guest IVT, INT 31 goes to the monitor.
@@ -364,3 +398,33 @@ image("machine_status", "mov eax,0x0e; .byte 15,1,0xf0; .byte 15,1,0xe1; "
       "hlt; bad: ud2", 13, "ud2")
 image("store_limit", "mov eax,0x38; mov ds,ax; .byte 15,1,5; .long 0xb", 13,
       "cmp dword ptr [esp],0; jne bad; hlt; bad: ud2")
+
+# A nested switch leaves the caller busy. IRET saves the callee with
+# NT clear and resumes the instruction following the original transfer.
+start_task = "mov eax,0x50; ltr ax; mov ebx,0x1234; "
+for name, call in [("call", ".byte 0x9a; .long 0; .short 0x60"),
+                   ("gate", ".byte 0x9a; .long 0; .short 0x68"),
+                   ("int", "int 0x30")]:
+    image("task_" + name, start_task + call + "; cmp ebx,0x1234; jne bad; "
+          "cmp dword ptr [0x2734],0xdead; jne bad; test dword ptr [0x2724],0x4000; jnz bad; "
+          "cmp byte ptr [0x1065],0x89; jne bad; mov eax,cr0; test eax,8; jz bad; "
+          ".byte 15,0,0xc8; cmp eax,0x50; jne bad; hlt; bad: ud2",
+          0x30, "ud2", gate=0x85, selector=0x60)
+jump_task = start_task + ".byte 0xea; .long 0; .short 0x60"
+image("task_jump", jump_task, 13, "ud2")
+image("task_16", start_task + ".byte 0x9a; .long 0; .short 0x60; "
+      "cmp word ptr [0x6500],0x18; jne bad; cmp byte ptr [0x1065],0x81; jne bad; "
+      "hlt; bad: ud2", 13, "ud2")
+for name, vector in [("busy", 13), ("short", 10), ("absent", 11)]:
+    image("task_" + name, jump_task, vector,
+          "cmp dword ptr [esp],0x60; jne bad; cmp byte ptr [0x1055],0x8b; jne bad; "
+          "hlt; bad: ud2")
+image("task_trap", jump_task, 1,
+      "cmp dword ptr [esp],0x5200; jne bad; mov eax,dr6; test eax,0x8000; jz bad; hlt; bad: ud2")
+
+image("task_error", start_task + "mov ax,0x70; mov ds,ax", 13, "ud2", gate=0x85, selector=0x60)
+image("task_bad_link", start_task + ".byte 0x9a; .long 0; .short 0x60", 10,
+      "cmp dword ptr [esp],8; jne bad; cmp byte ptr [0x1065],0x8b; jne bad; hlt; bad: ud2")
+image("task_bad_ds", jump_task, 10,
+      "cmp dword ptr [esp],0x70; jne bad; cmp dword ptr [esp+4],0x5200; jne bad; "
+      "cmp eax,0x9988; jne bad; hlt; bad: ud2")

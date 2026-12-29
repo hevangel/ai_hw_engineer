@@ -2,7 +2,7 @@
 
 **State: in progress.** The core runs 16- and 32-bit programs: fetch, decoders, microcode sequencer,
 out-of-order engine and data cache together, with paging, exceptions, interrupts, segments, the common x87
-instructions and the second-level cache. Pin-level bus timing, task switches and the APIC remain open. An
+instructions and the second-level cache. Pin-level bus timing and the APIC remain open. An
 instruction that needs a missing part stops the core and reports it.
 
 | Block | Tests |
@@ -275,3 +275,14 @@ The bus build passed 78 images after adding INS and OUTS. The additional
 tests cover zero-count REP, reverse traversal, an unaligned transfer spanning
 two lines, 16-bit index wrap, and an OUTS segment fault before a port write.
 The decoder comparison and the RAT, RS and ROB control proofs passed.
+
+### Virtual interrupts, descriptor registers and task switches
+
+The bus build passed 88 directed images after adding virtual interrupts
+and descriptor-register transfers. The decoder sweep matched 1,170,424
+micro-ops across 643,840 instructions. The hardware task-switch build
+passed 12 additional cases covering direct transfers, GDT and IDT task
+gates, nested IRET, 16-bit TSS state, error-code delivery, the debug trap,
+and selector faults before and after changing TR. Lint and generic
+synthesis of p6_sys, p6_ooo and the two wrappers passed. These tests use
+a common address space.

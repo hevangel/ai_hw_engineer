@@ -21,7 +21,7 @@
 | Hardware interrupts | The exception programs with INTR and NMI at random clocks, STI shadow, HLT, interrupted string instructions (`tb/test_exc.sh`); random take and shadow in `tb/tb_ooo.sv` | The bench builds the frame from V3 chapter 5; Unicorn runs the handlers |
 | Segment registers | Protected mode: loads through every form, bad descriptors, far transfers and returns to outer level in the exception programs. Real mode: random loads, stack changes and far transfers (`tb/test_real.sh`) | Unicorn |
 | Real-mode interrupts, IRET, POPF | INT n, INT3, divide error, invalid opcode, INTR and NMI through a vector table, in the real-mode programs (`tb/test_real.sh`) | The bench builds the frame; Unicorn runs the handlers, IRET and POPF |
-| System | Directed programs and the shared protection cases | V3 |
+| System | Directed programs in `tb/test_protection.py`, including TSS save/restore, nested return, busy bits, task gates and selector faults | V3 |
 | New instructions, PAE, MTRR, machine check | Directed programs | V2, V3 |
 | Bus | Protocol monitor, random wait, snoop, retry and defer | V1 chapters 3 to 5 |
 | Timing | One program per row of the latency and penalty tables | OPT table 2-1, 2.2.3 |

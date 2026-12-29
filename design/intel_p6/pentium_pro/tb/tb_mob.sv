@@ -24,7 +24,7 @@ module tb_mob;
     logic [2:0] sy_fsel = 0; logic [79:0] sy_fpd = 0, sy_frd;
     logic [ROB_N-1:0] seg_bad = 0;
     logic shadow = 0, at_boundary, int_take = 0;
-    logic [31:0] sy_eax, sy_ecx, sy_edx, sy_esi, sy_edi;
+    logic [31:0] sy_eax, sy_ecx, sy_edx, sy_esi, sy_edi, sy_ebx, sy_ebp;
     logic sy_we = 0, sy_w16 = 0, sy_fwe = 0; lreg_t sy_r = 0; logic [31:0] sy_d = 0, sy_esp, sy_t0, sy_t1; logic [5:0] sy_f = 0, sy_af;
     logic [ROB_N-1:0] code_store;
     logic fetch_v = 0, fetch_reset = 0, fetch_wait;

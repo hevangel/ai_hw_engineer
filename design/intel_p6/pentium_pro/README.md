@@ -15,8 +15,8 @@ Paging with its TLBs and page walker is in, exceptions and hardware interrupts g
 and segment registers load in real and protected mode. Real-mode interrupts and IRET work, and so do the common x87 instructions with saving and restoring the state.
 Directed tests cover call gates, the LDT, code limits, virtual-8086 entry and interrupts,
 self-modifying code with L2, x87 exceptions, packed BCD and transcendental instructions.
-The optional bus model supports retries and deferred replies. Task switching,
-pin-level bus timing and the APIC remain open. PC boot is unverified.
+The optional bus model supports retries and deferred replies. Hardware task switches
+support 16-bit and 32-bit TSS layouts. Pin-level bus timing and the APIC remain open. PC boot is unverified.
 
 Run `scripts/run_reset.sh` for the package test. It maps a one-MiB test ROM
 at the reset vector and observes the external memory and I/O handshakes.

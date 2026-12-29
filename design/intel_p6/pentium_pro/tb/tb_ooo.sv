@@ -25,7 +25,7 @@ module tb_ooo;
     bit taking = 0; int unsigned taken_ints = 0;
     assign int_take = at_boundary && taking;
     // The system unit's way into the register file is idle here
-    logic [31:0] sy_eax, sy_ecx, sy_edx, sy_esi, sy_edi;
+    logic [31:0] sy_eax, sy_ecx, sy_edx, sy_esi, sy_edi, sy_ebx, sy_ebp;
     logic sy_we = 0, sy_w16 = 0, sy_fwe = 0; lreg_t sy_r = 0; logic [31:0] sy_d = 0, sy_esp, sy_t0, sy_t1; logic [5:0] sy_f = 0, sy_af;
     logic [ROB_N-1:0] code_store = '0;
     logic [31:0] head_eip, branch_target;

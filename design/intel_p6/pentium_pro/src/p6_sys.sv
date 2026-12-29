@@ -1,5 +1,5 @@
 // System state and the sequences that change it: exception and interrupt
-// delivery through interrupt and trap gates, IRET, MOV CR, LGDT, LIDT, LTR,
+// delivery through interrupt, trap and task gates, task switches, IRET, MOV CR, LGDT, LIDT, LTR,
 // INVLPG, CLI and STI, segment register loads, far jumps, calls and returns, the
 // x87 environment and state (FNSTENV, FLDENV, FNSAVE, FRSTOR)
 // (V3 chapters 2 to 6). The last group also works without CR0.PE, and so do
@@ -18,7 +18,7 @@
 // ASSUMPTION P22: the vector is on `intr_vec` in the clock of `inta`; the
 // bus cycles of the acknowledge come with the bus unit.
 //
-// Not there: task gates and task switches. These stop the core.
+// Hardware task switches use the same ordered memory interface as gates.
 module p6_sys
     import p6_pkg::*;
 #(parameter bit POWER_ON = 0) (
@@ -66,7 +66,7 @@ module p6_sys
     input  logic          df,
     // Registers, only written while nothing is in the engine
     /* verilator lint_off UNUSEDSIGNAL */
-    input  logic [31:0]   eax, ecx, edx, esi, edi,
+    input  logic [31:0]   eax, ecx, edx, esi, edi, ebx, ebp,
     input  logic [1:0]    insns, uops, branches,
     input  logic [31:0]   esp, t0, t1,           // t1 holds a selector
     /* verilator lint_on UNUSEDSIGNAL */
@@ -125,13 +125,15 @@ module p6_sys
     output logic [7:0]    ev_vec,
     output logic [31:0]   ev_err, ev_eip
 );
-    typedef enum logic [5:0] {
+    typedef enum logic [6:0] {
         IDLE, DRAIN, START, MT, MA,
         GATE, GATEC, CSC, TSSR, TSSC, SSC, ACC1, ACC2, ARG, PUSH, COMMIT,
         POPC, RCS, ROUT, RSS, RACC1, RACC2, RET,
         DTR, LDTR, TRD, CPU_WRITE, DONE, SHUT, HALT, RSSC,
         SEG, SEGD, SEGC, FAR, FARD, FARP, FARC, RINT, RPUSH, RDONE,
-        FTAG, FENV, FENVD, FREG, FREGD, FREGH, FEND, VMSP, VMDS, VMGS, VMPUSH, MATH, IO_MAP, IO_BITS, IO_ACCESS, IO_MEM, IO_INDEX, IO_COUNT, VM_MAP, VM_ROUTE
+        FTAG, FENV, FENVD, FREG, FREGD, FREGH, FEND, VMSP, VMDS, VMGS, VMPUSH, MATH, IO_MAP, IO_BITS, IO_ACCESS, IO_MEM, IO_INDEX, IO_COUNT, VM_MAP, VM_ROUTE,
+        T_BACK, T_LOOKUP, T_CHECK, T_READ, T_NEXT, T_SAVE, T_LINK, T_BUSY,
+        T_INSTALL, T_REGS, T_LDT, T_LDTC, T_SEG, T_SEGC, T_ADV, T_LIMIT, T_END
     } st_t;
     st_t st, ret;
 
@@ -226,6 +228,8 @@ module p6_sys
     // NMI is taken on its edge, and then not again until an IRET
     logic nmi_q, nmi_pend, nmi_blk, sti_shadow;
     logic nmi_req, intr_req;
+    logic task_trap, switching;
+    logic [31:0] old_ip;
     logic vm, protected_segments, step_pending, step_before;
     logic virtual_if, int_imm;
     assign virtual_if = cpl == 3 && iopl < 3 && (vm ? cr4[0] : cr4[1]);
@@ -258,11 +262,11 @@ module p6_sys
                           (lower - io_port < (16'd1 << io_size) || io_port - lower <= mask);
         end
     end
-    assign hold = (cr0[0] || real_) && st == IDLE && !sti_shadow && (step_pending || |data_pending || intr_req || nmi_req || |debug_match);
+    assign hold = (cr0[0] || real_) && st == IDLE && !sti_shadow && (task_trap || step_pending || |data_pending || intr_req || nmi_req || |debug_match);
     assign shadow = sti_shadow || tf || |execute_enabled || |data_enabled;
     logic accept;                                // the interrupt is taken in this clock
     assign accept = (st == IDLE && take) || (st == HALT && (intr_req || nmi_req));
-    assign inta = accept && !nmi_req && !step_pending && !(|data_pending) && (st == HALT || intr_req);
+    assign inta = accept && !nmi_req && !task_trap && !step_pending && !(|data_pending) && (st == HALT || intr_req);
     assign halted_if0 = st == HALT && !ifl;
 
     // ------------------------------------------------------------------
@@ -359,6 +363,42 @@ module p6_sys
     logic        perr;
     logic [31:0] pword;
     logic [31:0] eflags;
+    // V3 6.2-6.4. Buffer the incoming TSS before changing task ownership.
+    // Index 0 is CR3, 1..2 are EIP and flags, 3..10 are the integer
+    // registers, 11..16 the segment selectors, 17 LDTR and 18 the trap bit.
+    typedef enum logic [1:0] {TK_JUMP, TK_CALL, TK_INT, TK_RETURN} task_kind_t;
+    task_kind_t task_kind;
+    logic [4:0] ti;
+    logic [2:0] tsi;
+    logic [31:0] incoming [19];
+    logic [31:0] new_base, new_limit, saved_value, task_ip, task_flags;
+    logic [7:0] tr_access, new_access;
+    logic [15:0] task_sel;
+    logic new32, task_nested, task_error;
+    function automatic logic [31:0] task_offset(input logic format32, input logic [4:0] i);
+        if (format32) return 32'd28 + (32'(i) << 2);
+        return i == 17 ? 32'd42 : 32'd12 + (32'(i) << 1);
+    endfunction
+    assign task_nested = task_kind == TK_CALL || task_kind == TK_INT;
+    assign task_ip = task_kind == TK_INT && !swi ? reip : rnext;
+    assign task_flags = incoming[2] | (task_nested ? 32'h4000 : 32'd0);
+    assign task_sel = sel[tsi];
+    always_comb begin
+        case (ti)
+            1: saved_value = task_ip;
+            2: saved_value = eflags & (task_kind == TK_RETURN ? 32'hffffbfff : 32'hffffffff);
+            3: saved_value = eax;
+            4: saved_value = ecx;
+            5: saved_value = edx;
+            6: saved_value = ebx;
+            7: saved_value = esp;
+            8: saved_value = ebp;
+            9: saved_value = esi;
+            10: saved_value = edi;
+            default: saved_value = {16'd0, sel[3'(ti - 11)]};
+        endcase
+    end
+
     logic [15:0] real_flags;
     logic [16:0] redirect_offset;
     assign redirect_offset = {1'b0, mrd[15:0]} - 17'd32 + 17'(vec[7:3]);
@@ -525,6 +565,10 @@ module p6_sys
         if (st == SEGC && sop == SY_POPSR) begin reg_we = 1; reg_d = spv(osize); end
         if (st == SEGC && sop == SY_LSEG) begin reg_we = 1; reg_r = rdst; reg_d = t0; reg_w16 = !wide; end
         if (st == FARC && sop == SY_CALLF) reg_we = 1;
+        if (st == T_REGS) begin
+            reg_we = 1; reg_r = ti - 3; reg_d = incoming[ti]; fl_we = ti == 3;
+        end
+        if (st == T_END && task_error) reg_we = 1;
         if (st == IO_INDEX) begin
             reg_we = 1; reg_r = io_write ? 6 : 7; reg_w16 = ra16;
             reg_d = df ? io_offset - 32'(io_bytes) : io_offset + 32'(io_bytes);
@@ -586,16 +630,19 @@ module p6_sys
         // The trap belongs to the instruction which started with TF set.
         // Take it at the actual successor, even across a misprediction.
         if (retired) begin eflh[2] <= 0; sti_shadow <= 0; step_pending <= tf && (!btf || branch_taken); end
-        if (st == DONE && ev == 1 && !sti_shadow) step_pending <= step_before && (!btf || far_transfer);
+        if (st == DONE) switching <= 0;
+        if (st == DONE && ev == 1 && !sti_shadow && !switching) step_pending <= step_before && (!btf || far_transfer);
         if (delivered && ev_vec != 1 && btf && step_before) step_pending <= 1;
         if (st == IDLE && (take || fault)) step_before <= tf;
-        if (st == DONE && ev == 1 && rcode != (V_SYS | 10'(SY_IRET))) eflh[2] <= 0;
+        if (st == DONE && ev == 1 && !switching && rcode != (V_SYS | 10'(SY_IRET))) eflh[2] <= 0;
         ev <= 0; forget <= 0; tlb_flush <= 0; tlb_flush_all <= 0; tlb_inv <= 0;
         case (st)
             IDLE: if (take) begin
                 err <= 0; rcode <= 10'h3ff;
                 reip <= eip; dlv <= 1; swi <= 0; hw <= 1; st <= DRAIN; sti_shadow <= 0;
-                if (step_pending || |data_pending) begin
+                if (task_trap) begin
+                    vec <= 8'd1; task_trap <= 0; dr6[15] <= 1;
+                end else if (step_pending || |data_pending) begin
                     vec <= 8'd1; step_pending <= 0; data_pending <= 0;
                     dr6[3:0] <= data_pending;
                     if (step_pending) dr6[14] <= 1;
@@ -706,7 +753,11 @@ module p6_sys
                         SY_IRET: begin
                             ev <= 0; dlv <= 0;
                             if (vm && iopl != 3 && (!cr4[0] || wide)) `RAISE(8'd13, 32'd0)
-                            else if (!cr0[0] ? !real_ : !vm && eflags[14]) begin st <= SHUT; stop_vector <= 32'h100; end
+                            else if (protected_segments && eflags[14]) begin
+                                task_kind <= TK_RETURN;
+                                if (tr_sel[15:3] == 0) `RAISE(8'd10, 32'd0)
+                                else `ACCESS(tr_base, 4'd2, 1'b0, 64'd0, 1'b1, T_BACK)
+                            end else if (!cr0[0] && !real_) begin st <= SHUT; stop_vector <= 32'h100; end
                             else if (stack_fault(0, wide ? 8'd12 : 8'd6, 0)) `RAISE(8'd12, 32'd0)
                             else `ACCESS(stk(32'd0), wide ? 4'd8 : 4'd4, 1'b0, 64'b0, cpl != 3, POPC)
                         end
@@ -778,7 +829,9 @@ module p6_sys
 
             HALT: if (intr_req || nmi_req) begin
                 reip <= rnext; dlv <= 1; swi <= 0; hw <= 1; err <= 0; st <= real_ ? RINT : GATE;
-                if (step_pending || |data_pending) begin
+                if (task_trap) begin
+                    vec <= 8'd1; task_trap <= 0; dr6[15] <= 1;
+                end else if (step_pending || |data_pending) begin
                     vec <= 8'd1; step_pending <= 0; data_pending <= 0;
                     dr6[3:0] <= data_pending;
                     if (step_pending) dr6[14] <= 1;
@@ -810,7 +863,7 @@ module p6_sys
                 if (mrd[44] || !(mrd[43:40] inside {4'h5, 4'h6, 4'h7, 4'he, 4'hf})) `RAISE(8'd13, {21'b0, vec, 1'b0, 1'b1, ext})
                 else if (swi && mrd[46:45] < cpl) `RAISE(8'd13, {21'b0, vec, 3'b010})
                 else if (!mrd[47]) `RAISE(8'd11, {21'b0, vec, 1'b0, 1'b1, ext})
-                else if (mrd[43:40] == 4'h5) begin st <= SHUT; stop_vector <= 32'h100; end
+                else if (mrd[43:40] == 4'h5) begin task_kind <= TK_INT; st <= T_LOOKUP; end
                 else if (mrd[31:18] == 0) `RAISE(8'd13, {31'b0, ext})
                 else if (!in_table(mrd[31:16])) `RAISE(8'd13, sel_err(mrd[31:16], ext))
                 else `ACCESS(descriptor(mrd[31:16]), 4'd8, 1'b0, 64'b0, 1'b1, CSC)
@@ -1094,7 +1147,13 @@ module p6_sys
                         nsel <= mrd[31:16];
                         `ACCESS(descriptor(mrd[31:16]), 4'd8, 1'b0, 64'b0, 1'b1, CSC)
                     end
-                end else if (!mrd[44] && mrd[43:40] inside {4'h1, 4'h5, 4'h9}) begin st <= SHUT; stop_vector <= 32'h100; end
+                end else if (!mrd[44] && mrd[43:40] inside {4'h1, 4'h5, 4'h9}) begin
+                    task_kind <= sop == SY_CALLF ? TK_CALL : TK_JUMP;
+                    if (cpl > mrd[46:45] || nsel[1:0] > mrd[46:45]) `RAISE(8'd13, sel_err(nsel, 0))
+                    else if (!mrd[47]) `RAISE(8'd11, sel_err(nsel, 0))
+                    else if (mrd[43:40] == 5) begin nsel <= mrd[31:16]; st <= T_LOOKUP; end
+                    else st <= T_CHECK;
+                end
                 else if (!mrd[44]) `RAISE(8'd13, sel_err(nsel, 0))
                 else if (!mrd[43] || (mrd[42] ? mrd[46:45] > cpl : nsel[1:0] > cpl || mrd[46:45] != cpl)) `RAISE(8'd13, sel_err(nsel, 1'b0))
                 else if (!mrd[47]) `RAISE(8'd11, sel_err(nsel, 1'b0))
@@ -1116,6 +1175,107 @@ module p6_sys
             end
 
             // --------------------------------------------------------------
+            // Hardware task switching. A gate checks its own DPL before
+            // entering here. A direct far transfer checks the TSS DPL.
+            T_BACK: begin nsel <= mrd[15:0]; st <= T_LOOKUP; end
+            T_LOOKUP: if (nsel[15:3] == 0 || nsel[2] || !in_table(nsel))
+                          `RAISE(task_kind == TK_RETURN ? 8'd10 : 8'd13, sel_err(nsel, ext))
+                      else `ACCESS(gsel, 4'd8, 1'b0, 64'd0, 1'b1, T_CHECK)
+            T_CHECK: begin
+                if (nsel[2] || mrd[44] || mrd[42:40] != (task_kind == TK_RETURN ? 3'd3 : 3'd1))
+                    `RAISE(task_kind == TK_RETURN ? 8'd10 : 8'd13, sel_err(nsel, ext))
+                else if (!mrd[47]) `RAISE(8'd11, sel_err(nsel, ext))
+                else if (dlim(mrd) < (mrd[43] ? 103 : 43)) `RAISE(8'd10, sel_err(nsel, ext))
+                else if (tr_sel[15:3] == 0 || tr_limit < (tss32 ? 103 : 43)) `RAISE(8'd10, sel_err(tr_sel, ext))
+                else begin
+                    new_base <= dbase(mrd); new_limit <= dlim(mrd); new_access <= mrd[47:40] | 8'h02;
+                    new32 <= mrd[43]; ti <= mrd[43] ? 0 : 1;
+                    incoming[15] <= 0; incoming[16] <= 0; incoming[18] <= 0;
+                    task_error <= task_kind == TK_INT && !hw && !swi && has_err(vec);
+                    st <= T_READ;
+                end
+            end
+            T_READ: `ACCESS(new_base + task_offset(new32, ti), new32 && ti < 11 ? 4'd4 : 4'd2, 1'b0, 64'd0, 1'b1, T_NEXT)
+            T_NEXT: begin
+                incoming[ti] <= !new32 && ti >= 3 && ti <= 10 ? {16'hffff, mrd[15:0]} : mrd[31:0];
+                if (ti == (new32 ? 18 : 17)) begin ti <= 1; st <= T_SAVE; end
+                else begin ti <= !new32 && ti == 14 ? 17 : ti + 1; st <= T_READ; end
+            end
+            T_SAVE: begin
+                ti <= ti + 1;
+                `ACCESS(tr_base + task_offset(tss32, ti), tss32 && ti < 11 ? 4'd4 : 4'd2,
+                        1'b1, {32'd0, saved_value}, 1'b1, ti == (tss32 ? 16 : 14) ? T_LINK : T_SAVE)
+            end
+            T_LINK: if (task_nested)
+                        `ACCESS(new_base, 4'd2, 1'b1, {48'd0, tr_sel}, 1'b1, T_BUSY)
+                    else `ACCESS(descriptor(tr_sel) + 5, 4'd1, 1'b1, {56'd0, tr_access & 8'hfd}, 1'b1, T_BUSY)
+            T_BUSY: if (task_kind == TK_RETURN) st <= T_INSTALL;
+                    else `ACCESS(gsel + 5, 4'd1, 1'b1, {56'd0, new_access}, 1'b1, T_INSTALL)
+            T_INSTALL: begin
+                // Later selector faults belong to the new task. The
+                // descriptor accesses run under its page tables.
+                old_ip <= reip; reip <= incoming[1];
+                tr_sel <= nsel; tr_base <= new_base; tr_limit <= new_limit;
+                tr_access <= new_access; tss32 <= new32; cr0[3] <= 1;
+                if (new32 && cr0[31]) begin cr3 <= incoming[0]; tlb_flush <= 1; end
+                if (task_kind == TK_RETURN) nmi_blk <= 0;
+                dr7[7:0] <= dr7[7:0] & 8'haa;
+                eflh <= task_flags[31:14] & 18'hfd; iopl <= task_flags[13:12];
+                ifl <= task_flags[9]; tf <= task_flags[8]; nfl <= task_flags;
+                cpl <= task_flags[17] ? 3 : incoming[12][1:0];
+                ldt_sel <= incoming[17][15:0]; ldt_limit <= 0;
+                for (int i = 0; i < 6; i++) sel[i] <= incoming[11+i][15:0];
+                ti <= 3; tsi <= 0; st <= T_REGS;
+            end
+            T_REGS: if (ti == 10) st <= T_LDT; else ti <= ti + 1;
+            T_LDT: if (ldt_sel[15:2] == 0) st <= T_SEG;
+                   else if (ldt_sel[2] || !in_table(ldt_sel)) `RAISE(8'd10, sel_err(ldt_sel, ext))
+                   else `ACCESS(descriptor(ldt_sel), 4'd8, 1'b0, 64'd0, 1'b1, T_LDTC)
+            T_LDTC: if (mrd[44:40] != 2 || !mrd[47]) `RAISE(8'd10, sel_err(ldt_sel, ext))
+                    else begin ldt_base <= dbase(mrd); ldt_limit <= dlim(mrd); st <= T_SEG; end
+            T_SEG: if (vm) begin
+                       base[tsi] <= {12'd0, task_sel, 4'd0}; slim[tsi] <= 32'hffff;
+                       sattr[tsi] <= 4'b0011; sdpl[tsi] <= 3; sconf[tsi] <= 0;
+                       cs32 <= 0; ss32 <= 0; st <= T_ADV;
+                   end else if (task_sel[15:2] == 0 && tsi != 1 && tsi != 2) begin
+                       base[tsi] <= 0; slim[tsi] <= 0; sattr[tsi] <= 0;
+                       sconf[tsi] <= 0; sdpl[tsi] <= 0; st <= T_ADV;
+                   end else if (task_sel[15:2] == 0 || !in_table(task_sel))
+                       `RAISE(8'd10, sel_err(task_sel, ext))
+                   else `ACCESS(descriptor(task_sel), 4'd8, 1'b0, 64'd0, 1'b1, T_SEGC)
+            T_SEGC: begin
+                if (!mrd[44] ||
+                    (tsi == 1 && (!mrd[43] || (mrd[42] ? mrd[46:45] > cpl : mrd[46:45] != cpl))) ||
+                    (tsi == 2 && (mrd[43] || !mrd[41] || mrd[46:45] != cpl || task_sel[1:0] != cpl)) ||
+                    (tsi != 1 && tsi != 2 && ((mrd[43] && !mrd[41]) ||
+                     (!(mrd[43] && mrd[42]) && (task_sel[1:0] > mrd[46:45] || cpl > mrd[46:45])))))
+                    `RAISE(8'd10, sel_err(task_sel, ext))
+                else if (!mrd[47]) `RAISE(tsi == 2 ? 8'd12 : 8'd11, sel_err(task_sel, ext))
+                else begin
+                    base[tsi] <= dbase(mrd); slim[tsi] <= dlim(mrd); sattr[tsi] <= dattr(mrd);
+                    sdpl[tsi] <= mrd[46:45]; sconf[tsi] <= mrd[43] && mrd[42];
+                    if (tsi == 1) cs32 <= mrd[54];
+                    if (tsi == 2) ss32 <= mrd[54];
+                    if (mrd[40]) st <= T_ADV;
+                    else `ACCESS(descriptor(task_sel) + 5, 4'd1, 1'b1, {56'b0, mrd[47:41], 1'b1}, 1'b1, T_ADV)
+                end
+            end
+            T_ADV: if (tsi == 5) st <= T_LIMIT; else begin tsi <= tsi + 1; st <= T_SEG; end
+            T_LIMIT: if (incoming[1] > slim[1]) `RAISE(8'd13, 32'd0)
+                     else if (!task_error) st <= T_END;
+                     else if (stack_fault(new32 ? -32'd4 : -32'd2, new32 ? 8'd4 : 8'd2, 1)) `RAISE(8'd12, 32'd0)
+                     else begin
+                         nesp <= spv(new32 ? -32'd4 : -32'd2);
+                         `ACCESS(stk(new32 ? -32'd4 : -32'd2), new32 ? 4'd4 : 4'd2, 1'b1, {32'd0, err}, cpl != 3, T_END)
+                     end
+            T_END: begin
+                go_la <= base[1] + incoming[1]; st <= DONE; dlv <= 0;
+                task_trap <= incoming[18][0]; switching <= 1;
+                ev <= task_kind != TK_INT ? 2'd1 : hw ? 2'd3 : 2'd2;
+                ev_eip <= task_kind == TK_INT && swi ? rnext : old_ip;
+                ev_vec <= vec; ev_err <= err;
+            end
+
             DTR: begin
                 if (rcode[9:4] == V_SLDT[9:4]) ; // descriptor store completed
                 else if (sop == SY_LGDT) begin gdt_limit <= mrd[15:0]; gdt_base <= wide ? mrd[47:16] : {8'b0, mrd[39:16]}; end
@@ -1134,7 +1294,7 @@ module p6_sys
                 if (mrd[44] || (mrd[43:40] & 4'b0111) != 4'b0001 || mrd[41]) `RAISE(8'd13, sel_err(nsel, 1'b0))
                 else if (!mrd[47]) `RAISE(8'd11, sel_err(nsel, 1'b0))
                 else begin
-                    tr_sel <= nsel; tss32 <= mrd[43]; tr_base <= dbase(mrd); tr_limit <= mrd[55] ? {mrd[51:48], mrd[15:0], 12'hfff} : {12'b0, mrd[51:48], mrd[15:0]};
+                    tr_access <= mrd[47:40] | 8'h02; tr_sel <= nsel; tss32 <= mrd[43]; tr_base <= dbase(mrd); tr_limit <= mrd[55] ? {mrd[51:48], mrd[15:0], 12'hfff} : {12'b0, mrd[51:48], mrd[15:0]};
                     // the descriptor becomes busy
                     `ACCESS(gsel + 32'd5, 4'd1, 1'b1, {56'b0, mrd[47:42], 1'b1, mrd[40]}, 1'b1, DONE)
                     ev <= 1; ev_eip <= reip;
@@ -1154,6 +1314,7 @@ module p6_sys
             cpl <= rst_sys.user ? 2'd3 : 2'd0;
             sel <= rst_sys.sel; sconf <= '0; slim <= rst_sys.limit; sattr <= rst_sys.attr;
             for (int s = 0; s < 6; s++) sdpl[s] <= rst_sys.sel[s][1:0];
+            task_trap <= 0; switching <= 0; tr_access <= 0;
             tr_sel <= 0; ldt_sel <= 0; tss32 <= 0; io_port <= 0;
             ldt_base <= 0; ldt_limit <= 0; gdt_base <= 0; idt_base <= 0; tr_base <= 0; gdt_limit <= POWER_ON ? 16'hffff : 0;
             idt_limit <= POWER_ON ? 16'hffff : rst_sys.cs32 ? 16'h0 : 16'h3ff;
