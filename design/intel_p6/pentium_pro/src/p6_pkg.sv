@@ -182,7 +182,7 @@ package p6_pkg;
     // x87 environment and state: V_SYS | V_FENV | {load, all registers} << 4
     // Scalar I/O uses the low nibble above the environment operation
     // 180h. {port in DX, output, size (1 byte, 2 word, 3 dword)}.
-    localparam logic [9:0] V_IO = 10'h180;
+    localparam logic [9:0] V_IO = 10'h180, V_STRIO = 10'h1a0;
     localparam logic [9:0] V_FENV = 10'h80;
     // Segment loads and far transfers. The operand is in T0, a selector also in
     // T1; `d.sz` of the micro-op is the operand size

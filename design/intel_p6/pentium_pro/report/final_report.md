@@ -270,3 +270,8 @@ The ROM enters protected mode and halts at F012Bh. All 74 directed images
 passed with the transaction bus, including last-branch recording, branch
 stepping, scalar I/O and user-mode TSS bitmap checks. Both package sizes
 passed lint. The 512 KiB configuration has no reset timing result yet.
+
+The bus build passed 78 images after adding INS and OUTS. The additional
+tests cover zero-count REP, reverse traversal, an unaligned transfer spanning
+two lines, 16-bit index wrap, and an OUTS segment fault before a port write.
+The decoder comparison and the RAT, RS and ROB control proofs passed.

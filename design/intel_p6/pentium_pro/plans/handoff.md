@@ -31,7 +31,7 @@ repository; these historical measurements predate the latest system changes.
 
 ## Remaining work
 
-1. Task switching, string I/O, virtual interrupt extensions and memory types.
+1. Task switching, virtual interrupt extensions and memory types.
 2. Verify x87 rounding, unmasked responses and latency against hardware. FXCH takes a sequencer clock.
 3. External pin timing, error signaling and interrupt acknowledge.
 4. Local APIC, machine check and remaining PMU events.

@@ -66,7 +66,7 @@ module p6_sys
     input  logic          df,
     // Registers, only written while nothing is in the engine
     /* verilator lint_off UNUSEDSIGNAL */
-    input  logic [31:0]   eax, ecx, edx,
+    input  logic [31:0]   eax, ecx, edx, esi, edi,
     input  logic [1:0]    insns, uops, branches,
     input  logic [31:0]   esp, t0, t1,           // t1 holds a selector
     /* verilator lint_on UNUSEDSIGNAL */
@@ -131,7 +131,7 @@ module p6_sys
         POPC, RCS, ROUT, RSS, RACC1, RACC2, RET,
         DTR, LDTR, TRD, CPU_WRITE, DONE, SHUT, HALT, RSSC,
         SEG, SEGD, SEGC, FAR, FARD, FARP, FARC, RINT, RPUSH, RDONE,
-        FTAG, FENV, FENVD, FREG, FREGD, FREGH, FEND, VMSP, VMDS, VMGS, VMPUSH, MATH, IO_MAP, IO_BITS, IO_ACCESS
+        FTAG, FENV, FENVD, FREG, FREGD, FREGH, FEND, VMSP, VMDS, VMGS, VMPUSH, MATH, IO_MAP, IO_BITS, IO_ACCESS, IO_MEM, IO_INDEX, IO_COUNT
     } st_t;
     st_t st, ret;
 
@@ -259,7 +259,15 @@ module p6_sys
     assign io_v = st == IO_ACCESS;
     assign io_size = rcode[1:0] - 1;
     assign io_write = rcode[2];
-    assign io_wdata = eax;
+    logic io_string, io_rep;
+    logic [31:0] io_offset, io_count;
+    logic [3:0] io_bytes;
+    assign io_string = rcode[9:4] == V_STRIO[9:4] && rcode[3];
+    assign io_wdata = io_string ? mrd[31:0] : eax;
+    assign io_bytes = 4'd1 << io_size;
+    assign io_count = ra16 ? {16'b0, ecx[15:0]} : ecx;
+    assign io_offset = io_write ? (ra16 ? {16'b0, esi[15:0]} : esi) :
+                                  (ra16 ? {16'b0, edi[15:0]} : edi);
     assign bitmap_offset = {1'b0, mrd[15:0]} + {4'b0, io_port[15:3]};
     assign port_mask = (io_size == 0 ? 16'h1 : io_size == 1 ? 16'h3 : 16'hf) << io_port[2:0];
     logic [35:12] mpa;
@@ -497,7 +505,14 @@ module p6_sys
         if (st == SEGC && sop == SY_POPSR) begin reg_we = 1; reg_d = spv(osize); end
         if (st == SEGC && sop == SY_LSEG) begin reg_we = 1; reg_r = rdst; reg_d = t0; reg_w16 = !wide; end
         if (st == FARC && sop == SY_CALLF) reg_we = 1;
-        if (io_v && io_ready && !io_write) begin
+        if (st == IO_INDEX) begin
+            reg_we = 1; reg_r = io_write ? 6 : 7; reg_w16 = ra16;
+            reg_d = df ? io_offset - 32'(io_bytes) : io_offset + 32'(io_bytes);
+        end
+        if (st == IO_COUNT) begin
+            reg_we = 1; reg_r = 1; reg_w16 = ra16; reg_d = io_count - 1;
+        end
+        if (io_v && io_ready && !io_write && !io_string) begin
             reg_we = 1; reg_r = 0;
             reg_d = io_size == 0 ? {eax[31:8], io_rdata[7:0]} :
                     io_size == 1 ? {eax[31:16], io_rdata[15:0]} : io_rdata;
@@ -570,6 +585,11 @@ module p6_sys
                 sti_shadow <= 0; hw <= 0;
                 io_port <= code[3] ? edx[15:0] : {8'b0, port_imm};
                 rcode <= code; reip <= eip; rnext <= next; rdst <= dst; wide <= osz == 2; rseg <= oseg; ra16 <= a16; dlv <= 0; swi <= 0; st <= DRAIN;
+                io_rep <= port_imm[0];
+                if (code[9:4] == V_STRIO[9:4] && code[3]) begin
+                    rseg <= code[2] ? port_imm[4:2] : 3'd0;
+                    ra16 <= port_imm[1];
+                end
                 if (code == {2'b0, 8'd14}) begin cr2 <= f_cr2; pf_err <= f_err; end
             end
             DRAIN: if (sb_empty) begin st <= START; forget <= 1; end
@@ -585,9 +605,10 @@ module p6_sys
                 default: begin                   // system instructions
                     st <= DONE; go_la <= base[1] + rnext; ev <= 1; ev_eip <= reip;
                     if (rcode >= V_MATH) begin ev <= 0; st <= MATH; end
-                    else if (rcode[9:4] == V_IO[9:4] && |rcode[1:0]) begin
+                    else if (io_string && io_rep && io_count == 0) ;
+                    else if (io_string || (rcode[9:4] == V_IO[9:4] && |rcode[1:0])) begin
                         ev <= 0;
-                        if (!cr0[0] || (!vm && cpl <= iopl)) st <= IO_ACCESS;
+                        if (!cr0[0] || (!vm && cpl <= iopl)) st <= io_string ? IO_MEM : IO_ACCESS;
                         else if (!tss32 || tr_limit < 103) `RAISE(8'd13, 32'd0)
                         else `ACCESS(tr_base + 102, 4'd2, 1'b0, 64'd0, 1'b1, IO_MAP)
                     end
@@ -680,8 +701,26 @@ module p6_sys
             IO_MAP: if (32'(bitmap_offset) + 1 > tr_limit) `RAISE(8'd13, 32'd0)
                     else `ACCESS(tr_base + 32'(bitmap_offset), 4'd2, 1'b0, 64'd0, 1'b1, IO_BITS)
             IO_BITS: if (|(mrd[15:0] & port_mask)) `RAISE(8'd13, 32'd0)
-                     else st <= IO_ACCESS;
-            IO_ACCESS: if (io_ready) begin ev <= 1; st <= DONE; end
+                     else st <= io_string ? IO_MEM : IO_ACCESS;
+            IO_MEM: begin
+                if (seg_fault(io_offset, slim[rseg], sattr[rseg], !io_write, 8'(io_bytes)))
+                    `RAISE(rseg == 2 ? 8'd12 : 8'd13, 32'd0)
+                else if (io_write) `ACCESS(base[rseg] + io_offset, io_bytes, 1'b0, 64'd0, cpl != 3, IO_ACCESS)
+                else st <= IO_ACCESS;
+            end
+            IO_ACCESS: if (io_ready) begin
+                if (!io_string) begin ev <= 1; st <= DONE; end
+                else if (io_write) st <= IO_INDEX;
+                else `ACCESS(base[rseg] + io_offset, io_bytes, 1'b1, {32'd0, io_rdata}, cpl != 3, IO_INDEX)
+            end
+            // Commit the index and counter only after the transfer. Restart
+            // the same instruction between iterations for precise interrupts.
+            IO_INDEX: if (io_rep) st <= IO_COUNT;
+                      else begin ev <= 1; st <= DONE; end
+            IO_COUNT: begin
+                if (io_count != 1) go_la <= base[1] + reip;
+                ev <= 1; st <= DONE;
+            end
             MATH: if (math_done) begin ev <= 1; st <= DONE; end
             CPU_WRITE: if (cpu_reg == (rcode == V_CPUID ? 3 : 2)) begin
                 ev <= 1; st <= DONE;

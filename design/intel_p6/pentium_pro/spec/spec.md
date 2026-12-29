@@ -39,8 +39,13 @@ device accepts one transfer of 1, 2 or 4 bytes (`io_size` is log2 of bytes).
 An input updates only the selected low bytes of EAX. After draining older
 stores, the sequencer checks the permission bitmap in the 32-bit TSS when
 CPL exceeds IOPL or the processor is in virtual-8086 mode. A missing or
-denied permission raises #GP before the device sees a request. INS and OUTS,
-including their repeat forms, remain open.
+denied permission raises #GP before the device sees a request. INS and OUTS reuse the same
+permission check and perform one transfer per sequencer invocation. INS uses
+ES:DI or ES:EDI. OUTS uses the selected source segment. A completed transfer
+updates the index according to DF and decrements the repeat count when present.
+Each remaining iteration restarts at the same EIP. INS checks the segment
+before accessing the port. A paging fault on the destination can occur after
+the port read.
 
 ## Pipeline
 

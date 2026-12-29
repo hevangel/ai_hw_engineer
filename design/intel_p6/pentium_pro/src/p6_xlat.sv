@@ -61,6 +61,10 @@ module p6_xlat
             // ASSUMPTION P13: a page fault in the middle leaves the registers
             // already read changed; ESP is not, so that POPA can be repeated
             8'h61: l = L_POPA;
+            [8'h6c:8'h6f]: begin
+                l = L_SYS;
+                flt = V_STRIO | {6'b0, 1'b1, x.op[1], !x.op[0] ? 2'd1 : x.os ? 2'd3 : 2'd2};
+            end
             8'h68, 8'h6a: l = L_PUSHI;
             8'h69, 8'h6b: l = m ? L_IMULI_M : L_IMULI;
             [8'h70:8'h7f]: begin l = L_JCC; br = 1; direct = 1; end

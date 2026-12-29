@@ -174,6 +174,9 @@ module p6_flow_ref
                 for (int i = 0; i < 8; i++) if (i != 3) put(RA(P_LD, R(5'(7 - i), v), v, R(ESP, sw), 32'(i) << v, 3'd2));
                 put(SP(32'd8 << v));
             end
+            [8'h6c:8'h6f]:
+                put(F({17'b0, x.seg, !x.as, |x.rep, 6'h1a, 1'b1, x.op[1],
+                       x.op[0] ? (x.os ? 2'd3 : 2'd2) : 2'd1}));
             8'h68, 8'h6a: push(v, SI(im));
             8'h69, 8'h6b: begin src(v); put(I(P_0, X_IMUL, X(x.rg, v), E, im, v, FA, 0)); end
             [8'h70:8'h7f]: jump({3'b100, x.op[3:0]}, no, cond_fr(x.op[3:1]));

@@ -37,7 +37,7 @@ module p6_ooo
     input  logic [31:0]   sy_d,
     input  logic          sy_fwe,
     input  logic [5:0]    sy_f,
-    output logic [31:0]   sy_eax, sy_ecx, sy_edx,
+    output logic [31:0]   sy_eax, sy_ecx, sy_edx, sy_esi, sy_edi,
     output logic [31:0]   sy_esp, sy_t0, sy_t1,
     output logic [5:0]    sy_af,
     input  logic          fp_ne,

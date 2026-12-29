@@ -282,3 +282,24 @@ for action in ("allow", "deny", "short"):
           ("cmp ax,0xffff; jne bad; cmp dword ptr [esp],0x5105" if allowed else
            "cmp dword ptr [esp],0; jne bad; cmp dword ptr [esp+4],0x5100")
           + "; jne bad; hlt; bad: ud2", gate=0xee if allowed else 0x8e)
+
+# String I/O uses the same delayed port. With DF set, OUTSW finishes
+# with the low word, then REP INSW writes it on both sides of a line.
+image("io_repeat", "mov edx,0x1234; mov esi,0x6002; mov ecx,2; std; "
+      ".byte 0xf3,0x66,0x6f; cmp esi,0x5ffe; jne bad; test ecx,ecx; jnz bad; "
+      "cld; mov edi,0x641f; mov ecx,2; .byte 0xf3,0x66,0x6d; "
+      "cmp edi,0x6423; jne bad; test ecx,ecx; jnz bad; "
+      "cmp dword ptr [0x641f],0x56785678; jne bad; hlt; bad: ud2", 13, "ud2")
+image("io_wrap", "mov edx,0x80; mov al,0x37; out dx,al; mov edi,0x1234ffff; "
+      "mov ecx,0x43210001; .byte 0xf3,0x67,0x6c; cmp edi,0x12340000; jne bad; "
+      "cmp ecx,0x43210000; jne bad; cmp byte ptr [0xffff],0x37; jne bad; "
+      ".byte 0x67,0x6c; cmp edi,0x12340001; jne bad; cmp byte ptr [0],0x37; "
+      "jne bad; hlt; bad: ud2", 13, "ud2")
+image("io_outs", "mov edx,0x80; mov esi,0x6000; .byte 0x6f; "
+      "cmp esi,0x6004; jne bad; in eax,dx; cmp eax,0x12345678; jne bad; "
+      "xor ecx,ecx; mov esi,0; .byte 0xf3,0x6e; test esi,esi; jnz bad; "
+      "in eax,dx; cmp eax,0x12345678; jne bad; hlt; bad: ud2", 13, "ud2")
+image("io_str_fault", "mov eax,0x38; mov ds,ax; mov esi,0x10; "
+      "mov edx,0x80; mov ecx,2; .byte 0xf3,0x6e", 13,
+      "cmp dword ptr [esp],0; jne bad; cmp esi,0x10; jne bad; cmp ecx,2; jne bad; "
+      "hlt; bad: ud2")
