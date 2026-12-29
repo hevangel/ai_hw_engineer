@@ -1,6 +1,6 @@
 # Report: intel_43202
 
-**The processor bus, the address unit, the context registers and the units for integers and floating point exist in RTL (up to stage 8 of the [joint plan](../../intel_43201/plans/implementation_plan.md)). With the 43201 they run programs of all data operators and 33 object operators, CALL and RETURN included, with context-level fault handlers and trace events; see the [43201 report](../../intel_43201/report/final_report.md) for those tests. The timers and pads do not exist yet, and 25 object operators have no microprogram. No outside source was available to check the bus against; its partner, the 43204, is from this project. Object addressing agrees with the AdaPX emulator, which was written from the same manual. No real Release 3.2 code was available.**
+**The processor bus, the address unit, the context registers and the units for integers and floating point exist in RTL (stage 8 of the [joint plan](../../intel_43201/plans/implementation_plan.md), and most of stage 9). With the 43201 they run programs of all data operators and 42 object operators, CALL and RETURN, the port operators and process switching included, with context-level fault handlers and trace events; see the [43201 report](../../intel_43201/report/final_report.md) for those tests. The timers and pads do not exist yet, and 3 object operators have no microprogram. No outside source was available to check the bus against; its partner, the 43204, is from this project. Object addressing agrees with the AdaPX emulator, which was written from the same manual. No real Release 3.2 code was available.**
 
 ## Results
 
@@ -18,7 +18,7 @@ Command: `scripts/run_all.sh` (about four minutes on four CPUs). Tools: Verilato
 | Floating-point unit, seeds 43202 to 43204 | 110,980 cases a seed, about 32,500 of them faults, compared with their exceptional result and Inexact Result bit, 0 failures. Longest operation 75 clocks |
 | Floating-point model against the host's x87 unit | 983,144 cases of 62 operators, 0 errors |
 | Formal, prove and cover | Pass |
-| Synthesis, Yosys generic | Bus master 1,086 cells, monitor 143, address unit 17,315 with its caches, integer unit 6,560, floating-point unit 12,797, context 1,841, rest of the execution block 11,936. No latches, no signal with two drivers |
+| Synthesis, Yosys generic | Bus master 1,086 cells, monitor 143, address unit 17,321 with its caches, integer unit 6,560, floating-point unit 12,800, context 1,841, rest of the execution block 12,860. No latches, no signal with two drivers |
 
 ## What the tests cover
 

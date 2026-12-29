@@ -47,9 +47,9 @@ class Ports:
     def set_field(self, s, offset, value, size=2):
         self.unit.part(s, "DP", offset & 0xFFFF, size, True, value)
 
-    def port_lock(self, s, code):
+    def port_lock(self, s, code, word=None):
         """Object Locking by the processor [pp.9-9, 10-63]."""
-        word = self.field(5, 2) & 0xFF00 | 1
+        word = self.field(5, 2) & 0xFF00 | 1 if word is None else word
         for _ in range(RETRIES + 1):
             old = self.unit.part(s, "DP", 0, 2, False, half=1)
             free = not old & 3

@@ -110,6 +110,9 @@ class Alone(gdp_switch.Switching):
     def __init__(self, unit):
         self.unit, self.events, self.process_status = unit, set(), 0
 
+    def enter_context(self):
+        pass                                           # AdaPX does this in the step that runs the next one
+
     def save_context(self):
         at = self.unit.s[0].data
         for offset, value in zip((2, 4, 6), self.registers):

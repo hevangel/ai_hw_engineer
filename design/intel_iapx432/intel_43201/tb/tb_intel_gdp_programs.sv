@@ -11,7 +11,7 @@ module tb_intel_gdp_programs #(
     parameter int unsigned OBJECT_ENTRIES = 8,
     parameter int unsigned TABLE_ENTRIES  = 4
 );
-    localparam int unsigned Image = 'h12000;
+    localparam int unsigned Image = 'h13000;
     localparam int unsigned Limit = 200000; // clocks for one instruction
 
     logic clk = 1'b0, rst_n = 1'b0;
@@ -257,7 +257,7 @@ module tb_intel_gdp_programs #(
                 numbers(14, v);
                 read_accesses(v[13][31:0]);
                 waited = 0;
-                fault  = v[5][0];
+                fault  = v[5][0] || v[5][1];   // 2: idle, no process to run
                 // A stop shows one clock after the start is accepted.
                 do begin
                     @(negedge clk);
@@ -271,7 +271,7 @@ module tb_intel_gdp_programs #(
                 check(sp == v[1][15:0], $sformatf("stack pointer %h, expected %h", sp, v[1][15:0]));
                 check(tos_valid == v[2][0] && (!tos_valid || tos == v[3][15:0]),
                       $sformatf("top of stack %b %h, expected %b %h", tos_valid, tos, v[2][0], v[3][15:0]));
-                if (fault) begin
+                if (v[5][0]) begin
                     check(fault_code == v[6][15:0], $sformatf("fault code %h, expected %h", fault_code, v[6][15:0]));
                     check({fault_selector, fault_disp} == {v[7][15:0], v[8][15:0]},
                           $sformatf("fault place %h %h, expected %h %h", fault_selector, fault_disp, v[7][15:0], v[8][15:0]));

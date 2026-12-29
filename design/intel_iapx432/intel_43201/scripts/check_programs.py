@@ -26,6 +26,7 @@ import gdp_image as img                                # noqa: E402
 import gdp_port                                        # noqa: E402
 import gdp_space as space                              # noqa: E402
 import gdp_storage                                     # noqa: E402
+import gdp_switch                                      # noqa: E402
 
 U32 = C.c_uint32
 
@@ -51,22 +52,30 @@ MOVES = {"CALL", "CALL_THRU_DOMAIN", "RET"}
 ENTERS = MOVES | {"RET_FAULT", "ENTER_ENV_1", "ENTER_ENV_2", "ENTER_ENV_3"}   # load the environments again
 
 
-TWO_OPCODES = {"SET_PRCS_MODE"}
-CONTEXTS = [(img.CONTEXT, 0x410)] + [(img.SYSTEM_OBJECT[f"CONTEXT{k}"][1], img.CONTEXT_ROOM[0])
-                                     for k in range(1, img.CONTEXTS + 1)]
+PROCESSES = [img.PROCESS] + [img.READY_OBJECT[f"P{k}"][1] for k in range(2)]
+CARRIERS = [img.OBJECT["CARRIER"][1]] + [img.READY_OBJECT[f"C{k}"][1] for k in range(2)]
+TWO_OPCODES = {"SET_PRCS_MODE", "SEND", "RECEIVE", "SEND_PRCS"}
+READY_CONTEXTS = [img.READY_OBJECT[f"X{k}"][1] for k in range(2)]
+CONTEXTS = [(base, 0x100) for base in READY_CONTEXTS] + [(img.CONTEXT, 0x410)] + \
+    [(img.SYSTEM_OBJECT[f"CONTEXT{k}"][1], img.CONTEXT_ROOM[0]) for k in range(1, img.CONTEXTS + 1)]
 DESCRIPTORS = [img.DIRECTORY + 16 * d for d in range(16)] + [img.OBJECTS + 16 * k for k in range(16)] + [img.PROCESSORS + 16] + \
     [0x4000 + 16 * t for t in range(len(space.TABLES) * space.ENTRIES)] + [img.SYSTEM + 16 * k for k in range(1, img.SYSTEM_ENTRIES)] + \
     [img.HEAP_AT + 16 * k for k in range(1, img.HEAP_ENTRIES)]
 
 
-def comparable(ram, current):
+def comparable(ram, current, switched=False):
     """Memory without what is not defined: Accessed and Altered, and what lies above the stack of each
-    context. After a RETURN the whole data part of the context is unused."""
+    context. After a RETURN the whole data part of the context is unused. current is the context of the
+    first process; each of the other processes has one context, always in use."""
     r = bytearray(ram)
     for at in DESCRIPTORS:
         r[at] &= 0x3F
+    for process in PROCESSES:
+        r[process + 22:process + 26] = bytes(4)        # process clock, B67
+        if switched:
+            r[process + 20] &= ~0x40                   # AdaPX leaves Trace Enable as it was at a binding (B77)
     for base, room in CONTEXTS:
-        sp = int.from_bytes(r[base + 2:base + 4], "little") if base <= current else 0
+        sp = int.from_bytes(r[base + 2:base + 4], "little") if base <= current or base in READY_CONTEXTS else 0
         r[base + sp:base + room] = bytes(max(room - sp, 0))
     for name, (_, fence, _, _, kind) in {**img.OBJECT, **img.SYSTEM_OBJECT}.items():
         if kind == 7:
@@ -76,6 +85,8 @@ def comparable(ram, current):
 
 def flushed(c):
     """Our memory with what the context cache holds."""
+    if c.unit.s[0] is None:                            # idle: everything has gone to memory
+        return bytearray(c.unit.memory.ram)
     r, base = bytearray(c.unit.memory.ram), c.unit.s[0].data
     for k, v in ((2, c.sp), (4, c.dai), (6, c.ip)):
         r[base + k:base + k + 2] = v.to_bytes(2, "little")
@@ -113,7 +124,7 @@ def different_rule(ins, c):
         return "allocation level changed by the program: AdaPX writes the level of the new context"        # B48
     if ins.get("name") == "RETRIEVE_TYPE_DEF" and c.unit.s[8] is not None and c.unit.s[8].interconnect:
         return "type definition of an interconnect object: no rule in the manual"     # B59
-    if ins.get("name") in core.OBJECT and ins["name"] not in ENTERS:
+    if ins.get("name") in core.OBJECT and ins["name"] not in ENTERS and c.unit.s[0] is not None:
         fence = c.unit.s[0].access                     # AdaPX has no registers for the environments: B50
         if any(a[1] and fence - 32 <= a[3] < fence - 16 for a in c.unit.log):
             return "descriptor of an environment changed without entering it"
@@ -157,8 +168,8 @@ def compare_area(c, ins, ours, theirs, kinds):
     if code == 0x0020 and mine[5] != other[5]:
         kinds["0020: AdaPX has no memory destination"] += 1
         mine[5] = other[5]
-    if ins["name"] in ("SET_PRCS_MODE", *gdp_port.NAMES) and \
-            code in (0x005F, 0x0200, 0x0204, 0x0205, 0x0206, 0x0207, 0x0208, 0x0209, 0x020A, 0x020C):
+    if ins["name"] in ("SET_PRCS_MODE", *gdp_port.NAMES, *gdp_switch.NAMES) and \
+            code in (0x005F, 0x0200, 0x0201, 0x0204, 0x0205, 0x0206, 0x0207, 0x0208, 0x0209, 0x020A, 0x020C):
         mine[10:] = other[10:]                         # AdaPX names no selector
     data = code < 4
     if code in (core.DOMAIN_INDEX, 0x0020, 0x0400, 0x7880, 0x3880) or code & 0x8040 == 0x8040:
@@ -191,6 +202,7 @@ def compare_area(c, ins, ours, theirs, kinds):
 
 def run_program(p, lib, kinds, names, errors, limit):
     c, other = p.replay(), AdaPX(lib, p.image, p.start)
+    switched, main = False, img.CONTEXT            # the context of the first process
     first, done = {b.base: bytes(p.image.ram[b.base:b.base + b.size]) for b in p.codes.values()}, 0
     visits = collections.Counter()
     while done < limit:
@@ -201,10 +213,25 @@ def run_program(p, lib, kinds, names, errors, limit):
             break
         c.unit.log, fault, before = [], None, (c.ip, c.sp)
         code, bottom = None, c.bottom
+        switcher, earlier = None, []
+        sent_away = ins.get("name") == "SEND_PRCS"
         try:
             c.step(ins)
             events = set(c.events)
-            if ins["name"] in core.SEGMENT_BRANCH | MOVES and not traced and not c.fault and c.trace_next \
+            if "bound" in events:
+                # The process has changed. AdaPX binds and executes the first instruction of the new one
+                # in its second step: that instruction is what gets compared from here on.
+                switcher, earlier = ins["name"], [] if traced else [(ins, place)]
+                names[switcher] += 1
+                place = c.unit.s[6].data, c.ip
+                traced, ins = c.trace_next, p.instructions.get(place)
+                if ins is None:
+                    break
+                c.unit.log, before = [], (c.ip, c.sp)
+                bottom = 16
+                c.step(ins)
+                events |= c.events
+            elif ins["name"] in core.SEGMENT_BRANCH | MOVES and not traced and not c.fault and c.trace_next \
                     and c.process_status >> 4 & 3 == 2:
                 following = p.instructions.get((c.unit.s[6].data, c.ip))
                 if following is None:
@@ -228,6 +255,8 @@ def run_program(p, lib, kinds, names, errors, limit):
         if why:
             kinds[why] += 1
             break
+        global AREA
+        AREA = c.unit.s[4].data + 48                   # the fault data area of the process that runs now
         low, zero = c.lowest < bottom, bytes(other.ram[AREA:AREA + 48])
         if ins["name"] in MOVES and not traced and not c.fault and ins.get("fmt"):
             # A CALL starts the stack of the new context: the pops of the caller are no longer seen
@@ -235,10 +264,13 @@ def run_program(p, lib, kinds, names, errors, limit):
             popped = sum(max(z, 2) for p, z in zip(places, ins["row"]["bytes"]) if p not in (1, 2, 3))
             low |= before[1] - popped < bottom
         other.ram[AREA + 18:AREA + 20] = b"\xEE\xEE"
-        put_back = None if traced else chapter_11(p, c, other, ins, place)
+        changed = [chapter_11(p, c, other, i, at) for i, at in earlier + ([] if traced else [(ins, place)])]
         status, ip = other.step()
-        if put_back:
-            other.ram[put_back[0]:put_back[0] + len(put_back[1])] = put_back[1]
+        if "suspended" in events and status == 0:
+            status, ip = other.step()                  # selection and binding, or idle
+        for put_back in changed:
+            if put_back:
+                other.ram[put_back[0]:put_back[0] + len(put_back[1])] = put_back[1]
         entered = other.get(AREA + 18, 2) != 0xEEEE
         if not entered:
             other.ram[AREA:AREA + 48] = zero
@@ -273,14 +305,14 @@ def run_program(p, lib, kinds, names, errors, limit):
         if ins["name"] == "SET_PRCS_MODE" and (code, theirs) in ((0x0057, 0x005F), (0x0208, 0x0201)):
             kinds["SET_PRCS_MODE with another object: AdaPX has its own test"] += 1    # B63, B66
             break
-        if ins["name"] in gdp_port.NAMES and code != theirs and theirs in (0x005F, 0x0201):
+        if ins["name"] in gdp_port.NAMES | gdp_switch.NAMES and code != theirs and theirs in (0x005F, 0x0201):
             kinds["port operator with a malformed object: AdaPX checks its sizes first"] += 1
             break
-        if ins["name"] in gdp_create.NAMES and code in (0x0204, 0x60E0) and theirs in gdp_create.REPAIRABLE:
+        if ins["name"] in gdp_create.NAMES and code in (0x0204, 0x6080, 0x60E0) and theirs in gdp_create.REPAIRABLE:
             kinds["destination that cannot be written: AdaPX looks for storage first"] += 1      # B65
             break
-        if ins["name"] == "ADJ_SP" and code == 0x7880 and code == theirs and comparable(flushed(c), c.unit.s[0].data) \
-                != comparable(other.ram, c.unit.s[0].data):
+        if ins["name"] == "ADJ_SP" and code == 0x7880 and code == theirs and comparable(flushed(c), main) \
+                != comparable(other.ram, main):
             kinds["7880: AdaPX leaves out the pops"] += 1                     # B35
             break
         if ins["name"] in gdp_port.SURROGATES and code != theirs and theirs in (0x0209, 0x020C):
@@ -297,7 +329,7 @@ def run_program(p, lib, kinds, names, errors, limit):
             kinds["stop"] += 1
             break
         if status:
-            if ins["name"] in gdp_port.NAMES:
+            if ins["name"] in gdp_port.NAMES | gdp_switch.NAMES:
                 kinds["port operator with a malformed object: AdaPX checks its sizes first"] += 1
                 break
             if ins["name"] == "AMPLIFY_RIGHTS" and (c.unit.s[8].access_length < 4 or c.unit.s[8].refined):
@@ -329,8 +361,8 @@ def run_program(p, lib, kinds, names, errors, limit):
             for x in c.unit.log:
                 if x[1] and x[4] == 4:
                     other.ram[x[3]:x[3] + 4] = ours[x[3]:x[3] + 4]
-        if ins["name"] in gdp_port.NAMES and code is not None and events & {"forwarded", "receiver waiting",
-                                                                             "sender released"}:
+        if ins["name"] in gdp_port.NAMES | gdp_switch.NAMES and code is not None and (ins["name"] == "SEND_PRCS" or events & {
+                "forwarded", "receiver waiting", "sender released"}):
             kinds["fault of a port operator after it has stored: AdaPX stores nothing then"] += 1
             break
         if code is not None:
@@ -348,13 +380,23 @@ def run_program(p, lib, kinds, names, errors, limit):
             if ours[a:a + 8] != other.ram[a:a + 8]:
                 kinds["allocation fault area after a fault that no resources repair"] += 1
                 other.ram[a:a + 8] = ours[a:a + 8]
-        current = c.unit.s[0].data
+        if c.unit.s[0] is not None and c.unit.s[0].data not in READY_CONTEXTS:
+            main = c.unit.s[0].data
         if code is None and not traced and any(x[1] and img.PROCESS + 48 <= x[3] < img.PROCESS + 96 for x in c.unit.log):
             kinds["operand written into the running process object"] += 1     # not defined [p.6-3]
             break
-        a, b = comparable(ours, current), comparable(other.ram, current)
+        switched = switched or "suspended" in events
+        if sent_away and code is None or switcher == "SEND_PRCS":     # AdaPX keeps its carrier locked (B76)
+            for at in CARRIERS:
+                other.ram[at:at + 2] = ours[at:at + 2]
+        a, b = comparable(ours, main, switched), comparable(other.ram, main, switched)
         if a != b:
             errors.append(f"{where}: {events} memory {[(hex(k), a[k], b[k]) for k in range(len(a)) if a[k] != b[k]][:6]}")
+            break
+        if switcher:
+            names[switcher + " agrees"] += 1
+        if c.halted:
+            names[ins["name"] + " agrees"] += 1
             break
         if ins["name"] in core.OBJECT and not traced:
             names[ins["name"] + " agrees"] += 1

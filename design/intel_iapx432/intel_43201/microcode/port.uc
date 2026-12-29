@@ -1,4 +1,4 @@
-; The conditional and surrogate port operators with the port sub-operators [171860-004 pp.9-50 to 9-58, 10-89
+; The port operators and process switching, with the port sub-operators [171860-004 pp.9-50 to 9-58, 10-89
 ; to 10-98]. Deadline and delay ports need the processor clock of stage 10 and stop the processor.
 ; W0: 0 conditional send, 1 conditional receive, 2 surrogate send, 3 surrogate receive. W1: process status.
 ; W2: the received message, or the surrogate carrier that is still to be forwarded. W3: lock word. W4: message to send or
@@ -42,10 +42,10 @@ p_receive: CALL p_lock
         LD    W9 2 S8 DP 6
         TZ    W9
         BC    F p_r_message
-        LIT   W8 3                      ; empty: whoever waits is a receiver (43202 ledger B69)
+        LIT   W8 1                      ; empty: whoever waits is a receiver (43202 ledger B69)
         TEQ   W0 W8
-        BC    F p_r_empty
-        LD    W8 2 S9 DP 2              ; the surrogate waits
+        BC    T p_r_empty
+        LD    W8 2 S9 DP 2              ; the carrier waits
         LIT   W9 12
         BIC   W8 W9
         ST    W8 2 S9 DP 2
@@ -56,8 +56,11 @@ p_r_empty: LIT W8 0
 p_r_message: CALL p_dequeue
         LIT   W9 1
         TEQ   W0 W9
+        BC    T p_r_context
+        LIT   W9 6
+        TEQ   W0 W9
         BC    F p_r_keep
-        MOV   W2 W4                     ; for the context of a conditional receive
+p_r_context: MOV W2 W4                  ; for the context of the receiver
 p_r_keep: COP  W4
         CALL  p_delete_message
         ST    W8 4 S9 AP 6
@@ -151,7 +154,27 @@ p_f_port: RES S8 W7 1 7 0
         LIT   W14 0
         JMP   p_send
 
-p_finish: LIT W8 2
+p_finish: LIT W8 4
+        TEQ   W0 W8
+        BC    F c_near1
+        JMP   p_bind_or_idle
+c_near1:
+        LIT   W8 5
+        TEQ   W0 W8
+        BC    F c_near2
+        JMP   p_sent
+c_near2:
+        LIT   W8 6
+        TEQ   W0 W8
+        BC    F c_near3
+        JMP   p_received
+c_near3:
+        LIT   W8 7
+        TEQ   W0 W8
+        BC    F c_near4
+        JMP   p_switch
+c_near4:
+        LIT   W8 2
         TEQ   W0 W8
         BC    T p_sg_sent
         LIT   W8 3
@@ -199,15 +222,21 @@ p_start: LD   W6 4 S5 AP 0
         RES   S9 W6 1 8 0
         LIT   W11 0
         RET
-; S8 := the port of access selector W8, with the type right W9 (1 send, 2 receive). W7: its AD.
+; S8 := the port of access selector W8, with the type right W9 (1 send, 2 receive, 3 send process). W7: its AD.
 p_port: SEL   W7 W8 0
         WRS   W8 FAULT_SEL
         TBIT  W7 0
         FAULT F Access_Descriptor_Validity
         LIT   W10 1
         TEQ   W9 W10
-        BC    F p_p_receive
+        BC    F p_p_other
         TBIT  W7 1
+        FAULT F 0x0206
+        JMP   p_p_resolve
+p_p_other: LIT W10 2
+        TEQ   W9 W10
+        BC    T p_p_receive
+        TBIT  W7 3
         FAULT F 0x0206
         JMP   p_p_resolve
 p_p_receive: TBIT W7 2
@@ -501,4 +530,287 @@ p_cl_alone: TBIT W10 0
         OR    W1 W9
 p_cl_second: ST W10 4 S9 AP 2
         MOV   W6 W2
+        RET
+
+        .entry SEND 10-93 read
+        GET   W2 2
+        CALL  p_start
+        MOV   W8 W0
+        LIT   W0 5
+        LIT   W9 1
+        CALL  p_port
+        SEL   W4 W2 0
+        WRS   W2 FAULT_SEL
+        TBIT  W4 0
+        FAULT F Access_Descriptor_Validity
+        RES   S10 W4 0 0 0
+        LVL   W8 S10
+        LVL   W9 S8
+        TLTU  W8 W9
+        FAULT T Level
+        LIT   W8 0
+        WRS   W8 FAULT_SEL
+        LIT   W5 0
+        LIT   W14 0
+        JMP   p_send
+
+        .entry RECEIVE 10-94 read
+        GET   W0 1
+        CALL  p_start
+        MOV   W8 W0
+        LIT   W0 6
+        LIT   W9 2
+        CALL  p_port
+        LIT   W8 0
+        WRS   W8 FAULT_SEL
+        LIT   W14 0
+        JMP   p_receive
+
+        .entry SEND_PRCS 10-100 read
+        GET   W0 1
+        CALL  p_start
+        MOV   W8 W0
+        LIT   W0 7
+        LIT   W9 3
+        CALL  p_port
+        LIT   W8 0
+        WRS   W8 FAULT_SEL
+        LIT16 W9 0xC000                 ; first port done, null surrogate destination
+        OR    W1 W9
+        ST    W8 4 S9 AP 2
+        LD    W5 4 S9 DP 8
+        LD    W4 4 S9 AP 4
+        LIT   W14 0
+        JMP   p_send
+
+p_sent: TBIT  W11 0
+        BC    F p_switch
+        CALL  p_status_word
+        END
+p_received: TBIT W11 0
+        BC    F p_receive_blocks
+        COP   W2
+        MOV   W4 W2
+        CALL  p_delete_message
+        ST    W8 4 S0 AP 13
+        CALL  p_status_word
+        END
+p_receive_blocks: LIT W8 0x80           ; waiting for a message
+        OR    W1 W8
+
+; Suspension (43202 ledger B77). The context and process caches go to memory. Then S0 is empty, so that a
+; fault in selection or binding cannot enter a handler: it stops the processor.
+p_switch: FLUSH 4
+        RDS   W8 CTX_STATUS
+        ST    W8 2 S0 DP 0
+        RDS   W8 SP
+        ST    W8 2 S0 DP 2
+        RDS   W8 DAI
+        ST    W8 2 S0 DP 4
+        RDS   W8 NEXT_IP
+        ST    W8 2 S0 DP 6
+        LIT   W8 1                      ; unbound
+        OR    W1 W8
+        ST    W1 2 S4 DP 20
+        LIT   W8 0
+        ST    W8 2 S4 DP 0
+        ST    W8 4 S5 AP 0
+        LIT   W9 5                      ; process suspension
+        CALL  p_state
+        CLR   S0
+
+; Selection: the processor carrier takes the next process carrier from the dispatching port.
+        LD    W8 2 S5 DP 2
+        TBIT  W8 6
+        BC    F p_d_running
+        STOP                            ; stopped by IPC: stage 10
+p_d_running: LD W8 4 S5 AP 7
+        TBIT  W8 0
+        BC    F p_d_carrier
+        RES   S8 W8 1 7 0
+        LD    W9 2 S8 DP 6
+        TZ    W9
+        BC    T p_d_carrier
+        STOP                            ; processes at the delay port: stage 10
+p_d_carrier: LD W6 4 S5 AP 4
+        LD    W7 4 S5 AP 5
+        TBIT  W6 0
+        BC    T c_near5
+        JMP   p_idle
+c_near5:
+        TBIT  W7 0
+        BC    T c_near6
+        JMP   p_idle
+c_near6:
+        RES   S9 W6 1 8 0
+        LD    W8 2 S9 DP 2
+        EXT   W9 W8 0 2
+        TZ    W9
+        BC    T p_d_processor
+        STOP
+p_d_processor: TBIT W8 2
+        BC    T p_bind
+        LD    W9 4 S9 AP 1
+        TBIT  W9 0
+        BC    F c_near7
+        JMP   p_idle
+c_near7:
+        RES   S8 W7 1 7 0
+        LIT   W0 4
+        LIT   W1 0
+        LIT   W11 0
+        LIT   W14 0
+        JMP   p_receive
+p_bind_or_idle: TBIT W11 0
+        BC    T near8
+        JMP   p_idle
+near8:
+
+; Binding. W3: AD of the processor carrier, W2: of the process carrier that it has taken.
+p_bind: LD    W3 4 S5 AP 4
+        RES   S9 W3 1 8 0
+        LD    W2 4 S9 AP 6
+        RES   S9 W2 1 8 0
+        LD    W8 2 S9 DP 2
+        EXT   W8 W8 0 2
+        LIT   W9 1
+        TEQ   W8 W9
+        BC    T p_b_process
+        STOP
+p_b_process: LD W8 4 S9 AP 7
+        RES   S4 W8 1 5 0
+        LD    W8 2 S5 DP 2
+        LIT   W9 0xFF
+        BIC   W8 W9
+        LIT   W9 1
+        OR    W8 W9
+        LD    W9 2 S4 DP 0
+        TEQ   W9 W8
+        BC    T p_b_locked
+        LIT   W12 32
+p_b_try: LDL  W9 2 S4 DP 0
+        EXT   W15 W9 0 2
+        TZ    W15
+        BC    T p_b_free
+        STU   W9 2 S4 DP 0
+        TZ    W12
+        BC    F p_b_again
+        STOP                            ; process lock fault: processor level
+p_b_again: LIT W15 1
+        SUB   W12 W15
+        WAIT  75
+        JMP   p_b_try
+p_b_free: STU W8 2 S4 DP 0
+p_b_locked: LD W1 2 S4 DP 20
+        LD    W7 4 S4 AP 3
+        RES   S11 W7 1 4 0
+        LD    W10 4 S9 AP 3             ; the saved second port
+        LIT   W13 0                     ; 1: the second port is restored
+        TBIT  W1 1
+        BC    F p_b_unfaulted
+        LIT   W13 1
+p_b_unfaulted: TBIT W10 0
+        BC    F p_b_saved
+        LIT   W13 1
+p_b_saved: LD W8 2 S9 DP 16             ; Process Fault Restart Area [p.9-58]
+        TBIT  W8 0
+        BC    F p_b_norestart
+        MOV   W1 W8
+        LD    W9 2 S9 DP 18
+        ST    W9 2 S11 DP 2
+        LD    W9 2 S9 DP 20
+        ST    W9 2 S11 DP 4
+        LD    W9 2 S9 DP 22
+        ST    W9 2 S11 DP 6
+        LIT   W9 1
+        BIC   W8 W9
+        ST    W8 2 S9 DP 16
+p_b_norestart: TBIT W1 7
+        BC    F p_b_status
+        LD    W8 2 S9 DP 2
+        TBIT  W8 2
+        BC    T p_b_message
+        STOP
+p_b_message: LD W4 4 S9 AP 6           ; the message that the process waited for
+        COP   W4
+        CALL  p_delete_message
+        ST    W8 4 S11 AP 13
+        LIT   W8 0
+        ST    W8 4 S9 AP 6
+        LD    W8 2 S9 DP 2
+        LIT   W9 4
+        BIC   W8 W9
+        ST    W8 2 S9 DP 2
+p_b_status: LIT W9 0x81                 ; waiting, unbound
+        BIC   W1 W9
+        ST    W1 2 S4 DP 20
+        WRS   W1 PRCS_STATUS
+        TBIT  W13 0
+        BC    F p_b_default
+        LD    W8 4 S9 AP 3
+        ST    W8 4 S9 AP 2
+        LIT   W8 0
+        ST    W8 4 S9 AP 3
+        JMP   p_b_carrier
+p_b_default: LD W8 4 S4 AP 6            ; the dispatching port
+        ST    W8 4 S9 AP 2
+p_b_carrier: RES S13 W3 1 8 0
+        LIT   W8 0
+        ST    W8 4 S13 AP 6
+        LD    W8 2 S13 DP 2
+        LIT   W9 4
+        BIC   W8 W9
+        ST    W8 2 S13 DP 2
+        ST    W2 4 S5 AP 0
+        LIT   W9 4                      ; process execution
+        CALL  p_state
+
+; The context of the process: its domain, instruction object and environments, then as at a RETURN.
+        LD    W5 4 S11 DP 0
+        LD    W6 4 S11 DP 4
+        LD    W8 4 S11 AP 3
+        RES   S8 W8 1 2 0
+        EXT   W9 W6 2 14
+        LDDAI W4 S8 W9
+        RES   S9 W4 1 3 0
+        EXT   W8 W6 19 13
+        DLEN  W9 S9
+        TLTU  W8 W9
+        BC    T p_b_inside
+        STOP
+p_b_inside: LD W8 4 S11 AP 5
+        CLR   S12
+        TBIT  W8 0
+        BC    F p_b_env2
+        RES   S12 W8 0 0 0
+p_b_env2: LD  W8 4 S11 AP 6
+        CLR   S13
+        TBIT  W8 0
+        BC    F p_b_env3
+        RES   S13 W8 0 0 0
+p_b_env3: LD  W8 4 S11 AP 7
+        CLR   S14
+        TBIT  W8 0
+        BC    F p_b_enter
+        RES   S14 W8 0 0 0
+p_b_enter: MOV W10 W4
+        CALL  trace_right
+        MOVS  S1 S12
+        MOVS  S2 S13
+        MOVS  S3 S14
+        WRS   W5 CTX_STATUS
+        EXT   W5 W5 16 16
+        EXT   W13 W6 0 16
+        EXT   W6 W6 16 16
+        CALL  registers
+        END
+
+p_idle: LIT   W9 1
+        CALL  p_state
+        STOP                            ; nothing to run
+
+; Processor state W9 [p.9-31].
+p_state: LD   W8 2 S5 DP 2
+        INS   W8 W9 0 4
+        ST    W8 2 S5 DP 2
         RET

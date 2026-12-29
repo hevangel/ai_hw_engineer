@@ -23,6 +23,7 @@ import gdp_objects                                     # noqa: E402
 import gdp_port                                        # noqa: E402
 import gdp_process                                     # noqa: E402
 import gdp_storage                                     # noqa: E402
+import gdp_switch                                      # noqa: E402
 
 IP_OVERFLOW, DISPLACEMENT = 0x0020, 0x0400             # [pp.12-9, 12-30]
 FETCH_FAULT = 0x0400                                   # [p.12-11]; also undefined opcodes (A8)
@@ -30,7 +31,7 @@ DOMAIN_INDEX = 0x0202                                  # Domain Access Index Ove
 DATA_FAULT = {model.DOMAIN: 0, model.OVERFLOW: 1, model.UNDERFLOW: 2, model.INEXACT: 3}
 OBJECT = {"COPY_AD", "NULL_AD", "AMPLIFY_RIGHTS", "RESTRICT_RIGHTS", "RETRIEVE_TYPE_DEF", "INSPECT_AD", "INSPECT_OBJ",
           "EQL_ACCESS", "MOV_TO_EDV", "MOV_FM_EDV", "ENTER_ENV_1", "ENTER_ENV_2", "ENTER_ENV_3", "COPY_PRCS_GLOBALS",
-          "SET_CTXT_MODE", "ADJ_SP", "CALL", "CALL_THRU_DOMAIN", "RET", "RET_FAULT"} | gdp_storage.NAMES | gdp_create.NAMES | gdp_process.NAMES | gdp_port.NAMES  # of stages 7 to 9
+          "SET_CTXT_MODE", "ADJ_SP", "CALL", "CALL_THRU_DOMAIN", "RET", "RET_FAULT"} | gdp_storage.NAMES | gdp_create.NAMES | gdp_process.NAMES | gdp_port.NAMES | gdp_switch.NAMES  # of stages 7 to 9
 WRITES = {"INSPECT_AD", "MOV_FM_EDV", "EQL_ACCESS", "ADJ_SP", "LOCK_OBJ", "MOV_FM_ICT", "READ_PRCS_CLOCK"} | gdp_port.NAMES - gdp_port.SURROGATES       # those with a result
 BRANCHES = {"BR_T", "BR_F", "BR_INDIRECT", "BR_ISEG", "BR_ISEG_WO_TRACE"}
 MODIFIES = {"INS_SO", "INS_O"} | gdp_storage.ATOMIC    # the destination is also a source
@@ -45,7 +46,7 @@ CONTEXT_FAULTED, VECTOR, ENABLE = 1 << 2, 1 << 3, 1 << 6         # process statu
 
 
 def built(row):
-    """Operators of stages 4 to 8, and of stage 9 those that never suspend."""
+    """Operators of stages 4 to 8, and of stage 9 all but DELAY PROCESS."""
     return row["mnemonic"] in CONTROL | OBJECT or row["group"] != "OBJECT"
 
 
@@ -68,7 +69,7 @@ def operator_ids():
 OPERATOR_ID = operator_ids()
 
 
-class Core(gdp_objects.Objects, gdp_storage.Storage, gdp_create.Create, gdp_process.Process, gdp_port.Ports):
+class Core(gdp_objects.Objects, gdp_storage.Storage, gdp_create.Create, gdp_process.Process, gdp_switch.Switching):
     def __init__(self, unit, ip, sp, status=0, process_status=0, dai=2 << 2):
         """status, process_status: with rounding, precision, inexact control and trace mode.
         unit.s[4] is the process object, unit.s[5] the processor object."""
@@ -80,6 +81,7 @@ class Core(gdp_objects.Objects, gdp_storage.Storage, gdp_create.Create, gdp_proc
         self.a = self.b = self.r = 0                   # operands 1 and 2, result: for the fault data area
         self.fault = None                              # of the last step
         self.bottom = 16                               # first stack element, as far as a CALL has named it
+        self.halted = False                            # idle: no process to run
 
     @property
     def fpu(self):
@@ -193,6 +195,34 @@ class Core(gdp_objects.Objects, gdp_storage.Storage, gdp_create.Create, gdp_proc
             raise fault from f
 
     # ------------------------------------------------------------ operand stack
+    def save_context(self):
+        """The context cache goes to memory at a suspension [p.6-4]."""
+        self.spill()
+        for offset, value in ((0, self.status), (2, self.sp), (4, self.dai), (6, self.following)):
+            self.unit.part(0, "DP", offset, 2, True, value)
+
+    def enter_context(self):
+        """The context in S11 of a process that is bound: its domain, instruction object and
+        environments, then as at a RETURN."""
+        unit = self.unit
+        first, second = unit.part(11, "DP", 0, 4, False), unit.part(11, "DP", 4, 4, False)
+        dai, ip = second & 0xFFFF, second >> 16
+        unit.resolve(8, unit.part(11, "AP", 3, 4, False), kind=gdp_objects.DOMAIN)
+        code = self.domain_entry(8, dai >> 2)
+        unit.resolve(9, code, kind=gdp_objects.INSTRUCTIONS)
+        if ip >> 3 >= unit.s[9].data_length:
+            raise adr.Fault(DISPLACEMENT)
+        for env in (1, 2, 3):
+            ad = unit.part(11, "AP", 4 + env, 4, False)
+            unit.s[11 + env] = None
+            if ad & 1:
+                unit.resolve(11 + env, ad)
+        self.moved_to(code)
+        for env in (1, 2, 3):
+            unit.move(env, 11 + env)
+        self.switch(first & 0xFFFF, first >> 16, dai, ip)
+        self.bottom = 16
+
     def spill(self):
         """The top-of-stack register goes to memory."""
         if self.tos is not None:
@@ -284,6 +314,9 @@ class Core(gdp_objects.Objects, gdp_storage.Storage, gdp_create.Create, gdp_proc
             return None
         if name in OBJECT:
             result = getattr(self, "op_" + name.lower())(*operands)
+            if "suspended" in self.events:             # another process goes on, or none
+                self.halted = "idle" in self.events
+                return None
             if name not in WRITES:
                 if name not in ("CALL", "CALL_THRU_DOMAIN", "RET", "RET_FAULT"):
                     self.ip = following

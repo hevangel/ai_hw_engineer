@@ -27,6 +27,7 @@ import gdp_model as model                              # noqa: E402
 import gdp_port                                        # noqa: E402
 import gdp_process                                     # noqa: E402
 import gdp_storage                                     # noqa: E402
+import gdp_switch                                      # noqa: E402
 import gdp_space as space                              # noqa: E402
 
 ROWS = [r for r in enc.load() if core.built(r)]
@@ -131,12 +132,17 @@ def single_steps(rng, names, first=(), wanted=3):
             # a program that has overwritten its defining domain cannot be started again
             usable = domain & 1 and domain >> 20 in (img.TABLE, img.SYSTEM_TABLE) and \
                 all(c.unit.memory.ram[b:b + n] == x for (b, n), x in zip(codes, written))     # and no changed code
-            before = Snapshot(c) if ins["name"] in names and not traced and usable else None
+            before = Snapshot(c) if ins["name"] in names and not traced and usable and c.unit.s[4].data == img.PROCESS else None
             c.unit.log = []
             try:
                 c.step(ins)
             except (adr.Fault, gdp_port.Unmodelled):
                 break
+            if c.halted:
+                if before is not None:
+                    pass
+                else:
+                    break
             if before is None or c.fault and ins["name"] != "RET_FAULT" or c.events & {"trace event 2", "trace event 3"}:
                 continue
             if ins["name"] in STORES and (len(c.unit.log) < STORES[ins["name"]] or not c.unit.log[-1][1]
@@ -150,6 +156,8 @@ def single_steps(rng, names, first=(), wanted=3):
                 left[w] -= 1
             if use:
                 yield before, instructions, codes, ins, set(c.events)
+            if c.halted:
+                break
         if not any(left.values()):
             return
     raise AssertionError(f"not found: {left}")
@@ -208,6 +216,7 @@ class Program:
         i.add_system()
         i.add_ports(rng)
         i.add_surrogates(rng)
+        i.add_processes(rng)
         for k in range(24, 32):                        # the program sees the new objects in its context
             if rng.randrange(3):
                 i.slot(img.CONTEXT, k, self.system_ad())
@@ -303,7 +312,7 @@ class Program:
                 except (adr.Fault, gdp_port.Unmodelled):
                     break
                 executed += 1
-                if not self.sound():
+                if c.halted or not self.sound():
                     break
                 continue
             state, wished = self.save(), len(self.wishes)
@@ -361,6 +370,8 @@ class Program:
             except adr.Fault:
                 return "stopped", count + 1
             count += 1
+            if c.halted:
+                return "handled", count
             handled |= c.fault is not None
             if not self.sound():
                 return "unsound", count
@@ -500,6 +511,8 @@ class Program:
             good = [x for x, c in codes.items() if c >= OTHER] or [2]
             index = rng.choice(good) if rng.randrange(10) else rng.choice([rng.randrange(20), 0x3FFF, 32])
             return domain | (index << 2 | rng.randrange(4)) << 16
+        if name in gdp_switch.NAMES:
+            return self.pick(7) if k == 0 else self.pick(*range(17))
         if name in gdp_port.NAMES:
             if k == 0:
                 return self.pick(7)

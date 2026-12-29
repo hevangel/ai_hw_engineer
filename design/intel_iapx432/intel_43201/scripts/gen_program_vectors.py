@@ -27,9 +27,10 @@ import gdp_handwritten as hand
 import gdp_image as img
 import gdp_port
 import gdp_storage
+import gdp_switch
 import gen_address_vectors as av
 
-IMAGE = 0x12000
+IMAGE = img.MEMORY
 EVENTS = {"spill", "pop from the register", "forward", "backward", "not taken", "handwritten", "bus error in the code",
           "bus error 0600", "exceptional result", "no error", "IP at the end", "handler", "trace event 1",
           "trace event 4", "trace event 5", "to an open object", "to a closed object", "not a context-level fault",
@@ -40,13 +41,14 @@ EVENTS = {"spill", "pop from the register", "forward", "backward", "not taken", 
           "object created from the stack", "object created from a heap", "refinement created from the stack",
           "refinement created from a heap", "refinement of a refinement", "block too small", "large object", "queued", "receiver waiting",
           "sender blocked", "sender released", "forwarded", "wake-up", "port empty", "port full",
-          "surrogate waits", "surrogate through a refinement"} | {
+          "surrogate waits", "surrogate through a refinement",
+          "suspended", "bound", "idle", "carrier waits", "message taken along", "restart"} | {
               f"fault {c:04x}" for c in (0, 1, 2, 3, 0x20, 0x400, 0x600, 0x3880, 0x7880, 0x2080, 0x60E0, 0x20C0, 0x5F,
                                          core.DOMAIN_INDEX, 0x8043)}
 
 
 JUMPS = {"forward", "backward", "to an open object", "to a closed object", "trace event 5", "trace event 2",
-         "trace event 3", "call", "return"}
+         "trace event 3", "call", "return", "bound"}
 # Faults that the operators on objects find themselves [pp.12-18 to 12-30, spec/spec.md of the 43202]
 STORE = {0x0203, 0x0204}
 CALLS = {core.DOMAIN_INDEX, 0x0205, 0x0206, 0x0400, 0x8042, 0x8043, 0x8044}
@@ -62,6 +64,7 @@ OWN_FAULTS = {
     "LOCK_OBJ": {0x0206}, "UNLOCK_OBJ": {0x0206, 0x0209}, "MOV_TO_ICT": {0x0205, 0x0206},
     "MOV_FM_ICT": {0x0205, 0x0206}, "BLK_MOV": {0x0001, 0x20C0, 0x60E0}, "COND_SEND": {0x0204, 0x0206, 0x020A},
     "COND_RECEIVE": {0x0206, 0x020A},
+    "SEND": {0x0204, 0x0206, 0x020A}, "RECEIVE": {0x0206, 0x020A}, "SEND_PRCS": {0x0206, 0x020A},
     "SUR_SEND": {0x0204, 0x0205, 0x0206, 0x0207, 0x0209, 0x020A, 0x020C},
     "SUR_RECEIVE": {0x0204, 0x0205, 0x0206, 0x0207, 0x0209, 0x020A, 0x020C}, "SET_PRCS_MODE": {0x0206, 0x0208},
     **{name: {0x7880} for name in sorted(gdp_storage.ATOMIC)},
@@ -152,7 +155,7 @@ class Writer:
             shown = (fault.code, fault.selector, fault.displacement) if stopped else (0, 0, 0)
             special = getattr(fault, "exceptional", None)
             self.seen["exceptional result"] += special is not None
-            self.line("I", c.ip, c.sp, c.tos is not None, c.tos or 0, new, stopped is not None, *shown,
+            self.line("I", c.ip, c.sp, c.tos is not None, c.tos or 0, new, 2 if c.halted else stopped is not None, *shown,
                       stopped is not None and special is not None, special or 0, u.s[6].data, u.s[6].data_length, len(u.log))
             self.accesses(u.log)
             self.steps += 1
@@ -172,13 +175,13 @@ class Writer:
                 if fault.code == adr.BUS_ERROR and u.log and u.log[-1][-1] == 1:
                     self.seen["bus error 0600"] += 1
                     self.seen["bus error in an operator on objects"] += n == 0 and fail_at is not None
-            if stopped or place == end and not traced and not fault:         # the last one of a hand-written program
+            if stopped or c.halted or place == end and not traced and not fault:         # the last one of a hand-written program
                 break
         for address, size, value in answers:
             if u.memory.get(address, size) != value:
                 raise SystemExit(f"model: {address:x} holds {u.memory.get(address, size):x}, not {value:x}")
             self.line("K", address, size, value)
-        self.seen["no error" if stopped is None else "stopped by a fault"] += 1
+        self.seen["idle at the end" if c.halted else "no error" if stopped is None else "stopped by a fault"] += 1
         self.line("E")
         self.programs += 1
 
@@ -249,9 +252,9 @@ class Writer:
             halves = [k for k, a in enumerate(log, 1) if a[2] == 1 and not a[1] and a[4] != 1]
             if ins["name"] == "AMPLIFY_RIGHTS":
                 run(snap, intrude={halves[-1]: rng.getrandbits(32)})
-            if ins["name"] in gdp_port.NAMES:          # the port, or a later one, is locked by another processor
+            if ins["name"] in gdp_port.NAMES | gdp_switch.NAMES:    # the port, or a later one, is locked by another processor
                 ports = [k for k in halves
-                         if log[k - 1][3] in [img.SYSTEM_OBJECT[n][1] for n in ("PORT", "PORT2", "SC1", "SC2")]]
+                         if log[k - 1][3] in [img.SYSTEM_OBJECT[n][1] for n in ("PORT", "PORT2", "SC1", "SC2")] + [img.READY_OBJECT["DPORT"][1]]]
                 for k in ports:
                     for tries in (2, 33):
                         run(snap, intrude={k: rng.getrandbits(14) << 2 | 1, k + 2 * tries: 0})

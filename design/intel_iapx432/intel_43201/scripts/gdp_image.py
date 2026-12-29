@@ -56,6 +56,14 @@ OBJECT = {
 }
 PROCESSOR = 0x400
 CAPACITY = 4                                          # message queue entries of a port
+MEMORY = 0x13000                                      # end of an image with processes
+# Two processes that are ready to run, in the table of system objects, behind all other memory
+# name: segment index, fence, data bytes, access bytes, system type
+READY_OBJECT = {**{f"P{k}": (57 + k, 0x12040 + 0x100 * k, 96, 64, 5) for k in range(2)},
+                **{f"C{k}": (59 + k, 0x12240 + 0x100 * k, 72, 64, 8) for k in range(2)},
+                **{f"X{k}": (61 + k, 0x12480 + 0x200 * k, 0x100, 128, 4) for k in range(2)},
+                "DPORT": (63, 0x12900, 32, 16, 7)}                   # the dispatching port
+OTHER_DAI = 3 << 2                                    # domain AD 3: the other instruction object
 CONTEXT, DATA, CODE, PROCESS, OTHER = (OBJECT[n][1] for n in ("CONTEXT", "DATA", "CODE", "PROCESS", "OTHER"))
 DATA_SLOT, OTHER_SLOT = 14, 15                        # of the context's access part, environment 0
 DATA_SELECTOR, OTHER_SELECTOR = DATA_SLOT << 2, OTHER_SLOT << 2
@@ -205,6 +213,64 @@ class Image:
         self.put(other + 4, rng.choice([0, 0, 1]), 2)              # perhaps busy
         for offset, value in ((6, 1), (8, 2)):                     # one response; processor 2
             self.put(other + offset, value, 2)
+
+    def add_processes(self, rng):
+        """The current process with its lock, and at the dispatching port, the object PORT, up to two
+        processes that are ready to run. They start in the instruction object OTHER of the domain."""
+        self.ram += bytes(max(MEMORY - len(self.ram), 0))
+        lock = 0x0101                                  # by processor 1
+        self.put(PROCESS, lock, 2)
+        carrier = OBJECT["CARRIER"][1]
+        self.put(carrier, lock, 2)
+        port = ad(SYSTEM_TABLE, READY_OBJECT["DPORT"][0])
+        for index in (5, 13):                          # the processor dispatches from it
+            self.slot(PROCESSOR, index, port)
+        self.slot(PROCESS, 6, port)
+        self.slot(carrier, 2, port)
+        self.slot(carrier, 4, self.ad("CARRIER") if rng.randrange(8) else self.ad("OTHER"))
+        self.put(carrier + 8, rng.randrange(4) << 16, 4)
+        self.put(PROCESSOR + 2, pack("processor_status", processor_id=1, processor_state=4), 2)
+        for name, (index, fence, dp, ap, kind) in READY_OBJECT.items():
+            self.put(SYSTEM + 16 * index, descriptor(fence, dp, ap, kind, 1, 1 if kind == 4 else 0), 16)
+        for k in range(2):
+            process, waiting, context = (READY_OBJECT[f"{c}{k}"][1] for c in "PCX")
+            mine = {c: ad(SYSTEM_TABLE, READY_OBJECT[f"{c}{k}"][0]) for c in "PCX"}
+            waited = rng.randrange(4) == 0             # it was blocked in a RECEIVE
+            self.put(process + 20, 1 | (128 if waited else 0) | (rng.randrange(8) == 0) << 13, 2)
+            self.put(process + 32, PROCESS_ID + 4 * (k + 1), 2)
+            for index, value in ((0, self.ad("PSO")), (3, mine["X"]), (5, mine["C"]), (6, port)):
+                self.slot(process, index, value)
+            self.put(waiting + 2, 1 | (4 if waited else 0), 2)
+            self.slot(waiting, 7, mine["P"])
+            self.slot(waiting, 4, mine["C"] if rng.randrange(8) else self.ad("OTHER"))
+            if waited:
+                self.slot(waiting, 6, self.ad(rng.choice(["DATA", "OTHER", "TDO1"])))
+            if rng.randrange(8) == 0:
+                self.slot(waiting, 3, self.ad("PORT2"))                # a saved second port
+            if rng.randrange(8) == 0:                  # restart area: status, SP, DAI, IP
+                for offset, value in ((16, 1), (18, STACK + 4), (20, OTHER_DAI), (22, 64)):
+                    self.put(waiting + offset, value, 2)
+            for index, value in ((0, mine["X"]), (3, self.ad("DOMAIN")), (4, self.ad("DATA")), (DATA_SLOT, self.ad("DATA")),
+                                 (OTHER_SLOT, self.ad("OTHER"))):
+                self.slot(context, index, value)
+            for index in (16, 17):
+                self.slot(context, index, self.ad("PORT" if index == 16 else "PORT2", RIGHTS & ~(3 << 18)))
+            for offset, value in ((2, STACK), (4, OTHER_DAI), (6, 64)):
+                self.put(context + offset, value, 2)
+        self.fill_dispatching(rng.choice([0, 1, 1, 2, 2]))
+
+    def fill_dispatching(self, count):
+        """The dispatching port with this many of the ready processes."""
+        fence = READY_OBJECT["DPORT"][1]
+        offsets = [16, 24]
+        for offset, value in ((0, 0), (2, 0), (4, offsets[count] if count < 2 else 0), (6, 16 if count else 0),
+                              (8, offsets[count - 1] if count else 0)):
+            self.put(fence + offset, value, 2)
+        for k, offset in enumerate(offsets):
+            self.put(fence + offset, offsets[k + 1] if k + 1 < 2 and k + 1 != count else 0, 2)
+            self.slot(fence, 2 + k, ad(SYSTEM_TABLE, READY_OBJECT[f"C{k}"][0]) if k < count else 0)
+        self.slot(fence, 0, 0)
+        self.slot(fence, 1, 0)
 
     def add_surrogates(self, rng):
         """Two surrogate carriers that wait nowhere. SC2 also has a refinement."""

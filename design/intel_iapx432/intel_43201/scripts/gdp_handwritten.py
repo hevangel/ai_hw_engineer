@@ -815,6 +815,7 @@ def creation():
     a("CREATE_OBJ", word(data), word(spare), lengths(4))                    # 8049
     a("CREATE_TYPED_OBJ", heap0, word(tco | typed << 16, 4), lengths(8, 4))
     a("CREATE_TYPED_OBJ", stack, word(tco | spare << 16, 4), lengths(0))
+    a("CREATE_TYPED_OBJ", stack, word(tco | spare << 16, 4), lengths(2))
     a("CREATE_TYPED_OBJ", stack, word(data | spare << 16, 4), lengths(4))   # 804E
     a("CREATE_TYPED_OBJ", heap, word(tco | spare << 16, 4), lengths(6200))  # 020F
     a("CREATE_TYPED_OBJ", word(26 << 2), word(tco | spare << 16, 4), lengths(4))           # 804B
@@ -899,6 +900,7 @@ def ports(mode="wake"):
     # The faults first: a RECEIVE puts its message where the handler expects the process
     a("COND_SEND", no_right, msg, at(0x388))           # 0206
     a("COND_RECEIVE", no_right, at(0x388))             # 0206
+    a("SEND_PRCS", no_right)                           # 0206: no right to send a process
     a("COND_SEND", sel, msg, at(0x380))                # full: refused
     a("COND_RECEIVE", sel, at(0x381))                  # the blocked sender gets the room and is forwarded
     a("COND_RECEIVE", sel, at(0x382))
@@ -910,7 +912,7 @@ def ports(mode="wake"):
     h("MOV_SO", area(66), element(0x3D0, 26))
     h("INC_SO", EVENTS, EVENTS)
     h("BR_ISEG_WO_TRACE", area(48))
-    faults = [0x0206, 0x0206]
+    faults = [0x0206, 0x0206, 0x0206]
     image, start, out, end, answers = finish(a, [
         *[(img.DATA + 0x380 + k, 1, v) for k, v in enumerate((0, 1, 1, 0, 0, 1, int(mode != "full"), int(mode == "wake")))],
         (img.DATA + 26, 2, len(faults)), *[(img.DATA + 0x3D0 + 2 * k, 2, code) for k, code in enumerate(faults)]])
@@ -961,7 +963,7 @@ def ports(mode="wake"):
     for offset, value in ((6, 1), (8, 2)):
         image.put(place["PCO2"] + offset, value, 2)
     for slot, value in ((16, image.ad("PORT", img.RIGHTS & ~(3 << 18))), (17, image.ad("PORT2", img.RIGHTS & ~(3 << 18))),
-                        (18, image.ad("PORT", img.RIGHTS & ~6)), (19, image.ad("DATA"))):
+                        (18, image.ad("PORT", img.RIGHTS & ~14)), (19, image.ad("DATA"))):
         image.slot(img.CONTEXT, slot, value)
     pair = place["PORT2"]
     answers += {
@@ -1048,6 +1050,75 @@ def surrogates():
     return image, start, out, end, answers
 
 
-CONTEXTS = [surrogates, ports, ports_full, ports_priority, process_mode, creation, locks_and_moves, recursion, type_manager, refined_domain, raised, traced_calls, local_objects, own_environments]
+def switching(ready=2):
+    """SEND, RECEIVE and SEND PROCESS: the process blocks or sends itself away, the next one is bound and
+    runs the other instruction object, and with nothing left to run the processor idles."""
+    a, other = Assembler(), Assembler()
+    a.put(0x40, [16 << 2, 19 << 2], 2)
+    port, msg = at(0x40), at(0x42)
+    a("SEND", port, msg)                               # room: goes on
+    a("RECEIVE", port)                                 # a message: goes on
+    a("INSPECT_AD", at(0x44), at(0x48))                # the Interprocess Message: below
+    a.put(0x44, [13 << 2], 2)
+    a("RECEIVE", port)                                 # empty: the process waits at the port
+    a("INSPECT_AD", at(0x44), at(0x4C))                # it has been woken with a message
+    a("RECEIVE", port)
+    a("RECEIVE", port)
+    a("RECEIVE", port)
+    a("RECEIVE", port)                                 # nothing left, and no process: idle
+    other("INC_SO", place(4 << 2 | 1, 0x60), data(0x60))  # each process counts itself, through environment 1
+    other("SEND", data(0x40), data(0x42))              # the first wakes the waiting process
+    other("SEND_PRCS", data(0x40))                     # sends the message of its carrier and goes away
+    image, start, out, end, answers = finish(a, [], stop=True)
+    end = img.CODE, -1                                 # it stops by idling
+    image.add_system()
+    image.slot(img.CONTEXT, 4, image.ad("DATA"))
+    image.add_processes(__import__("random").Random(1))
+    image.fill_dispatching(ready)
+    other.attach(image, out, OTHER, 3, OPEN)
+    for k in range(2):                                 # without the random cases
+        process, carrier, context = (img.READY_OBJECT[f"{c}{k}"][1] for c in "PCX")
+        image.put(process + 20, 1, 2)
+        image.put(carrier + 2, 1, 2)
+        image.slot(carrier, 3, 0)
+        image.slot(carrier, 6, 0)
+        image.put(carrier + 16, 0, 2)
+        image.slot(carrier, 4, img.ad(img.SYSTEM_TABLE, img.READY_OBJECT[f"C{k}"][0]))
+        for offset, value in ((2, img.STACK), (4, img.OTHER_DAI), (6, 64)):
+            image.put(context + offset, value, 2)
+    restarted, context = (img.READY_OBJECT[f"{c}1"][1] for c in "CX")
+    for offset, value in ((2, img.STACK), (4, img.OTHER_DAI), (6, 64)):    # the second starts from its
+        image.put(restarted + 16 + offset, value, 2)   # fault restart area, not from what its context holds
+        image.put(context + offset, 0, 2)
+    image.put(restarted + 16, 1, 2)
+    fence = img.SYSTEM_OBJECT["PORT"][1]               # the port of the test: empty, four entries
+    image.put(fence + 2, 0, 2)
+    for offset, value in ((4, 16), (6, 0), (8, 0), (16, 24), (24, 32), (32, 40), (40, 0)):
+        image.put(fence + offset, value, 2)
+    image.slot(fence, 0, 0)
+    image.slot(fence, 1, 0)
+    image.slot(img.CONTEXT, 16, image.ad("PORT", img.RIGHTS & ~(3 << 18)))
+    image.slot(img.CONTEXT, 19, image.ad("TDO1"))
+    for k in range(2):
+        image.slot(img.READY_OBJECT[f"X{k}"][1], 16, image.ad("PORT", img.RIGHTS & ~(3 << 18)))
+        image.slot(img.READY_OBJECT[f"X{k}"][1], 19, image.ad("TDO2"))
+        image.slot(img.READY_OBJECT[f"X{k}"][1], 5,     # environment 1 is the context itself
+                   img.ad(img.SYSTEM_TABLE, img.READY_OBJECT[f"X{k}"][0]))
+    image.slot(img.OBJECT["CARRIER"][1], 4, image.ad("CARRIER"))
+    image.slot(img.OBJECT["CARRIER"][1], 3, 0)
+    answers += [(img.DATA + 0x48, 4, image.ad("TDO1")), (img.DATA + 0x60, 2, ready),
+                (img.PROCESSOR + 2, 2, 0x101)]        # processor 1, idle
+    if ready:
+        answers.append((img.DATA + 0x4C, 4, image.ad("TDO2")))
+    if ready == 2:
+        answers.append((restarted + 16, 2, 0))           # the restart area has been used
+    return image, start, out, end, answers
+
+
+def switching_alone():
+    return switching(ready=0)
+
+
+CONTEXTS = [switching, switching_alone, surrogates, ports, ports_full, ports_priority, process_mode, creation, locks_and_moves, recursion, type_manager, refined_domain, raised, traced_calls, local_objects, own_environments]
 ALL = [total, sort, fibonacci, divisor, expression, checksum, remainder, statistics, saturate, full_trace, flow_trace,
        *CONTEXTS]
