@@ -14,8 +14,10 @@ Simulation: core 360, processor bus 281902 with 2051 back-offs, PCI master
 790617, L2 5578772, CPU to PCI buffer 430406, arbiter, cache and memory buffer
 904975 checks; 0 failures. In saturn_486 the set-up firmware, which now keeps
 writing while a DMA reads its dirty lines, passes with BOFF# low for 148 and
-146 clocks in its two runs and no clock with both driving HD. The BIOS self test
-and FreeDOS boot with this change were still running when this was written.
+146 clocks in its two runs and no clock with both driving HD; with the
+processor's BOFF# input cut it fails, both driving HD for 32 clocks. The BIOS
+self test and the cached FreeDOS boot pass; neither runs DMA, so neither raises
+BOFF#.
 
 Injected bugs caught: no BOFF#, no lead clock, a DRAM request or a register
 access while backed off, BRDY# while backed off, and decode without the rerun.

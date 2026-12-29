@@ -34,7 +34,9 @@ ever carries two.
 Since 2026-12-29 the DMA read step copies the buffer onto itself while the
 transfer runs, so that the chip's write backs find the processor writing: it
 passes with BOFF# low for 148 and 146 clocks and no data bus clash (27,200,000
-and 30,000,000 clocks).
+and 30,000,000 clocks). With the processor's BOFF# input cut it fails at the DMA
+read step. The BIOS self test and the cached FreeDOS boot also pass with this
+change; neither runs DMA.
 
 ## FreeDOS boot
 
