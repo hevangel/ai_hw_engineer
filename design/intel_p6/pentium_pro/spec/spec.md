@@ -122,7 +122,8 @@ counts as a miss. Accessed bits are set by speculative walks too.
 
 With CR0.PE, `p6_sys` delivers exceptions and software interrupts through 32-bit interrupt and trap gates and
 executes IRETD, MOV to and from CR0, CR2, CR3 and CR4, LGDT, LIDT, LTR, INVLPG, CLI and STI (V3 chapters 2 to 6).
-Without CR0.PE an exception stops the core with its vector. It does:
+The 32-bit flat test mode with CR0.PE clear stops on exceptions. Real mode uses the vector table.
+The protected-mode sequencer handles
 
 - the checks of gate, code segment and, from level 3, the stack segment of the TSS, with their error codes;
 - the accessed bits of the descriptors it loads and the busy bit of the TSS;
@@ -203,19 +204,38 @@ invalidation: an instruction fetch first snoops the data cache for newer data, a
 line the instruction cache has, or the eviction of such a line, invalidates it there. A snoop that takes the data of a
 pending eviction cancels the eviction.
 
-Not there: the external bus protocol (`p6_l2` asks for whole lines), memory types, and a restart of the pipeline when
-a store changes instructions that are already in it. Self-modifying code is therefore not supported yet.
+## Bus transactions
+
+With `tb_core.BUS=1`, `p6_bus` sits below L2. A granted address starts a read
+or a writeback. Up to four transactions occupy the queue (one with `IOQ=1`).
+Miss identifiers are retained across retries. A deferred response releases
+the queue entry while reserving its L2 identifier for the later reply.
+Four 64-bit beats return in critical-word-first XOR order. The snoop port
+waits for the L2 reply and sends a modified line over the same output as
+writebacks. While the bus owns a dirty victim, reads of that address and
+incoming snoops wait for the final beat.
+
+The interface represents phases with core-clock handshakes. Pin encoding,
+bus clock ratios, error signaling and interrupt acknowledge cycles are open.
+Memory types are also open. The direct line bench remains the default for
+comparison with earlier results.
 
 ## Real mode and POPF
 
 With CR0.PE clear and a 16-bit code segment, interrupts and exceptions go through the vector table (IDTR, at reset
 0 with limit 3FFh): FLAGS, CS and IP are pushed, IF and TF cleared. IRET returns, with either operand size. POPF
-loads the flags the privilege level may change; TF is stored but no debug exception follows. With CR0.PE clear and
-a 32-bit code segment, which only the test benches set up, an exception stops the core.
+loads the flags the privilege level may change. Task gates and hardware task switches remain open.
 
-Not there: the CS limit, task
-gates, call gates and task switches, 16-bit gates and IRET, LDT, virtual-8086 mode, the debug
-exception of TF. Where one of these is met the core stops with vector 100h or ignores it.
+## Debug exceptions
+
+TF requests a trap at the actual successor of the stepped instruction. DR0–DR3
+select linear addresses, DR6 records causes and DR7 enables breakpoints.
+CR4.DE disables DR4/5 aliases. DR7.GD faults before a debug-register transfer.
+Execution breakpoints compare at the ROB head. A fault saves RF so IRETD can
+resume for one instruction. Load and store address micro-ops record byte-range
+matches by ROB tag and only retiring accesses contribute to a data trap.
+When breakpoints are enabled retirement is restricted to one instruction per
+clock. I/O breakpoints and data accesses internal to the sequencer remain open.
 
 ## Architecture beyond the Pentium
 

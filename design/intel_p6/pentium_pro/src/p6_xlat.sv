@@ -261,6 +261,8 @@ module p6_xlat
             8'ha0, 8'ha8: l = L_PUSHSR;
             8'ha1, 8'ha9: begin l = L_POPSYS; flt = sy(x.op[5:3], SY_POPSR); end
             8'hb2, 8'hb4, 8'hb5: if (x.mem) begin l = L_FARLD; flt = sy(x.op[2:0], SY_LSEG); end
+            8'h21: if (!x.mem) begin l = L_SYSD; flt = V_FROM_DR | 10'(x.rg); end
+            8'h23: if (!x.mem) begin l = L_SYSR; flt = V_TO_DR | 10'(x.rg); end
             8'h20: if (!x.mem) begin l = L_SYSD; flt = sy(x.rg, SY_MOVFCR); end
             8'h22: if (!x.mem) begin l = L_SYSR; flt = sy(x.rg, SY_MOVTCR); end
             [8'h40:8'h4f]: l = m ? L_CMOV_M : L_CMOV;

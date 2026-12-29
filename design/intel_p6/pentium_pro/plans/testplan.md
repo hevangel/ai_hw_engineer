@@ -39,3 +39,13 @@ same-line and split code writes, monitoring instructions, virtual-8086 interrupt
 single stepping, deferred #MF, environment pointers, packed decimal limits and
 single-precision samples of the serial arithmetic operations. Run `scripts/run_formal.sh`
 for the separate [control properties](formal_plan.md).
+
+## Bus transactions and debug
+
+`tb/tb_bus.sv` tests one and four queue entries, stalled addresses, retry,
+deferred completion while the queue is full, reordered responses, writeback
+and snoop intervention under backpressure. For the integrated path run
+`scripts/build_core.sh bus -GBUS=1` then
+`python3 tb/test_protection.py work/bus/lockstep`. Include execution breakpoints
+across IRETD, aliases with both CR4.DE values, GD and a watchpoint spanning
+the end of an unaligned write. Check that a skipped load cannot raise #DB.

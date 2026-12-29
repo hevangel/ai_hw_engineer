@@ -61,6 +61,7 @@ module p6_core
     // The walker's way into the cache, shared with p6_sys
     logic cw_v, cw_wr, cw_ack; logic [35:3] cw_pa; logic [6:5] cw_set;
 
+    logic [31:0] head_eip;
     logic hold, shadow, at_boundary, retired, halted_if0;
     logic stopped; logic [31:0] stop_vec, stop_eip;
     assign halted = stopped || halted_if0;
@@ -112,7 +113,7 @@ module p6_core
     logic [1:0] fin_v, fin_fault; tag_t [1:0] fin_tag;
     logic [2:0] rt_v; tag_t [2:0] rt_tag; uop_t [2:0] rt_u;
     p6_ooo #(.ROB_N(ROB_N), .RS_N(RS_N), .INORDER(INORDER)) u_ooo (.clk, .rst_n, .code_store, .q, .q_n, .q_pop, .lb_room, .sb_room, .tail, .ready, .iss, .wb,
-        .fin_v, .fin_tag, .fin_fault, .hold, .shadow, .at_boundary, .int_take(at_boundary), .rt_v, .rt_tag, .rt_u, .nuke, .nuke_tag, .refetch, .boundary(), .restart, .clear, .fault, .flush, .restart_tag, .head, .empty,
+        .fin_v, .fin_tag, .fin_fault, .hold, .shadow, .head_eip, .at_boundary, .int_take(at_boundary), .rt_v, .rt_tag, .rt_u, .nuke, .nuke_tag, .refetch, .boundary(), .restart, .clear, .fault, .flush, .restart_tag, .head, .empty,
         .fp_abort, .fp_ne(sys.ne), .fp_mask(sys.fcw[5:0]), .fsw_clex, .fsw_init, .fsw, .sy_fsel(fsel), .sy_fpwe(fpwe), .sy_fpd(fpd), .sy_frd(frd), .fsw_we, .fsw_d, .sy_we(swe), .sy_w16(sw16), .sy_t1(st1), .sy_r(sreg_r), .sy_d(sreg_d), .sy_fwe(sfl), .sy_f(sfl_d), .sy_eax, .sy_ecx, .sy_edx, .sy_esp(sesp), .sy_t0(st0), .sy_af(saf));
     p6_port0 #(.ROB_N(ROB_N)) u_p0 (.clk, .rst_n, .ready(ready[0]), .iss(iss[0]), .wb(wb[0]), .head, .restart, .clear, .restart_tag, .fcw(sys.fcw));
     p6_port1 u_p1 (.cs_limit(sys.limit[1]), .clk, .rst_n, .ready(ready[1]), .iss(iss[1]), .wb(wb[1]), .target(jtgt), .br(jv), .bu(ju));
@@ -159,6 +160,28 @@ module p6_core
                 fp_dp_we = 1; fp_dp = fp_addr[rt_tag[i]]; fp_seg = rt_u[i].seg;
             end
         end
+    end
+    // DR7 LEN encodes the aligned byte mask (00 byte, 01 word,
+    // 11 dword). An unaligned access can cross either end of the watch.
+    logic [3:0][31:0] dr;
+    logic [15:0] data_ctrl;
+    logic [3:0] data_enabled, data_match, watched [ROB_N];
+    function automatic logic [3:0] watch(input logic [31:0] la, input logic [1:0] sz, input logic wr);
+        logic [31:0] mask;
+        for (int i = 0; i < 4; i++) begin
+            mask = 32'(data_ctrl[4*i+2 +: 2]);
+            watch[i] = data_enabled[i] && (wr || data_ctrl[4*i+1]) &&
+                       ((dr[i] & ~mask) - la < (32'd1 << sz) || la - (dr[i] & ~mask) <= mask);
+        end
+    endfunction
+    always_ff @(posedge clk) begin
+        if (e2.v) watched[e2.tag] <= watch(agu(e2), e2.u.op[1:0], 0);
+        if (e3.v) watched[e3.tag] <= watch(agu(e3), e3.u.op[1:0], 1);
+    end
+    always_comb begin
+        data_match = 0;
+        for (int i = 0; i < 3; i++) if (rt_v[i] && rt_u[i].port inside {P_LD, P_STA})
+            data_match |= watched[rt_tag[i]];
     end
     logic [ROB_N-1:0] seg_bad;                   // of the memory micro-op with that tag
     always_ff @(posedge clk) begin
@@ -225,7 +248,7 @@ module p6_core
     assign retired = insns != 0;
     logic kind_sy;                               // p6_sys takes it
     assign kind_sy = fault && (sys.pe || !sys.cs32 || (code[9:8] == 2'b01 && code[7:0] != 0));
-    p6_sys u_sys (.clk, .rst_n, .rst_sys, .sys, .intr, .intr_vec, .nmi, .inta, .hold, .take(at_boundary), .retired, .shadow, .halted_if0, .fault, .code, .f_err(ferr), .f_cr2(fcr2), .eip(rt_u[0].eip), .next(rt_u[0].next), .dst(rt_u[0].d.r), .oseg(rt_u[0].seg), .osz(rt_u[0].d.sz), .t1(st1), .reg_w16(sw16),
+    p6_sys u_sys (.clk, .rst_n, .rst_sys, .sys, .intr, .intr_vec, .nmi, .inta, .hold, .head_eip, .dr, .data_ctrl, .data_enabled, .data_match, .take(at_boundary), .retired, .shadow, .halted_if0, .fault, .code, .f_err(ferr), .f_cr2(fcr2), .eip(rt_u[0].eip), .next(rt_u[0].next), .dst(rt_u[0].d.r), .oseg(rt_u[0].seg), .osz(rt_u[0].d.sz), .t1(st1), .reg_w16(sw16),
         .sb_empty, .fp_ip_we, .fp_dp_we, .fp_ip, .fp_dp, .fp_op, .fp_seg, .fsw, .fps, .a16(rt_u[0].a16), .fsel, .fpwe, .fpd, .frd, .fsw_we, .fsw_d, .fps_we, .fps_top, .fps_empty, .fsw_clex, .fsw_init, .df, .eax(sy_eax), .ecx(sy_ecx), .edx(sy_edx), .insns, .uops, .branches, .esp(sesp), .t0(st0), .af(saf), .reg_we(swe), .reg_r(sreg_r), .reg_d(sreg_d), .fl_we(sfl), .fl(sfl_d), .df_d(sdf),
         .busy(sbusy), .m_v(sm_v), .m_wr(sm_wr), .m_sup(sm_sup), .m_la(sm_la), .m_hit(sm_wr ? mm_hit[1] : mm_hit[0]),
         .m_fault(sm_wr ? mm_fault[1] : mm_fault[0]), .m_pa(sm_wr ? t_pa[1] : t_pa[0]), .m_cr2(d_cr2), .m_err(d_err), .forget(sabort),

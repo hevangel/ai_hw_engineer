@@ -20,8 +20,8 @@ in the [implementation plan](implementation_plan.md), all measurements are in th
 | 3 Execution | Integer and x87 including serial arithmetic assists. Timing and unmasked responses need further validation |
 | 4 Memory order buffer, data cache | Done, inside `p6_mob`; snoop port tested at block level |
 | 5 Fetch, decoders, microcode, core | Done for integer instructions, in twelve stages |
-| 6 `p6_mmu`, `p6_sys` | Paging, and delivery of exceptions, software and hardware interrupts in 32-bit protected mode with IRETD, MOV CR, LGDT, LIDT, LTR, INVLPG, CLI, STI; segment register loads, far transfers, data limit and access checks. CS and system access checks, LDT, call gates, 16-bit gates, virtual-8086 entry and interrupt exit, TF single stepping |
-| 7 Cache | L2 and code write replay. External bus still open |
+| 6 `p6_mmu`, `p6_sys` | Paging, and delivery of exceptions, software and hardware interrupts in 32-bit protected mode with IRETD, MOV CR, LGDT, LIDT, LTR, INVLPG, CLI, STI; segment register loads, far transfers, data limit and access checks. CS and system access checks, LDT, call gates, 16-bit gates, virtual-8086 entry and interrupt exit, TF single stepping, execution breakpoints and data watchpoints |
+| 7 Cache | L2, code write replay and a split-transaction bus in the optional BUS=1 bench |
 | 8 Monitoring | CPUID, TSC and two programmable counters with four events |
 
 The core runs 16- and 32-bit integer programs in lockstep with Unicorn, also with paging. Last full run: lint, block tests,
@@ -31,9 +31,9 @@ repository; these historical measurements predate the latest system changes.
 
 ## Remaining work
 
-1. Task switching, hardware debug support, virtual interrupt extensions and memory types.
+1. Task switching, I/O breakpoints, virtual interrupt extensions and memory types.
 2. Verify x87 rounding, unmasked responses and latency against hardware. FXCH takes a sequencer clock.
-3. External bus phases, snoops and deferred replies.
+3. External pin timing, error signaling and interrupt acknowledge.
 4. Local APIC, machine check and remaining PMU events.
 5. Extend one-cycle proofs to sequences. Repeat speed comparisons and run historical software and final synthesis.
 
@@ -80,7 +80,7 @@ The manuals are linked in the specification; keep them out of the repository.
 | `scripts/prof.sh PROGRAM` | Clocks per instruction of a C program | seconds |
 | `python tb/deliberate_errors.py` | Breaks the newest logic; 61 entries: all must be caught but the control | 8 min |
 
-`run_all.sh` runs lint, block tests, core and synthesis. Results are only in the ignored folder `work/`.
+`run_all.sh` runs lint, control proofs, block tests, core tests and synthesis. Results are only in the ignored folder `work/`.
 
 ## Working rules that paid off
 

@@ -1,7 +1,7 @@
 // The core with its retirement trace, for lockstep.cpp
 module tb_core
     import p6_pkg::*;
-#(parameter bit BP = 1, parameter int DECODERS = 3, parameter bit INORDER = 0, parameter int MSHR = 4, parameter bit FORWARD = 1, parameter bit L2 = 1) (
+#(parameter bit BP = 1, parameter int DECODERS = 3, parameter bit INORDER = 0, parameter int MSHR = 4, parameter bit FORWARD = 1, parameter bit L2 = 1, parameter bit BUS = 0, parameter int IOQ = 4) (
     input  logic          clk, rst_n,
     input  logic          mode32,
     input  logic [31:0]   base, rst_eip,
@@ -78,6 +78,14 @@ module tb_core
     logic unused_sn;
     assign unused_sn = c_sn_hit;
     if (L2) begin : g_l2
+        logic brq_v, brq_own, brq_ready, brs_v, brs_shared, bwb_v, bwb_ready;
+        logic [2:0] brq_id, brs_id;
+        logic [35:3] brq_pa;
+        logic [1:0] brs_chunk;
+        logic [63:0] brs_d;
+        logic [35:5] bwb_pa, bsn_pa;
+        logic [255:0] bwb_d, bsr_d;
+        logic bsn_v, bsn_inv, bsn_ready, bsr_v, bsr_hit, bsr_hitm;
         p6_l2 u_l2 (.clk, .rst_n, .ready(l2_ready),
             .rq_v(c_rq_v), .rq_id(c_rq_id), .rq_pa(c_rq_pa), .rq_own(c_rq_own), .rq_ready(c_rq_ready),
             .rs_v(c_rs_v), .rs_id(c_rs_id), .rs_chunk(c_rs_chunk), .rs_d(c_rs_d), .rs_shared(c_rs_shared),
@@ -85,11 +93,52 @@ module tb_core
             .sn_v(c_sn_v), .sn_inv(c_sn_inv), .sn_pa(c_sn_pa), .sn_hitm(c_sn_hitm), .sn_d(c_sn_d),
             .irq_v(c_irq_v), .irq_pa(c_irq_pa), .irq_ready(c_irq_ready), .irs_v(c_irs_v), .irs_chunk(c_irs_chunk), .irs_d(c_irs_d),
             .iinv_v(c_iinv_v), .iinv_pa(c_iinv_pa),
-            .brq_v(rq_v), .brq_id(rq_id), .brq_pa(rq_pa[35:3]), .brq_own(rq_own), .brq_ready(rq_ready),
-            .brs_v(rs_v), .brs_id(rs_id), .brs_chunk(rs_chunk), .brs_d(rs_d), .brs_shared(1'b0),
-            .bwb_v(ev_v), .bwb_pa(ev_pa[35:5]), .bwb_d(ev_d), .bwb_ready(ev_ready),
-            .bsn_v(sn_v), .bsn_inv(sn_inv), .bsn_pa(sn_pa[35:5]), .bsn_ready(sn_ready),
-            .bsr_v(sn_done), .bsr_hit(), .bsr_hitm(sn_hitm), .bsr_d(sn_d));
+            .*);
+        if (BUS) begin : g_bus
+            // Convert the bench's line writes and snoop replies to the
+            // agent's beat interface. Reads already arrive one beat at a time.
+            logic req, write_line, data_v, intervention, snoop_done, hitm;
+            logic [1:0] beat;
+            logic [63:0] data_out;
+            logic [191:0] first_three;
+            p6_bus #(.IOQ(IOQ)) bus (.*, .grant(write_line || rq_ready),
+                .id(rq_id), .pa(rq_pa[35:3]), .own(rq_own), .rsp(rs_v), .rid(rs_id),
+                .response(2'd0), .data_in(rs_d), .shared_line(1'b0),
+                .snoop(sn_v), .invalidate(sn_inv), .snoop_pa(sn_pa[35:5]),
+                .snoop_ready(sn_ready), .hit(), .data_ready(intervention || beat != 3 || ev_ready));
+            assign rq_v = req && !write_line;
+            always_ff @(posedge clk) begin
+                if (req && write_line) ev_pa[35:5] <= rq_pa[35:5];
+                if (data_v && beat != 3) first_three[beat*64 +: 64] <= data_out;
+            end
+            assign ev_v = data_v && !intervention && beat == 3;
+            assign ev_d = {data_out, first_three};
+            assign sn_d = ev_d;
+            assign sn_hitm = intervention;
+            assign sn_done = (snoop_done && !hitm) || (intervention && beat == 3);
+        end else begin : g_direct
+            assign rq_v = brq_v;
+            assign rq_id = brq_id;
+            assign rq_pa[35:3] = brq_pa;
+            assign rq_own = brq_own;
+            assign brq_ready = rq_ready;
+            assign brs_v = rs_v;
+            assign brs_id = rs_id;
+            assign brs_chunk = rs_chunk;
+            assign brs_d = rs_d;
+            assign brs_shared = 1'b0;
+            assign ev_v = bwb_v;
+            assign ev_pa[35:5] = bwb_pa;
+            assign ev_d = bwb_d;
+            assign bwb_ready = ev_ready;
+            assign bsn_v = sn_v;
+            assign bsn_inv = sn_inv;
+            assign bsn_pa = sn_pa[35:5];
+            assign sn_ready = bsn_ready;
+            assign sn_done = bsr_v;
+            assign sn_hitm = bsr_hitm;
+            assign sn_d = bsr_d;
+        end
         assign irq_v = 0; assign irq_pa[35:3] = 0;
     end else begin : g_no_l2
         assign l2_ready = 1;

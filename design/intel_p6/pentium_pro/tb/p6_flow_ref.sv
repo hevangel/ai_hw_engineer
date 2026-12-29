@@ -363,6 +363,8 @@ module p6_flow_ref
             8'hb2, 8'hb4, 8'hb5: if (!m) put(F(6)); else begin
                 put(EA(P_LD, T(0, v), v)); put(EA(P_LD, T(1, 1), 1, bytes(v))); put(F(sy(x.op[2:0], 12)));
             end
+            8'h21: if (m) put(F(6)); else begin t = F(10'h1d0 + 10'(x.rg)); t.d = X(x.rm, 2); put(t); end
+            8'h23: if (m) put(F(6)); else begin put(MOV(T(0, 2), X(x.rm, 2))); put(F(10'h1d8 + 10'(x.rg))); end
             8'h20: if (m) put(F(6)); else begin t = F(sy(x.rg, 3)); t.d = X(x.rm, 2); put(t); end   // MOV r, CR
             8'h22: if (m) put(F(6)); else begin put(MOV(T(0, 2), X(x.rm, 2))); put(F(sy(x.rg, 2))); end
             [8'h18:8'h1f]: put(A(P_01, X_MOV, no, no, no, 2, 0, 0)); // reserved NOPs, also the long NOP 1F

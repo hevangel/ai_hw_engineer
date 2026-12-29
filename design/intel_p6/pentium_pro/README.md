@@ -15,7 +15,8 @@ Paging with its TLBs and page walker is in, exceptions and hardware interrupts g
 and segment registers load in real and protected mode. Real-mode interrupts and IRET work, and so do the common x87 instructions with saving and restoring the state.
 Directed tests cover call gates, the LDT, code limits, virtual-8086 entry and interrupts,
 self-modifying code with L2, x87 exceptions, packed BCD and transcendental instructions.
-Task switching, the external bus and the APIC remain open. PC boot is unverified.
+The optional bus model supports retries and deferred replies. Task switching,
+pin-level bus timing and the APIC remain open. PC boot is unverified.
 
 [Specification](spec/spec.md) · [Implementation plan](plans/implementation_plan.md) ·
 [Test plan](plans/testplan.md) · [Handoff](plans/handoff.md) · [Report](report/final_report.md) · [Tracker #422](https://github.com/hevangel/ai_hw_engineer/issues/422)

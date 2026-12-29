@@ -2,7 +2,7 @@
 
 **State: in progress.** The core runs 16- and 32-bit programs: fetch, decoders, microcode sequencer,
 out-of-order engine and data cache together, with paging, exceptions, interrupts, segments, the common x87
-instructions and the second-level cache. The external bus protocol, task switches and the APIC are missing. An
+instructions and the second-level cache. Pin-level bus timing, task switches and the APIC remain open. An
 instruction that needs a missing part stops the core and reports it.
 
 | Block | Tests |
@@ -240,7 +240,7 @@ Both are corrected and tested.
 - The [formal checks](../plans/formal_plan.md) prove one-cycle properties only.
 - `p6_mob` has the longest path measured inside a unit, 113 gates. Neither it nor the paths between units have been worked on.
 - Code write replay has directed coverage with L2 enabled.
-- The external bus is missing: the second-level cache asks the test bench for whole lines. Its longest path is not measured.
+- The optional split-transaction bus uses core-clock handshakes. Its longest path is unmeasured.
 - Unicorn 2.1.4 computes wrong SF and PF for a locked NEG and rejects F6 /1; the bench runs the first without its prefix,
   and the second is not tested.
 - Stores and loads in the same cache bank share it, and loads go first (P8): 200 pairs take 364 clocks
@@ -254,3 +254,10 @@ exception programs (1,001 interrupts and 497 NMIs), 40 real-mode, 40 x87 and 70 
 programs. The decoder comparison passed 643,840 instructions at +n=10.
 Earlier timing tables predate these changes. Full x87 accuracy, hardware timing and PC
 boot remain unverified. See the [handoff](../plans/handoff.md) for open features.
+
+The BUS=1 build passed all 66 images after adding seven debug cases. Six
+random programs (seeds 1–3, 1,500 generator iterations in each operand size)
+passed in lockstep with randomized memory waits. The separate bus tests
+passed at IOQ=1 and IOQ=4. The updated decoder matched 1,169,867 micro-ops
+in the same 643,840-instruction sweep. Lint, the ROB control proof and
+generic synthesis of the bus, system and core wrappers passed.

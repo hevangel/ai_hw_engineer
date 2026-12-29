@@ -14,8 +14,9 @@ verilator --binary -j 4 -O3 --timing -Wno-fatal -Wno-lint -Wno-style --timescale
     src/p6_xlat.sv src/p6_urom.sv src/p6_fill.sv src/p6_decode.sv tb/p6_flow_ref.sv tb/tb_decode.sv > work/build_decode.log 2>&1
 work/decode/Vtb_decode +n=${DECODE:-100} > work/decode.log || true
 grep "PASS" work/decode.log || { grep -A9 "FAIL" work/decode.log; exit 1; }
-printf '%s\n' "core" "nobp -GBP=0" "dec1 -GDECODERS=1" "inorder -GINORDER=1" "nofwd -GFORWARD=0" "block -GMSHR=1" "nol2 -GL2=0" | JOBS=2 xargs -P 2 -L1 bash scripts/build_core.sh
+printf '%s\n' "core" "nobp -GBP=0" "dec1 -GDECODERS=1" "inorder -GINORDER=1" "nofwd -GFORWARD=0" "block -GMSHR=1" "nol2 -GL2=0" "bus -GBUS=1" | JOBS=2 xargs -P 2 -L1 bash scripts/build_core.sh
 python tb/test_protection.py work/core/lockstep
+python tb/test_protection.py work/bus/lockstep
 # one VARIANT SEED MODE OPTIONS...
 cat > work/one.sh <<'S'
 v=$1; s=$2; m=$3; shift 3; f=work/prog/$v-$s-$m
@@ -31,7 +32,7 @@ n=${PROGRAMS:-60}
 {
     for m in 16 32; do
         for s in $(seq 1 $n); do echo "core $s $m"; echo "core $((s + 1000)) $m -r $s"; done
-        for v in nobp dec1 inorder nofwd block nol2; do for s in $(seq 2001 $((2000 + n / 5))); do echo "$v $s $m -r $s"; done; done
+        for v in nobp dec1 inorder nofwd block nol2 bus; do for s in $(seq 2001 $((2000 + n / 5))); do echo "$v $s $m -r $s"; done; done
     done
 } > work/jobs.txt
 xargs -P "${JOBS:-3}" -L1 sh work/one.sh < work/jobs.txt

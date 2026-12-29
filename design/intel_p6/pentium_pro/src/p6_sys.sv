@@ -31,6 +31,11 @@ module p6_sys
     input  logic          nmi,
     output logic          inta,
     output logic          hold,                  // stop at the next instruction boundary
+    input  logic [31:0]   head_eip,
+    input  logic [3:0]    data_match,
+    output logic [3:0][31:0] dr,
+    output logic [15:0]   data_ctrl,
+    output logic [3:0]    data_enabled,
     input  logic          take,                  // ... it has; `eip` is the instruction not started
     input  logic          retired,               // an instruction has retired
     output logic          shadow,                // one instruction runs before interrupts count again
@@ -195,11 +200,24 @@ module p6_sys
     assign real_ = !cr0[0] && !cs32;
     assign nmi_req = nmi_pend && !nmi_blk;
     assign intr_req = intr && ifl;
-    assign hold = (cr0[0] || real_) && st == IDLE && !sti_shadow && (step_pending || intr_req || nmi_req);
-    assign shadow = sti_shadow || tf;
+    // Compare the linear address at the ROB head. With execution breakpoints
+    // enabled, do not retire a second instruction before checking its address.
+    logic [3:0] data_pending, data_partial;
+    logic [31:0] dr6, dr7;
+    assign data_ctrl = dr7[31:16];
+    logic [3:0] execute_enabled, debug_match;
+    logic dr_alias_fault;
+    assign dr_alias_fault = cr4[3] && rcode[2:1] == 2'b10;
+    for (genvar i = 0; i < 4; i++) begin : g_debug
+        assign data_enabled[i] = |dr7[i*2 +: 2] && dr7[16+i*4];
+        assign execute_enabled[i] = |dr7[i*2 +: 2] && dr7[16+i*4 +: 2] == 0;
+        assign debug_match[i] = execute_enabled[i] && !eflh[2] && dr[i] == base[1] + head_eip;
+    end
+    assign hold = (cr0[0] || real_) && st == IDLE && !sti_shadow && (step_pending || |data_pending || intr_req || nmi_req || |debug_match);
+    assign shadow = sti_shadow || tf || |execute_enabled || |data_enabled;
     logic accept;                                // the interrupt is taken in this clock
     assign accept = (st == IDLE && take) || (st == HALT && (intr_req || nmi_req));
-    assign inta = accept && !nmi_req && !step_pending;
+    assign inta = accept && !nmi_req && !step_pending && !(|data_pending) && (st == HALT || intr_req);
     assign halted_if0 = st == HALT && !ifl;
 
     // ------------------------------------------------------------------
@@ -446,6 +464,10 @@ module p6_sys
         if (st == CPU_WRITE) begin
             reg_we = 1; reg_r = {3'b0, cpu_reg}; reg_d = cpu_data[cpu_reg];
         end
+        if (st == START && !hw && rcode[9:3] == V_FROM_DR[9:3] && !dr7[13] && !dr_alias_fault && cpl == 0) begin
+            reg_we = 1; reg_r = rdst;
+            reg_d = rcode[2] ? (rcode[0] ? dr7 : dr6) : dr[rcode[1:0]];
+        end
         if (st == START && sop == SY_MOVFCR && rcode[9:7] == 3'b010 && cpl == 0 && sf inside {3'd0, 3'd2, 3'd3, 3'd4}) begin
             reg_we = 1; reg_r = rdst;
             reg_d = sf == 0 ? cr0 : sf == 2 ? cr2 : sf == 3 ? cr3 : cr4;
@@ -472,19 +494,35 @@ module p6_sys
             end
         nmi_q <= nmi;
         if (nmi && !nmi_q) nmi_pend <= 1;
+        // A single instruction may retire over several cycles. Accumulate
+        // matches only from committed accesses and drop them on a fault.
+        data_partial <= data_partial | data_match;
+        if (retired || (st == DONE && ev == 1)) begin
+            data_pending <= data_partial | data_match;
+            data_partial <= 0;
+        end
+        if (dlv || (st == IDLE && fault && code[9:8] != 2'b01)) data_partial <= 0;
         // The trap belongs to the instruction which started with TF set.
         // Take it at the actual successor, even across a misprediction.
-        if (retired) begin sti_shadow <= 0; step_pending <= tf; end
+        if (retired) begin eflh[2] <= 0; sti_shadow <= 0; step_pending <= tf; end
         if (st == DONE && ev == 1 && !sti_shadow) step_pending <= step_before;
         if (st == IDLE && fault) step_before <= tf;
+        if (st == DONE && ev == 1 && rcode != (V_SYS | 10'(SY_IRET))) eflh[2] <= 0;
         ev <= 0; forget <= 0; tlb_flush <= 0; tlb_flush_all <= 0; tlb_inv <= 0;
         case (st)
             IDLE: if (take) begin
-                reip <= eip; dlv <= 1; swi <= 0; hw <= 1; st <= DRAIN; sti_shadow <= 0;
-                if (step_pending) begin vec <= 8'd1; step_pending <= 0; end
-                else if (nmi_req) begin vec <= 8'd2; nmi_pend <= 0; nmi_blk <= 1; end
-                else vec <= intr_vec;
                 err <= 0; rcode <= 10'h3ff;
+                reip <= eip; dlv <= 1; swi <= 0; hw <= 1; st <= DRAIN; sti_shadow <= 0;
+                if (step_pending || |data_pending) begin
+                    vec <= 8'd1; step_pending <= 0; data_pending <= 0;
+                    dr6[3:0] <= data_pending;
+                    if (step_pending) dr6[14] <= 1;
+                end
+                else if (nmi_req) begin vec <= 8'd2; nmi_pend <= 0; nmi_blk <= 1; end
+                else if (intr_req) vec <= intr_vec;
+                // Instruction breakpoints are faults. Use the exception
+                // path so RF is set in the saved flags for the retry.
+                else begin rcode <= 10'd1; hw <= 0; dr6[3:0] <= debug_match; end
             end else if (fault && (cr0[0] || real_ || (code[9:8] == 2'b01 && code[7:0] != 0))) begin
                 sti_shadow <= 0; hw <= 0;
                 rcode <= code; reip <= eip; rnext <= next; rdst <= dst; wide <= osz == 2; rseg <= oseg; ra16 <= a16; dlv <= 0; swi <= 0; st <= DRAIN;
@@ -503,6 +541,17 @@ module p6_sys
                 default: begin                   // system instructions
                     st <= DONE; go_la <= base[1] + rnext; ev <= 1; ev_eip <= reip;
                     if (rcode >= V_MATH) begin ev <= 0; st <= MATH; end
+                    else if (rcode[9:4] == V_FROM_DR[9:4]) begin
+                        if (dr_alias_fault) begin ev <= 0; `RAISE(8'd6, 32'd0) end
+                        else if (dr7[13]) begin
+                            dr7[13] <= 0; dr6[13] <= 1; ev <= 0; `RAISE(8'd1, 32'd0)
+                        end else if (cpl != 0) begin ev <= 0; `RAISE(8'd13, 32'd0) end
+                        else if (rcode[3]) begin
+                            if (!rcode[2]) dr[rcode[1:0]] <= t0;
+                            else if (!rcode[0]) dr6 <= (t0 & 32'h0000e00f) | 32'hffff0ff0;
+                            else dr7 <= (t0 & 32'hffff23ff) | 32'h400;
+                        end
+                    end
                     else if (rcode inside {[V_CPUID:V_RDPMC]}) begin
                         if (cpu_gp) begin ev <= 0; `RAISE(8'd13, 32'd0) end
                         else if (rcode != V_WRMSR) begin
@@ -583,7 +632,11 @@ module p6_sys
 
             HALT: if (intr_req || nmi_req) begin
                 reip <= rnext; dlv <= 1; swi <= 0; hw <= 1; err <= 0; st <= real_ ? RINT : GATE;
-                if (step_pending) begin vec <= 8'd1; step_pending <= 0; end
+                if (step_pending || |data_pending) begin
+                    vec <= 8'd1; step_pending <= 0; data_pending <= 0;
+                    dr6[3:0] <= data_pending;
+                    if (step_pending) dr6[14] <= 1;
+                end
                 else if (nmi_req) begin vec <= 8'd2; nmi_pend <= 0; nmi_blk <= 1; end
                 else vec <= intr_vec;
             end
@@ -816,7 +869,7 @@ module p6_sys
                 if (sop == SY_IRET) begin
                     nmi_blk <= 0;
                     // What the level before the return may change
-                    tf <= nfl[8]; eflh[0] <= nfl[14]; eflh[2] <= 0; eflh[4] <= nfl[18]; eflh[7] <= nfl[21];
+                    tf <= nfl[8]; eflh[0] <= nfl[14]; eflh[2] <= wide && nfl[16]; eflh[4] <= nfl[18]; eflh[7] <= nfl[21];
                     if (cpl <= iopl) ifl <= nfl[9];
                     if (cpl == 0) begin iopl <= nfl[13:12]; eflh[5] <= nfl[19]; eflh[6] <= nfl[20]; end
                     if (!wide) begin eflh[4] <= eflh[4]; eflh[7] <= eflh[7]; eflh[5] <= eflh[5]; eflh[6] <= eflh[6]; end
@@ -928,6 +981,8 @@ module p6_sys
             default: ;
         endcase
         if (!rst_n) begin
+            data_pending <= 0; data_partial <= 0;
+            dr <= 0; dr6 <= 32'hffff0ff0; dr7 <= 32'h400;
             step_before <= 0; step_pending <= 0; fcw <= rst_sys.fcw; st <= IDLE; dlv <= 0; swi <= 0; hw <= 0; nmi_q <= 0; nmi_pend <= 0; nmi_blk <= 0; sti_shadow <= 0; cr2 <= 0; pf_err <= 0;
             cr0 <= {26'b0, rst_sys.ne, 5'h10} | {28'b0, rst_sys.ts, rst_sys.em, rst_sys.mp, rst_sys.pe} | {rst_sys.pg, 14'b0, rst_sys.wp, 16'b0};
             cr4 <= {24'b0, rst_sys.pge, 1'b0, rst_sys.pae, rst_sys.pse, 4'b0};

@@ -45,6 +45,8 @@ def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000):
                 "mov eax,0x4100; xor ebx,ebx; .byte 0xea; .long %d; .short 0x18" % at)
     put(at, body + "; ud2")
     put(0x5000, handler)
+    if name == "debug_execute":
+        put(0x4040, "inc ebx; cmp ebx,2; jne 0x4040; cmp edx,2; jne bad; hlt; bad: ud2")
     if name.startswith("vm86_"):
         put(0x5100, bytes.fromhex("43 cd 30 0f 0b"))
     if name == "inner_call":
@@ -199,3 +201,35 @@ for opcode, args, answers in [
         bits = struct.unpack("<I", struct.pack("<f", result))[0]
         body += f"fstp dword ptr [0x6800]; cmp dword ptr [0x6800],{bits}; jne bad; "
     image(f"math_{opcode:x}", body + "hlt; bad: ud2", 16, "ud2")
+
+# DR0 fires before INC. IRETD restores RF for exactly that instruction.
+# A second trip must fault again. The handler reads B0 and the saved EIP.
+image("debug_execute", "mov eax,0x4040; mov dr0,eax; mov eax,1; mov dr7,eax; "
+      "xor edx,edx; jmp 0x4040", 1,
+      "cmp dword ptr [esp],0x4040; jne bad; test dword ptr [esp+8],0x10000; jz bad; "
+      "mov eax,dr6; test eax,1; jz bad; cmp ebx,edx; jne bad; inc edx; iretd; bad: ud2")
+image("debug_gd", "mov eax,0x2000; mov dr7,eax; mov ecx,dr0", 1,
+      "mov eax,dr6; test eax,0x2000; jz bad; mov eax,dr7; test eax,0x2000; jnz bad; "
+      "hlt; bad: ud2")
+image("debug_alias", "mov eax,0x4000; mov dr4,eax; mov ecx,dr6; cmp ecx,0xffff4ff0; "
+      "jne bad; mov eax,dr5; cmp eax,0x400; jne bad; hlt; bad: ud2", 1, "ud2")
+image("debug_de", "mov eax,8; mov cr4,eax; mov ecx,dr4", 6,
+      "cmp dword ptr [esp],0x4008; jne bad; hlt; bad: ud2")
+
+# A write watch must ignore the earlier read. Both access types trap
+# after the matching instruction but before the INC that follows.
+for name, ctrl, access, check in [
+    ("write", 0x10001, "mov ebx,[0x6000]; mov word ptr [0x5fff],0x7a00",
+     "cmp byte ptr [0x6000],0x7a"),
+    ("read", 0xf0001, "movzx ebx,byte ptr [0x6003]", "cmp ebx,0x12"),
+]:
+    image("debug_" + name, "mov eax,0x6000; mov dr0,eax; "
+          f"mov eax,{ctrl}; mov dr7,eax; xor edx,edx; {access}; inc edx", 1,
+          "mov eax,dr6; test eax,1; jz bad; xor eax,eax; mov dr7,eax; "
+          f"test edx,edx; jnz bad; {check}; jne bad; hlt; bad: ud2")
+
+# A speculative load skipped by a taken branch cannot trigger a data trap.
+# Also check the byte just outside a watched dword.
+image("debug_skip", "mov eax,0x6000; mov dr2,eax; mov eax,0x0f000010; mov dr7,eax; "
+      "mov ecx,0x100; xor edx,edx; mov eax,0x1000; div ecx; cmp eax,16; je skip; "
+      "mov edx,[0x6000]; skip: mov edx,[0x6004]; hlt", 1, "ud2")

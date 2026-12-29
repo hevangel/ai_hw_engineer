@@ -18,6 +18,7 @@ module p6_ooo
     input  logic [1:0]    fin_fault,
     input  logic          hold,
     input  logic          shadow,
+    output logic [31:0]   head_eip,
     output logic          at_boundary,
     input  logic          int_take,
     output logic [2:0]    rt_v,

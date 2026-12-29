@@ -28,6 +28,7 @@ module p6_rob
     // Retirement
     input  logic          hold,                  // an interrupt waits for this instruction boundary
     input  logic          shadow,                // only one instruction retires (after STI)
+    output logic [31:0]   head_eip,
     output logic          at_boundary,           // held, and the oldest micro-op starts an instruction
     input  logic          int_take,              // the interrupt is taken: cancel everything
     output logic [2:0]    rt_v,
@@ -135,6 +136,7 @@ module p6_rob
     logic [1:0] rn;
     logic bnd;
     logic replay, replay_next;
+    assign head_eip = rou[head].eip;
     assign boundary = bnd;
     always_comb begin
         logic stop;
