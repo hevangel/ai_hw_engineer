@@ -888,6 +888,43 @@ def process_mode():
     return image, start, out, end, answers
 
 
+def processors():
+    """SEND TO PROCESSOR and READ PROCESSOR STATUS: a message that is sent, one that must wait because the last
+    one has not been answered, a locked communication object, and one without the right to send."""
+    a, h = Assembler(), Assembler()
+    own, other, locked, weak = 16 << 2, 17 << 2, 18 << 2, 19 << 2
+    a.put(0x40, [other, 9, own, weak, locked], 2)
+    a("SEND_PSOR", at(0x46), at(0x42), at(0x380))      # 0206: no right to send
+    a("SEND_PSOR", at(0x40), at(0x42), at(0x381))      # sent
+    a("SEND_PSOR", at(0x40), at(0x42), at(0x382))      # two responses are still to come
+    a("SEND_PSOR", at(0x48), at(0x42), at(0x383))      # locked: after all retries, FALSE
+    a("READ_PSOR_STATUS", at(0x384))
+    a.put(0x60, [own, img.DATA_SELECTOR, 0xFFF0, 20 << 2, 0, 21 << 2, 0, 23 << 2], 2)
+    a("INSPECT_OBJ", at(0x60), at(0x62))               # 6080: the destination is too small
+    a("INSPECT_OBJ", at(0x60), at(0x6A))               # 60e0: no right to write it
+    a("INSPECT_OBJ", at(0x6E), at(0x62))               # 0205: no object to inspect
+    h("MOV_SO", area(66), element(0x3D0, 26))
+    h("INC_SO", EVENTS, EVENTS)
+    h("BR_ISEG_WO_TRACE", area(48))
+    image, start, out, end, answers = finish(a, [
+        (img.DATA + 0x381, 1, 1), (img.DATA + 0x382, 1, 0), (img.DATA + 0x383, 1, 0),
+        (img.DATA + 26, 2, 4), *[(img.DATA + 0x3D0 + 2 * k, 2, code) for k, code in enumerate((0x0206, 0x6080, 0x60E0, 0x0205))]])
+    system(image)
+    h.attach(image, out, FAULT, 0, CLOSED)
+    free, taken = img.SYSTEM_OBJECT["PCO2"][1], img.OBJECT["PCO"][1]
+    for at_, values in ((free, (0, 0, 0, 2, 7)), (taken, (0x0201, 0, 0, 1, 1))):
+        for k, value in enumerate(values):
+            image.put(at_ + 2 * k, value, 2)
+    for slot, value in ((16, image.ad("PCO2")), (17, image.ad("PCO2")), (18, image.ad("PCO")),
+                        (19, image.ad("PCO2", img.RIGHTS & ~2))):
+        image.slot(img.CONTEXT, slot, value)
+    image.slot(img.CONTEXT, 21, image.ad("DATA", img.RIGHTS & ~(1 << 19)))
+    image.clock = 0x123
+    answers += [(free + 4, 2, 2), (free + 2, 2, 9), (free, 2, 0),
+                (img.DATA + 0x384, 4, 0x123 << 16 | image.get(img.PROCESSOR + 2, 2))]
+    return image, start, out, end, answers
+
+
 def ports(mode="wake"):
     """CONDITIONAL SEND and CONDITIONAL RECEIVE: a full port, a blocked sender whose carrier is forwarded
     to a second port, and the faults of the two operators. At the second port a receiver is woken, or the
@@ -1050,12 +1087,14 @@ def surrogates():
     return image, start, out, end, answers
 
 
-def switching(ready=2):
+def switching(ready=2, away=False):
     """SEND, RECEIVE and SEND PROCESS: the process blocks or sends itself away, the next one is bound and
     runs the other instruction object, and with nothing left to run the processor idles."""
     a, other = Assembler(), Assembler()
     a.put(0x40, [16 << 2, 19 << 2], 2)
     port, msg = at(0x40), at(0x42)
+    if away:
+        a("SEND_PRCS", port)                           # the first process goes at once
     a("SEND", port, msg)                               # room: goes on
     a("RECEIVE", port)                                 # a message: goes on
     a("INSPECT_AD", at(0x44), at(0x48))                # the Interprocess Message: below
@@ -1119,6 +1158,12 @@ def switching_alone():
     return switching(ready=0)
 
 
-CONTEXTS = [switching, switching_alone, surrogates, ports, ports_full, ports_priority, process_mode, creation, locks_and_moves, recursion, type_manager, refined_domain, raised, traced_calls, local_objects, own_environments]
+def switching_away():
+    """The first process sends itself away and no other is ready."""
+    image, start, out, end, _ = switching(ready=0, away=True)
+    return image, start, out, end, [(img.PROCESSOR + 2, 2, 0x101)]
+
+
+CONTEXTS = [switching, switching_alone, switching_away, processors, surrogates, ports, ports_full, ports_priority, process_mode, creation, locks_and_moves, recursion, type_manager, refined_domain, raised, traced_calls, local_objects, own_environments]
 ALL = [total, sort, fibonacci, divisor, expression, checksum, remainder, statistics, saturate, full_trace, flow_trace,
        *CONTEXTS]

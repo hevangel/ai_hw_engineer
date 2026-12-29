@@ -13,6 +13,7 @@ module intel_43202_execute #(
 ) (
     input  logic        clk,
     input  logic        rst_n,
+    input  logic        pclk_ni,           // PCLK/: low for one clock advances the system timer, longer clears it
 
     input  logic [15:0] ui_i,
     output logic [6:0]  is_o,
@@ -391,6 +392,17 @@ module intel_43202_execute #(
     logic [15:0] memory_code;
     assign memory_code = step[Memory] && ext_q[8:7] == 2'b11 && adr_code[8:5] == 4'd4 ? 16'h0202 : adr_code;
 
+    // The system timer [171860-004 pp.5-2, 10-103; data sheet PCLK/]: one count for each pulse.
+    logic [15:0] clock_q;
+    logic        pclk_low_q, pclk_long_q;
+    always_ff @(posedge clk) begin
+        pclk_low_q  <= !pclk_ni;
+        pclk_long_q <= !pclk_ni && pclk_low_q;
+        if (!pclk_ni && pclk_low_q) clock_q <= 16'd0;
+        else if (pclk_ni && pclk_low_q && !pclk_long_q) clock_q <= clock_q + 16'd1;
+        if (!rst_n) {clock_q, pclk_low_q, pclk_long_q} <= '0;
+    end
+
     // Special registers. The stack pointers of the fault data area do not count the register.
     logic [31:0] special;
     always_comb begin
@@ -400,6 +412,7 @@ module intel_43202_execute #(
             5'd2:    special = {16'd0, dai_q};
             5'd3:    special = {16'd0, cstatus_q};
             5'd4:    special = {16'd0, pstatus_q};
+            5'd9:    special = {16'd0, clock_q};
             5'd10:   special = {16'd0, fault_code_q};
             5'd11:   special = {16'd0, fault_selector_q};
             5'd12:   special = {16'd0, fault_disp_q};
@@ -413,7 +426,7 @@ module intel_43202_execute #(
     end
     logic special_built;
     assign special_built = ui_i[9] ? ui_i[3:0] <= 4'd3
-                         : ui_i[3:0] <= 4'd4 || (ui_i[3:0] >= 4'd10 && ui_i[3:0] != 4'd13);
+                         : ui_i[3:0] <= 4'd4 || (ui_i[3:0] >= 4'd9 && ui_i[3:0] != 4'd13);
 
     // Fields of W registers
     logic [31:0] mask, source, extracted, inserted;

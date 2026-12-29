@@ -104,7 +104,7 @@ The ROM has 4,096 words of 16 bits, as many as [DS] gives for the original. Sour
 
 Attributes of an entry change how the decoder's microinstructions are formed: `read`, `write` or `modify` for the last operand, if it is not a plain destination, and `flow` for operators that can replace the IP. `late` is a destination whose routine changes the stack pointer before it stores the result. `.routine` names one that no operator starts: `FAULT` and the three trace routines.
 
-[`gen_microcode.py`](../scripts/gen_microcode.py) builds `intel_43201_rom.sv` from `data.uc`, `float.uc`, `branch.uc`, `object.uc`, `context.uc`, `storage.uc`, `create.uc`, `process.uc`, `port.uc` and `fault.uc`: 3,285 of 4,096 words, for 242 operators with 221 opcodes of 256 possible ones. It follows every path from every entry and refuses a path that leaves the program, has no end, or nests more than 4 calls. `run_tables.sh` checks that the file in `src/` is current.
+[`gen_microcode.py`](../scripts/gen_microcode.py) builds `intel_43201_rom.sv` from `data.uc`, `float.uc`, `branch.uc`, `object.uc`, `context.uc`, `storage.uc`, `create.uc`, `process.uc`, `port.uc` and `fault.uc`: 3,364 of 4,096 words, for 244 operators with 223 opcodes of 256 possible ones. It follows every path from every entry and refuses a path that leaves the program, has no end, or nests more than 4 calls. `run_tables.sh` checks that the file in `src/` is current.
 
 ## 6. Is this interface enough?
 

@@ -229,6 +229,17 @@ M = [
     ('switch: binding environments',v,'        MOVS  S1 S12\n        MOVS  S2 S13','        MOVS  S1 S13\n        MOVS  S2 S12'),
     ('switch: binding mode',v,'        WRS   W5 CTX_STATUS\n        EXT   W5 W5 16 16','        EXT   W5 W5 16 16'),
     ('switch: idle state',v,'p_idle: LIT   W9 1','p_idle: LIT   W9 4'),
+    ('psor: send right',z,'        TBIT  W8 1\n        FAULT F 0x0206                  ; PCO','        TBIT  W8 2\n        FAULT F 0x0206                  ; PCO'),
+    ('psor: object type',z,'psor_kind: RES S8 W8 1 16 0','psor_kind: RES S8 W8 1 0 0'),
+    ('psor: lock retries',z,'        LIT   W7 32                     ; retries','        LIT   W7 31                     ; retries'),
+    ('psor: busy test',z,'        LD    W9 2 S8 DP 4              ; Response Count','        LD    W9 2 S8 DP 6              ; Response Count'),
+    ('psor: response count',z,'        ST    W9 2 S8 DP 4\n',''),
+    ('psor: message code',z,'        ST    W2 2 S8 DP 2\n',''),
+    ('psor: message register',z,'        LIT   W11 2                     ; message','        LIT   W11 4                     ; message'),
+    ('psor: unlock',z,'psor_unlock: LIT W9 0\n        ST    W9 2 S8 DP 0\n','psor_unlock: LIT W9 0\n'),
+    ('psor: clock half',z,'        INS   W8 W9 16 16\n','        INS   W8 W9 16 8\n'),
+    ('psor: clock long pulse',e,"if (!pclk_ni && pclk_low_q) clock_q <= 16'd0;",'if (!pclk_ni && pclk_low_q) clock_q <= clock_q;'),
+    ('psor: clock counts',e,"clock_q <= clock_q + 16'd1;","clock_q <= clock_q + 16'd2;"),
 ]
 
 def one(job):

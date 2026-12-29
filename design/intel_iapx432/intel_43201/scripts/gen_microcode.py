@@ -29,7 +29,7 @@ BUILT = {"NOP", "RET", "END", "ENDNT", "STOP", "FAULT", "JMP", "CALL", "BC", "LI
          "LDX", "STX", "LDLX", "STUX", "LDDAI", "SEL", "RES", "LVL", "LVLB", "SLVL", "DLEN", "COP", "ODR", "MOVS", "CLR",
          "FLUSH", "WAIT", "GET", "PUT", "PUTR", "GETL", "PUTU", "PUTUR", "PUSH", "RESI", "PHYS", "PHYSI", "GETR", "TOPR", "DATA", "RDS", "WRS"}
 # Special registers: SP, IP, DAI, both statuses, fault information, TARGET, NEXT_IP, the fault data area's, QUIET, new context
-READABLE, WRITABLE = {0, 1, 2, 3, 4, 10, 11, 12, 14, 15, 16, 17, 18, 19}, {0, 1, 2, 3, 4, 11, 12, 20, 21, 22, 23}
+READABLE, WRITABLE = {0, 1, 2, 3, 4, 9, 10, 11, 12, 14, 15, 16, 17, 18, 19}, {0, 1, 2, 3, 4, 11, 12, 20, 21, 22, 23}
 PARTS = {0, 1, 2, 3}                                   # DP, AP, SLOT and interconnect
 
 

@@ -48,7 +48,7 @@ The original split is kept where it is documented [171873-001 pp.19 to 22]:
 | 7 | 43201 | Microprogram | **Done.** Access descriptors, rights, inspection, environments, CALL and RETURN. **Second milestone, reached: programs of several contexts and domains** | B17, B46 to B54 |
 | 8 | 43201 | Microprogram | Object and refinement creation, storage allocation and release, locks, indivisible operators, block move, interconnect moves. **Done** | B20, B21, B55 to B65 |
 | 9 | 43201 | Microprogram | Ports, carriers, SEND and RECEIVE, dispatching, process switch, timeout, process-level faults | B6, B9, B18, B19, B22, D2 |
-| 10 | Both | Microprogram, timers | Initialization, 15 interprocessor messages, dispatching modes, ALARM/, processor-level faults, FATAL/, CLR/. **Third milestone: the processor starts from INIT with memory contents alone** | B16, B23 to B25, D3 |
+| 10 | Both | Microprogram, timers | **Started:** SEND TO PROCESSOR, READ PROCESSOR STATUS, system timer. Initialization, 15 interprocessor messages, dispatching modes, ALARM/, processor-level faults, FATAL/, CLR/. **Third milestone: the processor starts from INIT with memory contents alone** | B16, B23 to B25, D3 |
 | 11 | Both | `intel_43201`, `intel_43202` | Two chips with their documented pads, microinstructions over 16 lines, master and checker | A5 |
 | 12 | System | Joint test | Two or three processors with real 43204s and 43205s in place of the models; loss of a bus and of a module while programs run | All above |
 

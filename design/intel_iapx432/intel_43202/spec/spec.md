@@ -1177,6 +1177,19 @@ the manual while its top element is in the register; the tests leave it out.
 - **B78 — Idling.** With nothing to dispatch the processor carrier waits at the
   dispatching port and the processor state is idle. Waking up, a stopped
   processor, processes at the delay port and service periods need stage 10.
+- **B79 — SEND TO PROCESSOR.** The manual stores the result before it unlocks
+  the processor communication object [p.10-102]. The object is unlocked first,
+  as AdaPX does, so that a fault on the destination leaves nothing locked. A
+  refinement of a PCO is refused, as for processes (B63). Qualification faults
+  follow B16. ASSUMPTION.
+- **B80 — System clock.** PCLK/ low for one clock advances the 16-bit system
+  timer, low for longer clears it [data sheet]; reset clears it too. READ
+  PROCESSOR STATUS returns it in the upper half [p.10-103]. The manual gives no
+  width for the timer beyond that field.
+- **B81 — Selector of a null access descriptor.** MOV TO INTERCONNECT, MOVE
+  FROM INTERCONNECT and CREATE TYPED REFINEMENT record no access selector in
+  the fault data area when the descriptor they resolve is null. AdaPX records
+  one. **Open.**
 - **D4 — Negate and absolute value. Corrected.** Section 6.2 used to say
   that they do not check their operand, against the fault table of this same
   specification. The comparison with AdaPX exposed it.

@@ -1,6 +1,6 @@
-# Handoff: iAPX 432 family, 2026-12-26
+# Handoff: iAPX 432 family, 2026-12-29
 
-For the agent that continues this work. State: stages 0 to 8 of the [joint plan](intel_43201/plans/implementation_plan.md) for the 43201 and 43202 are done. **Stage 9 is started:** `SET_PRCS_MODE` and `READ_PRCS_CLOCK` work. The conditional and surrogate port operators work on FIFO and priority ports. `SEND`, `RECEIVE` and `SEND_PRCS`, with suspension, selection, binding and idling, work too; they are also compared alone with AdaPX by [`check_switch.py`](intel_43201/scripts/check_switch.py). **Next: `DELAY_PRCS`, which needs the delay port and the clock of stage 10.** Work so far is on branch `claude/modest-cannon-w4988r`.
+For the agent that continues this work. State: stages 0 to 8 of the [joint plan](intel_43201/plans/implementation_plan.md) for the 43201 and 43202 are done. **Stage 9 is started:** `SET_PRCS_MODE` and `READ_PRCS_CLOCK` work. The conditional and surrogate port operators work on FIFO and priority ports. `SEND`, `RECEIVE` and `SEND_PRCS`, with suspension, selection, binding and idling, work too; they are also compared alone with AdaPX by [`check_switch.py`](intel_43201/scripts/check_switch.py). **Stage 10 is started:** `SEND_PSOR`, `READ_PSOR_STATUS` and the system timer work. **Next, in this order:** (1) clock-driven features: delay and deadline ports, service periods and timeout, and `DELAY_PRCS`; (2) receiving messages from other processors; (3) process-level and processor-level faults; (4) initialization from INIT. Work so far is on branch `claude/modest-cannon-w4988r`.
 
 ## Done
 
@@ -8,10 +8,10 @@ For the agent that continues this work. State: stages 0 to 8 of the [joint plan]
 | --- | --- | --- |
 | Specifications | All five chips, each with a ledger of assumptions | `spec/spec.md` of each chip |
 | 43204, 43205 | RTL with pads, joint system test. On `main` (#608, #615) | [43204](intel_43204/report/final_report.md), [43205](intel_43205/report/final_report.md) |
-| 43201, 43202 | Stages 0 to 7: decoder, fetch, bus, address unit, sequencer, integer and floating-point units, context-level faults, tracing, CALL and RETURN, locks, indivisible operators, block move, interconnect moves, object and refinement creation, process mode and clock, port operators and process switching. 242 of 245 operators. On this branch only | [43201](intel_43201/report/final_report.md), [43202](intel_43202/report/final_report.md) |
+| 43201, 43202 | Stages 0 to 7: decoder, fetch, bus, address unit, sequencer, integer and floating-point units, context-level faults, tracing, CALL and RETURN, locks, indivisible operators, block move, interconnect moves, object and refinement creation, process mode and clock, port operators and process switching, SEND TO PROCESSOR, READ PROCESSOR STATUS and the system timer on PCLK/. 244 of 245 operators. On this branch only | [43201](intel_43201/report/final_report.md), [43202](intel_43202/report/final_report.md) |
 | 43203 | Specification only | [spec](intel_43203/spec/spec.md) |
 
-Last complete runs, 2026-12-26 (UTC): `run_all.sh` of the 43201 and the 43202 passed, tables, lint, simulation, formal and synthesis. AdaPX comparison: 200,131 instructions, no unexplained difference.
+Last complete runs, 2026-12-29 (UTC): `run_all.sh` of the 43201 and the 43202 passed, tables, lint, simulation, formal and synthesis. AdaPX comparison: 200,110 instructions, no unexplained difference.
 
 ## Remaining
 
@@ -37,10 +37,10 @@ Last complete runs, 2026-12-26 (UTC): `run_all.sh` of the 43201 and the 43202 pa
 
 The order used so far, which kept the reference model independent of the RTL:
 
-1. Read the algorithms in the manual (pp.10-89 to 10-101 and chapter 5), [`object_operators.md`](intel_43202/spec/object_operators.md) and section 6.1 of the [43202 specification](intel_43202/spec/spec.md). Put every gap in its ledger (next number B79), with `ASSUMPTION:` there and in the code.
+1. Read the algorithms in the manual (pp.10-89 to 10-101 and chapter 5), [`object_operators.md`](intel_43202/spec/object_operators.md) and section 6.1 of the [43202 specification](intel_43202/spec/spec.md). Put every gap in its ledger (next number B82), with `ASSUMPTION:` there and in the code.
 2. Write the reference model from the manual, as [`gdp_create.py`](intel_43201/scripts/gdp_create.py) does for creation. `core.OBJECT` and `built()` in `gdp_core.py` control which operators count as built.
 3. Compare the model with AdaPX before writing any RTL: `check_programs.py`.
-4. Write the microprogram. [`create.uc`](intel_43201/microcode/create.uc) shows object locking and checks before the first store. `gen_microcode.py` builds `intel_43201_rom.sv`; `--check` compares it. 3,285 of 4,096 words are used.
+4. Write the microprogram. [`create.uc`](intel_43201/microcode/create.uc) shows object locking and checks before the first store. `gen_microcode.py` builds `intel_43201_rom.sv`; `--check` compares it. 3,364 of 4,096 words are used.
 5. Extend `BUILT` in `gen_microcode.py` and `intel_43202_execute.sv` together if a microinstruction is missing.
 6. Images and random programs: `gdp_image.py`, `gdp_programs.py`; hand-written programs: `gdp_handwritten.py`. In `gen_program_vectors.py` add the operator's own faults to `OWN_FAULTS`, and values on both sides of each limit to `limits()`.
 7. Add faults to [`check_planted_faults.py`](intel_43201/scripts/check_planted_faults.py). A fault that is not found means that a test is missing.
@@ -60,7 +60,7 @@ After a processor changes a descriptor it must drop its own cache entries. That 
 | `scripts/run_all.sh` in `intel_43202` | 4 minutes |
 | `python3 scripts/check_programs.py LIB 50000` | 1 to 2 minutes |
 | `python3 scripts/check_float_adapx.py LIB`, `check_adapx.py LIB`, `check_microcode.py LIB` | About 2 minutes in all |
-| `python3 scripts/check_planted_faults.py [name ...]` | About 45 minutes for all 204 |
+| `python3 scripts/check_planted_faults.py [name ...]` | About 45 minutes for all 215 |
 
 The two suites use all CPUs, so run them one after the other.
 

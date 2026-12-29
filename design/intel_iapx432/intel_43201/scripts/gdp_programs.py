@@ -221,7 +221,8 @@ class Program:
             if rng.randrange(3):
                 i.slot(img.CONTEXT, k, self.system_ad())
         ports = [i.ad(name, img.RIGHTS & ~(3 << 18)) for name in ("PORT", "PORT2")] + \
-            [i.ad("SC1"), i.ad(rng.choice(["SC2", "SC2R"]))]     # two ports and two surrogate carriers
+            [i.ad("SC1"), i.ad(rng.choice(["SC2", "SC2R"])),     # two ports and two surrogate carriers
+             i.ad("PCO2", img.RIGHTS if rng.randrange(8) else img.RIGHTS & ~2)]    # of another processor
         for k, value in enumerate(ports):
             i.slot(img.CONTEXT, 16 + k, value)
         for name in ("OTHER", "GLOBALS", "TYPED1"):    # objects that serve as an environment
@@ -520,6 +521,8 @@ class Program:
                 second = rng.choice([16 << 2, 17 << 2, self.pick(7), self.pick(7), 0])
                 return second | rng.choice([18 << 2, 19 << 2, 19 << 2, self.pick(8)]) << 16
             return self.pick(*range(17))
+        if name == "SEND_PSOR":
+            return self.pick(16) if k == 0 else rng.choice([rng.randrange(15), rng.randrange(15), rng.getrandbits(16)])
         if name == "SET_PRCS_MODE":
             if k == 0:
                 return self.pick(5)

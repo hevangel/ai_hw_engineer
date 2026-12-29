@@ -5,7 +5,7 @@ gen_program_vectors.py FILE SEED INSTRUCTIONS OBJECT_ENTRIES TABLE_ENTRIES
 
 FILE.bin holds the first memory image of each program, IMAGE bytes each. FILE is text, in hex:
   P  status start sp code_ad context_ad env1 env2 env3 process_ad processor_ad dai code_base code_length
-     bad_code accesses                                      status: process status, context status
+     bad_code accesses clock                                      status: process status, context status
   I  ip sp tos_valid tos new_stream stop code selector displacement exceptional? result code_base code_length
      accesses                                               (an instruction, a fault or a trace event)
   A  other write rmw address length modifier data error     (the accesses of the line before)
@@ -42,7 +42,7 @@ EVENTS = {"spill", "pop from the register", "forward", "backward", "not taken", 
           "refinement created from a heap", "refinement of a refinement", "block too small", "large object", "queued", "receiver waiting",
           "sender blocked", "sender released", "forwarded", "wake-up", "port empty", "port full",
           "surrogate waits", "surrogate through a refinement",
-          "suspended", "bound", "idle", "carrier waits", "message taken along", "restart"} | {
+          "suspended", "bound", "idle", "carrier waits", "IPC sent", "IPC refused: busy", "IPC refused: locked", "message taken along", "restart"} | {
               f"fault {c:04x}" for c in (0, 1, 2, 3, 0x20, 0x400, 0x600, 0x3880, 0x7880, 0x2080, 0x60E0, 0x20C0, 0x5F,
                                          core.DOMAIN_INDEX, 0x8043)}
 
@@ -67,6 +67,7 @@ OWN_FAULTS = {
     "SEND": {0x0204, 0x0206, 0x020A}, "RECEIVE": {0x0206, 0x020A}, "SEND_PRCS": {0x0206, 0x020A},
     "SUR_SEND": {0x0204, 0x0205, 0x0206, 0x0207, 0x0209, 0x020A, 0x020C},
     "SUR_RECEIVE": {0x0204, 0x0205, 0x0206, 0x0207, 0x0209, 0x020A, 0x020C}, "SET_PRCS_MODE": {0x0206, 0x0208},
+    "SEND_PSOR": {0x0206},
     **{name: {0x7880} for name in sorted(gdp_storage.ATOMIC)},
     "CREATE_OBJ": ALLOCATION | SEGMENTS, "CREATE_TYPED_OBJ": ALLOCATION | SEGMENTS | {0x0206, 0x0204, 0x804E},
     "CREATE_RFN": ALLOCATION | {0x0205, 0x0046, 0x0209, 0x020A, 0x0204},
@@ -100,6 +101,8 @@ class Writer:
                                table_entries=self.caches[1])
         u.registers_space.ram[:] = INTERCONNECT
         c = programs.make_core(image, u, start, sp)
+        clock = getattr(image, "clock", None)
+        c.system_clock = rng.choice([rng.randrange(8)] * 15 + [300]) if clock is None else clock
         bad = bad_at
         if errors and rng.randrange(6) == 0:
             base, length = codes[0] if rng.randrange(2) else rng.choice(codes)
@@ -107,7 +110,7 @@ class Writer:
         envs = [image.get(u.s[0].access - 4 * (5 + e), 4) for e in (1, 2, 3)]
         self.line("P", c.process_status << 16 | c.status, start, sp, image.code, image.context, *envs,
                   image.ad("PROCESS"), programs.PROCESSOR_AD, c.dai, u.s[6].data, u.s[6].data_length,
-                  0xFFFFFFFF if bad is None else bad, len(u.log))
+                  0xFFFFFFFF if bad is None else bad, len(u.log), c.system_clock)
         self.accesses(u.log)
         first = {b: bytes(u.memory.ram[b:b + n]) for b, n in codes}
         stopped, new = None, True

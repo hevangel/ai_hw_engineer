@@ -32,7 +32,7 @@ DATA_FAULT = {model.DOMAIN: 0, model.OVERFLOW: 1, model.UNDERFLOW: 2, model.INEX
 OBJECT = {"COPY_AD", "NULL_AD", "AMPLIFY_RIGHTS", "RESTRICT_RIGHTS", "RETRIEVE_TYPE_DEF", "INSPECT_AD", "INSPECT_OBJ",
           "EQL_ACCESS", "MOV_TO_EDV", "MOV_FM_EDV", "ENTER_ENV_1", "ENTER_ENV_2", "ENTER_ENV_3", "COPY_PRCS_GLOBALS",
           "SET_CTXT_MODE", "ADJ_SP", "CALL", "CALL_THRU_DOMAIN", "RET", "RET_FAULT"} | gdp_storage.NAMES | gdp_create.NAMES | gdp_process.NAMES | gdp_port.NAMES | gdp_switch.NAMES  # of stages 7 to 9
-WRITES = {"INSPECT_AD", "MOV_FM_EDV", "EQL_ACCESS", "ADJ_SP", "LOCK_OBJ", "MOV_FM_ICT", "READ_PRCS_CLOCK"} | gdp_port.NAMES - gdp_port.SURROGATES       # those with a result
+WRITES = {"INSPECT_AD", "MOV_FM_EDV", "EQL_ACCESS", "ADJ_SP", "LOCK_OBJ", "MOV_FM_ICT", "READ_PRCS_CLOCK", "SEND_PSOR", "READ_PSOR_STATUS"} | gdp_port.NAMES - gdp_port.SURROGATES       # those with a result
 BRANCHES = {"BR_T", "BR_F", "BR_INDIRECT", "BR_ISEG", "BR_ISEG_WO_TRACE"}
 MODIFIES = {"INS_SO", "INS_O"} | gdp_storage.ATOMIC    # the destination is also a source
 READS_LAST = BRANCHES | OBJECT - WRITES - MODIFIES     # the last operand is a source
@@ -46,7 +46,7 @@ CONTEXT_FAULTED, VECTOR, ENABLE = 1 << 2, 1 << 3, 1 << 6         # process statu
 
 
 def built(row):
-    """Operators of stages 4 to 8, and of stage 9 all but DELAY PROCESS."""
+    """All operators but DELAY PROCESS."""
     return row["mnemonic"] in CONTROL | OBJECT or row["group"] != "OBJECT"
 
 
@@ -81,6 +81,7 @@ class Core(gdp_objects.Objects, gdp_storage.Storage, gdp_create.Create, gdp_proc
         self.a = self.b = self.r = 0                   # operands 1 and 2, result: for the fault data area
         self.fault = None                              # of the last step
         self.bottom = 16                               # first stack element, as far as a CALL has named it
+        self.system_clock = 0                          # advanced by PCLK/
         self.halted = False                            # idle: no process to run
 
     @property

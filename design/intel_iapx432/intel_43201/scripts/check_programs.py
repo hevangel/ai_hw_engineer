@@ -168,10 +168,13 @@ def compare_area(c, ins, ours, theirs, kinds):
     if code == 0x0020 and mine[5] != other[5]:
         kinds["0020: AdaPX has no memory destination"] += 1
         mine[5] = other[5]
-    if ins["name"] in ("SET_PRCS_MODE", *gdp_port.NAMES, *gdp_switch.NAMES) and \
+    if ins["name"] in ("SET_PRCS_MODE", "SEND_PSOR", *gdp_port.NAMES, *gdp_switch.NAMES) and \
             code in (0x005F, 0x0200, 0x0201, 0x0204, 0x0205, 0x0206, 0x0207, 0x0208, 0x0209, 0x020A, 0x020C):
         mine[10:] = other[10:]                         # AdaPX names no selector
     data = code < 4
+    if code == adr.AD_INVALID and mine[10] == 0 and ins["name"] in ("MOV_TO_ICT", "MOV_FM_ICT", "CREATE_TYPED_RFN"):
+        kinds["null access descriptor: AdaPX names a selector, the model none (B81, open)"] += 1
+        mine[10:] = other[10:]
     if code in (core.DOMAIN_INDEX, 0x0020, 0x0400, 0x7880, 0x3880) or code & 0x8040 == 0x8040:
         mine[10:] = other[10:]                         # selector and displacement not defined [pp.12-12 to 12-15]
     elif ins["name"] in ("CALL", "CALL_THRU_DOMAIN") and code < 0x0400:
@@ -302,8 +305,8 @@ def run_program(p, lib, kinds, names, errors, limit):
         if ins["name"] in core.MODIFIES and (code, theirs) == (0x60E0, 0x2080):
             kinds["no write rights and beyond the end: AdaPX reads first"] += 1      # B29
             break
-        if ins["name"] == "SET_PRCS_MODE" and (code, theirs) in ((0x0057, 0x005F), (0x0208, 0x0201)):
-            kinds["SET_PRCS_MODE with another object: AdaPX has its own test"] += 1    # B63, B66
+        if ins["name"] in ("SET_PRCS_MODE", "SEND_PSOR") and (code, theirs) in ((0x0057, 0x005F), (0x0208, 0x0201)):
+            kinds["SET_PRCS_MODE or SEND_PSOR with another object: AdaPX has its own test"] += 1    # B63, B66
             break
         if ins["name"] in gdp_port.NAMES | gdp_switch.NAMES and code != theirs and theirs in (0x005F, 0x0201):
             kinds["port operator with a malformed object: AdaPX checks its sizes first"] += 1
@@ -361,6 +364,10 @@ def run_program(p, lib, kinds, names, errors, limit):
             for x in c.unit.log:
                 if x[1] and x[4] == 4:
                     other.ram[x[3]:x[3] + 4] = ours[x[3]:x[3] + 4]
+        if ins["name"] == "READ_PSOR_STATUS" and not traced and code is None:
+            for x in c.unit.log:                       # AdaPX counts instructions as its system clock (B80)
+                if x[1] and x[4] == 4:
+                    other.ram[x[3] + 2:x[3] + 4] = ours[x[3] + 2:x[3] + 4]
         if ins["name"] in gdp_port.NAMES | gdp_switch.NAMES and code is not None and (ins["name"] == "SEND_PRCS" or events & {
                 "forwarded", "receiver waiting", "sender released"}):
             kinds["fault of a port operator after it has stored: AdaPX stores nothing then"] += 1
@@ -439,7 +446,7 @@ def main():
     missing += [n for n in sorted(core.OBJECT) if not names[n + " agrees"]]
     print("  operators on objects, completed on both:", ", ".join(f"{n} {names.pop(n + ' agrees', 0)}" for n in sorted(core.OBJECT)))
     print(f"  operators: {len(names)}, least often {min(names.values())}, never {missing}")
-    for e in errors[:15]:
+    for e in errors[:int(os.environ.get("SHOW", 15))]:
         print("ERROR", e)
     print(f"{sum(r[0] for r in results)} instructions, {len(errors)} errors")
     return bool(errors or missing)

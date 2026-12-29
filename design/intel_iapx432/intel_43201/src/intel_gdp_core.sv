@@ -18,6 +18,7 @@ module intel_gdp_core #(
     input  logic        ics_i,
     output logic        bout_mid_o,
     input  logic        alarm_i,
+    input  logic        pclk_ni,           // PCLK/ of the 43202
 
     // Registers of the context, see intel_43202_execute
     input  logic        load_valid_i,
@@ -104,7 +105,7 @@ module intel_gdp_core #(
     logic [79:0] req_data, rsp_data;
 
     intel_43202_execute #(.OBJECT_ENTRIES(OBJECT_ENTRIES), .TABLE_ENTRIES(TABLE_ENTRIES)) u_execute (
-        .clk, .rst_n, .ui_i(ui), .is_o(is), .load_valid_i, .load_ready_o, .load_op_i, .load_reg_i, .load_value_i,
+        .clk, .rst_n, .pclk_ni, .ui_i(ui), .is_o(is), .load_valid_i, .load_ready_o, .load_op_i, .load_reg_i, .load_value_i,
         .load_length_i, .retire_o, .ip_o, .sp_o, .tos_valid_o, .tos_o, .fault_code_o,
         .fault_selector_o, .fault_disp_o, .exceptional_o, .req_valid_o(req_valid), .req_ready_i(req_ready),
         .req_other_o(req_other), .req_write_o(req_write), .req_rmw_o(req_rmw), .req_length_o(req_length),

@@ -211,7 +211,7 @@ class Image:
         other = SYSTEM_OBJECT["PCO2"][1]
         self.put(other, rng.choice([0, 0, 0, 0x0201]), 2)          # perhaps locked
         self.put(other + 4, rng.choice([0, 0, 1]), 2)              # perhaps busy
-        for offset, value in ((6, 1), (8, 2)):                     # one response; processor 2
+        for offset, value in ((6, rng.choice([1, 1, 3])), (8, 2)):    # responses to wait for; processor 2
             self.put(other + offset, value, 2)
 
     def add_processes(self, rng):

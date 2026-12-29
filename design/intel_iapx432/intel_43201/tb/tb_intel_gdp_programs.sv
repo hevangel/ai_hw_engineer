@@ -20,6 +20,7 @@ module tb_intel_gdp_programs #(
     logic [15:0] acd_in, acd_out;
     logic        oe, prq, ics = 1'b1, bout;
     logic        load_valid = 1'b0, load_ready;
+    logic        pclk_n = 1'b1;
     logic [2:0]  load_op = 3'd0;
     logic [3:0]  load_reg = 4'd0;
     logic [31:0] load_value = 32'd0;
@@ -30,7 +31,7 @@ module tb_intel_gdp_programs #(
 
     intel_gdp_core #(.OBJECT_ENTRIES, .TABLE_ENTRIES) dut (
         .clk, .rst_n, .acd_i(acd_in), .acd_o(acd_out), .acd_oe_o(oe), .prq_o(prq), .ics_i(ics), .bout_mid_o(bout),
-        .alarm_i(1'b0), .load_valid_i(load_valid), .load_ready_o(load_ready), .load_op_i(load_op),
+        .alarm_i(1'b0), .pclk_ni(pclk_n), .load_valid_i(load_valid), .load_ready_o(load_ready), .load_op_i(load_op),
         .load_reg_i(load_reg), .load_value_i(load_value), .load_length_i(load_length), .retire_o(retire), .ip_o(ip),
         .sp_o(sp), .tos_valid_o(tos_valid), .tos_o(tos), .stopped_o(stopped), .unbuilt_o(unbuilt),
         .fault_code_o(fault_code), .fault_selector_o(fault_selector), .fault_disp_o(fault_disp),
@@ -216,7 +217,7 @@ module tb_intel_gdp_programs #(
         fault = 1'b0;
         while (failures < 12 && $fscanf(file, "%s", word) == 1) begin
             if (word != "P") $fatal(1, "program expected after program %0d", programs);
-            numbers(15, p);
+            numbers(16, p);
             // After a stop the processor takes a new context without a reset.
             if (!fault || $urandom_range(3) == 0) begin
                 rst_n = 1'b0;
@@ -233,6 +234,17 @@ module tb_intel_gdp_programs #(
             code_next = {19'd0, p[1][15:4], 1'b0};
             @(negedge clk);
             check(stopped, "not stopped before the start");
+            // PCLK/: a long pulse clears the system timer, then p[15] single ones
+            pclk_n = 1'b0;
+            repeat (2) @(negedge clk);
+            pclk_n = 1'b1;
+            @(negedge clk);
+            repeat (p[15][31:0]) begin
+                pclk_n = 1'b0;
+                @(negedge clk);
+                pclk_n = 1'b1;
+                @(negedge clk);
+            end
             read_accesses(p[14][31:0]);
             load(3'd3, 4'd0, 32'd0, 16'd0);
             load(3'd0, 4'd7, 32'd8, 16'd239);
