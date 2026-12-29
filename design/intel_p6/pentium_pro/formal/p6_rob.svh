@@ -4,6 +4,11 @@ always_comb begin
     assert (rt_v == 0 || rt_v == 1 || rt_v == 3 || rt_v == 7);
     assert (7'(rn) <= cnt);
     if (fault || refetch) assert (clear && rt_v == 0);
+    if (fp_abort) begin
+        assert (clear && rt_v == 0 && !fault);
+        if (head < 6'(ROB_N)) assert (|(rob[head].fx[10:5] & ~fp_mask));
+    end
+    if (replay && bnd && !hold && cnt != 0) assert (refetch);
     if (clear) assert (!restart);
     if (hold && bnd) assert (rt_v == 0);
     if (head < 6'(ROB_N)) begin

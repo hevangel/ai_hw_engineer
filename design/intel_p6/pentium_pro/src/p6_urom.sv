@@ -360,11 +360,17 @@ module p6_urom
             end
             L_FICM16: begin c = 2; t = W(SXD(EA(P_LD, '{FT0, Z1}, Z1)), CV(FX_ILD, '{FT1, Z0}, '{FT0, Z0}), FP(NO0, '{ST0, Z0}, '{FT1, Z0})); end
             L_FICM32: begin c = 2; t = W(EA(P_LD, '{FT0, Z2}, Z2), CV(FX_ILD, '{FT1, Z0}, '{FT0, Z0}), FP(NO0, '{ST0, Z0}, '{FT1, Z0})); end
-            L_FLD80: begin
-                c = 2; t = W(EA(P_LD, '{FT0, Z3}, Z3), EA(P_LD, '{FT1, Z1}, Z1, N_DISP8), CV(FX_JOIN, '{STN, Z0}, '{FT0, Z0}));
+            L_FLD80, L_FBLD: begin
+                c = 2; t = W(EA(P_LD, '{FT0, Z3}, Z3), EA(P_LD, '{FT1, Z1}, Z1, N_DISP8), CV(l == L_FBLD ? FX_BLD : FX_JOIN, '{STN, Z0}, '{FT0, Z0}));
                 t[2].b = '{FT1, Z0};
             end
             // The stack pops after the second line, so both see the same ST0
+            // FBSTP converts once. FT1 holds the packed result, FT0 the sign and high digits.
+            L_FBST: begin
+                c = 3; seq = S_NEXT; next = L_FST80B;
+                t = W(CV(FX_BST, '{FT1, Z0}, '{ST0, Z0}), CV(FX_HIGH, '{FT0, Z0}, '{FT1, Z0}),
+                      EA(P_STA, NO0, Z3), SD('{FT1, Z0}));
+            end
             L_FST80: begin c = 2; seq = S_NEXT; next = L_FST80B; t = W(CV(FX_HIGH, '{FT0, Z0}, '{ST0, Z0}), EA(P_STA, NO0, Z3), SD('{ST0, Z0})); end
             L_FST80B: begin c = 1; t = W(EA(P_STA, NO0, Z1, N_DISP8), SD('{FT0, Z0})); end
             L_SYSAS: begin c = 1; t = W(LEA('{T0, ZA}), A(P_NONE, X_ADD, O_, NOV, NO0, NO0)); t[1].n = N_FLT; t[1].m = M_EA; end

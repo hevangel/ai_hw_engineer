@@ -60,7 +60,7 @@ package p6_pkg;
         FX_ST80 = 17, FX_CHS = 18, FX_ABS = 19, FX_ILD64 = 20,
         FX_COMI = 21, FX_UCOMI = 22,             // compare into EFLAGS
         FX_XAM = 23,
-        FX_CMOV = 24, FX_JOIN = 25, FX_HIGH = 26; // port 0 only: select, 80 bits from two loads, bits 79-64
+        FX_CMOV = 24, FX_JOIN = 25, FX_HIGH = 26, FX_BLD = 27, FX_BST = 28; // port 0 only: select, 80 bits from two loads, bits 79-64
     localparam logic [6:0] X_FP = 7'd96;
 
     typedef struct packed {
@@ -84,6 +84,8 @@ package p6_pkg;
         rsp_t        rsp;                        // return stack after this instruction
         logic        df;                         // direction flag after this instruction
         fps_t        fps;                        // x87 stack after it
+        logic        fp_wait, fp_record;
+        logic [10:0] fp_opcode;
         logic [2:0]  fpe;                        // {the push finds no room, b empty, a empty}
         logic [31:0] eip, next;                  // of this and the following instruction
     } uop_t;
@@ -173,6 +175,7 @@ package p6_pkg;
     localparam logic [9:0] V_SYS = 10'h100, V_HLT = 10'h200, V_SOFT = 10'h300;   // V_SYS alone: not implemented yet
     localparam logic [3:0] SY_IRET = 1, SY_MOVTCR = 2, SY_MOVFCR = 3, SY_LGDT = 4, SY_LIDT = 5, SY_INVLPG = 6, SY_LTR = 7, SY_CLI = 8, SY_STI = 9;
     localparam logic [9:0] V_CPUID = 10'h1c1, V_WRMSR = 10'h1c2, V_RDTSC = 10'h1c3, V_RDMSR = 10'h1c4, V_RDPMC = 10'h1c5;
+    localparam logic [9:0] V_MATH = 10'h1e0;    // D9 E0..FF plus low five bits
     // With the operation 0 and a field: more of them
     localparam logic [2:0] SX_POPF = 1, SX_FSTSW = 2, SX_FLDCW = 3, SX_FNINIT = 4, SX_FNCLEX = 5, SX_FSTSWM = 6, SX_CLTS = 7;
     // x87 environment and state: V_SYS | V_FENV | {load, all registers} << 4
@@ -201,7 +204,7 @@ package p6_pkg;
         logic [5:0][31:0] limit;                 // ... the last offset, or for expand-down the last one below
         logic [5:0][3:0]  attr;                  // ... {B, expand-down, writable, readable}
         logic [15:0]      fcw;                   // x87 control word
-        logic             pe, pg, wp, em, ts, mp;            // CR0
+        logic             pe, pg, wp, em, ts, mp, ne;            // CR0
         logic             pse, pae, pge;         // CR4
         logic             user;                  // CPL 3
         logic [31:0]      cr3;
@@ -236,6 +239,7 @@ package p6_pkg;
         logic [1:0]  rep;                        // 2: F2, 3: F3
         logic        os, as;                     // 32-bit operands, addresses
         logic        mem;
+        logic [1:0]  mod_bits;
         logic [2:0]  rg, rm;
         opnd_t       base, idx;
         logic [1:0]  sc;

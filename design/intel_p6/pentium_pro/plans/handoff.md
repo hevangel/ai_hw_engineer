@@ -1,6 +1,6 @@
 # Handoff: Pentium Pro
 
-State on 27 December 2026, for whoever continues. The design contract is the [specification](../spec/spec.md), the steps are
+The design contract is the [specification](../spec/spec.md), the steps are
 in the [implementation plan](implementation_plan.md), all measurements are in the [report](../report/final_report.md).
 
 ## What the owner asked for
@@ -16,30 +16,26 @@ in the [implementation plan](implementation_plan.md), all measurements are in th
 | Plan step | State |
 |---|---|
 | 1 Predictor | Done: 512 entries, two-level, return stack of 16 with repair |
-| 2 Engine | Done: renaming, reorder buffer of 40, reservation station of 20. Formal proofs are missing |
-| 3 Execution | Integer part done. **x87 is missing** |
+| 2 Engine | Done: renaming, reorder buffer of 40, reservation station of 20. One-cycle control proofs in [formal plan](formal_plan.md) |
+| 3 Execution | Integer and x87 including serial arithmetic assists. Timing and unmasked responses need further validation |
 | 4 Memory order buffer, data cache | Done, inside `p6_mob`; snoop port tested at block level |
 | 5 Fetch, decoders, microcode, core | Done for integer instructions, in twelve stages |
-| 6 `p6_mmu`, `p6_sys` | Paging, and delivery of exceptions, software and hardware interrupts in 32-bit protected mode with IRETD, MOV CR, LGDT, LIDT, LTR, INVLPG, CLI, STI; segment register loads, far transfers, data limit and access checks. MTRRs, the CS limit and task switches are missing |
+| 6 `p6_mmu`, `p6_sys` | Paging, and delivery of exceptions, software and hardware interrupts in 32-bit protected mode with IRETD, MOV CR, LGDT, LIDT, LTR, INVLPG, CLI, STI; segment register loads, far transfers, data limit and access checks. CS and system access checks, LDT, call gates, 16-bit gates, virtual-8086 entry and interrupt exit, TF single stepping |
+| 7 Cache | L2 and code write replay. External bus still open |
+| 8 Monitoring | CPUID, TSC and two programmable counters with four events |
 
 The core runs 16- and 32-bit integer programs in lockstep with Unicorn, also with paging. Last full run: lint, block tests,
 360 random programs, 210 programs with paging, 200 with exceptions, front-end clocks, ten C programs in six variants and synthesis of thirteen
 units, all passed. Clock for clock it was 1.15 times as fast as the K5 and 1.48 times as fast as the Pentium of this
-repository; its own clocks have not changed since, and the comparison was not run again.
+repository; these historical measurements predate the latest system changes.
 
-## Remaining, in the suggested order
+## Remaining work
 
-1. **Rest of step 6**: the CS limit on fetches and jumps and the checks of `p6_sys`'s own accesses; 16-bit gates and IRET
-   in protected mode, call gates, task switches, virtual-8086 mode, the debug exception and the MTRRs.
-2. **x87** (rest of step 3): the common instructions run in the core (spec, section x87). Missing: unmasked exceptions
-   with #MF, #NM for CR0.EM and TS, the instruction and operand pointers, BCD and the transcendentals (`p5_fpu_trans`). FXCH takes a micro-op
-   and a clock of the sequencer; the P6 has it for free.
-3. **Step 7**: `p6_l2` is in (all lockstep programs run through it; `tb_core` `L2=0` leaves it out). Missing: `p6_bus`
-   with the phases of the external bus, memory types, and **self-modifying code**: the instruction cache is now
-   invalidated, but instructions already in the pipeline are not thrown away.
-4. **Step 8**: local APIC (from the Pentium), machine check, performance counters, RDPMC.
-5. **Formal proofs** for step 2. `plans/formal_plan.md` is still the empty template, there is no `formal/` folder, and `run_formal.sh` stops with an error.
-6. **Step 9 and 10**: speed table against the other processors again, DOS, Doom and Quake, final synthesis, report.
+1. Task switching, hardware debug support, virtual interrupt extensions and memory types.
+2. Verify x87 rounding, unmasked responses and latency against hardware. FXCH takes a sequencer clock.
+3. External bus phases, snoops and deferred replies.
+4. Local APIC, machine check and remaining PMU events.
+5. Extend one-cycle proofs to sequences. Repeat speed comparisons and run historical software and final synthesis.
 
 Open points in what exists:
 

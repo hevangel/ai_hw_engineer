@@ -237,12 +237,20 @@ Both are corrected and tested.
 
 ## Known limits
 
-- No formal proofs yet.
+- The [formal checks](../plans/formal_plan.md) prove one-cycle properties only.
 - `p6_mob` has the longest path measured inside a unit, 113 gates. Neither it nor the paths between units have been worked on.
-- Self-modifying code is not supported: the instruction cache is invalidated, but instructions already in the pipeline are not thrown away.
+- Code write replay has directed coverage with L2 enabled.
 - The external bus is missing: the second-level cache asks the test bench for whole lines. Its longest path is not measured.
 - Unicorn 2.1.4 computes wrong SF and PF for a locked NEG and rejects F6 /1; the bench runs the first without its prefix,
   and the second is not tested.
 - Stores and loads in the same cache bank share it, and loads go first (P8): 200 pairs take 364 clocks
   instead of 221 in different banks.
-- Everything after step 5 of the [plan](../plans/implementation_plan.md), and the x87 part of step 3, is still to do.
+
+## Follow-up verification on PR 739
+
+The integrated build passed 59 directed images in `tb/test_protection.py`, including 17
+x87 constant and transcendental cases checked at single precision. It also passed 120
+exception programs (1,001 interrupts and 497 NMIs), 40 real-mode, 40 x87 and 70 paging
+programs. The decoder comparison passed 643,840 instructions at +n=10.
+Earlier timing tables predate these changes. Full x87 accuracy, hardware timing and PC
+boot remain unverified. See the [handoff](../plans/handoff.md) for open features.

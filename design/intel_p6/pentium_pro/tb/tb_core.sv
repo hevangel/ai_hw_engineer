@@ -47,6 +47,7 @@ module tb_core
     // [0]: misprediction found in stage 10, [1]: unknown branch found in stage 7
     output logic [1:0][11:0][7:0] t_stage
 );
+    logic ferr_n;
     sys_t rst_sys;
     always_comb begin
         rst_sys = '0; rst_sys.cs32 = mode32; rst_sys.ss32 = mode32; rst_sys.efl = 32'h2; rst_sys.fcw = 16'h037f;

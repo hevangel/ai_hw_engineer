@@ -40,7 +40,7 @@ module p6_predec
         x.tb = i.tb;
         x.op = x.tb ? o[15:8] : o[7:0];
         r = x.tb ? o >> 16 : o >> 8;
-        mr = r[7:0]; mod = mr[7:6]; x.rg = mr[5:3]; x.rm = mr[2:0]; sib = r[15:8];
+        mr = r[7:0]; mod = mr[7:6]; x.mod_bits = mod; x.rg = mr[5:3]; x.rm = mr[2:0]; sib = r[15:8];
 
         // Address
         x.mem = (i.m && mod != 3) || i.moffs; bp = 0; t = i.m ? r >> 8 : r;

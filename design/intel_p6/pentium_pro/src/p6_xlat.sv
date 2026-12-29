@@ -44,6 +44,7 @@ module p6_xlat
         else if (!x.tb && ((x.op[7:3] == 5'b11011 && (sys.em || sys.ts)) ||
                            (x.op == 8'h9b && sys.mp && sys.ts))) flt = 7;
         else if (x.bad) flt = 13;
+        else if (!x.tb && sys.efl[17] && sys.efl[13:12] != 3 && x.op[7:1] == 7'h4e) flt = 13;
         else if (!x.tb) case (x.op) inside
             [8'h00:8'h3f], [8'h80:8'h83]: if (!x.op[7] && x.op[2:1] == 3) begin
                 if (x.op[5] && x.op[0]) l = x.op[4] ? L_AAA : L_DAA;
@@ -182,7 +183,7 @@ module p6_xlat
                 endcase else case (x.rg)
                     0: begin l = L_FLDR; fa = FA_PUSH; end
                     1: begin l = L_FNOP; fa = FA_XCH; end
-                    default: case ({x.rg, x.rm})
+                    default: case ({x.rg, x.rm}) inside
                         6'o20: l = L_FNOP;
                         6'o40: begin l = L_FUN; fx = FX_CHS; end
                         6'o41: begin l = L_FUN; fx = FX_ABS; end
@@ -192,6 +193,9 @@ module p6_xlat
                         6'o45: l = L_FXAM;
                         6'o50: begin l = L_FLDC; fa = FA_PUSH; fc = 32'h3f800000; end                // FLD1
                         6'o56: begin l = L_FLDC; fa = FA_PUSH; end                                   // FLDZ
+                        [6'o51:6'o55], [6'o60:6'o65], 6'o70, 6'o71, 6'o73, [6'o75:6'o77]: begin
+                            l = L_SYS; flt = V_MATH | {5'b0, x.rg[1:0], x.rm};
+                        end
                         6'o72: begin l = L_FUN; fx = FX_SQRT; end
                         6'o74: begin l = L_FUN; fx = FX_RND; end
                         default: flt = V_NOTYET;
@@ -231,6 +235,8 @@ module p6_xlat
                     0: begin l = L_FILD16; fa = FA_PUSH; end
                     2: l = L_FIST16;
                     3: begin l = L_FIST16; fa = FA_POP; end
+                    4: begin l = L_FBLD; fa = FA_PUSH; end
+                    6: begin l = L_FBST; fa = FA_POP; end
                     5: begin l = L_FILD64; fa = FA_PUSH; end
                     7: begin l = L_FIST64; fa = FA_POP; end
                     default: flt = V_NOTYET;
@@ -238,7 +244,7 @@ module p6_xlat
                 else if (x.rg == 5) begin l = L_FCOMI; fx = FX_UCOMI; fa = FA_POP; end
                 else if (x.rg == 6) begin l = L_FCOMI; fx = FX_COMI; fa = FA_POP; end
                 else flt = V_NOTYET;
-            8'h9b: l = L_FNOP;                   // FWAIT: there are no unmasked exceptions yet
+            8'h9b: l = L_FNOP;                   // FWAIT: checked by the reorder buffer
             8'hd6, 8'hf1: ;
             default: flt = V_NOTYET;
         endcase else case (x.op) inside

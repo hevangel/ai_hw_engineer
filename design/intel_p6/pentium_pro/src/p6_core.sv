@@ -15,6 +15,7 @@ module p6_core
     input  logic [7:0]    intr_vec,
     input  logic          nmi,
     output logic          inta,
+    output logic          ferr_n,                // external x87 error when CR0.NE is clear
     output logic          halted,                // stopped by an exception, or HLT with IF clear
     output logic [31:0]   vector, vector_eip,    // bit 9: HLT, bit 8: instruction not implemented yet
     output logic [31:0]   cr2,                   // of a page fault (vector 14)
@@ -70,7 +71,8 @@ module p6_core
     logic go, dgo, boot; logic [31:0] go_la, dgo_la; rsp_t go_rsp, dgo_rsp;
     logic nuke, refetch, restart, clear, fault, flush;
     fps_t go_fps, fps;                           // x87 stack of the retired instructions
-    logic fsw_clex, fsw_init; logic [10:0] fsw;
+    logic fp_abort, fsw_clex, fsw_init; logic [10:0] fsw;
+    assign ferr_n = sys.ne || !(|(fsw[10:5] & ~sys.fcw[5:0]));
     logic [2:0] fsel, fps_top; logic fpwe, fsw_we, fps_we; logic [79:0] fpd, frd; logic [10:0] fsw_d; logic [7:0] fps_empty;
     logic go_df, df;                             // direction flag of the retired instructions
 
@@ -111,7 +113,7 @@ module p6_core
     logic [2:0] rt_v; tag_t [2:0] rt_tag; uop_t [2:0] rt_u;
     p6_ooo #(.ROB_N(ROB_N), .RS_N(RS_N), .INORDER(INORDER)) u_ooo (.clk, .rst_n, .code_store, .q, .q_n, .q_pop, .lb_room, .sb_room, .tail, .ready, .iss, .wb,
         .fin_v, .fin_tag, .fin_fault, .hold, .shadow, .at_boundary, .int_take(at_boundary), .rt_v, .rt_tag, .rt_u, .nuke, .nuke_tag, .refetch, .boundary(), .restart, .clear, .fault, .flush, .restart_tag, .head, .empty,
-        .fsw_clex, .fsw_init, .fsw, .sy_fsel(fsel), .sy_fpwe(fpwe), .sy_fpd(fpd), .sy_frd(frd), .fsw_we, .fsw_d, .sy_we(swe), .sy_w16(sw16), .sy_t1(st1), .sy_r(sreg_r), .sy_d(sreg_d), .sy_fwe(sfl), .sy_f(sfl_d), .sy_eax, .sy_ecx, .sy_edx, .sy_esp(sesp), .sy_t0(st0), .sy_af(saf));
+        .fp_abort, .fp_ne(sys.ne), .fp_mask(sys.fcw[5:0]), .fsw_clex, .fsw_init, .fsw, .sy_fsel(fsel), .sy_fpwe(fpwe), .sy_fpd(fpd), .sy_frd(frd), .fsw_we, .fsw_d, .sy_we(swe), .sy_w16(sw16), .sy_t1(st1), .sy_r(sreg_r), .sy_d(sreg_d), .sy_fwe(sfl), .sy_f(sfl_d), .sy_eax, .sy_ecx, .sy_edx, .sy_esp(sesp), .sy_t0(st0), .sy_af(saf));
     p6_port0 #(.ROB_N(ROB_N)) u_p0 (.clk, .rst_n, .ready(ready[0]), .iss(iss[0]), .wb(wb[0]), .head, .restart, .clear, .restart_tag, .fcw(sys.fcw));
     p6_port1 u_p1 (.cs_limit(sys.limit[1]), .clk, .rst_n, .ready(ready[1]), .iss(iss[1]), .wb(wb[1]), .target(jtgt), .br(jv), .bu(ju));
 
@@ -132,6 +134,32 @@ module p6_core
     /* verilator lint_on UNUSEDSIGNAL */
         return seg_fault(offset(i), sys.limit[i.u.seg], sys.attr[i.u.seg], wr, 8'd1 << i.u.op[1:0]);
     endfunction
+    // The effective address is available in M1, but only the oldest
+    // surviving instruction may update the x87 environment.
+    logic [31:0] fp_addr [ROB_N];
+    logic fp_ip_we, fp_dp_we;
+    logic [31:0] fp_ip, fp_dp;
+    logic [10:0] fp_op;
+    logic [2:0] fp_seg;
+    always_ff @(posedge clk) begin
+        if (e2.v && e2.u.fp_record) fp_addr[e2.tag] <= offset(e2);
+        if (e3.v && e3.u.fp_record) fp_addr[e3.tag] <= offset(e3);
+    end
+    always_comb begin
+        fp_ip_we = 0; fp_dp_we = 0; fp_ip = 0; fp_dp = 0; fp_op = 0; fp_seg = 0;
+        for (int i = 0; i < 3; i++) if ((rt_v[i] || (i == 0 && fp_abort)) && rt_u[i].fp_record) begin
+            if (rt_u[i].last || (i == 0 && fp_abort)) begin
+                fp_ip_we = 1; fp_ip = rt_u[i].eip; fp_op = rt_u[i].fp_opcode;
+            end
+            // The second piece of an 80-bit load/store is at offset + 8.
+            if ((rt_u[i].port == P_LD || rt_u[i].port == P_STA) &&
+                !(((rt_u[i].fp_opcode[10:8] == 3 && rt_u[i].fp_opcode[3]) ||
+                   (rt_u[i].fp_opcode[10:8] == 7 && !rt_u[i].fp_opcode[3])) && rt_u[i].fp_opcode[5] &&
+                  rt_u[i].op[1:0] == 1)) begin
+                fp_dp_we = 1; fp_dp = fp_addr[rt_tag[i]]; fp_seg = rt_u[i].seg;
+            end
+        end
+    end
     logic [ROB_N-1:0] seg_bad;                   // of the memory micro-op with that tag
     always_ff @(posedge clk) begin
         if (e2.v) seg_bad[e2.tag] <= violates(e2, 0);
@@ -198,7 +226,7 @@ module p6_core
     logic kind_sy;                               // p6_sys takes it
     assign kind_sy = fault && (sys.pe || !sys.cs32 || (code[9:8] == 2'b01 && code[7:0] != 0));
     p6_sys u_sys (.clk, .rst_n, .rst_sys, .sys, .intr, .intr_vec, .nmi, .inta, .hold, .take(at_boundary), .retired, .shadow, .halted_if0, .fault, .code, .f_err(ferr), .f_cr2(fcr2), .eip(rt_u[0].eip), .next(rt_u[0].next), .dst(rt_u[0].d.r), .oseg(rt_u[0].seg), .osz(rt_u[0].d.sz), .t1(st1), .reg_w16(sw16),
-        .sb_empty, .fsw, .fps, .a16(rt_u[0].a16), .fsel, .fpwe, .fpd, .frd, .fsw_we, .fsw_d, .fps_we, .fps_top, .fps_empty, .fsw_clex, .fsw_init, .df, .eax(sy_eax), .ecx(sy_ecx), .edx(sy_edx), .insns, .uops, .branches, .esp(sesp), .t0(st0), .af(saf), .reg_we(swe), .reg_r(sreg_r), .reg_d(sreg_d), .fl_we(sfl), .fl(sfl_d), .df_d(sdf),
+        .sb_empty, .fp_ip_we, .fp_dp_we, .fp_ip, .fp_dp, .fp_op, .fp_seg, .fsw, .fps, .a16(rt_u[0].a16), .fsel, .fpwe, .fpd, .frd, .fsw_we, .fsw_d, .fps_we, .fps_top, .fps_empty, .fsw_clex, .fsw_init, .df, .eax(sy_eax), .ecx(sy_ecx), .edx(sy_edx), .insns, .uops, .branches, .esp(sesp), .t0(st0), .af(saf), .reg_we(swe), .reg_r(sreg_r), .reg_d(sreg_d), .fl_we(sfl), .fl(sfl_d), .df_d(sdf),
         .busy(sbusy), .m_v(sm_v), .m_wr(sm_wr), .m_sup(sm_sup), .m_la(sm_la), .m_hit(sm_wr ? mm_hit[1] : mm_hit[0]),
         .m_fault(sm_wr ? mm_fault[1] : mm_fault[0]), .m_pa(sm_wr ? t_pa[1] : t_pa[0]), .m_cr2(d_cr2), .m_err(d_err), .forget(sabort),
         .tlb_flush(sflush), .tlb_flush_all(sflush_all), .tlb_inv(sinv), .inv_la(sinv_la),
@@ -209,9 +237,9 @@ module p6_core
     // Where fetching goes on: after a misprediction as soon as the branch has
     // executed, else when the oldest instruction has to be repeated
     always_comb begin
-        go = boot || refetch || restart || sgo;
-        go_la = sgo ? sgo_la : sys.base[1] + (boot ? rst_eip : refetch ? rt_u[0].eip : jtgt);
-        go_rsp = boot || sgo ? '0 : refetch ? rt_u[0].rsp : ju.rsp;
+        go = boot || fp_abort || refetch || restart || sgo;
+        go_la = sgo ? sgo_la : sys.base[1] + (boot ? rst_eip : fp_abort ? rt_u[0].next : refetch ? rt_u[0].eip : jtgt);
+        go_rsp = boot || sgo ? '0 : refetch || fp_abort ? rt_u[0].rsp : ju.rsp;
         go_df = restart && !refetch ? ju.df : df;
         go_fps = restart && !refetch ? ju.fps : fps;
     end

@@ -78,6 +78,6 @@ package p6_ucode_pkg;
         L_FLD32, L_FLD64, L_FILD16, L_FILD32, L_FILD64, L_FLDR, L_FLDC, L_FST32, L_FST64, L_FIST16, L_FIST32, L_FIST64,
         L_FSTR, L_FUN, L_FNOP, L_FSTCW,
         // ... FCOMI, FCMOV, FTST, integer operands, 80-bit operands, the status word to memory
-        L_FCOMI, L_FCMOV, L_FTST, L_FXAM, L_FIAM16, L_FIAM16R, L_FIAM32, L_FIAM32R, L_FICM16, L_FICM32, L_FLD80, L_FST80, L_FST80B, L_SYSAS
+        L_FCOMI, L_FCMOV, L_FTST, L_FXAM, L_FIAM16, L_FIAM16R, L_FIAM32, L_FIAM32R, L_FICM16, L_FICM32, L_FLD80, L_FST80, L_FST80B, L_FBLD, L_FBST, L_SYSAS
     } line_t;
 endpackage

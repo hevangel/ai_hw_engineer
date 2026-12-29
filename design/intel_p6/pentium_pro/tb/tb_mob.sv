@@ -18,6 +18,8 @@ module tb_mob;
     logic [2:0] rt_v; tag_t [2:0] rt_tag; uop_t [2:0] rt_u; tag_t restart_tag, head, tail, nuke_tag;
     logic [4:0] lb_room, sb_room;
     logic empty;
+    logic [5:0] fp_mask = '1;
+    logic fp_ne = 1, fp_abort;
     logic fsw_clex = 0, fsw_init = 0, fsw_we = 0, sy_fpwe = 0; logic [10:0] fsw, fsw_d = 0;
     logic [2:0] sy_fsel = 0; logic [79:0] sy_fpd = 0, sy_frd;
     logic [ROB_N-1:0] seg_bad = 0;

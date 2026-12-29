@@ -144,12 +144,26 @@ MOV and PUSH of a segment register are microcode: a load restarts fetching, so t
 selectors. MOV to and POP of a segment register, LDS, LES, LSS, LFS, LGS, far JMP, CALL and RET go through
 `p6_sys`, with or without CR0.PE. In protected mode they check the descriptor (type, privilege, presence), set its
 accessed bit and keep its base; an outward RET or IRET makes the data segments null that the outer level may not
-use. MOV SS and POP SS hold interrupts off for one instruction. Call gates, task gates and the LDT are missing.
+use. MOV SS and POP SS hold interrupts off for one instruction. LLDT loads the LDT cache. Call gates can switch stacks and copy parameters.
+Task gates and hardware task switching remain open. IRETD can restore a virtual-8086 frame.
+An interrupt leaving virtual-8086 mode saves the four additional selectors.
 
 Every load and store address is checked against the limit and the rights of its segment: expand-up and expand-down,
 null, read-only and execute-only. A violation raises #GP(0), or #SS(0) through SS. The check is made beside the
-address addition and replaces the translation. Not checked: the fetch and jump targets against the CS limit, and
-the accesses of `p6_sys` itself (delivery, IRET, far transfers and its memory operands).
+address addition and replaces the translation. The translator checks the fetched instruction span. Near taken branches check CS on port 1.
+With a bounded CS, retirement waits for the target check before committing related effects.
+System operands and stack transfers use segment checks in the sequencer.
+
+## Code writes and monitoring
+
+The memory order buffer tracks fetched physical pages in a conservative hash.
+A matching store triggers replay at the following instruction boundary. Senior writes
+block conflicting fetches. The integrated test uses L2 ownership invalidation.
+The no-L2 timing harness does not provide the same coherence guarantee.
+
+CPUID identifies family 6 model 1 stepping 7. RDTSC and RDMSR/WRMSR access the timestamp
+counter. Two 40-bit counters support RDPMC and events 79h, C0h, C2h and C4h.
+Retirement events use ROB signals and may omit sequenced system operations.
 
 ## x87
 
@@ -165,11 +179,16 @@ registers are numbers 16 to 23 of the engine. The status flags are gathered at r
 
 FCOMI clears OF, SF and AF, as the Intel processor of the test machine does.
 
-The environment and the state are moved by `p6_sys`. The instruction and operand pointers and the last opcode are not
-kept: they are stored as zero and ignored on a load.
+The sequencer saves and restores instruction and operand pointers, selectors and the last opcode.
+CR0.EM and TS gate x87 execution. WAIT also checks MP. Unmasked exceptions set pending
+status at retirement and suppress the destination. With NE set a waiting operation
+raises #MF. With NE clear the core asserts FERR# and waits for external service.
+IGNNE# and exact results for unmasked rounding exceptions remain open.
 
-Not there: BCD, transcendentals, unmasked exceptions, #NM and #MF, CR0.EM and TS. The core stops on the missing
-instructions.
+FBLD and FBSTP use packed decimal conversion on port 0. D9 constants and transcendental
+operations use `p6_math` after draining the ROB. The sequencer transfers the stack
+to the Pentium arithmetic unit and writes the physical slots back through the P6
+map. These transfer cycles and the extra arithmetic hardware need measurement.
 
 ## Second-level cache
 
@@ -249,7 +268,7 @@ The RTL marks each with `ASSUMPTION Pn`.
 | P27 | The second-level cache replaces by a tree of three bits per set | Not published for the second level |
 | P26 | A fault in the middle of FRSTOR leaves the registers already read; the environment is taken over at the end | V2 does not describe the partial state |
 | P25 | FCMOVcc is one micro-op with two registers and the flags | The P6 takes two. Only the count differs |
-| P24 | The x87 unit answers every exception as if masked; flags come with each result | Unmasked responses and the deferred #MF are still to do |
+| P24 | Suppress destination on unmasked x87 exceptions | Check precision, underflow and overflow responses against hardware |
 | P23 | A register that is already null gets selector 0 at an outward RET or IRET | V2 does not say. QEMU does so for DS and ES but keeps the RPL bits in FS and GS. Not checked against a processor |
 | P16 | F6 /1 and F7 /1 are TEST like /0, and shift /6 is SHL | Undocumented |
 

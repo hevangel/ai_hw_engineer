@@ -45,7 +45,7 @@ module p6_predec_ref
         x.tb = o[7:0] == 8'h0f;
         x.op = x.tb ? o[15:8] : o[7:0];
         r = x.tb ? o >> 16 : o >> 8;
-        mr = r[7:0]; mod = mr[7:6]; x.rg = mr[5:3]; x.rm = mr[2:0]; sib = r[15:8];
+        mr = r[7:0]; mod = mr[7:6]; x.mod_bits = mod; x.rg = mr[5:3]; x.rm = mr[2:0]; sib = r[15:8];
 
         // ModR/M and immediates by opcode (V2 appendix A)
         m = 0; im8 = 0; imz = 0; moffs = 0;

@@ -18,8 +18,7 @@
 // ASSUMPTION P22: the vector is on `intr_vec` in the clock of `inta`; the
 // bus cycles of the acknowledge come with the bus unit.
 //
-// Not there: task gates and task switches,
-// virtual-8086 mode. These stop the core.
+// Not there: task gates and task switches. These stop the core.
 module p6_sys
     import p6_pkg::*;
 (
@@ -45,6 +44,10 @@ module p6_sys
     input  lreg_t         dst,
     input  logic [1:0]    osz,                   // operand size of a system instruction
     input  logic [2:0]    oseg,                  // segment of a memory operand
+    input  logic          fp_ip_we, fp_dp_we,
+    input  logic [31:0]   fp_ip, fp_dp,
+    input  logic [10:0]   fp_op,
+    input  logic [2:0]    fp_seg,
     input  logic          sb_empty,
     input  logic          df,
     // Registers, only written while nothing is in the engine
@@ -114,7 +117,7 @@ module p6_sys
         POPC, RCS, ROUT, RSS, RACC1, RACC2, RET,
         DTR, LDTR, TRD, CPU_WRITE, DONE, SHUT, HALT, RSSC,
         SEG, SEGD, SEGC, FAR, FARD, FARP, FARC, RINT, RPUSH, RDONE,
-        FTAG, FENV, FENVD, FREG, FREGD, FREGH, FEND
+        FTAG, FENV, FENVD, FREG, FREGD, FREGH, FEND, VMSP, VMDS, VMGS, VMPUSH, MATH
     } st_t;
     st_t st, ret;
 
@@ -143,7 +146,7 @@ module p6_sys
         sys.efl = 32'h2; sys.efl[31:14] = eflh; sys.efl[13:12] = iopl; sys.efl[9] = ifl; sys.efl[8] = tf;
         sys.fcw = fcw; sys.base = base; sys.sel = sel; sys.limit = slim; sys.attr = sattr;
         {sys.ts, sys.em, sys.mp} = cr0[3:1];
-        sys.pe = cr0[0]; sys.pg = cr0[31]; sys.wp = cr0[16];
+        sys.ne = cr0[5]; sys.pe = cr0[0]; sys.pg = cr0[31]; sys.wp = cr0[16];
         sys.pse = cr4[4]; sys.pae = cr4[5]; sys.pge = cr4[7];
         sys.user = cpl == 3; sys.cr3 = cr3;
     end
@@ -185,15 +188,18 @@ module p6_sys
     // NMI is taken on its edge, and then not again until an IRET
     logic nmi_q, nmi_pend, nmi_blk, sti_shadow;
     logic nmi_req, intr_req;
+    logic vm, protected_segments, step_pending, step_before;
+    assign vm = cr0[0] && eflh[3];
+    assign protected_segments = cr0[0] && !vm;
     logic real_;                                 // real mode: interrupts through the vector table
     assign real_ = !cr0[0] && !cs32;
     assign nmi_req = nmi_pend && !nmi_blk;
     assign intr_req = intr && ifl;
-    assign hold = (cr0[0] || real_) && st == IDLE && !sti_shadow && (intr_req || nmi_req);
-    assign shadow = sti_shadow;
+    assign hold = (cr0[0] || real_) && st == IDLE && !sti_shadow && (step_pending || intr_req || nmi_req);
+    assign shadow = sti_shadow || tf;
     logic accept;                                // the interrupt is taken in this clock
     assign accept = (st == IDLE && take) || (st == HALT && (intr_req || nmi_req));
-    assign inta = accept && !nmi_req;
+    assign inta = accept && !nmi_req && !step_pending;
     assign halted_if0 = st == HALT && !ifl;
 
     // ------------------------------------------------------------------
@@ -269,7 +275,7 @@ module p6_sys
     endfunction
     /* verilator lint_on UNUSEDSIGNAL */
     logic ext;                                   // the fault comes while delivering an exception
-    assign ext = dlv && !swi;                    // also set for a hardware interrupt
+    assign ext = dlv && !swi && !(hw && vec == 1);                    // also set for a hardware interrupt
 
     // Frame to push, deepest first: SS, ESP, EFLAGS, CS, EIP, error code
     logic [2:0]  pi;                             // next of them
@@ -288,8 +294,18 @@ module p6_sys
     logic push32;
     logic [31:0] frame_start;
     assign frame_bytes = via_call ? param_bytes + ((inner ? 8'd4 : 8'd2) << (gate[43] ? 2 : 1)) :
-                         ((inner ? 8'd5 : 8'd3) + 8'(!swi && !hw && has_err(vec))) << (gate[43] ? 2 : 1);
+                         ((vm ? 8'd9 : inner ? 8'd5 : 8'd3) + 8'(!swi && !hw && has_err(vec))) << (gate[43] ? 2 : 1);
     assign frame_start = ((inner ? nesp : esp) - 32'(frame_bytes)) & (push32 ? 32'hffffffff : 32'hffff);
+    logic [1:0] vm_index;
+    logic [3:0][15:0] vm_sel;
+    logic [15:0] vm_word;
+    // GS, FS, DS and ES precede the ordinary ring transition frame.
+    always_comb case (vm_index)
+        0: vm_word = sel[5];
+        1: vm_word = sel[4];
+        2: vm_word = sel[3];
+        default: vm_word = sel[0];
+    endcase
     logic [31:0] push_sp;
     assign push32 = inner ? ssd[54] : ss32;
     assign push_sp = nesp - (gate[43] ? 32'd4 : 32'd2);
@@ -313,11 +329,28 @@ module p6_sys
     assign go = st == DONE;
     assign stop_eip = reip;
 
-    logic [15:0] sword;                          // ES and B stay 0: everything is masked
-    assign sword = {1'b0, fsw[2], fps.top, fsw[1], fsw[3], fsw[0], 1'b0, fsw[4], fsw[10:5]};
+    logic [15:0] sword;
+    logic pending;
+    assign pending = |(fsw[10:5] & ~fcw[5:0]);
+    assign sword = {pending, fsw[2], fps.top, fsw[1], fsw[3], fsw[0], pending, fsw[4], fsw[10:5]};
     // ------------------------------------------------------------------
     // x87 environment (V2: seven words or doublewords) and registers ST0 to ST7.
-    // The instruction and operand pointers are not kept and read as zero
+    // Keep offset and selector in protected mode, linear address in real mode.
+    logic [31:0] fip, fdp;
+    logic [15:0] fcs, fds;
+    logic [10:0] fop;
+    logic [6:3][31:0] pointers, loaded;
+    always_comb begin
+        pointers = 0;
+        pointers[3] = fip; pointers[5] = fdp;
+        if (cr0[0]) begin
+            pointers[4] = {5'b0, fop, fcs}; pointers[6] = {16'b0, fds};
+        end else if (wide) begin
+            pointers[4] = {4'b0, fip[31:16], 1'b0, fop}; pointers[6] = {4'b0, fdp[31:16], 12'b0};
+        end else begin
+            pointers[4] = {16'b0, fip[19:16], 1'b0, fop}; pointers[6] = {16'b0, fdp[19:16], 12'b0};
+        end
+    end
     logic [2:0]  fi;                             // field or register
     logic        fload, fall;                    // FLDENV, FRSTOR; with the registers
     /* verilator lint_off UNUSEDSIGNAL */
@@ -330,7 +363,19 @@ module p6_sys
     assign fea = base[rseg] + (ra16 ? {16'b0, t0[15:0]} : t0);
     assign fenv = fea + (wide ? {27'b0, fi, 2'b0} : {28'b0, fi, 1'b0});
     assign freg = fea + (wide ? 32'd28 : 32'd14) + {29'b0, fi} * 32'd10;
-    assign fsel = fps.map[st == FTAG ? fi : (fload ? nsw[13:11] : fps.top) + fi];
+    logic math_done, math_we;
+    logic [2:0] math_slot;
+    logic [79:0] math_value;
+    // ES and B are recomputed from flags and masks.
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [15:0] math_status, restore_status;
+    /* verilator lint_on UNUSEDSIGNAL */
+    logic [7:0] math_empty;
+    p6_math assist (.clk, .rst_n, .start(st == START && !hw && rcode >= V_MATH && rcode < V_HLT),
+        .op(rcode[4:0]), .control(fcw), .status(sword), .empty(fps.empty), .rd(frd),
+        .slot(math_slot), .write_slot(math_we), .done(math_done), .wr(math_value),
+        .new_status(math_status), .new_empty(math_empty));
+    assign fsel = fps.map[st == MATH ? math_slot : st == FTAG ? fi : (fload ? nsw[13:11] : fps.top) + fi];
     /* verilator lint_off UNUSEDSIGNAL */
     function automatic logic [1:0] tag_of(input logic [79:0] x);
     /* verilator lint_on UNUSEDSIGNAL */
@@ -338,20 +383,45 @@ module p6_sys
         if (x[78:64] == 0 || x[78:64] == 15'h7fff || !x[63]) return 2'd2;
         return 2'd0;
     endfunction
-    logic [15:0] fword;                          // field `fi` as it is stored
-    assign fword = fi == 0 ? fcw : fi == 1 ? sword : fi == 2 ? ftw : 16'h0;
-    assign fpwe = st == FREGH && fload;
-    assign fpd = {mrd[15:0], flo};
-    assign fsw_we = st == FEND && fload;
-    assign fsw_d = {nsw[5:0], nsw[6], nsw[9], nsw[14], nsw[10], nsw[8]};
-    assign fps_we = st == FEND && fload;
-    assign fps_top = nsw[13:11];
-    always_comb for (int i = 0; i < 8; i++) fps_empty[i] = ftw[2*i +: 2] == 2'b11;
+    logic [31:0] fword;                          // field `fi` as it is stored
+    assign fword = fi == 0 ? 32'(fcw) : fi == 1 ? 32'(sword) : fi == 2 ? 32'(ftw) : pointers[fi];
+    always_ff @(posedge clk) begin
+        if (fp_ip_we) begin
+            fip <= cr0[0] ? fp_ip : fp_ip + base[1]; fcs <= sel[1]; fop <= fp_op;
+        end
+        if (fp_dp_we) begin
+            fdp <= cr0[0] ? fp_dp : fp_dp + base[fp_seg]; fds <= sel[fp_seg];
+        end
+        if (st == FEND && fload) begin
+            fcs <= loaded[4][15:0]; fds <= loaded[6][15:0];
+            fop <= !cr0[0] ? loaded[4][10:0] : wide ? loaded[4][26:16] : 0;
+            if (cr0[0]) begin
+                fip <= wide ? loaded[3] : 32'(loaded[3][15:0]);
+                fdp <= wide ? loaded[5] : 32'(loaded[5][15:0]);
+            end else begin
+                fip <= {wide ? loaded[4][27:12] : 16'(loaded[4][15:12]), loaded[3][15:0]};
+                fdp <= {wide ? loaded[6][27:12] : 16'(loaded[6][15:12]), loaded[5][15:0]};
+            end
+        end
+        if (math_done) begin
+            fip <= cr0[0] ? reip : reip + base[1]; fcs <= sel[1]; fop <= {6'b001111, rcode[4:0]};
+        end
+        if (!rst_n || fsw_init) begin fip <= 0; fdp <= 0; fop <= 0; fcs <= 0; fds <= 0; end
+    end
+    assign fpwe = math_we || (st == FREGH && fload);
+    assign fpd = math_we ? math_value : {mrd[15:0], flo};
+    assign fsw_we = math_done || (st == FEND && fload);
+    assign restore_status = math_done ? math_status : nsw;
+    assign fsw_d = {restore_status[5:0], restore_status[6], restore_status[9],
+                    restore_status[14], restore_status[10], restore_status[8]};
+    assign fps_we = fsw_we;
+    assign fps_top = restore_status[13:11];
+    always_comb for (int i = 0; i < 8; i++) fps_empty[i] = math_done ? math_empty[i] : ftw[2*i +: 2] == 2'b11;
 
     // Where things are written
     logic done_int, done_ret;
     assign done_int = st == COMMIT;
-    assign done_ret = st == RET;
+    assign done_ret = st == RET || st == VMGS;
     always_comb begin
         reg_we = 0; reg_w16 = 0; reg_r = 5'd4; reg_d = nesp; fl_we = 0;
         fl = {nfl[11], nfl[7], nfl[6], nfl[4], nfl[2], nfl[0]}; df_d = nfl[10];
@@ -402,12 +472,17 @@ module p6_sys
             end
         nmi_q <= nmi;
         if (nmi && !nmi_q) nmi_pend <= 1;
-        if (retired) sti_shadow <= 0;
+        // The trap belongs to the instruction which started with TF set.
+        // Take it at the actual successor, even across a misprediction.
+        if (retired) begin sti_shadow <= 0; step_pending <= tf; end
+        if (st == DONE && ev == 1 && !sti_shadow) step_pending <= step_before;
+        if (st == IDLE && fault) step_before <= tf;
         ev <= 0; forget <= 0; tlb_flush <= 0; tlb_flush_all <= 0; tlb_inv <= 0;
         case (st)
             IDLE: if (take) begin
                 reip <= eip; dlv <= 1; swi <= 0; hw <= 1; st <= DRAIN; sti_shadow <= 0;
-                if (nmi_req) begin vec <= 8'd2; nmi_pend <= 0; nmi_blk <= 1; end
+                if (step_pending) begin vec <= 8'd1; step_pending <= 0; end
+                else if (nmi_req) begin vec <= 8'd2; nmi_pend <= 0; nmi_blk <= 1; end
                 else vec <= intr_vec;
                 err <= 0; rcode <= 10'h3ff;
             end else if (fault && (cr0[0] || real_ || (code[9:8] == 2'b01 && code[7:0] != 0))) begin
@@ -422,11 +497,13 @@ module p6_sys
                     vec <= rcode[7:0]; dlv <= 1; st <= real_ ? RINT : GATE;
                     err <= rcode[7:0] == 14 ? {28'b0, pf_err} : 32'd0;
                 end
-                2'b11: begin vec <= rcode[7:0]; swi <= 1; dlv <= 1; err <= 0; st <= real_ ? RINT : GATE; end
+                2'b11: if (vm && iopl != 3) `RAISE(8'd13, 32'd0)
+                       else begin vec <= rcode[7:0]; swi <= 1; dlv <= 1; err <= 0; st <= real_ ? RINT : GATE; end
                 2'b10: if (cpl != 0) `RAISE(8'd13, 32'd0) else st <= HALT;
                 default: begin                   // system instructions
                     st <= DONE; go_la <= base[1] + rnext; ev <= 1; ev_eip <= reip;
-                    if (rcode inside {[V_CPUID:V_RDPMC]}) begin
+                    if (rcode >= V_MATH) begin ev <= 0; st <= MATH; end
+                    else if (rcode inside {[V_CPUID:V_RDPMC]}) begin
                         if (cpu_gp) begin ev <= 0; `RAISE(8'd13, 32'd0) end
                         else if (rcode != V_WRMSR) begin
                             cpu_data <= cpu_result; cpu_reg <= 0; ev <= 0; st <= CPU_WRITE;
@@ -458,7 +535,8 @@ module p6_sys
                     else case (sop)
                         SY_IRET: begin
                             ev <= 0; dlv <= 0;
-                            if (!cr0[0] ? !real_ : eflags[14]) begin st <= SHUT; stop_vector <= 32'h100; end
+                            if (vm && iopl != 3) `RAISE(8'd13, 32'd0)
+                            else if (!cr0[0] ? !real_ : !vm && eflags[14]) begin st <= SHUT; stop_vector <= 32'h100; end
                             else if (stack_fault(0, wide ? 8'd12 : 8'd6, 0)) `RAISE(8'd12, 32'd0)
                             else `ACCESS(stk(32'd0), wide ? 4'd8 : 4'd4, 1'b0, 64'b0, cpl != 3, POPC)
                         end
@@ -498,13 +576,15 @@ module p6_sys
             endcase
 
             // EAX, ECX, EDX, EBX for CPUID. Other reads write EDX:EAX.
+            MATH: if (math_done) begin ev <= 1; st <= DONE; end
             CPU_WRITE: if (cpu_reg == (rcode == V_CPUID ? 3 : 2)) begin
                 ev <= 1; st <= DONE;
             end else cpu_reg <= cpu_reg + (rcode == V_CPUID ? 2'd1 : 2'd2);
 
             HALT: if (intr_req || nmi_req) begin
                 reip <= rnext; dlv <= 1; swi <= 0; hw <= 1; err <= 0; st <= real_ ? RINT : GATE;
-                if (nmi_req) begin vec <= 8'd2; nmi_pend <= 0; nmi_blk <= 1; end
+                if (step_pending) begin vec <= 8'd1; step_pending <= 0; end
+                else if (nmi_req) begin vec <= 8'd2; nmi_pend <= 0; nmi_blk <= 1; end
                 else vec <= intr_vec;
             end
 
@@ -538,7 +618,7 @@ module p6_sys
             end
             CSC: begin
                 csd <= mrd;
-                if (!mrd[44] || !mrd[43] || mrd[46:45] > cpl ||
+                if (!mrd[44] || !mrd[43] || mrd[46:45] > cpl || (vm && (mrd[42] || mrd[46:45] != 0)) ||
                     (via_jump && !mrd[42] && mrd[46:45] != cpl)) `RAISE(8'd13, sel_err(nsel, ext))
                 else if (!mrd[47]) `RAISE(8'd11, sel_err(nsel, ext))
                 else if (neip > dlim(mrd)) `RAISE(8'd13, 32'd0)
@@ -568,14 +648,20 @@ module p6_sys
                       `RAISE(8'd12, {31'b0, ext})
                   else begin
                 pi <= inner ? 3'd0 : via_call ? 3'd3 : 3'd2;
-                params <= gate[36:32];
+                params <= gate[36:32]; vm_index <= 0;
                 perr <= dlv && !swi && !hw && has_err(vec);
                 if (!inner) nesp <= esp;
                 if (!csd[40]) `ACCESS(gsel + 32'd5, 4'd1, 1'b1, {56'b0, csd[47:41], 1'b1}, 1'b1, ACC2)
                 else st <= ACC2;
             end
             ACC2: if (inner && !ssd[40]) begin ssd[40] <= 1; `ACCESS(descriptor(nss) + 32'd5, 4'd1, 1'b1, {56'b0, ssd[47:41], 1'b1}, 1'b1, ACC2) end
-                  else st <= via_jump ? COMMIT : PUSH;
+                  else st <= vm ? VMPUSH : via_jump ? COMMIT : PUSH;
+            VMPUSH: begin
+                nesp <= push32 ? push_sp : {nesp[31:16], push_sp[15:0]};
+                vm_index <= vm_index + 1;
+                `ACCESS(dbase(ssd) + (push32 ? push_sp : {16'b0, push_sp[15:0]}),
+                        gate[43] ? 4'd4 : 4'd2, 1'b1, {48'b0, vm_word}, 1'b1, vm_index == 3 ? PUSH : VMPUSH)
+            end
             // Copy parameters from the old stack in reverse push order.
             ARG: if (params == 0) begin pi <= 3; st <= PUSH; end
                  else `ACCESS(stk(arg_off), gate[43] ? 4'd4 : 4'd2, 1'b0, 64'b0, cpl != 3, PUSH)
@@ -590,6 +676,10 @@ module p6_sys
                 sel[1] <= {nsel[15:2], ncpl}; base[1] <= dbase(csd); cs32 <= csd[54]; cpl <= ncpl; sdpl[1] <= csd[46:45]; sconf[1] <= csd[42];
                 slim[1] <= dlim(csd); sattr[1] <= dattr(csd);
                 if (inner) begin slim[2] <= dlim(ssd); sattr[2] <= dattr(ssd); sel[2] <= nss; base[2] <= dbase(ssd); ss32 <= ssd[54]; sdpl[2] <= ncpl; end
+                if (vm) for (int s = 0; s < 6; s++) if (s != 1 && s != 2) begin
+                    sel[s] <= 0; base[s] <= 0; slim[s] <= 0; sattr[s] <= 0;
+                    sdpl[s] <= 0; sconf[s] <= 0;
+                end
                 if (dlv) begin
                     tf <= 0; eflh[0] <= 0; eflh[2] <= 0; eflh[3] <= 0;
                     if (!gate[40]) ifl <= 0;
@@ -605,8 +695,9 @@ module p6_sys
                 fi <= fi + 3'd1;
                 if (fi == 7) st <= FENV;
             end
-            FENV: `ACCESS(fenv, wide ? 4'd4 : 4'd2, !fload, {48'b0, fword}, cpl != 3, FENVD)
+            FENV: `ACCESS(fenv, wide ? 4'd4 : 4'd2, !fload, {32'b0, fword}, cpl != 3, FENVD)
             FENVD: begin
+                if (fload && fi >= 3) loaded[fi] <= mrd[31:0];
                 if (fload && fi == 0) ncw <= mrd[15:0];
                 if (fload && fi == 1) nsw <= mrd[15:0];
                 if (fload && fi == 2) ftw <= mrd[15:0];
@@ -649,13 +740,37 @@ module p6_sys
                 else st <= RCS;
             end
             RCS: begin
-                nfl <= mrd[31:0]; ncpl <= cr0[0] ? nsel[1:0] : 2'd0; outer <= cr0[0] && nsel[1:0] > cpl;
-                if (!cr0[0] && neip > slim[1]) `RAISE(8'd13, 32'd0)
-                else if (!cr0[0]) begin nesp <= spv(frame); st <= RET; end
-                else if (sop == SY_IRET && wide && mrd[17] && cpl == 0) begin st <= SHUT; stop_vector <= 32'h100; end
+                nfl <= mrd[31:0]; ncpl <= protected_segments ? nsel[1:0] : cpl; outer <= protected_segments && nsel[1:0] > cpl;
+                if (!protected_segments && neip > slim[1]) `RAISE(8'd13, 32'd0)
+                else if (!protected_segments) begin nesp <= spv(frame); st <= RET; end
+                else if (sop == SY_IRET && wide && mrd[17] && cpl == 0) begin
+                    if (neip > 32'hffff) `RAISE(8'd13, 32'd0)
+                    else if (stack_fault(0, 8'd36, 0)) `RAISE(8'd12, 32'd0)
+                    else `ACCESS(stk(12), 4'd8, 1'b0, 64'b0, 1'b1, VMSP)
+                end
                 else if (nsel[15:2] == 0) `RAISE(8'd13, 32'd0)
                 else if (!in_table(nsel) || nsel[1:0] < cpl) `RAISE(8'd13, sel_err(nsel, 1'b0))
                 else `ACCESS(gsel, 4'd8, 1'b0, 64'b0, 1'b1, ROUT)
+            end
+            // Finish reading the complete IRETD frame before changing CPL.
+            VMSP: begin
+                nesp <= mrd[31:0]; vm_sel[2] <= mrd[47:32]; vm_sel[1] <= nsel;
+                `ACCESS(stk(20), 4'd8, 1'b0, 64'b0, 1'b1, VMDS)
+            end
+            VMDS: begin
+                vm_sel[0] <= mrd[15:0]; vm_sel[3] <= mrd[47:32];
+                `ACCESS(stk(28), 4'd8, 1'b0, 64'b0, 1'b1, VMGS)
+            end
+            VMGS: begin
+                cpl <= 3; cs32 <= 0; ss32 <= 0; nmi_blk <= 0;
+                for (int s = 0; s < 6; s++) begin
+                    logic [15:0] selector;
+                    selector = s == 5 ? mrd[47:32] : s == 4 ? mrd[15:0] : vm_sel[s%4];
+                    sel[s] <= selector; base[s] <= {12'b0, selector, 4'b0};
+                    slim[s] <= 32'hffff; sattr[s] <= 4'b0011; sdpl[s] <= 3; sconf[s] <= 0;
+                end
+                tf <= nfl[8]; ifl <= nfl[9]; iopl <= nfl[13:12]; eflh <= nfl[31:14] & 18'hfd;
+                go_la <= {12'b0, nsel, 4'b0} + neip; st <= DONE; ev <= 1; ev_eip <= reip;
             end
             ROUT: begin
                 csd <= mrd;
@@ -689,8 +804,8 @@ module p6_sys
                    else if (outer && !csd[40]) begin csd[40] <= 1; `ACCESS(gsel + 32'd5, 4'd1, 1'b1, {56'b0, csd[47:41], 1'b1}, 1'b1, RACC2) end
                    else st <= RET;
             RET: begin
-                sel[1] <= nsel; base[1] <= cr0[0] ? dbase(csd) : {12'b0, nsel, 4'b0}; cpl <= ncpl;
-                if (cr0[0]) begin cs32 <= csd[54]; sdpl[1] <= csd[46:45]; sconf[1] <= csd[42]; slim[1] <= dlim(csd); sattr[1] <= dattr(csd); end
+                sel[1] <= nsel; base[1] <= protected_segments ? dbase(csd) : {12'b0, nsel, 4'b0}; cpl <= ncpl;
+                if (protected_segments) begin cs32 <= csd[54]; sdpl[1] <= csd[46:45]; sconf[1] <= csd[42]; slim[1] <= dlim(csd); sattr[1] <= dattr(csd); end
                 if (outer) begin
                     sel[2] <= nss; base[2] <= dbase(ssd); ss32 <= ssd[54]; sdpl[2] <= ncpl; slim[2] <= dlim(ssd); sattr[2] <= dattr(ssd);
                     // Data segments that the outer level may not use become null, with
@@ -706,13 +821,13 @@ module p6_sys
                     if (cpl == 0) begin iopl <= nfl[13:12]; eflh[5] <= nfl[19]; eflh[6] <= nfl[20]; end
                     if (!wide) begin eflh[4] <= eflh[4]; eflh[7] <= eflh[7]; eflh[5] <= eflh[5]; eflh[6] <= eflh[6]; end
                 end
-                go_la <= (cr0[0] ? dbase(csd) : {12'b0, nsel, 4'b0}) + neip; st <= DONE; ev <= 1; ev_eip <= reip;
+                go_la <= (protected_segments ? dbase(csd) : {12'b0, nsel, 4'b0}) + neip; st <= DONE; ev <= 1; ev_eip <= reip;
             end
 
             // --------------------------------------------------------------
             // Data and stack segment registers. Without CR0.PE the base is the
             // selector times 16; limits stay
-            SEG: if (!cr0[0]) st <= SEGC;
+            SEG: if (!protected_segments) st <= SEGC;
                  else if (nsel[15:2] == 0) begin if (tgt == 2) `RAISE(8'd13, 32'd0) else st <= SEGC; end
                  else if (!in_table(nsel)) `RAISE(8'd13, sel_err(nsel, 1'b0))
                  else `ACCESS(gsel, 4'd8, 1'b0, 64'b0, 1'b1, SEGD)
@@ -734,7 +849,7 @@ module p6_sys
                 go_la <= base[1] + rnext; st <= DONE; ev <= 1; ev_eip <= reip;
             end else begin
                 sel[tgt] <= nsel;
-                if (!cr0[0]) base[tgt] <= {12'b0, nsel, 4'b0};
+                if (!protected_segments) base[tgt] <= {12'b0, nsel, 4'b0};
                 else if (nsel[15:2] == 0) begin base[tgt] <= 0; sdpl[tgt] <= 0; sconf[tgt] <= 0; slim[tgt] <= 0; sattr[tgt] <= 0; end
                 else begin
                     base[tgt] <= dbase(csd); sdpl[tgt] <= csd[46:45]; sconf[tgt] <= csd[43] && csd[42];
@@ -747,7 +862,7 @@ module p6_sys
 
             // --------------------------------------------------------------
             // Far jump and call, to a code segment
-            FAR: if (!cr0[0]) st <= FARP;
+            FAR: if (!protected_segments) st <= FARP;
                  else if (nsel[15:2] == 0) `RAISE(8'd13, 32'd0)
                  else if (!in_table(nsel)) `RAISE(8'd13, sel_err(nsel, 1'b0))
                  else `ACCESS(gsel, 4'd8, 1'b0, 64'b0, 1'b1, FARD)
@@ -772,7 +887,7 @@ module p6_sys
                 else if (!mrd[40]) `ACCESS(gsel + 32'd5, 4'd1, 1'b1, {56'b0, mrd[47:41], 1'b1}, 1'b1, FARP)
                 else st <= FARP;
             end
-            FARP: if (!cr0[0] && neip > slim[1]) `RAISE(8'd13, 32'd0)
+            FARP: if (!protected_segments && neip > slim[1]) `RAISE(8'd13, 32'd0)
                   else if (sop == SY_CALLF && stack_fault(0 - osize - osize, wide ? 8'd8 : 8'd4, 1)) `RAISE(8'd12, 32'd0)
                   else if (sop == SY_CALLF) begin
                       nesp <= spv(32'd0 - osize - osize);
@@ -780,9 +895,9 @@ module p6_sys
                               wide ? {16'b0, sel[1], rnext} : {32'b0, sel[1], rnext[15:0]}, cpl != 3, FARC)
                   end else st <= FARC;
             FARC: begin
-                if (cr0[0]) begin sel[1] <= {nsel[15:2], cpl}; base[1] <= dbase(csd); cs32 <= csd[54]; sdpl[1] <= csd[46:45]; sconf[1] <= csd[42]; slim[1] <= dlim(csd); sattr[1] <= dattr(csd); end
+                if (protected_segments) begin sel[1] <= {nsel[15:2], cpl}; base[1] <= dbase(csd); cs32 <= csd[54]; sdpl[1] <= csd[46:45]; sconf[1] <= csd[42]; slim[1] <= dlim(csd); sattr[1] <= dattr(csd); end
                 else begin sel[1] <= nsel; base[1] <= {12'b0, nsel, 4'b0}; end
-                go_la <= (cr0[0] ? dbase(csd) : {12'b0, nsel, 4'b0}) + neip; st <= DONE; ev <= 1; ev_eip <= reip;
+                go_la <= (protected_segments ? dbase(csd) : {12'b0, nsel, 4'b0}) + neip; st <= DONE; ev <= 1; ev_eip <= reip;
             end
 
             // --------------------------------------------------------------
@@ -813,8 +928,8 @@ module p6_sys
             default: ;
         endcase
         if (!rst_n) begin
-            fcw <= rst_sys.fcw; st <= IDLE; dlv <= 0; swi <= 0; hw <= 0; nmi_q <= 0; nmi_pend <= 0; nmi_blk <= 0; sti_shadow <= 0; cr2 <= 0; pf_err <= 0;
-            cr0 <= 32'h10 | {28'b0, rst_sys.ts, rst_sys.em, rst_sys.mp, rst_sys.pe} | {rst_sys.pg, 14'b0, rst_sys.wp, 16'b0};
+            step_before <= 0; step_pending <= 0; fcw <= rst_sys.fcw; st <= IDLE; dlv <= 0; swi <= 0; hw <= 0; nmi_q <= 0; nmi_pend <= 0; nmi_blk <= 0; sti_shadow <= 0; cr2 <= 0; pf_err <= 0;
+            cr0 <= {26'b0, rst_sys.ne, 5'h10} | {28'b0, rst_sys.ts, rst_sys.em, rst_sys.mp, rst_sys.pe} | {rst_sys.pg, 14'b0, rst_sys.wp, 16'b0};
             cr4 <= {24'b0, rst_sys.pge, 1'b0, rst_sys.pae, rst_sys.pse, 4'b0};
             cr3 <= rst_sys.cr3; base <= rst_sys.base; cs32 <= rst_sys.cs32; ss32 <= rst_sys.ss32;
             eflh <= rst_sys.efl[31:14]; iopl <= rst_sys.efl[13:12]; ifl <= rst_sys.efl[9]; tf <= rst_sys.efl[8];

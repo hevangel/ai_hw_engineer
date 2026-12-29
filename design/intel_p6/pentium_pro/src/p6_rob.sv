@@ -55,6 +55,9 @@ module p6_rob
     output logic [31:0]   sy_esp, sy_t0, sy_t1,
     output logic [5:0]    sy_af,
     // x87 status of the retired micro-ops
+    input  logic          fp_ne,
+    input  logic [5:0]    fp_mask,
+    output logic          fp_abort,
     input  logic          fsw_clex,              // FNCLEX
     input  logic          fsw_init,              // FNINIT
     // ... and x87 registers and the status word, while the buffer is empty
@@ -136,6 +139,7 @@ module p6_rob
     always_comb begin
         logic stop;
         tag_t t;
+        fp_abort = 0;
         replay_next = replay;
         rt_v = 0; rn = 0; stop = 0; fault = 0; flush = 0; clear = 0; refetch = 0;
         for (int i = 0; i < 3; i++) begin
@@ -165,9 +169,24 @@ module p6_rob
                 stop = 1;
                 if (i == 0) begin refetch = 1; clear = 1; end
             end
+            if (!stop && rou[t].fp_wait && |(fsw[10:5] & ~fp_mask)) begin
+                stop = 1;
+                // With NE clear, wait here for the external IRQ handler.
+                if (i == 0 && fp_ne) begin
+                    fault = 1; clear = 1;
+                    rt_u[i].port = P_NONE; rt_u[i].imm = 32'd16;
+                end
+            end
             if (!stop && rob[t].fault) begin
                 stop = 1;
                 if (i == 0) begin fault = 1; clear = 1; end
+            end
+            // An unmasked arithmetic exception sets status but suppresses
+            // writeback, the stack change and any following store micro-ops.
+            if (!stop && rou[t].fp_record && rou[t].port == P_0 &&
+                rou[t].op[6:5] == 2'b11 && |(rob[t].fx[10:5] & ~fp_mask)) begin
+                stop = 1;
+                if (i == 0) begin fp_abort = 1; clear = 1; end
             end
             if (!stop) begin
                 rt_v[i] = 1; rn = 2'(i) + 2'd1;
@@ -178,7 +197,7 @@ module p6_rob
             end
         end
         if (int_take) clear = 1;
-        if (fault || refetch || int_take) replay_next = 0;
+        if (fp_abort || fault || refetch || int_take) replay_next = 0;
     end
 
     // In a block of its own: `int_take` may depend on `at_boundary`
@@ -230,6 +249,10 @@ module p6_rob
                 s[10:4] = s[10:4] | rob[rt_tag[i]].fx[10:4];
                 s[3] = rob[rt_tag[i]].fx[3];
                 if (rt_u[i].op[4:0] == FX_COM || rt_u[i].op[4:0] == FX_UCOM || rt_u[i].op[4:0] == FX_XAM) s[2:0] = rob[rt_tag[i]].fx[2:0];
+            end
+            if (fp_abort) begin
+                s[10:4] |= rob[head].fx[10:4];
+                s[3] = rob[head].fx[3];
             end
             if (fsw_clex) s[10:4] = 0;
             if (fsw_init) s = 0;

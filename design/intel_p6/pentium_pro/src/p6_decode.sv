@@ -80,6 +80,15 @@ module p6_decode
         assign next = L_FAULT; assign more = 0; assign pass = 0;
     end
 
+    // Pending #MF is checked at retirement. The non-waiting control
+    // instructions must still run so the handler can read and clear status.
+    logic esc, no_wait, control_fp;
+    assign esc = !x.tb && x.op[7:3] == 5'b11011 && first != L_FAULT;
+    assign no_wait = (x.mem && (x.op == 8'hd9 || x.op == 8'hdd) && x.rg >= 6) ||
+                     (!x.mem && x.op == 8'hdb && x.rg == 4 && (x.rm == 2 || x.rm == 3)) ||
+                     (!x.mem && x.op == 8'hdf && x.rg == 4 && x.rm == 0);
+    assign control_fp = no_wait || (x.mem && ((x.op == 8'hd9 && x.rg >= 4) ||
+                                               (x.op == 8'hdd && x.rg == 4)));
     uop_t [N-1:0] f;
     for (genvar i = 0; i < N; i++) begin : g_slot
         p6_fill #(.SIMPLE(N == 1)) u_fill (.t(t[i]), .x, .sys, .df, .nip, .tgt, .off, .ret, .it0, .it1, .ent, .flt, .fps, .fx, .fa(N == 1 ? FA_NONE : fa), .fc, .u(f[i]));
@@ -99,6 +108,9 @@ module p6_decode
             endcase
             u[i].eip = ip; u[i].next = nip; u[i].rsp = x.rsp; u[i].df = df_n; u[i].bt = bt;
             u[i].first = i == 0 && !(N > 1 && go_on);
+            u[i].fp_wait = u[i].first && ((esc && !no_wait) || (!x.tb && x.op == 8'h9b && first != L_FAULT));
+            u[i].fp_record = esc && !control_fp;
+            if (esc) u[i].fp_opcode = {x.op[2:0], x.mod_bits, x.rg, x.rm};
             u[i].last = 3'(i + 1) == n && (seq == S_END || seq == S_LOOP);
         end
     end

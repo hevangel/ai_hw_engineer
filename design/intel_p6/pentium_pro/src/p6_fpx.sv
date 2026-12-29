@@ -77,12 +77,12 @@ module p6_fpx
     res_t s3, m4, m5, m6, dres;                  // m4 to m6: the further clocks of a product
 
 
-    typedef enum logic [1:0] {I_IDLE, I_RUN, I_WAIT} it_t;
+    typedef enum logic [1:0] {I_IDLE, I_RUN, I_WAIT, I_BCD} it_t;
     it_t         is;                             // divider and square root
     // ------------------------------------------------------------------
     // A short operation must not meet a product on the way out
     assign ready = !(s1.v && s1.mul) || (op != FX_MUL && op != FX_DIV && op != FX_SQRT) ?
-                   ((op != FX_DIV && op != FX_SQRT) || is == I_IDLE) && !(op != FX_MUL && s2.v && s2.mul) : 1'b0;
+                   ((op != FX_DIV && op != FX_SQRT && op != FX_BST) || is == I_IDLE) && !(op != FX_MUL && s2.v && s2.mul) : 1'b0;
     logic go;                                    // an operation starts
     assign go = v && ready;
 
@@ -91,6 +91,8 @@ module p6_fpx
     // ------------------------------------------------------------------
     // Stage 1: stack faults, invalid operands, special results, alignment
     logic start_div, start_sqrt;
+    logic [79:0] bcd_value;
+    assign bcd_value = from_bcd({b[15:0], a[63:0]});
     function automatic logic den(input logic [79:0] x);
         return x[78:64] == 0 && x[63:0] != 0;
     endfunction
@@ -99,7 +101,15 @@ module p6_fpx
         logic [79:0] y, r, sub_b;
         logic [63:0] ind;
         logic [64:0] i64;
+        logic [15:0] w;
+        logic [79:0] val;
+        logic snan_in, den_in;
+        logic dbl;
+        logic [63:0] m;
+        logic [63:0] magnitude;
+        logic over;
         rmem_t rm;
+        w = 0; val = 0; snan_in = 0; den_in = 0; dbl = 0; m = 0; magnitude = 0; over = 0;
         n1 = '0; n1.v = go; n1.tag = tag; n1.mul = op == FX_MUL; n1.p = p; n1.rc = rc; n1.m = M_DONE; n1.x = a; n1.y = b;
         start_div = 0; start_sqrt = 0;
         two = op == FX_ADD || op == FX_SUB || op == FX_MUL || op == FX_DIV || op == FX_COM || op == FX_UCOM || op == FX_COMI || op == FX_UCOMI;
@@ -159,7 +169,6 @@ module p6_fpx
                 else if (bad) ie = 1;
                 else if (nan) ie = op == FX_COM || op == FX_COMI || is_snan(a) || is_snan(b);
                 else begin
-                    logic [15:0] w;
                     de = den(a) || den(b);
                     w = ucmp(a, b);
                     n1.s.cc = {w[14], w[10], w[8]};
@@ -173,12 +182,11 @@ module p6_fpx
                 else if (a[78:64] == 0) n1.s.cc = a[63:0] == 0 ? 3'b100 : 3'b110;
                 else n1.s.cc = 3'b010;
             end
-            FX_LD32, FX_LD64, FX_ILD, FX_LD80: begin
-                logic [79:0] val;
-                logic snan_in, den_in;
+            FX_LD32, FX_LD64, FX_ILD, FX_LD80, FX_BLD: begin
                 case (op)
                     FX_LD32: val = from_f32(a[31:0]);
                     FX_LD64: val = from_f64(a[63:0]);
+                    FX_BLD: val = bcd_value;
                     FX_ILD: val = from_i64(a[63:0]);
                     default: val = a;
                 endcase
@@ -200,8 +208,6 @@ module p6_fpx
                 if (ea) begin ie = 1; n1.s.sf = 1; n1.x = X_NAN; end
             end
             FX_ST32, FX_ST64: begin
-                logic dbl;
-                logic [63:0] m;
                 dbl = op == FX_ST64;
                 m = dbl ? 64'hfff8000000000000 : 64'hffc00000;           // the indefinite value
                 if (ea) begin ie = 1; n1.s.sf = 1; end
@@ -217,8 +223,16 @@ module p6_fpx
                 end
                 n1.x = {16'b0, m};
             end
+            FX_BST: begin
+                magnitude = i64[63] ? -i64[63:0] : i64[63:0];
+                ie = ea || bad_enc(a) || a[78:64] == 15'h7fff || i64[64] ||
+                     magnitude >= 64'd1000000000000000000;
+                n1.s.sf = ea;
+                n1.s.exc[5] = !ie && r != a;
+                n1.s.c1 = !ie && r[78:0] > a[78:0];
+                n1.x = {a[79], 15'b0, magnitude};
+            end
             default: begin                                                   // FIST, FISTP
-                logic over;
                 over = (op == FX_IST32 && i64[63:31] != 0 && i64[63:31] != 33'h1ffffffff) ||
                        (op == FX_IST16 && i64[63:15] != 0 && i64[63:15] != 49'h1ffffffffffff);
                 if (ea) begin ie = 1; n1.s.sf = 1; end
@@ -234,7 +248,7 @@ module p6_fpx
         // Invalid and zero-divide come before a denormal operand
         if (ie || ze) de = 0;
         n1.s.exc[2:0] = {ze, de, ie};
-        if (start_div || start_sqrt) n1.v = 0;
+        if (start_div || start_sqrt || op == FX_BST) n1.v = 0;
     end
 
     // ------------------------------------------------------------------
@@ -265,6 +279,12 @@ module p6_fpx
     // ------------------------------------------------------------------
     // Divide (restoring, two quotient bits per clock) and square root (one bit)
     logic        sq;
+    // Shift/add-3 conversion shares the iterative result port. Eighteen
+    // packed digits fit in sixty binary bits. Keep the sign of rounded zero.
+    logic [59:0] binary_mag;
+    logic [71:0] digits;
+    logic bcd, bcd_sign;
+    st_t bcd_status;
     logic [6:0]  left, age;                      // iterations to go; clocks since the start
     logic [5:0]  itag;
     logic [1:0]  ip, irc;
@@ -278,17 +298,21 @@ module p6_fpx
     u_t          iu;
     assign rd = round80(iu, ip, irc, 1'b1, 1'b1);
     logic [6:0]  total;                          // latency of this operation
-    assign total = sq ? 7'd70 : ip == 0 ? 7'd17 : ip == 1 ? 7'd36 : 7'd56;
+    assign total = bcd ? 7'd61 : sq ? 7'd70 : ip == 0 ? 7'd17 : ip == 1 ? 7'd36 : 7'd56;
     logic give;                                  // the result leaves; the pipeline goes first
     assign give = is == I_WAIT && age >= total && !s3.v && !m6.v;
 
     always_ff @(posedge clk) begin
         age <= age + 7'd1;
         case (is)
-            I_IDLE: if (start_div || start_sqrt) begin
+            I_IDLE: if (go && op == FX_BST) begin
+                bcd <= 1; bcd_sign <= n1.x[79]; bcd_status <= n1.s;
+                binary_mag <= n1.x[59:0]; digits <= 0;
+                itag <= tag; age <= 1; left <= 60; is <= I_BCD;
+            end else if (start_div || start_sqrt) begin
                 u_t x, y;
                 x = u80(a); y = u80(b);
-                sq <= start_sqrt; itag <= tag; ip <= p; irc <= rc; age <= 7'd1; is <= I_RUN; ide <= den(a) || (start_div && den(b));
+                bcd <= 0; sq <= start_sqrt; itag <= tag; ip <= p; irc <= rc; age <= 7'd1; is <= I_RUN; ide <= den(a) || (start_div && den(b));
                 if (start_div) begin
                     logic lt;
                     lt = x.m[127:64] < y.m[127:64];
@@ -334,6 +358,16 @@ module p6_fpx
                 end
                 if (left == 1) begin iu <= '{s: isign, e: iexp, m: q}; is <= I_WAIT; end
             end
+            I_BCD: begin
+                logic [71:0] adjusted;
+                adjusted = digits;
+                for (int k = 0; k < 18; k++)
+                    if (digits[k*4 +: 4] >= 5) adjusted[k*4 +: 4] = digits[k*4 +: 4] + 4'd3;
+                digits <= {adjusted[70:0], binary_mag[59]};
+                binary_mag <= binary_mag << 1;
+                left <= left - 1;
+                if (left == 1) is <= I_WAIT;
+            end
             I_WAIT: if (give) is <= I_IDLE;
             default: is <= I_IDLE;
         endcase
@@ -343,6 +377,10 @@ module p6_fpx
 
     always_comb begin
         dres = '0; dres.v = give; dres.tag = itag; dres.d = rd.v; dres.s.exc = {rd.pe, rd.ue, rd.oe, 1'b0, ide, 1'b0}; dres.s.c1 = rd.up;
+        if (bcd) begin
+            dres.s = bcd_status;
+            dres.d = bcd_status.exc[0] ? 80'hffffc000000000000000 : {bcd_sign, 7'b0, digits};
+        end
         done = s3.v || m6.v || give;
         {done_tag, d, exc, sf, c1, cc} = s3.v ? {s3.tag, s3.d, s3.s} : m6.v ? {m6.tag, m6.d, m6.s} : {dres.tag, dres.d, dres.s};
     end

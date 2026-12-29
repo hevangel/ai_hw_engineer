@@ -3,6 +3,7 @@
 Each image has one successful HLT. A wrong frame or missing fault executes
 UD2 with no #UD or #DF gate installed, which must fail the bench.
 """
+import math
 import struct
 import subprocess
 import sys
@@ -44,6 +45,8 @@ def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000):
                 "mov eax,0x4100; xor ebx,ebx; .byte 0xea; .long %d; .short 0x18" % at)
     put(at, body + "; ud2")
     put(0x5000, handler)
+    if name.startswith("vm86_"):
+        put(0x5100, bytes.fromhex("43 cd 30 0f 0b"))
     if name == "inner_call":
         struct.pack_into("<HHBBH", mem, 0x1800 + 8*vector, 0x5200, 8, 0, 0xee, 0)
         put(0x5200, "cmp ebx,1; jne bad; hlt; bad: ud2")
@@ -118,3 +121,81 @@ image("pmc", "mov ecx,0xc2; mov eax,-1; xor edx,edx; wrmsr; mov ecx,1; rdpmc; "
       "cmp eax,3; jne bad; hlt; bad: ud2", 0x30, "ud2")
 for name, code in [("bad_pmc", "mov ecx,2; rdpmc"), ("bad_msr", "mov ecx,-1; rdmsr")]:
     image(name, code, 13, "cmp dword ptr [esp+4],0x4005; jne bad; hlt; bad: ud2")
+
+# Set CR0.NE, unmask divide-by-zero, and check the non-waiting status
+# before FWAIT reports #MF. FDIVP must leave both operands in place.
+image("mf", "mov eax,0x31; mov cr0,eax; mov word ptr [0x6100],0x37b; "
+      "fldcw [0x6100]; fld1; fldz; .byte 0xde,0xf9; fnstsw ax; "
+      "and eax,0xb884; cmp eax,0xb084; jne bad; wait; cmp ebx,1; jne bad; "
+      "hlt; bad: ud2", 16, "fnclex; inc ebx; iretd")
+# Invalid conversion to a word must leave the memory destination untouched.
+image("mf_store", "mov eax,0x31; mov cr0,eax; mov word ptr [0x6100],0x37e; "
+      "fldcw [0x6100]; mov eax,0x7fffffff; mov [0x6200],eax; fild dword ptr [0x6200]; "
+      "fistp word ptr [0x6200]; fld1", 16,
+      "cmp dword ptr [0x6200],0x7fffffff; jne bad; hlt; bad: ud2")
+# Protected-mode 28-byte environment: IP, opcode, selectors and operand
+# address must survive FNINIT followed by FLDENV.
+image("fptr", "fld dword ptr [0x6000]; fnstenv [0x6100]; fninit; fldenv [0x6100]; "
+      "fnstenv [0x6200]; cmp dword ptr [0x620c],0x4000; jne bad; "
+      "cmp dword ptr [0x6210],0x01050018; jne bad; cmp dword ptr [0x6214],0x6000; "
+      "jne bad; cmp word ptr [0x6218],0x23; jne bad; hlt; bad: ud2", 16, "ud2")
+
+image("single_step", "push 0x102; popfd; inc ebx; inc ebx; cmp ebx,2; jne bad; "
+      "cmp edx,1; jne bad; hlt; bad: ud2", 1,
+      "cmp ebx,1; jne bad; test dword ptr [esp+8],0x100; jz bad; "
+      "and dword ptr [esp+8],0xfffffeff; mov edx,1; iretd; bad: ud2")
+for privileged in (False, True):
+    # IRETD enters 500:100 with its own stack and four data segments.
+    # INT 30h either enters the ring-zero gate or faults at low IOPL.
+    extra = 0 if privileged else 4
+    image("vm86_" + str(privileged),
+          "mov eax,0x50; ltr ax; push 0x700; push 0x600; push 0x400; push 0x300; "
+          f"push 0x200; push 0x900; push {0x23002 if privileged else 0x20002}; "
+          "push 0x500; push 0x100; iretd", 0x30 if privileged else 13,
+          f"cmp esp,{0x9000-36-extra}; jne bad; cmp ebx,1; jne bad; "
+          f"cmp dword ptr [esp+{extra}],{0x103 if privileged else 0x101}; jne bad; "
+          f"cmp dword ptr [esp+{extra+4}],0x500; jne bad; "
+          f"test dword ptr [esp+{extra+8}],0x20000; jz bad; "
+          f"cmp dword ptr [esp+{extra+12}],0x900; jne bad; "
+          f"cmp dword ptr [esp+{extra+16}],0x200; jne bad; "
+          f"cmp dword ptr [esp+{extra+20}],0x300; jne bad; "
+          f"cmp dword ptr [esp+{extra+24}],0x400; jne bad; "
+          f"cmp dword ptr [esp+{extra+28}],0x600; jne bad; "
+          f"cmp dword ptr [esp+{extra+32}],0x700; jne bad; hlt; bad: ud2", gate=0xee)
+
+# Check both conversion directions independently, including negative zero
+# and the indefinite result of a masked overflow.
+for value in (0, -123456789012345678, 999999999999999999):
+    sign = 0x8000 if value <= 0 else 0
+    digits = int(str(abs(value)), 16)
+    encoded = digits | (sign << 64)
+    body = f"mov dword ptr [0x6300],{digits & 0xffffffff}; mov dword ptr [0x6304],{digits >> 32 & 0xffffffff}; "
+    body += f"mov word ptr [0x6308],{encoded >> 64}; .byte 0xdf,0x25; .long 0x6300; "
+    body += "fld st(0); fistp qword ptr [0x6400]; .byte 0xdf,0x35; .long 0x6500; "
+    for address, result, size in [(0x6400, value, 8), (0x6500, encoded, 10)]:
+        for i in range(0, size, 2):
+            body += f"cmp word ptr [{address+i}],{result >> (i*8) & 0xffff}; jne bad; "
+    image("bcd_" + str(value), body + "hlt; bad: ud2", 16, "ud2")
+image("bcd_overflow", "mov dword ptr [0x6304],0x40000000; fild qword ptr [0x6300]; "
+      ".byte 0xdf,0x35; .long 0x6500; cmp dword ptr [0x6506],0xffffc000; jne bad; "
+      "fnstsw ax; test eax,1; jz bad; hlt; bad: ud2", 16, "ud2")
+
+# Check the extended arithmetic assist through ordinary P6 single stores.
+# All results below are exactly representable or far from a rounding tie.
+for opcode, args, answers in [
+        (0xe9, [], [math.log2(10)]), (0xea, [], [math.log2(math.e)]),
+        (0xeb, [], [math.pi]), (0xec, [], [math.log10(2)]), (0xed, [], [math.log(2)]),
+        (0xf0, [0.5], [math.sqrt(2)-1]), (0xf1, [3, 4], [6]),
+        (0xf2, [0.5], [1, math.tan(0.5)]), (0xf3, [1, 1], [math.pi/4]),
+        (0xf4, [12], [1.5, 3]), (0xf5, [2, 7], [-1, 2]), (0xf8, [2, 7], [1, 2]),
+        (0xf9, [3, 0.25], [3*math.log2(1.25)]), (0xfb, [1], [math.cos(1), math.sin(1)]),
+        (0xfd, [2, 3], [12, 2]), (0xfe, [1], [math.sin(1)]), (0xff, [1], [math.cos(1)])]:
+    body = ""
+    for arg in args:
+        bits = struct.unpack("<I", struct.pack("<f", arg))[0]
+        body += f"mov dword ptr [0x6700],{bits}; fld dword ptr [0x6700]; "
+    body += f".byte 0xd9,{opcode}; "
+    for result in answers:
+        bits = struct.unpack("<I", struct.pack("<f", result))[0]
+        body += f"fstp dword ptr [0x6800]; cmp dword ptr [0x6800],{bits}; jne bad; "
+    image(f"math_{opcode:x}", body + "hlt; bad: ud2", 16, "ud2")

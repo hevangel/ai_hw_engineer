@@ -29,3 +29,13 @@
 | Software | DOS, Doom, Quake | QEMU frames, Unicorn |
 
 Every block test is also run against deliberate errors in the RTL. An error it misses is a gap to close or to report.
+
+## System and x87 directed checks
+
+Run `scripts/build_core.sh core`, then `python3 tb/test_protection.py work/core/lockstep`.
+Each image checks its own results or exception frame before HLT. Failed assertions
+execute UD2 without an installed handler. Include both successful and faulting transfers,
+same-line and split code writes, monitoring instructions, virtual-8086 interrupts,
+single stepping, deferred #MF, environment pointers, packed decimal limits and
+single-precision samples of the serial arithmetic operations. Run `scripts/run_formal.sh`
+for the separate [control properties](formal_plan.md).
