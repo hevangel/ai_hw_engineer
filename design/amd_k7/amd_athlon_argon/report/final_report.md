@@ -143,7 +143,7 @@ and probes at any time. `tb/tb_micro.sv` stands for the microcode of INVLPG and 
 | --- | --- | --- |
 | `tables`: OPT tables 7 and 8 again, now with the caches | The printed tables, each letter in its clock | PASS |
 | `timing`: load to use 3 clocks, one more for an access across 8 bytes, bank conflicts, two stores in one clock, and for 19 pairs of store and load whether the data are forwarded | OPT p. 8, 86 to 90 and 227; A30, A32 | PASS, 37 cases |
-| `sizes`: size, ways and replacement of both caches and of all TLBs, with 4-KB, 2-MB and 4-MB pages, and global pages, counted in misses | Specification 9.3 to 9.5 (SP) | PASS, 32 cases |
+| `sizes`: size, ways and replacement of both caches and of all TLBs, with 4-KB, 2-MB and 4-MB pages, and global pages, counted in misses; and stores to a page whose entry has gone while the TLB still has it | Specification 9.3 to 9.5 (SP) | PASS, 38 cases |
 | `flat`, `paging`, `pae`, `code`, `real`: random programs with addresses that overlap, prefetches, 64-bit loads and stores, synonyms, tables that the program changes, INVLPG, MOV CR3, page faults in data and code, stores into code just ahead | Unicorn for each instruction; the page walk is written again in Python from the manuals. Compared are registers, flags, EIP, each store with its physical address, exceptions with CR2 and error code, accessed and dirty bits, and all of memory at the end | PASS, seed 1, 5 times 700 programs |
 | `aliases`: up to 200 accesses each, all across two lines or pages, to a few lines through 16 linear pages | As above; and that the program ends | PASS |
 
@@ -189,11 +189,13 @@ No warnings, latches or loops. @SYNTH@
 | Ten new seeds | The search for lines always served the lowest miss buffer first, and accesses that tried again kept the others waiting |
 | `aliases`, written because of these two | Four more ways to stop the oldest access forever: second tries came before a store that has to write; the younger of two waiting tries went first; an access joined a miss that put the line where somebody else wanted it; the port next to it was always busy with the same bank |
 | Reading, after these | Miss buffers and the ports for a line fill could be kept away in the same manner |
+| Ten more seeds | An instruction loads and then stores; its page has gone from the tables when the store wants the dirty bit. The fault was not reported, and the program stopped forever. `sizes` has a test for it now |
 | Proof | A flush in the same clock as INVLPG left the entry of a global page in the L2 TLB |
 | Cover of a proof | The first proof of LS2 was empty: its arbitrary variables had no driver |
 
 The others were errors of the bench and of the page walk in Python, among them: the dirty bit of an instruction that faults, reserved
-kinds of prefetch that Capstone does not know, a prefix that it forgets if LOCK and REPNE stand together, and accessed bits set by a flush
+kinds of prefetch that Capstone does not know, a prefix that it forgets if LOCK and REPNE stand together, its
+opcodes of 3DNow!, global pages that a MOV CR3 rightly leaves in the TLB, and accessed bits set by a flush
 of the TLBs behind the end of a comparison.
 
 ## Limits of step 4

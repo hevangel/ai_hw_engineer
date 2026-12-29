@@ -33,6 +33,7 @@ planted_2.FAULTS = [
     ("k7_lru", "n[j][i] = 1'b0;", "", "prove ^lru[|]"),
     # Code that changes
     ("k7_ls2", "if (r[p].sync) q[r[p].i].sync <= 1'b1;", "", "code"),
+    ("k7_ls2", "(q[i].v && !q[i].told && q[i].a.ld && q[i].a.st && q[i].loaded && q[i].bad) ||", "", "sizes"),
     # The right of way of the oldest access (A38)
     ("k7_miss", "&& nf == F_DATA && !m[ni].move;", "&& 1'b0;", "aliases"),
     ("k7_miss", "last <= turn; end", "end", "aliases"),

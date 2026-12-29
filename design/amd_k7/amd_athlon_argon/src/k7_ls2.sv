@@ -138,7 +138,7 @@ module k7_ls2
                 default: awake[i] = 1'b0;
             endcase
             store[i] = q[i].v && q[i].a.st && !q[i].bad;
-            need[i]  = q[i].v && !q[i].busy && !(q[i].bad && !q[i].a.ld) && ((q[i].a.ld && !q[i].loaded) || !q[i].probed);
+            need[i]  = q[i].v && !q[i].busy && !(q[i].bad && (!q[i].a.ld || q[i].loaded)) && ((q[i].a.ld && !q[i].loaded) || !q[i].probed);
             can[i]   = need[i] && awake[i] && !killed_(i);
         end
     // It is complete, and so is everything before it: it stays, also if the next place traps in this clock
@@ -226,7 +226,9 @@ module k7_ls2
     always_comb begin
         logic [1:0] n;
         for (int i = 0; i < N; i++)
-            ripe[i] = q[i].v && !q[i].told && !q[i].a.ld && (q[i].bad || (q[i].probed && (q[i].a.pref || q[i].a.sdv))) ||
+            // A store that loads first may still fault afterwards, when its page needs the dirty bit
+            ripe[i] = (q[i].v && !q[i].told && q[i].a.ld && q[i].a.st && q[i].loaded && q[i].bad) ||
+                      (q[i].v && !q[i].told && !q[i].a.ld && (q[i].bad || (q[i].probed && (q[i].a.pref || q[i].a.sdv)))) ||
                       (q[i].v && !q[i].told && q[i].a.ld && q[i].a.st && q[i].loaded && !q[i].bad && q[i].probed && q[i].a.sdv);
         st_v = '0; ci = '0; n = '0;
         for (int i = 0; i < N; i++) if (ripe[at[i]] && 6'(i) < count && !n[1]) begin

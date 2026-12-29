@@ -165,8 +165,21 @@ class Oracle:
             if not big:
                 self.set_bits(pde_a, n, pde, A)
             self.set_bits(last_a, n, self.load(last_a, n), A | (D if wr else 0))
+            if last & G and m & PGE:
+                if lin >> 12 not in self.globals:           # what the TLB may keep, whatever happens to the tables
+                    self.globals[lin >> 12] = self.entry(lin)
         size = 12 if not big else 21 if m & PAE else 22
         return (last & 0xFFFFFFFFF & -(1 << size)) | lin & (1 << size) - 1
+
+    def entry(self, lin):
+        """What a page translates to, for reading and for writing."""
+        out = []
+        for wr in (False, True):
+            try:
+                out.append(self.translate(lin, wr, False))
+            except Fault:
+                out.append(None)
+        return out
 
     def fill(self, uc, va, access, entry, x):
         va &= FULL
@@ -234,7 +247,9 @@ class Oracle:
         uc.reg_write(ux.UC_X86_REG_EFLAGS, 2)
         eip, undef, handlers, self.error = p.eip, 0, list(p.handlers), None
         states, writes, traps, self.bits = [(eip, [0] * 8, 0, ALL)], [], [], {}
-        self.states = states
+        self.states, self.globals = states, {}
+        if p.modes & PG and p.modes & PGE:                  # the fetch may be there before the program
+            self.globals = {v: self.entry(v << 12) for v in range(eip >> 12, (eip >> 12) + 4)}
         while len(states) <= limit:
             lin = eip + p.bases[1] & FULL
             self.fault, self.writes, self.lins, self.undo, name = None, [], {}, [], "?"
@@ -249,8 +264,8 @@ class Oracle:
                 name = i.mnemonic
                 paged, to_cr3 = p.modes & PG, i.opcode[:2] == [0x0F, 0x22] and i.modrm >> 3 & 7 == 3
                 special = name == "invlpg" and not p.modes & USER or to_cr3 and paged
-                # LOCK and REP: from the bytes, as Capstone forgets one of two
-                locked = re.match(rb"[\x26\x2e\x36\x3e\x64-\x67]*[\xf0\xf2\xf3]", code)
+                # LOCK, REP and 3DNow!: from the bytes, as Capstone forgets one of two prefixes, and gives the suffix as opcode
+                locked = re.match(rb"[\x26\x2e\x36\x3e\x64-\x67]*([\xf0\xf2\xf3]|\x0f\x0f)", code)
                 if not special and (shape(i) not in self.known or locked):
                     limit = len(states) - 1                 # not for this comparison
                     break
@@ -259,9 +274,13 @@ class Oracle:
                     break
                 if name == "invlpg":
                     eip += i.size
+                    self.globals.pop(self.address(i) >> 12, None)
                 elif to_cr3:
                     self.cr3, eip = uc.reg_read(REGS[i.modrm & 7]), eip + i.size
                     self.load_pdpt()
+                    if any(self.entry(v << 12) != e for v, e in self.globals.items()):
+                        limit = len(states) - 1             # global pages that are different now: the TLB may have the old ones
+                        break
                 else:
                     self.modify = name in MODIFY and i.operands[0].type == capstone.x86.X86_OP_MEM
                     self.first = self.address(i)
@@ -833,7 +852,7 @@ def test_sizes(rng, count):
     """Sizes, ways and replacement of caches and TLBs (specification 9.3 to 9.5), counted in misses."""
     cases = 0
 
-    def run(code, modes=0, big=False, more=(), zero=(), change=None):
+    def run(code, modes=0, big=False, more=(), zero=(), change=None, end=1):
         """`code` at 40000h in program order. Returns the misses: lines from memory, and entries for the first TLBs."""
         nonlocal cases
         cases += 1
@@ -844,7 +863,7 @@ def test_sizes(rng, count):
         if change:
             change(p)
         r = simulate([p])[0]
-        assert r.error is None and r.traps[-1][0] == 1, (r.error, r.traps)
+        assert r.error is None and r.traps[-1][0] == end, (r.error, r.traps)
         return [(e[2] > 5, e[4]) for e in r.events if e[0] == "Q"], [e[2:] for e in r.events if e[0] == "K"], r
 
     def loads(addresses):
@@ -907,6 +926,21 @@ def test_sizes(rng, count):
         code = loads([0x400000, 0x401000]) + b"\xbb" + (0x100000).to_bytes(4, "little") + b"\x0f\x22\xdb" + loads([0x400000, 0x401000]) + UD
         t = [x[2] for x in run(code, modes, zero=[0x400, 0x401], change=global_)[1] if x[0] == 0]
         assert t == [0x400000, 0x401000] + want, "global pages, modes %d: %s" % (modes, t)
+
+    # The TLB still has a page that may be written and is not dirty. Meanwhile its entry has gone: the walk for the dirty bit faults.
+    # The second instruction has loaded its value before that
+    def clean(p):
+        i = next(i for i, (a, b) in enumerate(p.memory) if b[:4] == (0x400000 | P | W | U | A | D).to_bytes(4, "little"))
+        a, b = p.memory[i]
+        p.memory[i] = (a, bytes([b[0] & ~D]) + b[1:])
+    for modes in (PG, PG | PAE):
+        for insn in (b"\x89\x05", b"\x01\x05", b"\xff\x05"):
+            tables = identity(modes, False)[1]
+            at = next(a for a, b in tables if b[:4] == (0x400000 | P | W | U | A | D).to_bytes(4, "little"))
+            code = loads([0x400000]) + b"\xc7\x05" + at.to_bytes(4, "little") + bytes(4) + b"\x8b\x05" + at.to_bytes(4, "little")
+            code += insn + (0x400000).to_bytes(4, "little")
+            r = run(code + UD, modes, zero=[0x400], change=clean, end=6)[2]
+            assert r.traps == [(6, 0x40000 + len(code) - 6, 0x400000, 2)], "an entry that has gone: %s" % r.traps
     print("PASS: sizes, %d cases" % cases)
 
 
