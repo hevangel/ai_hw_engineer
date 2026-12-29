@@ -69,12 +69,13 @@ module k7_ls2
         logic        v;                         // not complete
         lsq_t        a;
         page_t [1:0] page;
-        logic        pv, wok;                   // translated; may be written
+        logic        pv;                        // translated
         logic        busy;                      // on its way through a port
         wait_t       w;
         logic [4:0]  on;                        // miss buffer or store
         logic        part;                      // which part could not be translated
-        logic        loaded, probed, told, sync, bad;
+        logic        loaded, told, sync, bad;
+        logic        probed;                    // a store: may be written; a prefetch: done
         logic        senior;                    // the ICU has permitted it
         logic        half;                      // the first part has written the cache
     } ent_t2;
@@ -218,8 +219,8 @@ module k7_ls2
     always_comb begin
         logic [1:0] n;
         for (int i = 0; i < N; i++)
-            ripe[i] = q[i].v && !q[i].told && !q[i].a.ld && (q[i].bad || (q[i].probed && (q[i].a.pref || (q[i].wok && q[i].a.sdv)))) ||
-                      (q[i].v && !q[i].told && q[i].a.ld && q[i].a.st && q[i].loaded && !q[i].bad && q[i].probed && q[i].wok && q[i].a.sdv);
+            ripe[i] = q[i].v && !q[i].told && !q[i].a.ld && (q[i].bad || (q[i].probed && (q[i].a.pref || q[i].a.sdv))) ||
+                      (q[i].v && !q[i].told && q[i].a.ld && q[i].a.st && q[i].loaded && !q[i].bad && q[i].probed && q[i].a.sdv);
         st_v = '0; ci = '0; n = '0;
         for (int i = 0; i < N; i++) if (ripe[at[i]] && 6'(i) < count && !n[1]) begin
             st_v[n[0]] = !killed_(32'(at[i])); ci[n[0]] = at[i]; n = n + 2'd1;
@@ -288,7 +289,6 @@ module k7_ls2
                 q[r[p].i].w    <= r[p].w;
                 q[r[p].i].on   <= r[p].on;
                 q[r[p].i].part <= r[p].part;
-                if (r[p].wok) q[r[p].i].wok <= 1'b1;
                 if (r[p].sync) q[r[p].i].sync <= 1'b1;
                 if (r[p].loaded) begin
                     q[r[p].i].loaded <= 1'b1;
@@ -309,4 +309,59 @@ module k7_ls2
             for (int i = 0; i < N; i++) q[i].v <= 1'b0;
         end
     end
+
+`ifdef FORMAL
+    // One step from any state: a load gets each byte from the youngest older store that writes it, or waits
+    localparam int F = `F_PART;                 // port
+    logic [35:0]  f_a;                          // address of a byte
+    logic [2:0]   f_k;                          // its place in the load
+    logic [4:0]   f_i;                          // any other entry
+    ent_t2        f_l, f_s, f_o;
+    function automatic logic [35:0] where(ent_t2 e, logic [2:0] k);
+        logic [12:0] x;
+        x = {1'b0, e.a.lin[11:0]} + 13'(k);
+        return {e.page[({1'b0, e.a.lin[2:0]} + 4'(k)) >= 4'd8], x[11:0]};
+    endfunction
+    function automatic logic writes(ent_t2 e, logic [35:0] a);
+        writes = 1'b0;
+        for (int k = 0; k < 8; k++) if (k < (32'd1 << e.a.msz) && where(e, 3'(k)) == a) writes = 1'b1;
+    endfunction
+    function automatic logic touches(ent_t2 e, logic [35:0] a);     // only the offset is known
+        touches = 1'b0;
+        for (int k = 0; k < 8; k++) if (k < (32'd1 << e.a.msz) && 12'(where(e, 3'(k))) == a[11:0]) touches = 1'b1;
+    endfunction
+    function automatic logic ahead(logic [4:0] x, logic [4:0] y);
+        return 5'(x - head) < 5'(y - head);
+    endfunction
+    logic f_older;                              // f_i is a store in front of the load that writes the byte, or may write it
+    logic f_waits;
+    always_ff @(posedge clk) {f_k, f_i} <= {in[0].lin[2:0], in[0].tag.line};     // arbitrary
+    always_comb begin
+        f_l = q[s_i[F]]; f_s = q[f_i]; f_o = q[s_on[F]];
+        assume (f_l.a.msz <= 3'd3 && f_s.a.msz <= 3'd3 && f_o.a.msz <= 3'd3);
+        assume (4'(f_k) < (4'd1 << f_l.a.msz) && !f_l.a.pref);
+        f_a = where(f_l, f_k);
+        f_older = f_s.v && f_s.a.st && ahead(f_i, s_i[F]) && (f_s.pv ? writes(f_s, f_a) : touches(f_s, f_a));
+        f_waits = s_data[F] || s_wait[F];
+    end
+    always_comb begin
+        assert (3'(s_take[F]) + 3'(s_data[F]) + 3'(s_wait[F]) <= 3'd1);
+        if (f_older) assert (s_take[F] || f_waits);
+        if (s_take[F]) begin
+            assert (f_o.v && f_o.pv && f_o.a.st && ahead(s_on[F], s_i[F]) && writes(f_o, f_a));
+            assert (where(f_o, f_k) == f_a && 4'(f_k) < (4'd1 << f_o.a.msz));                    // the same place in both
+            if (f_older) assert (!ahead(s_on[F], f_i));                                          // nothing younger
+            if (f_o.senior) assert (f_o.a.sdv && s_d[F] == f_o.a.sd);
+        end
+        if (f_waits) assert (f_o.v && f_o.a.st && ahead(s_on[F], s_i[F]));                       // no waiting for itself
+        // Stores leave in order, and only with permission
+        for (int p = 0; p < 2; p++) if (wr_v[p]) begin
+            assert (q[wr_i[p]].senior && q[wr_i[p]].told && !w_fail && !failed);
+            if (store[f_i] && ahead(f_i, wr_i[p]) && 6'(5'(f_i - head)) < count)
+                assert ((f_s.senior && f_s.busy) || (p == 1 && wr_v[0] && wr_i[0] == f_i));
+        end
+    end
+    (* keep *) logic cov;
+    assign cov = s_take[F] && f_older && f_i == s_on[F] && f_k == 3'd3 && f_l.a.msz == 3'd2;
+`endif
 endmodule

@@ -129,3 +129,71 @@ dispatch 623. The multiplier, the ICU and the whole are only mapped to generic c
 - Floating-point MacroOps are not dispatched to any unit (step 8). Segment limits are not checked (step 7).
 - Independent multiplications start every clock. Measurements of real processors show 2 to 2.5 clocks (A28, open until step 7).
 - How dispatch waits after a wrong branch (A23) and what is repeated after a miss (A24) are our choices. They change timing only.
+
+# Step 4: load/store unit, caches and translation
+
+`k7_l1`: the fetch with a 64-KB I-cache and its predecoder, LS1 with 12 and LS2 with 32 entries, a 64-KB D-cache with two ports and
+eight banks, two levels of TLB for each side, the page walker, six misses at a time, and eight victim buffers. In the bench it runs with
+the decoders and the integer core. The memory behind it is C++ (`tb/l1.cpp`): answers in random order and time, rights that are refused,
+and probes at any time. `tb/tb_micro.sv` stands for the microcode of INVLPG and MOV CR3, `tb/tb_fpu.sv` for MOVD and MOVQ.
+
+## Simulation of step 4
+
+| Test | Reference | Result |
+| --- | --- | --- |
+| `tables`: OPT tables 7 and 8 again, now with the caches | The printed tables, each letter in its clock | PASS |
+| `timing`: load to use 3 clocks, one more for an access across 8 bytes, bank conflicts, two stores in one clock, and for 19 pairs of store and load whether the data are forwarded | OPT p. 8, 86 to 90 and 227; A30, A32 | PASS, 37 cases |
+| `sizes`: size, ways and replacement of both caches and of all TLBs, with 4-KB, 2-MB and 4-MB pages, and global pages, counted in misses | Specification 9.3 to 9.5 (SP) | PASS, 32 cases |
+| `flat`, `paging`, `pae`, `code`, `real`: random programs with addresses that overlap, prefetches, 64-bit loads and stores, synonyms, tables that the program changes, INVLPG, MOV CR3, page faults in data and code, stores into code just ahead | Unicorn for each instruction; the page walk is written again in Python from the manuals. Compared are registers, flags, EIP, each store with its physical address, exceptions with CR2 and error code, accessed and dirty bits, and all of memory at the end | PASS, seed 1, 5 times 700 programs |
+
+@SEEDS@
+
+The random parts must reach 36 situations out of a list of 42, or they fail (`SEEN` in `tb/test_l1.py`): LS2 and all miss buffers full,
+a probe that finds a line in each state, a store that changes code in flight, a walk given up, and others. Rules that hold in
+every clock are checked too, among them everything that the proofs assume.
+
+## Proofs of step 4
+
+| Module | Shown |
+| --- | --- |
+| `k7_ls2` | One step from any state of its 32 entries: each byte that a load takes comes from the youngest older store that writes it. A load that neither takes data nor waits has no such store in front of it, not even one whose page is unknown. Stores leave in order and with permission |
+| `k7_dcache`, `k7_tags` | Induction, 16 of 512 sets: at most one way hits, only a line in E or M is written, and the only copy of changed data leaves the cache only on its way to memory |
+| `k7_tlb` | Induction, four entries and two sets: at most one entry of each kind translates an address, and a flush leaves none that it should remove |
+| `k7_lru` | Induction, four entries: always a complete order, with one victim |
+| `k7_icu` | Extended: behind a store that changes code in flight nothing retires |
+
+## Planted faults of step 4
+
+@FAULTS@
+
+## Lint and synthesis of step 4
+
+No warnings, latches or loops. @SYNTH@
+
+## Defects found on the way in step 4
+
+| Found by | Defect |
+| --- | --- |
+| Random programs | A store completed in the clock in which the next place trapped, and was removed although it had retired |
+| Random programs | A store could not write yet, and a younger one went first |
+| Random programs | The confirmation of a page fault never ended, because a trap without a retired MacroOp counted as progress |
+| Random programs | Deadlock: a code miss waited for accesses to its line, and they waited for a miss buffer |
+| Random programs | A probe looked for a line in the clock in which it became a victim, and answered that it was not there |
+| Random programs | A load across 8 bytes read its first half before a store wrote it, and the second half afterwards |
+| Random programs | A store whose translation had left the TLB counted as one with the dirty bit set |
+| Random programs | A store across two pages set the dirty bit of the first, then the second one faulted |
+| Random programs | Two differences modulo 8 and 16 were computed with one bit too many |
+| Random programs | Step 2: wrong predecode bits across exactly 15 bytes, with a prefix not marked as one, passed as an instruction that is too long. With prefetches in the programs this became an endless trap. `rules` has a test for it now |
+| Proof | A flush in the same clock as INVLPG left the entry of a global page in the L2 TLB |
+| Cover of a proof | The first proof of LS2 was empty: its arbitrary variables had no driver |
+
+The others were errors of the bench and of the page walk in Python, among them: the dirty bit of an instruction that faults, reserved
+kinds of prefetch that Capstone does not know, and bits set behind the end of a comparison.
+
+## Limits of step 4
+
+- All memory is cached (WB). Memory types, write combining and L2 are step 5; the bus with its own rules for states is step 6.
+- The right to order: loads are not checked again when a probe takes their line before they retire. LOCK does not lock yet (step 7c).
+- 64-bit accesses come from a stand-in for the FPU, which knows MOVD and MOVQ only.
+- There is no prediction: every taken branch costs a restart, so the fetch is mostly late. Step 10.
+- The limits in A29 to A37 (when stores go first, how LS2 frees places, where a second try begins) are our choices. They change timing only.

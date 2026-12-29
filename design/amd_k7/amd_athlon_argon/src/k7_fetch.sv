@@ -202,6 +202,17 @@ module k7_fetch
         .fill(pick_v || (job == J_FILL && j_ok && last_q)), .fill_v(!pick_v), .fill_at(pick_v ? m[pick].lin[14:6] : ja[14:6]),
         .fill_way(pick_v ? old_way : jway), .fill_page(m[jk].line[35:12]), .inv(ic_inv || pick_v), .inv_line(pick_v ? m[pick].line : ic_line));
 
+    // A retired MacroOp frees the lines before its own. A wrong branch may reach into the line behind the one where it begins
+    cl_t        ch;
+    logic [4:0] cn;
+    always_comb begin
+        ch = cl_head; cn = cl_n;
+        if (ret) begin ch = ret_cl; cn = cl_n - 5'(4'(ret_cl - cl_head)); end
+        if (out_v && out_ready && st == RUN && !same) cn = cn + 5'd1;
+        if (redirect && 5'(4'(kill_cl - ch)) + 5'd2 < cn) cn = 5'(4'(kill_cl - ch)) + 5'd2;
+        else if (redo && !redirect && 5'(4'(redo_cl - ch)) + 5'd1 < cn) cn = 5'(4'(redo_cl - ch)) + 5'd1;
+        if (trap || go) cn = '0;
+    end
     always_ff @(posedge clk) begin
         // Misses
         if (want && have == '0 && !(m[0].v && m[1].v)) begin
@@ -273,16 +284,5 @@ module k7_fetch
             st <= STOP; m[0].v <= 1'b0; m[1].v <= 1'b0; job <= J_IDLE; redo_q <= 1'b0; pre_v <= 1'b0; iq_v <= 1'b0; cur_v <= 1'b0;
             confirm <= 1'b0; cs_wait <= 1'b0; cl_n <= '0; cl_head <= '0; jtail <= 1'b0;
         end
-    end
-    // A retired MacroOp frees the lines before its own. A wrong branch may reach into the line behind the one where it begins
-    cl_t        ch;
-    logic [4:0] cn;
-    always_comb begin
-        ch = cl_head; cn = cl_n;
-        if (ret) begin ch = ret_cl; cn = cl_n - 5'(4'(ret_cl - cl_head)); end
-        if (out_v && out_ready && st == RUN && !same) cn = cn + 5'd1;
-        if (redirect && 5'(4'(kill_cl - ch)) + 5'd2 < cn) cn = 5'(4'(kill_cl - ch)) + 5'd2;
-        else if (redo && !redirect && 5'(4'(redo_cl - ch)) + 5'd1 < cn) cn = 5'(4'(redo_cl - ch)) + 5'd1;
-        if (trap || go) cn = '0;
     end
 endmodule

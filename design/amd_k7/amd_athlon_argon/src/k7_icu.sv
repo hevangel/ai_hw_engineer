@@ -175,7 +175,7 @@ module k7_icu
     always_ff @(posedge clk) past <= 1'b1;
     always_comb assume (rst_n == past);
     tag_t [1:0]  f_t;
-    logic [1:0]  g_v, g_x, g_m, g_e;            // in flight; wait for a result; for the load/store unit; exception
+    logic [1:0]  g_v, g_x, g_m, g_e, g_s;       // in flight; wait for a result; for the load/store unit; exception; stop behind it
     logic        g_first;                       // 0 came before 1
     logic [1:0][31:0] g_eip;
     function automatic logic inside_(logic [4:0] l);        // the line is occupied
@@ -201,9 +201,10 @@ module k7_icu
             for (int i = 0; i < 2; i++) if (st_v[i] && st_tag[i] == f_t[n]) begin
                 g_m[n] <= 1'b0;
                 if (st_exc[i] != X_NONE) g_e[n] <= 1'b1;
+                if (st_sync[i]) g_s[n] <= 1'b1;
             end
             if (disp && line == f_t[n].line) begin
-                g_v[n] <= mop[f_t[n].place].v; g_x[n] <= wx[f_t[n].place]; g_m[n] <= wm[f_t[n].place];
+                g_v[n] <= mop[f_t[n].place].v; g_x[n] <= wx[f_t[n].place]; g_m[n] <= wm[f_t[n].place]; g_s[n] <= 1'b0;
                 g_e[n] <= mop[f_t[n].place].exc != X_NONE; g_eip[n] <= info.eip[f_t[n].place];
             end
             if (trap || (kill.v && age(f_t[n], head) > age(kill.tag, head)) || (ret_v && head == f_t[n].line)) g_v[n] <= 1'b0;
@@ -223,17 +224,20 @@ module k7_icu
             if (g_v[n]) assert (inside_(f_t[n].line));
             if (inside_(f_t[n].line)) assert (rob[f_t[n].line][f_t[n].place].v == g_v[n]);
             if (g_v[n]) assert (rob[f_t[n].line][f_t[n].place].wx == g_x[n] && rob[f_t[n].line][f_t[n].place].wm == g_m[n] &&
-                                (rob[f_t[n].line][f_t[n].place].exc != X_NONE) == g_e[n] && way[f_t[n].line].eip[f_t[n].place] == g_eip[n]);
+                                (rob[f_t[n].line][f_t[n].place].exc != X_NONE) == g_e[n] &&
+                                rob[f_t[n].line][f_t[n].place].sync == g_s[n] && way[f_t[n].line].eip[f_t[n].place] == g_eip[n]);
             // The rules
             if (head == f_t[n].line && ret[f_t[n].place]) assert (g_v[n] && !g_x[n] && !g_m[n] && !g_e[n]);
             if (kill.v && age(f_t[n], head) > age(kill.tag, head) && head == f_t[n].line) assert (!ret[f_t[n].place]);
             if (head == f_t[n].line && g_v[n] && ret_v && !ret[f_t[n].place]) assert (trap);
-            if (trap && head == f_t[n].line && g_v[n] && trap_eip == g_eip[n] && !ret[f_t[n].place] &&
+            // Behind a store that changes code nothing retires, and the fetch starts again
+            if (head == f_t[n].line && ret[f_t[n].place] && g_s[n]) assert (trap && trap_exc == X_SYNC);
+            if (trap && trap_exc != X_SYNC && head == f_t[n].line && g_v[n] && trap_eip == g_eip[n] && !ret[f_t[n].place] &&
                 (f_t[n].place == 2'd0 || ret[f_t[n].place - 2'd1])) assert (g_e[n]);
         end
         if (g_v == 2'b11 && g_first) begin
             assert (age(f_t[0], head) < age(f_t[1], head));
-            if (head == f_t[1].line && ret[f_t[1].place]) assert (head == f_t[0].line && ret[f_t[0].place]);
+            if (head == f_t[1].line && ret[f_t[1].place]) assert (head == f_t[0].line && ret[f_t[0].place] && !g_s[0]);
         end
         if (g_v == 2'b11 && !g_first) assert (age(f_t[0], head) >= age(f_t[1], head));
         if (trap || recover || kill.v) assert (!disp);

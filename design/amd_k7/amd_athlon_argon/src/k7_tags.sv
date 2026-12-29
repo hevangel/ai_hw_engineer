@@ -34,23 +34,32 @@ module k7_tags
     input  logic                clear
 );
     typedef logic [8:0] set_t;
-    page_t              tag  [2][512];          // all ports read the same; synthesis makes copies
-    page_t              stag [2][8][64];
-    moesi_t [1:0]       state [512];
-    logic [511:0]       lru;                    // the way that was not used last
+`ifdef F_SMALL                                  // for the proof: 16 sets, two of each color; bits 5:1 of the set are zero
+    localparam int LOW = 1;
+`else
+    localparam int LOW = 6;
+`endif
+    localparam int SETS = 8 << LOW;
+    function automatic logic [LOW+2:0] row(set_t s);
+        return {s[8:6], s[LOW-1:0]};
+    endfunction
+    page_t              tag  [2][SETS];         // all ports read the same; synthesis makes copies
+    page_t              stag [2][8][1 << LOW];
+    moesi_t [1:0]       state [SETS];
+    logic [SETS-1:0]    lru;                    // the way that was not used last
 
     // Two ways of all ports
     always_comb begin
         for (int p = 0; p < P; p++) begin
             hit[p] = 1'b0; way[p] = 1'b0; st[p] = L_I;
             for (int w = 0; w < 2; w++)
-                if (state[set[p]][w] != L_I && tag[w][set[p]] == page[p]) begin
-                    hit[p] = 1'b1; way[p] = 1'(w); st[p] = state[set[p]][w];
+                if (state[row(set[p])][w] != L_I && tag[w][row(set[p])] == page[p]) begin
+                    hit[p] = 1'b1; way[p] = 1'(w); st[p] = state[row(set[p])][w];
                 end
         end
-        old_way  = state[set[0]][0] == L_I ? 1'b0 : state[set[0]][1] == L_I ? 1'b1 : lru[set[0]];
-        old_page = tag[old_way][set[0]];
-        old_st   = state[set[0]][old_way];
+        old_way  = state[row(set[0])][0] == L_I ? 1'b0 : state[row(set[0])][1] == L_I ? 1'b1 : lru[row(set[0])];
+        old_page = tag[old_way][row(set[0])];
+        old_st   = state[row(set[0])][old_way];
     end
 
     logic found_way;
@@ -60,7 +69,7 @@ module k7_tags
             for (int c = 0; c < 8; c++) begin
                 set_t s;
                 s = {3'(c), snoop[11:6]};
-                if (state[s][w] != L_I && stag[w][c][snoop[11:6]] == snoop[35:12]) begin
+                if (state[row(s)][w] != L_I && stag[w][c][snoop[6 +: LOW]] == snoop[35:12]) begin
                     found = 1'b1; found_set = s; found_way = 1'(w);
                 end
             end
@@ -68,16 +77,16 @@ module k7_tags
 
     always_ff @(posedge clk) begin
         for (int p = 0; p < P; p++) begin
-            if (use_[p] && hit[p]) lru[set[p]] <= !way[p];
-            if (put[p] && hit[p]) state[set[p]][way[p]] <= put_st[p];
+            if (use_[p] && hit[p]) lru[row(set[p])] <= !way[p];
+            if (put[p] && hit[p]) state[row(set[p])][way[p]] <= put_st[p];
         end
-        if (drop && found) state[found_set][found_way] <= L_I;
+        if (drop && found) state[row(found_set)][found_way] <= L_I;
         if (fill) begin
-            tag[fill_way][fill_set] <= fill_page;
-            stag[fill_way][fill_set[8:6]][fill_set[5:0]] <= fill_page;
-            state[fill_set][fill_way] <= fill_st;
-            lru[fill_set] <= !fill_way;
+            tag[fill_way][row(fill_set)] <= fill_page;
+            stag[fill_way][fill_set[8:6]][fill_set[LOW-1:0]] <= fill_page;
+            state[row(fill_set)][fill_way] <= fill_st;
+            lru[row(fill_set)] <= !fill_way;
         end
-        if (!rst_n || clear) for (int i = 0; i < 512; i++) state[i] <= {L_I, L_I};
+        if (!rst_n || clear) for (int i = 0; i < SETS; i++) state[i] <= {L_I, L_I};
     end
 endmodule

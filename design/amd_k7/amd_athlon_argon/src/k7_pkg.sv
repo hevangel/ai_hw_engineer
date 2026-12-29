@@ -306,7 +306,7 @@ package k7_pkg;
         wait_t       w;
         logic [4:0]  on;
         logic        part;
-        logic        wok, sync, loaded, probed;
+        logic        sync, loaded, probed;
     } result_t;
 
     // One of the two ports of the D-cache in $

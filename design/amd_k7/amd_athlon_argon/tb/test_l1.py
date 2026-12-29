@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of the whole processor so far: fetch, decoders, integer core, load/store unit, caches and page walks.
 
-usage: test_l1.py SIMULATOR SEED COUNT [part ...]       parts: flat paging pae code real tables rules
+usage: test_l1.py SIMULATOR SEED COUNT [part ...]       parts: flat paging pae code real tables timing sizes
 """
 import random
 import re
@@ -88,6 +88,8 @@ def shapes(d32):
     for cc in range(16):
         known |= {((0x70 + cc,), False, False, False), ((0x0F, 0x80 + cc), False, False, False)}
     known |= {((0x0F, op), False, False, x) for op, n in ((0x0D, 2), (0x18, 4)) for x in range(n)}       # prefetches
+    known |= {shape(next(md.disasm(p + bytes([0x0F, op, 0x40 | r << 3, 1]), 0)))
+              for op in (0x6E, 0x6F, 0x7E, 0x7F) for r in range(8) for p in (b"", b"\x67")}
     return known | {((x,), False, False, False) for x in (0xE9, 0xEB)} | {((0xFF,), False, True, 4)}
 
 
@@ -330,7 +332,8 @@ SEEN = {i: s for i, s in enumerate((
     ("a dirty bit is set", "paging pae"), ("synchronisation", "code"), ("two code misses", "flat"),
     ("the line of a victim is there", ""), ("LS2 frees four places", "flat"), ("the walker waits for a port", "paging"),
     ("a page fault is removed", "paging pae"), ("the right to write is refused", ""),
-    ("both lines of a split access miss", "flat paging"), ("a probe waits", ""), ("a table changes during a walk", "")))}
+    ("both lines of a split access miss", "flat paging"), ("a probe waits", ""), ("a table changes during a walk", ""),
+    ("a load gets 64 bits of a store", "flat"), ("a load of 64 bits is split", "flat paging")))}
 
 
 class Builder(tc.Builder):
@@ -368,6 +371,9 @@ class Builder(tc.Builder):
             op, x = rng.choice([(0x0D, 0), (0x0D, 1), (0x0D, 1), (0x18, rng.randrange(4))])
             m = 0x40 | x << 3 | rng.choice([0, 1, 2, 3, 5, 6, 7])
             return (b"" if self.d else b"\x67") + bytes([0x0F, op, m]) + rng.randbytes(1)
+        if rng.random() < 0.12:                             # MOVD and MOVQ, the only ones that tb_fpu.sv knows
+            m = 0x40 | rng.randrange(3) << 3 | rng.choice([0, 1, 2, 3, 5, 6, 7])
+            return (b"" if self.d else b"\x67") + bytes([0x0F, rng.choice([0x6E, 0x6F, 0x6F, 0x7E, 0x7F, 0x7F]), m]) + rng.randbytes(1)
         return super().unit()
 
     def late(self, token, what):
@@ -646,8 +652,9 @@ def random_part(rng, count, name):
             assert not wrong, "bits that were not set: %s, %s" % ([("%x" % a, d, bits[a, d]) for a, d in wrong], what + near(min(bits[x] for x in wrong)))
         total, clocks, seen, faults = total + last, clocks + r.clocks, seen | r.seen, faults + len(r.traps)
     missing = [s[0] for i, s in SEEN.items() if not seen >> i & 1 and name in s[1].split()]
-    print("PASS: %s, %d programs, %d instructions, %d exceptions, %d of %d situations%s" % (
-        name, count, total, faults, seen.bit_count(), len(SEEN), ", not yet: %s" % missing if missing else ""))
+    rare = [s[0] for i, s in SEEN.items() if not s[1] and seen >> i & 1]
+    print("PASS: %s, %d programs, %d instructions, %d exceptions, %d of %d situations, rare ones: %s%s" % (
+        name, count, total, faults, seen.bit_count(), len(SEEN), "; ".join(rare) or "none", ", not yet: %s" % missing if missing else ""))
     assert not missing or count < 300, "%s never reached: %s" % (name, missing)
 
 
@@ -771,6 +778,106 @@ def test_timing(rng, count):
         assert b["C"][-1] - a["C"][-1] == late, "%s: %s %s" % (text, a, b)
         n += 1
     print("PASS: timing, %d cases of loads and stores" % (n + 1))
+
+
+def identity(modes, big):
+    """Tables that translate every address below 64 MB to itself, from 16 MB on with large pages if `big`."""
+    top, n, bits, flags = 0x100000, 8 if modes & PAE else 4, 21 if modes & PAE else 22, P | W | U | A | D
+    entry = lambda x: x.to_bytes(n, "little")
+    out, tables = [], top + 0x1000 * (2 if modes & PAE else 1)
+    directory = b""
+    for i in range(1 << 26 - bits):
+        if big and i << bits >= 1 << 24:
+            directory += entry(i << bits | flags | PS)
+        else:
+            directory += entry(tables + 0x1000 * i | flags)
+            out.append((tables + 0x1000 * i, b"".join(entry(i << bits | j << 12 | flags) for j in range(4096 // n))))
+    if modes & PAE:
+        out += [(top, entry(top + 0x1000 | P) + bytes(24)), (top + 0x1000, directory)]
+    else:
+        out.append((top, directory))
+    return top, out
+
+
+def test_sizes(rng, count):
+    """Sizes, ways and replacement of caches and TLBs (specification 9.3 to 9.5), counted in misses."""
+    cases = 0
+
+    def run(code, modes=0, big=False, more=(), zero=(), change=None):
+        """`code` at 40000h in program order. Returns the misses: lines from memory, and entries for the first TLBs."""
+        nonlocal cases
+        cases += 1
+        cr3, tables = identity(modes, big) if modes else (0, [])
+        p = Program(M32 | TRACE, 0x40000, 1, modes, cr3)
+        p.memory = tables + [(0x40000, code)] + list(more)
+        p.zero = sorted(set(zero))
+        if change:
+            change(p)
+        r = simulate([p])[0]
+        assert r.error is None and r.traps[-1][0] == 1, (r.error, r.traps)
+        return [(e[2] > 5, e[4]) for e in r.events if e[0] == "Q"], [e[2:] for e in r.events if e[0] == "K"], r
+
+    def loads(addresses):
+        """One after the other: each address needs the zero that the load before it gives."""
+        return b"\x31\xc0" + b"".join(b"\x8b\x80" + a.to_bytes(4, "little") for a in addresses)
+
+    def data(addresses, *a, **k):
+        q, t, r = run(loads(addresses) + UD, *a, zero=[x >> 12 for x in addresses], **k)
+        return [x for c, x in q if not c and x & ~63 in {y & ~63 for y in addresses}], [x[1:] for x in t if x[0] == 0]
+
+    def jumps(places, rounds, *a, **k):
+        """A chain of jumps through the places, so many times."""
+        code = b"\xbc" + rounds.to_bytes(4, "little") + b"\xe9" + (places[0] - 0x4000A & FULL).to_bytes(4, "little")
+        more = [(x, b"\xe9" + (y - x - 5 & FULL).to_bytes(4, "little") + UD) for x, y in zip(places, places[1:])]
+        x = places[-1]
+        more.append((x, b"\x4c\x0f\x85" + (places[0] - x - 7 & FULL).to_bytes(4, "little") + UD))
+        q, t, r = run(code, *a, more=more, **k)
+        return [x for c, x in q if c and x & ~63 in {y & ~63 for y in places}], [x[1:] for x in t if x[0] == 1]
+    # Caches: 64 KB, two ways of 32 KB, the line used least recently goes
+    a, b, c = 0x210000, 0x218000, 0x220000
+    assert data([a, b, a, c, a, b, c])[0] == [a, b, c, b, c], "D-cache, replacement"
+    all_ = [0x210000 + 64 * i for i in range(1024)]
+    assert data(all_ * 2)[0] == all_, "D-cache, size"
+    assert sorted(jumps([a, b, a + 64, b + 64], 3)[0]) == [a, a + 64, b, b + 64], "I-cache, ways"      # a miss brings the next line, too
+    many = jumps([a, b, c], 3)[0]
+    assert many == [a, b, c] * 3, "I-cache, three lines in two ways: %s" % many
+    # TLBs. Each list is walked through twice; what counts is the second time
+    small = lambda n: [0x400000 + 0x1040 * i for i in range(n)]
+    page = lambda x: x & ~0xFFF
+    for modes in (PG, PG | PAE):
+        for n, level in ((24, 0), (25, 1), (256, 1), (320, 2)):
+            t = data(small(n) * 2, modes)[1]
+            want = [(2, page(x)) for x in small(n)] + [(level, page(x)) for x in small(n) if level]
+            assert t == want, "D-TLB, %d pages, modes %d: %d and %d" % (n, modes, len(t), len(want))
+        t = data([0x400000, 0x401000] + [0x400000, 0x402000] * 12 + small(25)[3:] + [0x401000, 0x400000], modes)[1]
+        assert t[25:] == [(1, 0x401000), (1, 0x400000)], "D-TLB, replacement: %s" % t[-3:]
+        size = 1 << (21 if modes & PAE else 22)
+        for pages, again in ((range(8), 0), (range(0, 8, 2), 0), (range(0, 10, 2), 1), (range(1, 9, 2), 0)):
+            if (max(pages) + 1) * size > 0x3000000:
+                continue
+            at = [0x1000000 + size * i for i in pages]
+            t = data(at * 2, modes | (PSE if size >> 22 else 0), True)[1]
+            assert t == [(2, x) for x in at] * (1 + again), "D-TLB, large pages %s, modes %d: %s" % (list(pages), modes, t)
+        # Code: 16 entries with the page where it starts
+        for n, level in ((15, 0), (16, 0), (17, 1)):
+            at = small(n)
+            t = jumps(at, 3, modes)[1]
+            want = [(2, 0x40000)] + [(2, page(x)) for x in at] + [(level, page(x)) for _ in range(2) for x in at if level]
+            assert t == want, "I-TLB, %d pages, modes %d: %s" % (n, modes, t)
+        at = [0x1000040 + 0x40 * i + size * i for i in range(8)]
+        t = jumps(at, 3, modes | (PSE if size >> 22 else 0), True)[1]
+        assert t == [(2, 0x40000)] + [(2, page(x)) for x in at], "I-TLB, large pages: %s" % t
+
+    # MOV CR3 leaves global entries alone
+    def global_(p):
+        i = next(i for i, (a, b) in enumerate(p.memory) if b[:4] == (0x400000 | P | W | U | A | D).to_bytes(4, "little"))
+        a, b = p.memory[i]
+        p.memory[i] = (a, bytes([b[0]]) + bytes([b[1] | G >> 8]) + b[2:])
+    for modes, want in ((PG | PGE, [0x401000]), (PG, [0x400000, 0x401000])):
+        code = loads([0x400000, 0x401000]) + b"\xbb" + (0x100000).to_bytes(4, "little") + b"\x0f\x22\xdb" + loads([0x400000, 0x401000]) + UD
+        t = [x[2] for x in run(code, modes, zero=[0x400, 0x401], change=global_)[1] if x[0] == 0]
+        assert t == [0x400000, 0x401000] + want, "global pages, modes %d: %s" % (modes, t)
+    print("PASS: sizes, %d cases" % cases)
 
 
 def test_flat(rng, count):

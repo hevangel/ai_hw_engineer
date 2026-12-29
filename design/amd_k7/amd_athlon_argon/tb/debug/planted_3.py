@@ -15,7 +15,7 @@ planted_2.FAULTS = [
     ("k7_icu", "way[kill.tag.line].target <= kill_eip;", "", "random"),
     ("k7_icu", "trap = 1'b1; trap_exc = h[k].exc; trap_eip = hw.eip[k];", "trap = 1'b1; trap_exc = h[k].exc; trap_eip = hw.eip[0];", "faults"),
     ("k7_icu", "if (!rob[res[i].tag.line][res[i].tag.place].st) rob", "rob", "misses"),
-    ("k7_icu", "end else if (h[k].wx || h[k].wm) go = 1'b0;", "end else if (h[k].wx) go = 1'b0;", "misses"),
+    ("k7_icu", "end else if (h[k].wx || h[k].wm) begin", "end else if (h[k].wx) begin", "misses"),
     ("k7_isched", "older[i] <= older[i] & ~slot;", "older[i] <= older[i];", "prove k7_isched-0"),
     ("k7_isched", "nx = (tx & ~gx) | (x_void ? px : '0);", "nx = tx & ~gx;", "misses"),
     ("k7_isched", "got[i][o] = 1'b1; kept[i][o] = res[b].data;", "got[i][o] = 1'b1; kept[i][o] = res[b].data; if (b == 7) got[i][o] = 1'b0;",

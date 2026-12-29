@@ -15,5 +15,15 @@ I="-verify -tempinduct -prove-asserts -seq 1 -maxsteps 1"
     for m in k7_icu-0 k7_isched-{0..6} k7_ffile-{0..4}; do
         echo "$m|${m%-*} -D F_SMALL -D F_PART=${m#*-}|src/${m%-*}.sv|prove|$I"
     done
+    L="src/k7_lru.sv src/k7_tags.sv"
+    echo "lru|k7_lru -D F_LRU|src/k7_lru.sv|prove|$I"
+    echo "lru-cover|k7_lru -D F_LRU|src/k7_lru.sv|cover|-seq 5 -prove cov 0 -falsify"
+    for i in 0 1; do echo "ls2-$i|k7_ls2 -D F_PART=$i|src/k7_ls2.sv|step|-verify -prove-asserts"; done
+    echo "ls2-cover|k7_ls2 -D F_PART=0|src/k7_ls2.sv|step-cover|-prove cov 0 -falsify"
+    for i in 0 1 2; do echo "tlb-$i|k7_tlb -D F_SMALL -D F_PART=$i -G SMALL=4|$L src/k7_tlb.sv|prove|$I"; done
+    echo "tlb-3|k7_tlb -D F_SMALL -D F_PART=3 -G SMALL=4|$L src/k7_tlb.sv|step|-verify -prove-asserts"
+    echo "tlb-cover|k7_tlb -D F_SMALL -D F_PART=0 -G SMALL=4|$L src/k7_tlb.sv|cover|-seq 7 -prove cov 0 -falsify"
+    echo "dcache|k7_dcache -D F_SMALL|$L src/k7_dcache.sv|prove|$I"
+    echo "dcache-cover|k7_dcache -D F_SMALL|$L src/k7_dcache.sv|cover|-seq 5 -prove cov 0 -falsify"
     for m in k7_ffile k7_icu k7_isched; do echo "$m-cover|$m -D F_SMALL|src/$m.sv|cover|-seq 9 -prove cov 0 -falsify"; done
 } | grep -E "${PART:-.}" | xargs -P "$JOBS" -d '\n' -I{} bash -c 'IFS="|" read -r -a a <<< "{}"; prove "${a[@]}"'

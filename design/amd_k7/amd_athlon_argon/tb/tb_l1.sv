@@ -2,7 +2,7 @@
 module tb_l1
     import k7_pkg::*;
 #(
-    parameter int SEEN = 40
+    parameter int SEEN = 42
 ) (
     input  logic              clk, rst_n,
     input  logic              tell,                 // print each clock's events
@@ -95,10 +95,10 @@ module tb_l1
     always_comb for (int i = 0; i < 8; i++) arch[i] = file[i];
     assign temp = file[8];
 
-    k7_l1 u_l1 (.clk, .rst_n, .mode, .d32, .cs_base(seg_base[1]), .tlb_flush, .tlb_flush_all(1'b0), .tlb_inv, .tlb_lin, .go, .go_eip,
+    k7_l1 u_l1 (.clk, .rst_n, .mode, .d32, .cs_base(seg_base[1]), .tlb_flush, .tlb_flush_all(!tell && clock[9:0] == 10'd77), .tlb_inv, .tlb_lin, .go, .go_eip,
         .flush, .win_v, .win, .win_ready(win_ready && !stop), .bp_eip, .bp_taken, .bp_last, .bp_target, .redo, .redo_eip,
         .redo_cl(info.redo_cl), .redirect, .redirect_eip, .kill_cl, .ret_cl, .trap, .ret(ret != 3'd0), .trap_exc, .trap_eip, .exc_v,
-        .exc(exc_), .exc_pf(pf), .ls_free, .lsd, .lsa, .lss, .lsf('0), .ldr, .ldq(), .ld_miss, .ld_exc, .st_v, .st_sync, .st_tag,
+        .exc(exc_), .exc_pf(pf), .ls_free, .lsd, .lsa, .lss, .lsf, .ldr, .ldq, .ld_miss, .ld_exc, .st_v, .st_sync, .st_tag,
         .st_exc, .kill, .safe, .old_v, .old, .ls_empty, .mr_v, .mr_cmd(cmd), .mr_id, .mr_line, .mr_ready, .ma_v, .ma_id, .ma_n, .ma_d,
         .ma_st(moesi_t'(ma_st)), .mw_v, .mw_probe, .mw_line, .mw_n, .mw_d, .mw_ready, .pb_v, .pb_inv, .pb_line, .pb_done, .pb_hit,
         .pb_data);
@@ -108,6 +108,11 @@ module tb_l1
     k7_int u_int (.clk, .rst_n, .in_v(v), .in(line), .info(path), .in_ready(ready), .seg_base, .redirect, .redirect_eip, .kill_cl,
         .trap, .trap_exc, .trap_eip, .ls_free, .lsd, .lsa, .lss, .ldr, .ld_miss, .ld_exc, .st_v, .st_sync, .st_tag, .st_exc, .kill,
         .ret_v, .ret, .ret_st, .ret_eip, .ret_line, .ret_cl, .safe, .old_v, .old, .arch(file), .arch_f);
+
+    lsf_t             lsf;
+    logic [1:0][63:0] ldq;
+    tb_fpu u_fpu (.clk, .rst_n, .disp(u_int.disp), .line(u_int.line), .mop(line), .ldr, .ldq, .ld_miss, .kill, .ret, .ret_line,
+        .hold(clock[1:0] == 2'd3), .lsf);
 
     // MULR is not an instruction of its own
     logic [LINES-1:0] pair;
@@ -133,6 +138,7 @@ module tb_l1
 `define MU u_l1.u_miss
 `define FE u_l1.u_fetch
 `define TG u_l1.u_lsu.u_dc.u_tags
+`define DC u_l1.u_lsu.u_dc
     always_comb begin
         logic clash_;
         clash_ = 1'b0;
@@ -178,6 +184,8 @@ module tb_l1
         seen[37] = `LS.d[0].v && `LS.d[0].o.split && `LS.h_q[0].miss && `LS.h[0].miss;                      // both lines miss
         seen[38] = `MU.pb_v && `MU.ns == '0 && !`MU.probe_ok;
         seen[39] = u_l1.u_walk.r_v && u_l1.u_walk.r_ok && u_l1.u_walk.st inside {3'd3, 3'd4} && u_l1.u_walk.in != u_l1.u_walk.last;
+        seen[40] = |{`LS.s_take[0] && `LS.cv[0] && `LS.c[0].t.msz == 3'd3, `LS.s_take[1] && `LS.cv[1] && `LS.c[1].t.msz == 3'd3};
+        seen[41] = `LS.cv[0] && `LS.c[0].k == K_LOAD && `LS.c[0].split && `LS.c[0].t.msz == 3'd3 && `LS.hit[0];
         bad = '0;
         for (int n = 0; n < 2; n++) begin
             // A line lies in one place
@@ -189,9 +197,30 @@ module tb_l1
         bad[3] = `MU.vc > 4'd8;
         bad[4] = `FE.cl_n > 5'd16;
         bad[5] = `L2.count > 6'd32;
+        // What the proofs assume: one line alone uses the D-cache, and it is not there before it comes
+        bad[6] = `DC.line.v && (`DC.in[0].v || `DC.in[1].v);
+        if (`DC.line.v && `DC.line.op == L_FILL) begin
+            bad[6] = bad[6] || !(`DC.line.st inside {L_S, L_E, L_O, L_M});
+            for (int w = 0; w < 2; w++) for (int c = 0; c < 8; c++)
+                bad[6] = bad[6] || (`TG.state[{3'(c), `DC.line.set[5:0]}][w] != L_I && `TG.stag[w][c][`DC.line.set[5:0]] == `DC.line.page);
+        end
+        // ICU and integer core, as in tb_core.sv
+        bad[7] = (kill.v && !kill.all && 5'(age(kill.tag, kill.head) >> 2) >= u_int.u_icu.count) || (u_int.disp && u_int.restore) ||
+                 (ldr[0].v && ldr[1].v && ldr[0].tag == ldr[1].tag) || (st_v == 2'b11 && st_tag[0] == st_tag[1]);
+        for (int i = 0; i < 8; i++) begin
+            for (int j = 0; j < i; j++)
+                bad[7] = bad[7] || (u_int.res[i].v && u_int.res[j].v && u_int.res[i].tag == u_int.res[j].tag && u_int.res[i].own == u_int.res[j].own);
+            if (u_int.res[i].v && !killed(u_int.res[i].tag, kill))
+                bad[7] = bad[7] || (i < 6 ? !u_int.u_icu.rob[u_int.res[i].tag.line][u_int.res[i].tag.place].wx
+                                          : !u_int.u_icu.rob[u_int.res[i].tag.line][u_int.res[i].tag.place].wm) ||
+                         5'(age(u_int.res[i].tag, kill.head) >> 2) >= u_int.u_icu.count;
+        end
     end
 
     always_ff @(posedge clk) if (tell && rst_n) begin
+        // K: a miss in the first TLB of data (0) or code (1) ends with an entry of the second (1) or of the tables (2)
+        if (`LS.u_tlb.done && `LS.u_tlb.st != 2'd0) $write("K %0d 0 %0d %0d\n", clock, `LS.u_tlb.st, {`LS.u_tlb.mq_lin, 12'd0});
+        if (`FE.u_tlb.done && `FE.u_tlb.st != 2'd0) $write("K %0d 1 %0d %0d\n", clock, `FE.u_tlb.st, {`FE.u_tlb.mq_lin, 12'd0});
         if (u_int.disp) for (int k = 0; k < 3; k++) if (line[k].v && line[k].op != I_MULR)
             $write("D %0d %0d %0d\n", clock, {u_int.line, 2'(k)}, info.eip[k]);
         for (int p = 0; p < 3; p++) begin

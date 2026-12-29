@@ -76,10 +76,62 @@ module k7_dcache
             d = (row[b][ww] & ~m) | (n & m);
             if (lv && line.op == L_FILL) begin we = 1'b1; ww = old_way; d = line.d[64 * b +: 64]; end
         end
+`ifndef F_SMALL                                 // the proof is about tags and states
         always_ff @(posedge clk) if (we) ram[ww][a] <= d;
+`endif
     end
     always_comb begin
         for (int p = 0; p < 2; p++) q[p] = row[in[p].bank][way[p]];
         for (int b = 0; b < 8; b++) line_d[64 * b +: 64] = row[b][lw];
     end
+
+`ifdef FORMAL
+    // One arbitrary line at its place: changed data never disappear, and only a line in state E or M is written
+    logic past;
+    initial past = 1'b0;
+    always_ff @(posedge clk) past <= 1'b1;
+    logic [8:0]   f_set;
+    page_t        f_page;
+    logic         f_new, f_mine, f_on;          // f_new: the only copy of changed data
+    logic [1:0]   f_in;
+    always_comb begin
+        for (int w = 0; w < 2; w++) f_in[w] = u_tags.state[u_tags.row(f_set)][w] != L_I && u_tags.tag[w][u_tags.row(f_set)] == f_page;
+        f_on   = f_in != '0;
+        f_mine = line.set == f_set && line.page == f_page;
+        assume (rst_n == past);                 // tb_l1.sv checks the rest
+        assume (set[0][5:1] == '0 && set[1][5:1] == '0);                // see k7_tags.sv
+        assume (!lv || (!in[0].v && !in[1].v));
+        assume (!(lv && line.op == L_FILL) || (line.st != L_I && line.st <= L_M && !hit[0]));
+    end
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin f_set <= in[0].set & 9'h1c1; f_page <= in[0].page; f_new <= 1'b0; end
+        else begin
+            for (int p = 0; p < 2; p++) if (wrote[p] && in[p].set == f_set && in[p].page == f_page) f_new <= 1'b1;
+            if (lv && line.op == L_FILL && f_mine) f_new <= line.st inside {L_M, L_O};
+            if (lv && line.op == L_CAST && f_mine) f_new <= 1'b0;
+            if (lv && line.op == L_UP && f_mine && f_on) f_new <= 1'b1;     // the right to write
+            if (lv && line.op == L_FILL && line.set == f_set && f_in[old_way]) f_new <= 1'b0;
+        end
+    end
+    logic f_stay;
+    assign f_stay = !(lv && line.op == L_CAST && f_mine) && !(lv && line.op == L_FILL && line.set == f_set && f_in[old_way]);
+    always_comb if (past && rst_n) begin
+        assert (f_in != 2'b11);
+        for (int w = 0; w < 2; w++) begin
+            assert (u_tags.state[u_tags.row(f_set)][w] <= L_M);
+            if (f_in[w]) assert (f_new == (u_tags.state[u_tags.row(f_set)][w] inside {L_M, L_O}));
+        end
+        if (!f_on) assert (!f_new);
+        if (f_new && !f_stay) assert (line_m && line_a == {f_page, f_set[5:0]});            // it goes to memory
+        for (int p = 0; p < 2; p++) begin
+            assert (hit[p] == (u_tags.state[u_tags.row(set[p])][0] != L_I && u_tags.tag[0][u_tags.row(set[p])] == page[p] ||
+                               u_tags.state[u_tags.row(set[p])][1] != L_I && u_tags.tag[1][u_tags.row(set[p])] == page[p]));
+            if (wrote[p] && in[p].set == f_set && in[p].page == f_page)
+                assert (f_on && u_tags.state[u_tags.row(f_set)][f_in[1]] inside {L_M, L_E});
+        end
+        if (wrote[1] && in[1].after) assert (wrote[0]);
+    end
+    (* keep *) logic cov;
+    assign cov = past && f_new && !f_stay && line.op == L_FILL;
+`endif
 endmodule

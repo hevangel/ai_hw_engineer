@@ -259,7 +259,7 @@ a kind (conditional, jump, call, return, indirect) for the branch predictor of s
 The bits can be wrong: the line may have been predecoded from another entry point, with another CS.D, or before the line in
 front of it changed. PAT checks them while scanning. Here ALIGN2 works out length, prefixes and path again from the bytes and compares.
 A difference sends **redo** with the EIP of the instruction: fetch again from there, predecode anew, without a prediction for
-it. So no predecode bits, whatever they are, can produce a wrong MacroOp. The same answer is given to a prediction that ends in the middle of an instruction or on one that is no branch.
+it. So no predecode bits, whatever they are, can produce a wrong MacroOp. "More than 15 bytes" is believed only if the bytes say so, too. The same answer is given to a prediction that ends in the middle of an instruction or on one that is no branch.
 
 ### 7.2 Stages (OPT p. 209, 218, 219)
 
@@ -414,7 +414,8 @@ buffers LS1 and LS2 that OPT p. 227 names. It describes one embodiment, so rules
 - A store goes to the cache early, for its tags and translation only. It is complete for the ICU when address, permission and data are there.
 - **Permission to write** comes from the ICU per MacroOp: everything older is complete and has no exception (MPR: "no instruction preceding
   it in program order will take an exception"). The whole line need not be complete: a load of the same line may wait for this store.
-- Stores write in program order.
+- Stores write in program order. If one of them can not write yet, the two clocks behind it write nothing, so that no younger one goes first.
+- A store whose permission comes in the clock in which the next place traps stays.
 - A load compares itself with all older stores in LS2, by doubleword and physical address. If the page of a store is not known yet, its
   offset decides. The youngest store that touches one of the same doublewords counts:
 
@@ -436,7 +437,8 @@ A prefetch waits for a store in the same 64 bytes (OPT p. 84).
 - **Six misses** of different lines at a time. Further accesses to the same line wait for the same miss. Hits go on meanwhile.
 - **Fill** in one clock, together with reading the line that goes. LRU chooses, invalid first. A line in M or O goes to
   one of eight victim buffers and from there to memory. A read of this line waits until it is written.
-- **Probes** take M to O and E to S, or anything to I. Data are given from M and O.
+- **Probes** take M to O and E to S, or anything to I. Data are given from M and O. A probe that misses while its line is on the way
+  between cache, victim buffers and memory looks again.
 - A fill never brings a line that the I-cache holds (9.5).
 
 ### 9.4 Translation
@@ -452,13 +454,14 @@ All LRU (SP). An L1 miss looks into L2, then the page walker reads the tables th
 - **Tables**: 32-bit entries with 4 KB, and 4 MB if CR4.PSE; 64-bit entries with 4 KB and 2 MB if CR4.PAE, from four PDPTEs in registers.
 - **Rights**: user and write must be allowed at both levels. Supervisor writes ignore the write bit if CR0.WP is 0.
 - **Accessed** is set by any walk that ends in a translation, even if the instruction is removed later. **Dirty** is set only when the store is the oldest
-  incomplete MacroOp. Reading, checking and setting is one access to the cache (locked; OPT table 9).
+  incomplete MacroOp, and for a store across two pages only when both are translated, as the second may fault. Reading, checking and setting is one access to the cache (locked; OPT table 9).
 - **Reserved bits** that are 1 give a page fault with bit 3 of the code: bits 21:13 of a 4 MB and 20:13 of a 2 MB entry, bits 63:36 of
   every 64-bit entry (A34).
 - **Page fault**: CR2 and the error code of the oldest one are kept. No refusal comes from a TLB: the walker looks again first. The
   first time, the instruction is started again alone, when all older stores are in the cache; only if it
   faults again the fault counts. So a store to a page table entry that makes a page present needs nothing behind it (A35).
-- **Flush**: all but global entries; all; the entries of one linear address, of any size.
+- **Flush**: all but global entries; all; the entries of one linear address, of any size. Two of them in one clock both count. A change
+  of CR0.PG, CR4.PAE or CR4.PSE comes with a flush of all entries.
 - With CR0.PG = 0 linear is physical.
 
 ### 9.5 I-cache and code that changes

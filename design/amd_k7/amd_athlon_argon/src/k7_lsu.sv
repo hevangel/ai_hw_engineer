@@ -266,6 +266,7 @@ module k7_lsu
     logic [1:0]    r_v;
     result_t [1:0] r;
     logic [1:0]    alive, miss;
+    logic [1:0] writes_q;
     always_comb
         for (int n = 0; n < 2; n++) begin
             alive[n] = d[n].v && !(d[n].o.k inside {K_LOAD, K_PROBE} && !d[n].o.t.senior && killed(d[n].o.t.tag, kill));
@@ -316,14 +317,13 @@ module k7_lsu
             if (d[n].o.t.st && r[n].w == W_NONE && !d[n].o.t.bad) begin
                 r[n].sync = d[n].sync;
                 if (f.clean) r[n].w = W_TLB;
-                else begin r[n].probed = 1'b1; r[n].wok = 1'b1; end
+                else r[n].probed = 1'b1;
             end
             if (d[n].o.k == K_WRITE) begin      // not written
                 r_v[n] = d[n].v && !d[n].done;
                 r[n] = '{i: d[n].o.i, w: d[n].able ? W_NONE : rq_got[n] ? W_MAB : W_ANY, on: 5'(rq_id[n]), default: '0};
             end
         end
-    logic [1:0] writes_q;
     always_ff @(posedge clk) begin h_q <= h; for (int n = 0; n < 2; n++) writes_q[n] <= writes(c[n]); end
     always_comb begin
         logic n;

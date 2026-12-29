@@ -93,14 +93,19 @@ module k7_tlb
     // ---- L2 ----
     typedef struct packed {logic [31:18] vpn; trans_t t;} far_t;
     localparam int FW = $bits(far_t);
-    logic [FW-1:0]     far [4][64];
-    logic [63:0][3:0]  far_v, far_g;
-    logic [63:0][5:0]  far_lru;                 // 1: used later. Pairs 01 02 03 12 13 23
+`ifdef F_SMALL                                  // for the proof: two sets; bits 17:13 of all addresses are zero
+    localparam int LOW = 1;
+`else
+    localparam int LOW = 6;
+`endif
+    localparam int L2_SETS = 1 << LOW;
+    logic [FW-1:0]        far [4][L2_SETS];
+    logic [L2_SETS-1:0][3:0]  far_v, far_g;
+    logic [L2_SETS-1:0][5:0]  far_lru;                 // 1: used later. Pairs 01 02 03 12 13 23
     logic [3:0]        fh, fi, victim2;
     far_t              ft;
     trans_t            t2;
-    logic [5:0]        at;
-    logic [17:12]      f_set;
+    logic [LOW-1:0]    at;
     function automatic logic [5:0] touch(logic [5:0] l, logic [3:0] w);
         if (w[0]) l = (l & 6'b111000) | 6'b000111;
         if (w[1]) l = (l & 6'b100110) | 6'b011000;
@@ -109,8 +114,7 @@ module k7_tlb
         return l;
     endfunction
     always_comb begin
-        f_set = inv ? inv_lin[17:12] : mq_lin[17:12];
-        at = f_set;
+        at = inv ? inv_lin[12 +: LOW] : mq_lin[12 +: LOW];
         fh = '0; fi = '0; t2 = '0;
         for (int w = 0; w < 4; w++) begin
             ft = far[w][at];
@@ -158,18 +162,18 @@ module k7_tlb
     // ---- Entries ----
     logic [SMALL-1:0] s_vic, s_at;
     logic [7:0]       b_vic, b_at;
-    always_comb begin
-        // An old entry of the same page makes room for the new one
-        s_at = '0; b_at = '0;
-        if (fill && !n.big) s_at = sh[P] != '0 ? sh[P] : s_vic;
-        if (fill && n.big) for (int i = 0; i < 8; i++)
-            b_at[i] = (|{bh_all}) ? bh_all[i] : b_vic[i] && 3'(i / WAYS) == big_set(mq_lin);
-    end
     logic [7:0] bh_all;                         // also behind an entry for 4 KB
     always_comb for (int i = 0; i < 8; i++) begin
         big_t e;
         e = b[i];
         bh_all[i] = b_v[i] && 3'(i / WAYS) == big_set(mq_lin) && big_hit(e, mq_lin);
+    end
+    always_comb begin
+        // An old entry of the same page makes room for the new one
+        s_at = '0; b_at = '0;
+        if (fill && !n.big) s_at = sh[P] != '0 ? sh[P] : s_vic;
+        if (fill && n.big) for (int i = 0; i < 8; i++)
+            b_at[i] = bh_all != '0 ? bh_all[i] : b_vic[i] && 3'(i / WAYS) == big_set(mq_lin);
     end
     logic [P:0][SMALL-1:0] s_use;
     logic [P:0][7:0]       b_use;
@@ -199,9 +203,72 @@ module k7_tlb
             end
         end
         if (fill && !n.big) far_lru[at] <= touch(far_lru[at], victim2);
-        if (inv) far_v[at] <= far_v[at] & ~fi;
         if (flush) far_v <= far_v & far_g;
+        if (inv) far_v[at] <= far_v[at] & ~fi & (flush ? far_g[at] : 4'hf);
         if (flush_all) far_v <= '0;
         if (!rst_n) begin s_v <= '0; b_v <= '0; far_v <= '0; far_lru <= '0; end
     end
+
+`ifdef FORMAL
+    // One arbitrary address: at most one entry of each kind translates it, and none that a flush should have removed
+    logic past;
+    initial past = 1'b0;
+    always_ff @(posedge clk) past <= 1'b1;
+    logic [31:12] f_a;
+    logic         f_flush, f_none, f_pae;
+    logic [SMALL-1:0] f_s;
+    logic [7:0]       f_b;
+    logic [3:0]       f_f;
+    trans_t           f_t;
+    far_t             f_e;
+    always_comb begin
+        for (int i = 0; i < SMALL; i++) f_s[i] = s_v[i] && small_hit(s[i], f_a);
+        for (int i = 0; i < 8; i++) f_b[i] = b_v[i] && 3'(i / WAYS) == big_set(f_a) && big_hit(b[i], f_a);
+        f_t = '0;
+        for (int w = 0; w < 4; w++) begin
+            f_e = far[w][f_a[12 +: LOW]];
+            f_f[w] = far_v[f_a[12 +: LOW]][w] && f_e.vpn == f_a[31:18];
+            if (f_f[w]) f_t = f_e.t;
+        end
+        assume (rst_n == past);
+        assume (mq_lin[17:13] == '0 && inv_lin[17:13] == '0);        // see `LOW`
+        assume (!past || f_pae == mode.pae || flush_all);   // the core has to do that (specification 9.4)
+    end
+    always_ff @(posedge clk) begin
+        if (!rst_n) f_a <= mq_lin;       // so its bits 17:13 are zero, too
+        f_pae   <= mode.pae;
+        f_flush <= rst_n && flush;
+        f_none  <= !rst_n || flush_all || (inv && inv_lin == f_a);
+    end
+    // Four parts. The last one uses what the others show
+    always_comb if (past) begin
+        if (`F_PART == 0) begin
+            assert ((f_s & (f_s - SMALL'(1))) == '0);
+            if (f_none) assert (f_s == '0);
+            for (int i = 0; i < SMALL; i++) if (f_flush && f_s[i]) assert (s[i].t.g);
+        end
+        if (`F_PART == 1) begin
+            assert ((f_b & (f_b - 8'd1)) == '0);
+            for (int i = 0; i < 8; i++) if (b_v[i])
+                assert (b[i].four == !f_pae && 3'(i / WAYS) == (SETS == 1 ? 3'd0 : 3'(f_pae ? b[i].vpn[21] : b[i].vpn[22])));
+            if (f_none) assert (f_b == '0);
+            for (int i = 0; i < 8; i++) if (f_flush && f_b[i]) assert (b[i].t.g);
+        end
+        if (`F_PART == 2) begin
+            assert ((f_f & (f_f - 4'd1)) == '0);
+            for (int w = 0; w < 4; w++) if (f_f[w]) assert (far_g[f_a[12 +: LOW]][w] == f_t.g);
+            if (f_none) assert (f_f == '0);
+            if (f_flush && f_f != '0) assert (f_t.g);
+        end
+        if (`F_PART == 3) begin                 // what the ports see
+            assume (!f_none || (f_s == '0 && f_b == '0));
+            for (int p = 0; p < P; p++) if (lin[p] == f_a && mode.pg) begin
+                if (f_none) assert (!ok[p]);
+                if (ok[p]) assert ((f_s != '0 || f_b != '0) && (!mode.user || t[p].u));
+            end
+        end
+    end
+    (* keep *) logic cov;
+    assign cov = past && f_flush && f_s != '0 && f_f != '0;
+`endif
 endmodule
