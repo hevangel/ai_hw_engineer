@@ -125,6 +125,7 @@ module k7_l1
     logic [63:0]           m_or, m_rd;
     logic [2:0]            m_rid;
     logic [1:0]            rq_v, rq_mod, rq_up, rq_move, rq_got, im_v;
+    logic              rq_alone;
     pline_t [1:0]          rq_line, im_line;
     logic [1:0][14:12]     rq_col;
     logic [1:0][2:0]       rq_id;
@@ -171,7 +172,7 @@ module k7_l1
     k7_lsu u_lsu (.clk, .rst_n, .mode, .tlb_flush, .tlb_flush_all(flush_all), .tlb_inv, .tlb_lin, .ls_free, .lsd, .lsa, .lss, .lsf, .ldr, .ldq,
         .ld_miss, .ld_exc, .st_v, .st_sync, .st_tag, .st_exc, .kill, .safe, .old_v, .old, .pf(ls_pf), .empty(ls_empty),
         .tw_v(tw_v[0]), .tw_lin(tw_lin[0]), .tw_wr(tw_wr[0]), .tw_dirty(tw_dirty[0]), .tw_done(tw_done[0]), .tw_fault, .tw_code, .tw_t,
-        .m_v, .m_a, .m_or, .m_go, .m_rv, .m_rok, .m_rgot, .m_rd, .m_rid, .rq_v, .rq_mod, .rq_up, .rq_sh, .rq_io, .rq_move, .rq_line, .rq_col, .rq_got, .rq_id,
+        .m_v, .m_a, .m_or, .m_go, .m_rv, .m_rok, .m_rgot, .m_rd, .m_rid, .rq_v, .rq_mod, .rq_up, .rq_sh, .rq_io, .rq_move, .rq_alone, .rq_line, .rq_col, .rq_got, .rq_id,
         .un_v, .un_strict, .un_i, .un, .un_keep, .un_took, .uh_v, .uh_st, .uh_i, .uh_d, .wb_v, .wb_io, .wb_kind, .wb_a, .wb_be, .wb_d,
         .wb_ok, .wb_fits, .wb_strict(wb_strict || bh_strict), .wb_room, .wt_v, .wt_line, .wt_ok, .mab_ready(ready), .mab_free(free), .gave_up, .ln_v, .ln, .ln_go, .ln_r, .ln_hit, .ln_m, .ln_st, .sn_v, .sn_line, .re_v, .re_tag, .ln_a, .ln_d, .look, .found, .found_set,
         .cl_line, .cl_v, .cl_hit, .cs_line, .cb_line, .cs_busy, .cb_busy, .cs_wait);
@@ -179,7 +180,7 @@ module k7_l1
         .fault(tw_fault), .code(tw_code), .t(tw_t), .m_v, .m_a, .m_or, .m_go, .r_v(m_rv), .r_ok(m_rok), .r_d(m_rd), .r_got(m_rgot),
         .r_id(m_rid), .mab_ready(ready), .mab_free(free1), .u_v, .u_set, .u_mem, .u_be, .u_go, .u_done, .u_d, .setting, .ty_page,
         .ty_pat, .ty_four, .ty_mem, .ty_whole);
-    k7_miss u_miss (.clk, .rst_n, .rq_v, .rq_mod, .rq_up, .rq_move, .rq_sh, .rq_io, .rq_line, .rq_col, .rq_got, .rq_id, .ready, .free, .free1, .gave_up, .ln_v, .ln, .ln_go, .ln_r,
+    k7_miss u_miss (.clk, .rst_n, .rq_v, .rq_mod, .rq_up, .rq_move, .rq_alone, .rq_sh, .rq_io, .rq_line, .rq_col, .rq_got, .rq_id, .ready, .free, .free1, .gave_up, .ln_v, .ln, .ln_go, .ln_r,
         .ln_hit, .ln_m, .ln_st, .sn_v, .sn_line, .ln_a, .ln_d, .look, .found, .found_set, .im_v, .im_line, .im_nc, .im_io, .im_ask(cb_line), .im_busy(cb_busy), .im_dv, .im_did,
         .im_dn, .im_d, .ic_inv, .ic_line, .fl_v, .fl_line, .fl_done, .wt_v, .wt_line, .wt_ok, .wb_v({bh_v, hb_v}),
         .wb_line({bh_line, hb_line}), .wb_open, .wb_last, .wb_close, .mr_v, .mr_cmd, .mr_id, .mr_line, .mr_io, .mr_ready, .ma_v, .ma_id, .ma_n, .ma_d, .ma_st, .mw_v,

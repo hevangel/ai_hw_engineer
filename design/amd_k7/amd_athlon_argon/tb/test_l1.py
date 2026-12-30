@@ -449,6 +449,19 @@ SEEN = {i: s for i, s in enumerate((
     ("bits of an uncached table", "types"), ("code that is not cacheable", "types"),
     ("a line is needed that an open write buffer has a part of", "types"),
     ("an instruction goes on behind an uncached line", "types")))}
+if BUS:                                                     # those of the bus unit
+    SEEN = {i: (s[0], "") for i, s in SEEN.items()}
+    SEEN.update({60 + i: s for i, s in enumerate((
+        ("a probe finds a victim that has been sent", "share small"), ("a probe finds a line whose right to write is asked for", "share"),
+        ("a probe ends a victim that has not been sent", ""), ("such a victim is shared", ""), ("the right is not asked for any more", ""),
+        ("a line answers SharedToDirty", "share"), ("a line that is not kept arrives changed", "types"), ("data without SFILLVAL", "flat share types"),
+        ("ReadDataError", "flat"), ("a wrong bit on the bus", "flat share types"), ("an answer without credits", ""),
+        ("a probe waits for a line or a buffer", "share"), ("the system connects the bus again", "flat share types"),
+        ("the processor connects it", "flat share types"), ("the processor ends a disconnection", "flat share types"),
+        ("M1 in another command", ""), ("eight requests", "flat"), ("seven victim buffers are used", "small"),
+        ("four write buffers are used", "types"), ("a load runs again because of a probe", "share"), ("a probe finds state O", "share"),
+        ("quadwords that come twice", "types"), ("ChangeToDirtyFail", "share"), ("a store waits for a write on the bus", "types"),
+        ("four probes wait", ""), ("only the oldest access gets new lines", "small")))})
 
 
 class Builder(tc.Builder):
@@ -755,6 +768,8 @@ def one(rng, part):
     if part == "share":
         return share(rng)
     if part == "small":
+        if BUS and rng.random() < 0.4:
+            return share(rng)
         part = rng.choice(["types", "types", "paging", "flat", "code", "aliases"])
         return one(rng, part)
     if part == "types":
@@ -938,7 +953,7 @@ def random_part(rng, count, name):
         name_ = ", %d uncached accesses in order, %d programs left out" % (uncached, clashes)
         print("PASS: %s%s" % (name, name_))
     missing = [s[0] for i, s in SEEN.items() if not seen >> i & 1 and name in s[1].split()]
-    rare = [s[0] for i, s in SEEN.items() if not s[1] and seen >> i & 1]
+    rare = [s[0] for i, s in SEEN.items() if not s[1] and seen >> i & 1 and (i >= 60 or not BUS)]
     print("PASS: %s, %d programs, %d instructions, %d exceptions, %d of %d situations, rare ones: %s%s" % (
         name, count, total, faults, seen.bit_count(), len(SEEN), "; ".join(rare) or "none", ", not yet: %s" % missing if missing else ""))
     assert not missing or count < 300, "%s never reached: %s" % (name, missing)

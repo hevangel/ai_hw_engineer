@@ -9,7 +9,7 @@ struct Sys {
     typedef std::array<unsigned char, 64> Line;
     Vtb_l1 &t; Mem &mem, &ref; std::mt19937 rng;
     // How this system behaves
-    bool other = false, slow = false, gaps = false, share = false, flips = false, discon = false, own = false;
+    bool other = false, slow = false, gaps = false, share = false, flips = false, discon = false, own = false, wt = false;        // wt: without the L2, L1 has WT and WP lines as S or O only
     int r2 = 10;                                        // twice the ratio of core clock and SYSCLK
     std::string error;
     Sys(Vtb_l1 &t, Mem &mem, Mem &ref, u32 seed) : t(t), mem(mem), ref(ref), rng(seed * 7919u + 13) {}
@@ -85,7 +85,7 @@ struct Sys {
             case DIS_PEND: if (!rdy) { t.clkfwdrst = 1; go(DIS); } break;
             case DIS: {
                 if (cn == 1) { clocks = false; wire.clear(); idle_pins(); }
-                bool want = !flush.empty() || (other && r(20) == 0);
+                bool want = !flush.empty() || !ops.empty() || (other && r(20) == 0);
                 if (rdy) { t.connect = 1; go(RE_PEND); }
                 else if (want && cn > 2) { t.connect = 1; go(PRB1); }
                 break;
@@ -99,7 +99,7 @@ struct Sys {
         t.sdata_in_n = ~0ull; t.scheck_in_n = 255;
     }
     void start() {
-        clocks = true; n = 0; rn = 0; locked = false; packet.clear(); iv.clear(); ov.clear(); fv.clear(); dout.clear(); expect.clear(); words.clear();
+        clocks = true; n = 0; rn = 0; locked = false; packet.clear(); iv.clear(); ov.clear(); fv.clear(); dout.clear(); expect.clear(); words.clear(); not_before.clear();
         last_iv = last_ov = -1; wend[0] = wend[1] = -100; oldclk = t.saddoutclk_n;
         no_data_before = 2;                             // four SYSCLK after CLKFWDRST has fallen
     }
@@ -172,6 +172,7 @@ struct Sys {
         }
         if (op >= 16) {
             int k = K(c.line);
+            if (op == 29 && (k == M || k == E)) fail("asks for the right to write %llx, which it has", c.line);
             if (op != 29 && (k == M || k == O)) fail("asks for line %llx, which it has", c.line);
             if (c.pa >> 34) fail("block command with PA[34]");
         }
@@ -297,7 +298,7 @@ struct Sys {
         for (auto &c : pend) if (c.line == l) { if (c.op == 4) vic = &c; if (c.op == 29) up = &c; }
         // Is this possible?
         if (miss && (k == M || k == O)) fail("probe of %llx misses, but it was in state %d", l, k);
-        if (!miss && !(k == I && dev.count(l)) && (k == I || (k == S && s != S) || (k == O && s != O) || (k == M && s != M) || (k == E && s != E && s != M))) fail("probe of %llx finds state %d, not %d", l, s, k);
+        if (!miss && !(k == I && dev.count(l)) && (k == I || (k == S && s != S) || (k == O && s != O) || (k == M && s != M && !(s == O && wt)) || (k == E && s != E && s != M && !(s == S && wt)))) fail("probe of %llx finds state %d, not %d", l, s, k);
         if (vs != (vic != nullptr)) fail("VS is %d for line %llx", vs, l);
         if (!miss && ms != (up != nullptr)) fail("MS is %d for line %llx", ms, l);
         if (!error.empty()) return;
@@ -328,10 +329,11 @@ struct Sys {
             // newer: `d` is not in memory
             if (newer && (vs || ((st == I || st == S || st == E) && next != 0))) save(l, d);
             if (o->type == 5) { Line x; memcpy(x.data(), ref.at(l << 6), 64); save(l, x); }
+            bool held = false;                          // no other probe before the buffer is released
             if (vs) {                                   // the system does not need the victim any more
-                for (size_t i = 0; i < pend.size(); i++) if (pend[i].op == 4 && pend[i].line == l) { acked(pend[i]); rel.push_back({pend[i].id, true, false}); pend.erase(pend.begin() + i); break; }
+                for (size_t i = 0; i < pend.size(); i++) if (pend[i].op == 4 && pend[i].line == l) { acked(pend[i]); held = true; rel.push_back({pend[i].id, true, false, l}); pend.erase(pend.begin() + i); break; }
             }
-            locked_.erase(l);
+            if (!held) locked_.erase(l);
             if (st != I) { Copy c; c.st = P(l) == O && st == S ? O : st; c.d = d; p2[l] = c; if (o->f) o->f(p2[l]); }
         };
         if (dm) {
@@ -346,7 +348,7 @@ struct Sys {
     }
 
     // ---- What goes out next ----
-    bool busy() { return !pend.empty() || !ops.empty() || !out.empty() || !move.empty() || !rel.empty() || !expect.empty() || !dout.empty() || acks; }
+    bool busy() { return !pend.empty() || !ops.empty() || !out.empty() || !move.empty() || !rel.empty() || !expect.empty() || !dout.empty() || acks || !ack_at.empty(); }
     int limit = 8;
     int errors = 0;
     bool ones(u64 l) { if (P(l) != I) return false; for (int i = 0; i < 64; i++) if (*mem.at(l << 6 | i) != 0xff) return false; return true; }
@@ -363,8 +365,7 @@ struct Sys {
         if (c.op == 29) {                               // the right to write
             int k = K(c.line), s = P(c.line);
             bool data = false, good = false;
-            if (k == E || k == M) fail("asks for the right to write %llx, which it has", c.line);
-            if (k == S || k == O) { good = r(8) != 0; data = good && !r(8); }
+            if (k != I) { good = r(8) != 0; data = good && !r(8); }
             else data = r(2);
             if (data && !room(at, true, v)) return false;
             if (good || data) {

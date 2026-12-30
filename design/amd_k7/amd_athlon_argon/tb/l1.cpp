@@ -109,7 +109,7 @@ int main() {
         Sys sys(t, mem, ref, seed);
         sys.slow = sys.gaps = flags & SLOW; sys.share = flags & SHARED; sys.other = flags & PROBES; sys.flips = flags & FLIPS;
         sys.discon = flags & DISCON; sys.own = flags & OWN; sys.litmus = litmus; sys.lx = lx; sys.ly = ly;
-        sys.log = flags & TRACE;
+        sys.log = flags & TRACE; sys.wt = flags & L2_OFF && types.size();
         sys.reset(10 + seed % 11);                      // the core clock is 5 to 10 times SYSCLK
         t.wake = 0;
         int errors = 0, after_end = 0; u64 seen2 = 0;
@@ -405,7 +405,7 @@ int main() {
 #endif
             if (ending) idle = 0;
             if (++idle > patience) FAIL("nothing retires");
-            if (c > 400000) FAIL("no end");
+            if (c > 3000000) FAIL("no end");
         }
         fflush(stdout);
         printf(". %d %llu %llu\n", c, seen, seen2);

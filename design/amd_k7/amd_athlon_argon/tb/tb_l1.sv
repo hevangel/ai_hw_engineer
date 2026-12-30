@@ -119,7 +119,7 @@ module tb_l1
     input  logic [3:0]        sdatainclk_n,
     output logic              bus_idle, bus_one, bus_two, bus_err, bus_late,
     output logic [26:0]       bus_sip,
-    output logic [24:0]       seen2
+    output logic [25:0]       seen2
 `endif
 );
     cmd_t        cmd;
@@ -203,6 +203,7 @@ module tb_l1
         seen2[22] = u_biu.c_v && u_biu.c_op == 5'd5;
         seen2[23] = bh_strict && `LS.x[0].v;
         seen2[24] = u_biu.u_prb.n > 4'd3;
+        seen2[25] = u_mem.u_l1.rq_alone;
     end
 `else
     assign {bh_v, bh_line, bh_strict, sa_all} = '0;

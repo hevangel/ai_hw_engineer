@@ -10,6 +10,7 @@ module k7_miss
     input  logic [1:0]         rq_v, rq_mod,    // the line will be written
     input  logic [1:0]         rq_up,           // the line is there, but must not be written
     input  logic [1:0]         rq_move,         // the line may be taken from another place in the D-cache
+    input  logic               rq_alone,        // new lines only for who may move them (ASSUMPTION A38)
     input  logic [1:0]         rq_sh, rq_io,    // only to share: WT and WP; from a device
     input  pline_t [1:0]       rq_line,
     input  logic [1:0][14:12]  rq_col,          // of the linear address
@@ -123,7 +124,7 @@ module k7_miss
             if (rq_v[p]) begin
                 if (same[p] != '0) rq_got[p] = 1'b1;
                 else if (p == 1 && alloc[0] && rq_line[1] == rq_line[0]) begin rq_got[1] = 1'b1; rq_id[1] = rq_id[0]; end
-                else if ((rq_move[p] ? left : left & (left - 6'd1)) != '0 && !code) begin
+                else if ((rq_move[p] ? left : rq_alone ? '0 : left & (left - 6'd1)) != '0 && !code) begin
                     rq_got[p] = 1'b1; alloc[p] = 1'b1;
                     for (int i = 5; i >= 0; i--) if (left[i]) rq_id[p] = 3'(i);
                     left[rq_id[p]] = 1'b0;

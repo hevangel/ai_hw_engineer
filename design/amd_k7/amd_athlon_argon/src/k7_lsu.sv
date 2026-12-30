@@ -42,6 +42,7 @@ module k7_lsu
     output logic [1:0]         rq_v, rq_mod, rq_up,
     output logic [1:0]         rq_sh, rq_io,    // WT and WP; from a device
     output logic [1:0]         rq_move,         // it may take the line from another place in the cache
+    output logic               rq_alone,        // and only it gets new lines
     output pline_t [1:0]       rq_line,
     output logic [1:0][14:12]  rq_col,
     input  logic [1:0]         rq_got,
@@ -370,6 +371,20 @@ module k7_lsu
                                             : first_v && first_i == d[n].o.i;
             rq_col[n]  = 3'(where(d[n].o) >> 12);
         end
+    // The oldest access has asked for lines so often that the others must be taking them away: then only it gets new ones
+    logic [3:0] asks;
+    logic [4:0] asks_i;
+    logic       ask1;
+    assign rq_alone = asks[3] && first_v && first_i == asks_i;
+    always_comb begin
+        ask1 = 1'b0;
+        for (int n = 0; n < 2; n++) if (rq_v[n] && rq_got[n] && d[n].o.k != K_WALK && d[n].o.i == first_i) ask1 = 1'b1;
+    end
+    always_ff @(posedge clk) begin
+        asks_i <= first_i;
+        if (!rst_n || !first_v || first_i != asks_i) asks <= '0;
+        else if (ask1 && !asks[3]) asks <= asks + 4'd1;
+    end
     always_comb
         for (int n = 0; n < 2; n++) begin
             half_t f;                           // both parts together

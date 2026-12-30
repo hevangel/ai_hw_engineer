@@ -196,7 +196,7 @@ module k7_l2
         // If dirty becomes invalid, L1 loses the line even if it is clean
         p_inv   = jnext == 3'd5 || (jnext == 3'd3 && (!on || e[hw].st inside {L_M, L_E}));
         p_cln   = jnext inside {3'd1, 3'd2, 3'd3};
-        p_to    = p_cln ? L_S : !on && jnext == 3'd4 ? L_E : !on && jnext != 3'd6 ? L_M : L_O;
+        p_to    = !on && jnext == 3'd1 ? L_I : p_cln ? L_S : !on && jnext == 3'd4 ? L_E : !on && jnext != 3'd6 ? L_M : L_O;
         unique case (jnext)
             3'd1:    p_new = L_E;
             3'd2:    p_new = L_S;

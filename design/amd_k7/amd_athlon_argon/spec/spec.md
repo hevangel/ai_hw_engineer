@@ -531,6 +531,8 @@ A prefetch waits for a store in the same 64 bytes (OPT p. 84).
   the same reason the oldest access and the walker
   - find a miss buffer: the last free one is kept for them;
   - say where the line goes if they join a miss of somebody else;
+  - are the only ones that get new lines when the oldest access has asked eight times: others may want lines of the same set of the L2,
+    and with only two ways the lines of an access across two lines are otherwise replaced in turn, forever, before it has both;
   - do not lose a port twice: if they can not have one, nothing else begins in this clock. Second tries queue up, and after somebody
     has given up, permitted stores come before them.
     A permitted store that nothing waits for still goes last (9.1). This ends, as LS2 frees no place behind it: each younger
@@ -720,7 +722,7 @@ Each gets an `ASSUMPTION:` comment where it is built.
 | A35 | A page fault is confirmed by a second run of the instruction | Method not published. Without it a fault could be reported for a page that an older store has just made present |
 | A36 | The exclusion holds for loads as well as stores | OPT names thrashing for any sharing of a line; LSP proposes exclusion |
 | A37 | Sixteen lines of code in flight | Number not published. More make the fetch wait |
-| A38 | The oldest access has a right of way: only it, or the page walker, moves a line inside the D-cache, and nothing keeps it from buffers and ports | Not published. Something must end the dispute of accesses through different linear addresses; without it programs stop forever |
+| A38 | The oldest access has a right of way: only it, or the page walker, moves a line inside the D-cache, nothing keeps it from buffers and ports, and after eight misses only it gets new lines | Not published. Something must end the dispute of accesses through different linear addresses; without it programs stop forever |
 
 | A39 | Memory types are kept in the TLB in all modes; a write to a type register flushes it | OPT p. 250 describes it for large pages. Without paging something must hold the type; a TLB entry costs nothing new |
 | A40 | SYSCFG is C001_0010h with bits 18 (RdMem and WrMem of fixed ranges), 19 (they can be seen and written) and 20 (TOP_MEM); TOP_MEM is C001_001Ah | Published for later chips only ([coreboot](https://doxygen.coreboot.org/d2/d52/amd_2mtrr_8h_source.html)). OPT table 16 shows that the K7 has the function. 21656 would tell |
