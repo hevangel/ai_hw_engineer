@@ -7,6 +7,7 @@ module k7_btx
     // What waits: the oldest answer to a probe, a command
     input  logic              r_v,
     input  resp_t             r,
+    input  logic              r_more,           // more answers behind it
     output logic              r_take,
     input  logic              k_v,
     input  xfer_t [3:0]       k,
@@ -39,7 +40,8 @@ module k7_btx
                 pk[2] = '0; pk[3] = {1'b1, 12'd0};
                 r_take = first;
             end else begin
-                if (k_v) begin pk = k; k_take = first; end
+                // An answer says what has been sent so far (VS, MS): no command overtakes one
+                if (k_v && !(r_v && r_more)) begin pk = k; k_take = first; end
                 // The packets with M1 answer in the order of the probes, too
                 if (r_v) begin pk[0][14] = 1'b1; r_take = first; end
             end
@@ -81,6 +83,7 @@ module k7_btx
         end
         if (f_on) assert (sdataoutclk_n == {4{saddoutclk_n}});
         if (r_take || k_take) assert (first && started);
+        if (k_take && r_v) assert (r_take && !r_more);          // no answer waits longer than a command
         // Each answer in one packet: a probe response, or M1 with a command that is none, and only for a miss
         if (first) begin
             assert (r_take == (pk[0][13:9] == BC_RESP || pk[0][14]) || (k_take && k[0][14]) || (k_take && k[0][13:9] == BC_RESP));

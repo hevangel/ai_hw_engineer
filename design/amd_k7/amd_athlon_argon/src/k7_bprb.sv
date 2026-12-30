@@ -31,6 +31,7 @@ module k7_bprb
     // Answers
     output logic              r_v,
     output resp_t             r,
+    output logic              r_more,
     input  logic              r_take,
     output logic              idle
 );
@@ -54,6 +55,7 @@ module k7_bprb
     assign idle    = n == '0 && an == '0;
     assign r_v     = an != '0;
     assign r       = a[ah];
+    assign r_more  = an > 4'd1;
 
     function automatic logic [1:0] status(moesi_t s);
         return {s inside {L_M, L_O}, s inside {L_S, L_O}};

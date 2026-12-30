@@ -200,7 +200,8 @@ All pins are active low, so a quiet bus carries ones, which is NOP. NOP is sent 
 | 2 | 0 | 0 | 0 | 0 | MS: hits a request for the right to write | MAF |
 | 3, 4 | 0 | not used | | | | |
 
-A probe that finds nothing is answered by **M1** in the next packet that is not a ProbeResponse, a NZNOP if there is no other. M2 and CH belong to a mode that is not used (A56).
+A probe that finds nothing is answered by **M1** in the next packet that is not a ProbeResponse, a NZNOP if there is no other. An answer tells what has been sent before it (VS, MS), so no command
+overtakes an answer that waits. M2 and CH belong to a mode that is not used (A56).
 
 **Which command for what**
 

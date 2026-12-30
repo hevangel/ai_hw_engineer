@@ -10,6 +10,7 @@ planted_2.FAULTS = [
     ("k7_biu", " || (c_rvb && c_id[3] && c_id[1:0] == o_id[1:0])", "", "bus-types"),
     ("k7_miss", "rq_alone ? '0 : ", "", "bus-small"),
     ("k7_btx", "sdataoutclk_n <= ~sdataoutclk_n;", "sdataoutclk_n <= sdataoutclk_n;", "prove ^btx[|]"),
+    ("k7_btx", "k_v && !(r_v && r_more)", "k_v", "prove ^btx[|]"),
     # Packets and answers
     ("k7_btx", "pk[1] = {9'd0, r.ms, r.maf};", "pk[1] = {10'd0, r.maf};", "bus-share"),
     ("k7_btx", "if (r_v) begin pk[0][14] = 1'b1; r_take = first; end", "if (r_v) begin pk[0][14] = !k_v; r_take = first; end", "bus-small"),

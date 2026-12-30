@@ -118,7 +118,7 @@ module k7_biu
     // ---- Connection, receiver, transmitter ----
     logic [4:0]   credit;                       // commands without an acknowledge
     logic         tick, clear, on, say, say_q, idle, rx_idle, want;
-    logic         c_v, c_rvb, c_rpb, c_ack, p_v, f_v, f_ready, o_v, o_last, r_v, r_take, k_v, k_take, pq_idle;
+    logic         c_v, c_rvb, c_rpb, c_ack, p_v, f_v, f_ready, o_v, o_last, r_v, r_more, r_take, k_v, k_take, pq_idle;
     logic [4:0]   c_op, f_op;
     logic [3:0]   c_id, o_id;
     logic [2:0]   f_id, f_n, o_q;
@@ -134,13 +134,13 @@ module k7_biu
     k7_brx #(.DIN(DIN), .DOUT(DOUT)) u_rx (.clk, .rst_n, .clear, .saddin_n, .saddinclk_n, .sfillval_n, .sdatainval_n, .sdataoutval_n,
         .sdata_n(sdata_in_n), .scheck_n(scheck_in_n), .sdatainclk_n, .c_v, .c_op, .c_rvb, .c_rpb, .c_ack, .c_id, .p_v, .p, .f_v, .f_id,
         .f_n, .f_op, .f_d, .f_c, .f_ready, .tick, .o_v, .o_last, .o_id, .o_q, .idle(rx_idle), .late);
-    k7_btx u_tx (.clk, .rst_n, .clear, .tick, .r_v, .r, .r_take, .k_v, .k, .k_take, .d_v(o_v), .d(o_d), .dc(o_c), .saddout_n,
+    k7_btx u_tx (.clk, .rst_n, .clear, .tick, .r_v, .r, .r_more, .r_take, .k_v, .k, .k_take, .d_v(o_v), .d(o_d), .dc(o_c), .saddout_n,
         .saddoutclk_n, .sdata_n(sdata_out_n), .scheck_n(scheck_out_n), .sdata_oe, .sdataoutclk_n);
 `else
     assign {say, on, c_v, c_rvb, c_rpb, c_ack, f_v, o_last, c_op, f_op, c_id, o_id, f_id, f_n} =
            {f_say, f_on, f_c_v, f_c_rvb, f_c_rpb, f_c_ack, f_f_v, f_o_last, f_c_op, f_f_op, f_c_id, f_o_id, f_f_id, f_f_n};
     assign k_take = k_v && f_k_ready;
-    assign {tick, clear, slow, procrdy, rx_idle, p_v, o_v, r_v, r_take, o_q, f_d, f_c, p, r, late, saddout_n, saddoutclk_n, sdata_out_n,
+    assign {tick, clear, slow, procrdy, rx_idle, p_v, o_v, r_v, r_more, r_take, o_q, f_d, f_c, p, r, late, saddout_n, saddoutclk_n, sdata_out_n,
             scheck_out_n, sdata_oe, sdataoutclk_n} = '0;
 `endif
     assign o_d = o_id[3] ? wd[o_id[1:0]][64 * o_q +: 64] : vd[o_id[2:0]][64 * o_q +: 64];
@@ -282,7 +282,7 @@ module k7_biu
 `ifndef FORMAL
     k7_bprb u_prb (.clk, .rst_n, .p_v, .p, .line(pl), .busy(p_busy), .sp_v, .sp_want, .sp_next, .sp_line, .sp_done, .sp_hit, .sp_data, .sp_st,
         .got_v, .got_i(s_i), .vic_v, .vic_sent, .vic_sh, .vic_i, .hold(k_take), .done(p_done), .vic_use, .vic_take, .vic_drop, .vic_share,
-        .maf_v, .maf_i, .gone(lost_v), .r_v, .r, .r_take, .idle(pq_idle));
+        .maf_v, .maf_i, .gone(lost_v), .r_v, .r, .r_more, .r_take, .idle(pq_idle));
 `else
     assign pl = f_pl;
     assign vic_use   = f_vic_use && vic_v && !k_take;
