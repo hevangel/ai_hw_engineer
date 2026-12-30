@@ -45,7 +45,13 @@ module k7_dcache
             put[0] = line.op != L_FILL;
             unique case (line.op)
                 L_CAST:  put_st[0] = L_I;
-                L_SHARE: put_st[0] = st[0] inside {L_M, L_O} ? line.st : L_S;       // O, or S if others get the data
+                L_SHARE:                        // `st`: S; O, or S if it is clean; E stands for O in any case, M for no change
+                    unique case (line.st)
+                        L_M:     put_st[0] = st[0];
+                        L_E:     put_st[0] = L_O;
+                        L_O:     put_st[0] = st[0] inside {L_M, L_O} ? L_O : L_S;
+                        default: put_st[0] = L_S;
+                    endcase
                 default: put_st[0] = L_M;
             endcase
         end
@@ -107,7 +113,7 @@ module k7_dcache
         assume (set[0][5:1] == '0 && set[1][5:1] == '0);                // see k7_tags.sv
         assume (!lv || (!in[0].v && !in[1].v));
         assume (!(in[1].v && in[1].wr && in[1].thru));                  // write-through: port 0 only
-        assume (!(lv && line.op == L_SHARE) || line.st inside {L_O, L_S});
+        assume (!(lv && line.op == L_SHARE) || line.st inside {L_O, L_S, L_E, L_M});
         assume (!(lv && line.op == L_FILL) || (line.st != L_I && line.st <= L_M && !hit[0]));
     end
     always_ff @(posedge clk) begin
@@ -117,6 +123,7 @@ module k7_dcache
             if (lv && line.op == L_FILL && f_mine) f_new <= line.st inside {L_M, L_O};
             if (lv && line.op == L_CAST && f_mine) f_new <= 1'b0;
             if (lv && line.op == L_SHARE && line.st == L_S && f_mine) f_new <= 1'b0;
+            if (lv && line.op == L_SHARE && line.st == L_E && f_mine && f_on) f_new <= 1'b1;    // must be written back
             if (lv && line.op == L_UP && f_mine && f_on) f_new <= 1'b1;     // the right to write
             if (lv && line.op == L_FILL && line.set == f_set && f_in[old_way]) f_new <= 1'b0;
         end

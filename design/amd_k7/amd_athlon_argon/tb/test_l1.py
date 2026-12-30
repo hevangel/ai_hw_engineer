@@ -17,8 +17,9 @@ from memtypes import CODES, FIXED, RESET_PAT, Registers, commands
 from test_core import ALL, REGS, SEGS, UD, flags_of, page_bytes
 
 SIM = sys.argv[1]
+BUS = "/bus" in SIM          # the simulator has the bus unit and a second processor (bus.h)
 M32, SLOW, PROBES, TRACE, SHARED, CALM = 1, 2, 4, 8, 16, 64
-L2_OFF, NO_CACHE, FLIPS, CLOSE = 128, 1024, 2048, 4096      # bits 9:8: clock of the L2; # flags of l1.cpp
+L2_OFF, NO_CACHE, FLIPS, CLOSE, DISCON, OWN = 128, 1024, 2048, 4096, 8192, 16384      # bits 9:8: clock of the L2; # flags of l1.cpp
 PG, WP, PSE, PAE, PGE, USER = 32, 16, 8, 4, 2, 1            # modes
 P, W, U, A, D, PS, G = 1, 2, 4, 0x20, 0x40, 0x80, 0x100
 FULL = 0xFFFFFFFF
@@ -26,18 +27,19 @@ MODIFY = "add or adc sbb and sub xor inc dec not neg rol ror rcl rcr shl sal shr
 
 
 # Registers of memory types: everything is write-back memory
-MEMORY = {0xC0010010: 7 << 18, 0xC001001A: 0xFFF800000, 0x2FF: 0xC06}
+MEMORY = {0xC0010010: 7 << 18, 0xC001001A: 0x3FF800000 if BUS else 0xFFF800000, 0x2FF: 0xC06}
 MEMORY.update({a: 0x1E1E1E1E1E1E1E1E for a in (0x250, 0x258, 0x259, *range(0x268, 0x270))})
 
 
 class Program:
     def __init__(self, flags, eip, seed, modes=0, cr3=0, bases=(0,) * 6):
         self.flags, self.eip, self.seed, self.modes, self.cr3, self.bases = flags, eip, seed, modes, cr3, bases
-        self.types, self.devs, self.typed = dict(MEMORY), [], False
+        self.types, self.devs, self.typed, self.litmus = dict(MEMORY), [], False, None
         self.count, self.pred, self.handlers, self.zero, self.memory, self.sels = 1 << 30, {}, [], [], [], [0] * 6
 
     def text(self):
         out = ["P %d %x %d %d %d %x %s" % (self.flags, self.eip, self.seed, self.count, self.modes, self.cr3, " ".join(map(str, self.bases)))]
+        out += ["N %d %x %x" % self.litmus] if self.litmus else []
         out += ["B %x %x" % x for x in self.pred.items()] + ["H %x" % x for x in self.handlers] + ["Z %x" % x for x in self.zero]
         out += ["T %x %x" % x for x in self.types.items()] + ["D %x %x %d" % x for x in self.devs]
         return "\n".join(out + ["M %x %s" % (a, b.hex()) for a, b in self.memory] + ["X", ""])
@@ -60,7 +62,7 @@ def simulate(programs):
             continue
         w = tuple(int(x) if x.isdigit() else x for x in w)
         if kind == ".":
-            r.clocks, r.seen = w
+            r.clocks, r.seen = w[0], w[1] | w[2] << 60
             result.append(r)
             r = Run()
         else:
@@ -565,7 +567,7 @@ class Tables:
 
 def paged(rng, modes, extra, typed=False):
     """A program with page tables: code, data around one address with synonyms, and perhaps large pages everywhere else."""
-    high = 24 if modes & PAE and rng.random() < 0.5 else 20
+    high = (22 if BUS else 24) if modes & PAE and rng.random() < 0.5 else 20        # the bus has 34 address bits (A62)
     frames = rng.sample(range(16, (1 << high) - 0x800), 64)             # TOP_MEM can not include the last 8 MB
     frames[:2] = [f & 0xFFFFF | 16 for f in frames[:2]]
     if typed:                                               # some below 1 MB, where the fixed ranges are
@@ -687,6 +689,7 @@ def aliases(rng):
     flags = M32 | SLOW * (rng.random() < 0.5) | PROBES * (rng.random() < 0.5) | SHARED * (rng.random() < 0.5)
     eip, base, frames, bits = 0x40000, 0x400000, rng.sample(range(0x200, 0x300), rng.choice([1, 2, 3])), P | W | U | A | D
     p = Program(flags, eip, rng.randrange(1 << 30), PG, 0x100000)
+    p.near = base
     code = b"".join(bytes([0xB8 + i]) + rng.getrandbits(32).to_bytes(4, "little") for i in range(8))
     writes, lines = rng.choice([0, 0, 0.1, 0.3]), rng.sample([1, 2, 3, 4, 63, 64], 3)
     own = rng.random() < 0.5                                    # stores have a pair of lines of their own
@@ -707,11 +710,33 @@ def aliases(rng):
     return p
 
 
+def share(rng):
+    """A few lines that two processors write: this one the lower half of each quadword, the other one the rest."""
+    flags = M32 | PROBES | OWN | SLOW * (rng.random() < 0.6) | SHARED * (rng.random() < 0.5)
+    eip, at = 0x40000, 0x400000 + 64 * rng.randrange(64)
+    lines = [at + rng.choice([0, 0, 0x8000, 0x10000, 0x40000, 0x80000]) + 64 * rng.randrange(3) for _ in range(rng.choice([1, 2, 4, 8]))]
+    code = b"".join(bytes([0xB8 + i]) + rng.getrandbits(32).to_bytes(4, "little") for i in range(8))
+    quiet = rng.choice([0, 0.3, 0.7])
+    for _ in range(rng.randrange(40, 230)):
+        if rng.random() < quiet:
+            code += rng.choice([b"\x40", b"\x0f\xaf\xc0", b"\x01\xc8"])
+            continue
+        size = rng.choice([1, 2, 4, 4])
+        a = rng.choice(lines) + 8 * rng.randrange(8) + rng.randrange(5 - size)
+        op, r = rng.choice([0x89, 0x89, 0x8B, 0x01, 0x31, 0x03, 0xFF]), rng.randrange(8)
+        r = rng.randrange(2) if op == 0xFF else r
+        code += b"\x66" * (size == 2) + bytes([op - (size == 1), r << 3 | 5]) + a.to_bytes(4, "little")
+    p = Program(flags, eip, rng.randrange(1 << 30))
+    p.code, p.near = code + UD, at
+    p.memory = [(eip, p.code)]
+    return p
+
+
 def types(rng, frames, low):
     """Random contents of the type registers; `frames`: pages that matter; `low`: ranges below 1 MB, too."""
     wp = 5 if rng.random() < 0.3 else 4
     kind = lambda: rng.choice([0, 1, 4, wp, 6, 6, 6])
-    out = {0xC0010010: 7 << 18, 0xC001001A: rng.choice([0xFFF800000] * 3 + [0x800000, 0x10000000, 0x800000000]),
+    out = {0xC0010010: 7 << 18, 0xC001001A: rng.choice([MEMORY[0xC001001A]] * 3 + [0x800000, 0x10000000, 0x200000000 if BUS else 0x800000000]),
            0x2FF: rng.choice([0xC06] * 6 + [0xC04, 0xC01, 0xC00, 0x806, 0x006]),
            0x277: rng.choice([RESET_PAT, sum(rng.choice([0, 1, 4, wp, 6, 7]) << 8 * i for i in range(8))])}
     for a in FIXED:
@@ -727,6 +752,8 @@ def one(rng, part):
     """A random program."""
     if part == "aliases":
         return aliases(rng)
+    if part == "share":
+        return share(rng)
     if part == "small":
         part = rng.choice(["types", "types", "paging", "flat", "code", "aliases"])
         return one(rng, part)
@@ -794,6 +821,10 @@ def one_(rng, part, typed=False):
 def variants(p):
     """The L2 off, its clocks, wrong bits in its RAMs, buffers that close without a reason."""
     rng = random.Random(p.seed)
+    if BUS:
+        p.flags |= DISCON * (rng.random() < 0.3)
+        if rng.random() < 0.2 and not p.typed and 128 < p.near < FULL - 128 and p.near & -64 != 0x400000:      # lines that may be answered by an error: ones
+            p.memory.insert(0, ((p.near & -64) + 64 * rng.choice([-1, 0, 1]), b"\xff" * 64))
     p.flags |= L2_OFF * (rng.random() < 0.15) | rng.randrange(4) << 8 | FLIPS * (rng.random() < 0.3) | CLOSE * (rng.random() < 0.2)
 
 
@@ -911,6 +942,56 @@ def random_part(rng, count, name):
     print("PASS: %s, %d programs, %d instructions, %d exceptions, %d of %d situations, rare ones: %s%s" % (
         name, count, total, faults, seen.bit_count(), len(SEEN), "; ".join(rare) or "none", ", not yet: %s" % missing if missing else ""))
     assert not missing or count < 300, "%s never reached: %s" % (name, missing)
+
+
+def test_order(rng, count):
+    """Two processors and two places: the other one writes X = k, then Y = k, and what this one reads must not go back; or this
+    one writes and the other one reads (OPT p. 85, specification 9.10)."""
+    programs, want = [], []
+    for _ in range(count):
+        kind, eip, slow = rng.choice([1, 1, 2]), 0x40000, rng.random() < 0.5
+        x = 0x400000 + 4 * rng.randrange(1024)
+        y = rng.choice([x ^ 4, x ^ 64, x ^ 0x140, x + 0x8000, x + 0x3040])
+        others = [x + 0x8000, x + 0x10000, x + 0x18000, y + 0x10000, x + 0x40000, x + 0x80000, 0x500000]
+        code, reads, n = b"\x31\xc0", [], 1                 # EAX is 0
+        late, more = rng.choice([0, 0.3, 0.7]), rng.choice([0, 0.2])
+        for k in range(1, rng.randrange(30, 110)):
+            pair = [y, x] if rng.random() < 0.8 else [x, y] if rng.random() < 0.5 else [x, x]
+            for a in pair:
+                if rng.random() < more:
+                    code, n = code + b"\x8b\xa8" + rng.choice(others).to_bytes(4, "little"), n + 1        # MOV EBP, [EAX+..]
+                if rng.random() < late and a is pair[0]:
+                    m = rng.randrange(1, 8)
+                    code, n = code + b"\x0f\xaf\xc0" * m, n + m
+                if kind == 1:
+                    r = (1, 2, 3, 7)[len(reads) % 4]
+                    code += bytes([0x8B, 0x80 | r << 3]) + a.to_bytes(4, "little")
+                    n += 1
+                    reads.append((n, r, a == x))
+            if kind == 2:
+                for a in (x, y):
+                    code, n = code + bytes([0xC7, 0x80]) + a.to_bytes(4, "little") + k.to_bytes(4, "little"), n + 1
+        p = Program(M32 | SLOW * slow | SHARED * (rng.random() < 0.5) | L2_OFF * (rng.random() < 0.1) | rng.randrange(4) << 8, eip, rng.randrange(1 << 30))
+        p.memory, p.zero, p.litmus = [(eip, code + UD)], sorted({a >> 12 for a in others + [x, y]}), (kind, x, y)
+        programs.append(p)
+        want.append((n, reads))
+    changes = seen = 0
+    for i, (p, (n, reads), r) in enumerate(zip(programs, want, simulate(programs))):
+        what = "order, program %d, X at %x, Y at %x, kind %d, flags %d" % (i, p.litmus[1], p.litmus[2], p.litmus[0], p.flags)
+        assert r.error is None and r.states[-1][0] == n and r.traps[-1][0] == 1, "%s, %s of %d instructions, %s" % (r.error, r.states[-1][0], n, what)
+        low, states, seen = [0, 0], r.states, seen | r.seen      # what Y and X must be at least
+        at = 0
+        for k, reg, is_x in reads:
+            while states[at][0] < k:
+                at += 1
+            assert states[at][0] < k + 3
+            v = states[at][2 + reg]
+            assert v >= low[is_x], "instruction %d reads %s = %d, but %d is known: %s" % (k, "YX"[is_x], v, low[is_x], what)
+            changes += v > low[is_x]
+            low[is_x] = v
+            low[not is_x] = max(low[not is_x], v - is_x)    # Y = k is after X = k; X = k after Y = k - 1
+    print("PASS: order, %d programs, %d new values seen%s" % (count, changes, ", with loads that ran again" if seen >> 79 & 1 else ""))
+    assert count < 300 or seen >> 79 & 1, "no load ran again"
 
 
 # ---------------------------------------------------------------- timing
@@ -1273,6 +1354,11 @@ def test_code(rng, count):
     random_part(rng, count, "code")
 
 
+def test_share(rng, count):
+    """Lines that a second processor writes, too."""
+    random_part(rng, count, "share")
+
+
 def test_aliases(rng, count):
     """Split accesses that dispute lines."""
     random_part(rng, count, "aliases")
@@ -1313,7 +1399,7 @@ def show(seed, part, number):
             programs.append(p)
     p = programs[number]
     p.flags |= TRACE
-    print(subprocess.run([SIM], input=p.text(), capture_output=True, text=True).stdout)
+    print(subprocess.run([SIM], input=p.text(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout)
 
 
 def main():

@@ -253,7 +253,7 @@ EV6 tables 4-19 to 4-24. **Probe**, four transfers; **data command**, two transf
 
 - **Start** (NB p. 148, 149): read data come 2 SYSCLK after the data command, data out 11 SYSCLK after it. Each block takes eight transfers. The system keeps them apart.
 - **Order** (EV6 p. 4-30): xx is the first octaword. Quadword number n is (2 xx) XOR n. RdBytes and RdLWs get the four quadwords of half a line, each twice in a row,
-  number n being PA[4:3] XOR n.
+  pair number n being xx XOR n, where xx stands for PA[4:3] (EV6 tables 4-29 to 4-31).
 - **Gaps** (DS table 2, EV6 p. 4-34): SDATAINVAL# holds back octawords, SDATAOUTVAL# quadwords. Both are sampled with SADDINCLK#, from the data command on, and act as much later as the data.
 - **SFILLVAL#** is sampled at the first and at the second quadword. If neither has it, the eight quadwords pass and the request waits for another answer.
 - **Check bits.** SCHECK is valid for WrVictimBlk, for data of probes and for lines from memory. One wrong bit is corrected, two are reported. The code is that of EV6 table 8-2 (A53).

@@ -75,7 +75,8 @@ module k7_miss
     output logic [63:0]        mw_d,
     input  logic               mw_ready,
     input  logic               pb_v, pb_inv,    // remove, else share
-    input  logic               pb_cln, pb_rd,   // a changed line becomes S, not O; the data are wanted even if unchanged
+    input  logic               pb_rd,           // the data are wanted even if unchanged
+    input  moesi_t             pb_to,           // for a line that stays: as `st` of L_SHARE in k7_dcache.sv
     input  pline_t             pb_line,
     output logic               pb_done, pb_hit, pb_data,    // pb_data: the line follows
     output moesi_t             pb_st,           // before
@@ -139,7 +140,8 @@ module k7_miss
     logic [2:0]  ni;
     logic        ic;                            // the I-cache miss that is considered in this clock
     logic [8:0]  nset;
-    logic        n_hit, n_data, n_inv, n_cln, n_rd;
+    logic        n_hit, n_data, n_inv, n_rd;
+    moesi_t      n_to;
     moesi_t      n_st;
     logic        n_gone;                        // the caches lose the line, so probes will not be asked for here
     assign n_gone  = (nf == F_PROBE && n_inv) || nf == F_FLUSH || (nf == F_CODE && im_nc[ni[0]]);
@@ -224,7 +226,7 @@ module k7_miss
     always_comb begin
         ln = '{v: 1'b1, op: L_FILL, set: {m[l_id].col, m[l_id].line[11:6]}, page: m[l_id].line[35:12], st: m[l_id].st, d: md[l_id]};
         if (m[l_id].up) ln.op = L_UP;
-        if (!l_fill) ln = '{v: 1'b1, op: nf == F_PROBE && !n_inv ? L_SHARE : L_CAST, set: nset, page: nl[35:12], st: n_cln ? L_S : L_O, d: '0};
+        if (!l_fill) ln = '{v: 1'b1, op: nf == F_PROBE && !n_inv ? L_SHARE : L_CAST, set: nset, page: nl[35:12], st: n_to, d: '0};
         for (int i = 0; i < 6; i++) ready[i] = !m[i].v || (l_fly && l_fill && l_id == 3'(i));
     end
     assign look    = ns == N_LOOK ? nl : wt_line;
@@ -348,7 +350,7 @@ module k7_miss
                 if (turn_v) begin ns <= N_LOOK; nf <= F_DATA; ni <= turn; nl <= m[turn].line; last <= turn; end
                 if (fl_ok) begin ns <= N_LOOK; nf <= F_FLUSH; nl <= fl_line; rs <= R_LOOK; end
                 if (code_ok && !fl_ok) begin ns <= N_LOOK; nf <= F_CODE; ni <= 3'(ic); nl <= im_line[ic]; end
-                if (probe_ok && !pb_done) begin ns <= N_LOOK; nf <= F_PROBE; nl <= pb_line; n_inv <= pb_inv; n_cln <= pb_cln; n_rd <= pb_rd; if (fl_ok) rs <= R_IDLE; end
+                if (probe_ok && !pb_done) begin ns <= N_LOOK; nf <= F_PROBE; nl <= pb_line; n_inv <= pb_inv; n_to <= pb_to; n_rd <= pb_rd; if (fl_ok) rs <= R_IDLE; end
             end
             N_LOOK: if (!(l_act && l_fill)) begin                       // no line comes in just now
                 nset <= found_set;

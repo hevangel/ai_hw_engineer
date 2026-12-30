@@ -105,19 +105,19 @@ module k7_mem
     output logic               sp_done, sp_hit, sp_data,
     output moesi_t             sp_st
 );
-    logic        mr_v, mr_io, mr_ready, ma_v, mw_v, mw_probe, mw_ready, mw_sh, pb_v, pb_inv, pb_cln, pb_rd, pb_done, pb_hit, pb_data, mg_v, mg_done;
+    logic        mr_v, mr_io, mr_ready, ma_v, mw_v, mw_probe, mw_ready, mw_sh, pb_v, pb_inv, pb_rd, pb_done, pb_hit, pb_data, mg_v, mg_done;
     cmd_t        mr_cmd;
     logic [3:0]  mr_id, ma_id;
     pline_t      mr_line, mw_line, pb_line;
     logic [2:0]  ma_n, mw_n;
     logic [63:0] ma_d, mw_d, mg_d;
-    moesi_t      ma_st, pb_st;
+    moesi_t      ma_st, pb_st, pb_to;
     logic [35:3] mg_a;
     logic [7:0]  mg_be;
 
     k7_l1 u_l1 (.*);
     k7_l2 u_l2 (.clk, .rst_n, .on(l2_on), .ratio(l2_ratio), .mr_v, .mr_cmd, .mr_id, .mr_line, .mr_io, .mr_ready, .ma_v, .ma_id, .ma_n,
-        .ma_d, .ma_st, .mw_v, .mw_probe, .mw_sh, .mw_line, .mw_n, .mw_d, .mw_ready, .pb_v, .pb_inv, .pb_cln, .pb_rd, .pb_line, .pb_done, .pb_hit, .pb_data, .pb_st,
+        .ma_d, .ma_st, .mw_v, .mw_probe, .mw_sh, .mw_line, .mw_n, .mw_d, .mw_ready, .pb_v, .pb_inv, .pb_to, .pb_rd, .pb_line, .pb_done, .pb_hit, .pb_data, .pb_st,
         .mg_v, .mg_a, .mg_be, .mg_d, .mg_done, .sr_v, .sr_cmd, .sr_id, .sr_line, .sr_io, .sr_ready, .sa_v, .sa_id, .sa_n, .sa_d,
         .sa_st, .sa_all, .sw_v, .sw_probe, .sw_sh, .sw_line, .sw_n, .sw_d, .sw_ready, .sp_v, .sp_want, .sp_next, .sp_line, .sp_done, .sp_hit, .sp_data, .sp_st,
         .ram_tick, .ram_ce, .ram_we, .ram_a, .ram_d, .ram_q, .err_one(l2_one), .err_two(l2_two));

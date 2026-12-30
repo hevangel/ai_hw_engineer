@@ -97,7 +97,8 @@ module k7_l1
     output logic [63:0]        mw_d,
     output logic               mw_sh,
     input  logic               mw_ready,
-    input  logic               pb_v, pb_inv, pb_cln, pb_rd,
+    input  logic               pb_v, pb_inv, pb_rd,
+    input  moesi_t             pb_to,
     input  pline_t             pb_line,
     output logic               pb_done, pb_hit, pb_data,
     output moesi_t             pb_st,
@@ -182,7 +183,7 @@ module k7_l1
         .ln_hit, .ln_m, .ln_st, .sn_v, .sn_line, .ln_a, .ln_d, .look, .found, .found_set, .im_v, .im_line, .im_nc, .im_io, .im_ask(cb_line), .im_busy(cb_busy), .im_dv, .im_did,
         .im_dn, .im_d, .ic_inv, .ic_line, .fl_v, .fl_line, .fl_done, .wt_v, .wt_line, .wt_ok, .wb_v({bh_v, hb_v}),
         .wb_line({bh_line, hb_line}), .wb_open, .wb_last, .wb_close, .mr_v, .mr_cmd, .mr_id, .mr_line, .mr_io, .mr_ready, .ma_v, .ma_id, .ma_n, .ma_d, .ma_st, .mw_v,
-        .mw_probe, .mw_sh, .mw_line, .mw_n, .mw_d, .mw_ready, .pb_v, .pb_inv, .pb_cln, .pb_rd, .pb_line, .pb_done, .pb_hit, .pb_data, .pb_st);
+        .mw_probe, .mw_sh, .mw_line, .mw_n, .mw_d, .mw_ready, .pb_v, .pb_inv, .pb_to, .pb_rd, .pb_line, .pb_done, .pb_hit, .pb_data, .pb_st);
 
     k7_mtrr #(.N(1)) u_mtrr (.clk, .rst_n, .cd, .we(ty_we), .a(ty_a), .d(ty_d), .q(ty_q), .known(ty_known), .bad(ty_bad),
         .changed(ty_changed), .page(ty_page), .pat(ty_pat), .flat(!mode.pg), .four(ty_four), .mem(ty_mem), .whole(ty_whole));

@@ -262,12 +262,37 @@ package k7_pkg;
     typedef struct packed {logic v; tag_t tag; logic [31:0] lin;} lsa_t;    // an address
     typedef struct packed {logic v; tag_t tag; logic [31:0] data;} lss_t;   // store data
 
+    // ---- Bus (specification 5) ----
+    typedef logic [14:2] xfer_t;                // one transfer on SADDIN or SADDOUT, active high
+    typedef logic [34:3] bpa_t;                 // address on the pins
+    typedef enum logic [4:0] {
+        BC_NOP = 5'h00, BC_RESP = 5'h01, BC_NZNOP = 5'h02, BC_VICTIM = 5'h04, BC_RDBYTES = 5'h08, BC_RDLWS = 5'h09, BC_RDQWS = 5'h0a,
+        BC_WRBYTES = 5'h0c, BC_WRLWS = 5'h0d, BC_WRQWS = 5'h0e, BC_RDBLK = 5'h10, BC_RDMOD = 5'h11, BC_RDI = 5'h12, BC_DIRTY = 5'h1d
+    } bcmd_t;
+    // Four transfers of a command (EV6 table 4-10). M1 is added on the pins
+    function automatic xfer_t [3:0] packet(bcmd_t c, bpa_t a, logic [7:0] mask, logic [2:0] id);
+        packet[0] = {1'b0, c, a[34:28]};
+        packet[1] = {a[27:22], a[12:6]};
+        packet[2] = {1'b0, mask, 1'b0, id};
+        packet[3] = {1'b1, a[21:13], a[5:3]};
+    endfunction
+    // Answer to a probe
+    typedef struct packed {
+        logic       miss;
+        logic [1:0] status;
+        logic       dm, vs;
+        logic [2:0] vdb;
+        logic       ms;
+        logic [2:0] maf;
+    } resp_t;
+
     typedef struct packed {logic v; tag_t tag; logic [63:0] data;} lsf_t;   // the same from the floating-point unit
 
     // ---- Load/store unit and caches (specification 9) ----
 
     typedef logic [35:12] page_t;               // physical
     typedef logic [35:6]  pline_t;
+    typedef struct packed {logic [1:0] want; logic [2:0] next; pline_t line;} probe_t;      // specification 5.2
     typedef enum logic [2:0] {L_I, L_S, L_E, L_O, L_M} moesi_t;
     typedef enum logic [1:0] {L_FILL, L_CAST, L_SHARE, L_UP} lop_t;         // what is done with a whole line
     typedef enum logic [1:0] {K_LOAD, K_PROBE, K_WRITE, K_WALK} acc_t;      // an access through a port

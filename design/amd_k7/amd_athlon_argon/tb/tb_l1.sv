@@ -1,4 +1,19 @@
 // Decoders, integer core and the memory system with a memory in l1.cpp and RAMs for the L2. Prints what test_l1.py compares.
+// With BUS: the bus unit is in between, and the other side of the bus is in bus.h.
+`ifdef BUS
+`define MI output
+`else
+`define MI input
+`endif
+`define LS u_mem.u_l1.u_lsu
+`define L2 u_mem.u_l1.u_lsu.u_ls2
+`define MU u_mem.u_l1.u_miss
+`define FE u_mem.u_l1.u_fetch
+`define LL u_mem.u_l2
+`define UN u_mem.u_l1.u_unc
+`define WB u_mem.u_l1.u_wcb
+`define TG u_mem.u_l1.u_lsu.u_dc.u_tags
+`define DC u_mem.u_l1.u_lsu.u_dc
 module tb_l1
     import k7_pkg::*;
 #(
@@ -60,35 +75,52 @@ module tb_l1
     output logic [1:0]        ur_cmd,
     output logic [35:3]       ur_a,
     output logic [7:0]        ur_mask,
-    input  logic              ur_ready, ua_v,
-    input  logic [63:0]       ua_d,
+    `MI    logic              ur_ready, ua_v,
+    `MI    logic [63:0]       ua_d,
     output logic              pw_v, pw_io, pw_last, pw_walk, pw_one,        // pw_one: a store that is not combined
     output logic [1:0]        pw_cmd,
     output logic [35:3]       pw_a,
     output logic [2:0]        pw_n,
     output logic [7:0]        pw_mask, pw_be,
     output logic [63:0]       pw_d,
-    input  logic              pw_ready,
+    `MI    logic              pw_ready,
     // Memory side: lines
     output logic              sr_v, sr_io,
     output logic [2:0]        sr_cmd,
     output logic [2:0]        sr_id,
     output logic [29:0]       sr_line,
-    input  logic              sr_ready,
-    input  logic              sa_v,
-    input  logic [2:0]        sa_id, sa_n,
-    input  logic [63:0]       sa_d,
-    input  logic [2:0]        sa_st,
+    `MI    logic              sr_ready,
+    `MI    logic              sa_v,
+    `MI    logic [2:0]        sa_id, sa_n,
+    `MI    logic [63:0]       sa_d,
+    `MI    logic [2:0]        sa_st,
     output logic              sw_v, sw_probe,
     output logic [29:0]       sw_line,
     output logic [2:0]        sw_n,
     output logic [63:0]       sw_d,
-    input  logic              sw_ready,
-    input  logic              sp_v, sp_inv,
-    input  logic [29:0]       sp_line,
+    `MI    logic              sw_ready,
+    input  logic              sp_inv,
+    `MI    logic              sp_v,
+    `MI    logic [29:0]       sp_line,
     output logic              sp_done, sp_hit, sp_data,
     output logic [SEEN-1:0]   seen,
     output logic [10:0]       bad                   // rules of the specification that are broken
+`ifdef BUS
+    , input  logic            sysclk, connect, clkfwdrst, wake,
+    output logic              procrdy, saddoutclk_n, sdata_oe,
+    output logic [14:2]       saddout_n,
+    input  logic [14:2]       saddin_n,
+    input  logic              saddinclk_n, sfillval_n, sdatainval_n, sdataoutval_n,
+    output logic [63:0]       sdata_out_n,
+    output logic [7:0]        scheck_out_n,
+    output logic [3:0]        sdataoutclk_n,
+    input  logic [63:0]       sdata_in_n,
+    input  logic [7:0]        scheck_in_n,
+    input  logic [3:0]        sdatainclk_n,
+    output logic              bus_idle, bus_one, bus_two, bus_err, bus_late,
+    output logic [26:0]       bus_sip,
+    output logic [24:0]       seen2
+`endif
 );
     cmd_t        cmd;
     pmode_t      mode;
@@ -128,6 +160,56 @@ module tb_l1
     assign pw_walk = u_mem.u_l1.u_wcb.x_v && !u_mem.u_l1.u_wcb.mid;
     assign pw_one  = !pw_walk && u_mem.u_l1.u_wcb.h.k == B_ONE;
 
+    // The rest of the memory side
+    logic         pw_strict, bh_strict, sa_all, sw_sh;
+    logic [3:0]   bh_v;
+    pline_t [3:0] bh_line;
+    logic [1:0]   sp_want;
+    logic [2:0]   sp_next;
+    moesi_t       sp_st;
+`ifdef BUS
+    k7_biu u_biu (.clk, .rst_n, .sysclk, .connect, .clkfwdrst, .procrdy, .saddout_n, .saddoutclk_n, .saddin_n, .saddinclk_n, .sfillval_n,
+        .sdatainval_n, .sdataoutval_n, .sdata_out_n, .scheck_out_n, .sdata_oe, .sdataoutclk_n, .sdata_in_n, .scheck_in_n, .sdatainclk_n,
+        .wake, .slow(), .err_one(bus_one), .err_two(bus_two), .err_data(bus_err), .late(bus_late), .sr_v, .sr_cmd(cmd), .sr_id, .sr_line,
+        .sr_io, .sr_ready, .keep(l2_on), .sa_v, .sa_id, .sa_n, .sa_d, .sa_st, .sa_all, .sw_v, .sw_probe, .sw_sh, .sw_line, .sw_n, .sw_d,
+        .sw_ready, .sp_v, .sp_want, .sp_next, .sp_line, .sp_done, .sp_hit, .sp_data, .sp_st, .ur_v, .ur, .ur_ready, .ua_v, .ua_d, .pw_v,
+        .pw_strict, .pw, .pw_n, .pw_be, .pw_d, .pw_last, .pw_ready, .bh_v, .bh_line, .bh_strict);
+    assign bus_idle = u_biu.idle && !sr_v && !sw_v && !ur_v && !pw_v;
+    assign bus_sip  = u_biu.u_conn.sip;
+    always_comb begin
+        seen2 = '0;
+        seen2[0]  = u_biu.p_done && u_biu.u_prb.x.vs;
+        seen2[1]  = u_biu.p_done && u_biu.u_prb.x.ms;
+        seen2[2]  = u_biu.vic_drop;
+        seen2[3]  = u_biu.vic_share;
+        seen2[4]  = u_biu.lost_v && |(u_biu.lost_i);
+        seen2[5]  = sa_v && sa_all;
+        seen2[6]  = u_biu.beat && u_biu.fm.drop && u_biu.f_n == 3'd7 && sa_st == L_S && u_biu.f_st inside {L_M, L_O};
+        seen2[7]  = u_biu.u_rx.skip;
+        seen2[8]  = bus_err;
+        seen2[9]  = bus_one;
+        seen2[10] = u_biu.credit == 5'd4 && u_biu.r_take;
+        seen2[11] = u_biu.p_busy && u_biu.u_prb.n != '0;
+        seen2[12] = u_biu.u_conn.st == 4'd8 && connect && !procrdy;
+        seen2[13] = u_biu.u_conn.st == 4'd8 && (u_biu.want || wake);
+        seen2[14] = u_biu.u_conn.st == 4'd7 && u_biu.u_conn.wake;
+        seen2[15] = u_biu.r_take && u_biu.k_take;
+        seen2[16] = !u_biu.m_one;
+        seen2[17] = !u_biu.v_two;
+        seen2[18] = &bh_v;
+        seen2[19] = re_v;
+        seen2[20] = u_biu.p_done && u_biu.u_prb.hit && u_biu.u_prb.st == L_O;
+        seen2[21] = u_biu.beat && u_biu.double;
+        seen2[22] = u_biu.c_v && u_biu.c_op == 5'd5;
+        seen2[23] = bh_strict && `LS.x[0].v;
+        seen2[24] = u_biu.u_prb.n > 4'd3;
+    end
+`else
+    assign {bh_v, bh_line, bh_strict, sa_all} = '0;
+    assign sp_want = 2'd2;
+    assign sp_next = sp_inv ? 3'd5 : 3'd6;
+`endif
+
     // Static RAMs with a clock of their own. A wrong bit is wrong only in this read
     logic        ram_tick, ram_ce, ram_we;
     logic [15:0] ram_a;
@@ -153,9 +235,9 @@ module tb_l1
         .exc(exc_), .exc_pf(pf), .ls_free, .lsd, .lsa, .lss, .lsf, .ldr, .ldq, .ld_miss, .ld_exc, .st_v, .st_sync, .st_tag, .re_v, .re_tag,
         .st_exc, .kill, .safe, .old_v, .old, .ls_empty, .cd, .ty_we, .ty_a, .ty_d, .ty_q(), .ty_known(), .ty_bad, .wc_close, .wc_empty,
         .l2_on, .l2_ratio, .l2_one, .l2_two, .ram_tick, .ram_ce, .ram_we, .ram_a, .ram_d, .ram_q, .ur_v, .ur, .ur_ready, .ua_v, .ua_d,
-        .pw_v, .pw, .pw_n, .pw_be, .pw_d, .pw_last, .pw_ready, .pw_strict(), .bh_v('0), .bh_line('0), .bh_strict(1'b0), .sr_v, .sr_cmd(cmd), .sr_id, .sr_line, .sr_io, .sr_ready, .sa_v, .sa_id,
-        .sa_n, .sa_d, .sa_st(moesi_t'(sa_st)), .sa_all(1'b0), .sw_sh(), .sw_v, .sw_probe, .sw_line, .sw_n, .sw_d, .sw_ready, .sp_v, .sp_want(2'd2), .sp_next(sp_inv ? 3'd5 : 3'd6), .sp_line, .sp_done,
-        .sp_hit, .sp_data, .sp_st());
+        .pw_v, .pw, .pw_n, .pw_be, .pw_d, .pw_last, .pw_ready, .pw_strict, .bh_v, .bh_line, .bh_strict, .sr_v, .sr_cmd(cmd), .sr_id, .sr_line, .sr_io, .sr_ready, .sa_v, .sa_id,
+        .sa_n, .sa_d, .sa_st(moesi_t'(sa_st)), .sa_all, .sw_sh, .sw_v, .sw_probe, .sw_line, .sw_n, .sw_d, .sw_ready, .sp_v, .sp_want, .sp_next, .sp_line, .sp_done,
+        .sp_hit, .sp_data, .sp_st);
     k7_decode u_dec (.clk, .rst_n, .flush, .mode(dmode), .in_v(win_v && !stop), .in(win), .in_ready(win_ready), .out_v(v), .out(dec),
         .info, .out_ready(ready));
     tb_micro u_micro (.dec, .info, .line, .path);
@@ -189,15 +271,6 @@ module tb_l1
     // Situations that the tests have to reach (SEEN in test_l1.py), and rules that hold in every clock
     logic trap_q;
     always_ff @(posedge clk) trap_q <= trap && !exc_v;
-`define LS u_mem.u_l1.u_lsu
-`define L2 u_mem.u_l1.u_lsu.u_ls2
-`define MU u_mem.u_l1.u_miss
-`define FE u_mem.u_l1.u_fetch
-`define LL u_mem.u_l2
-`define UN u_mem.u_l1.u_unc
-`define WB u_mem.u_l1.u_wcb
-`define TG u_mem.u_l1.u_lsu.u_dc.u_tags
-`define DC u_mem.u_l1.u_lsu.u_dc
     // The requests to the L2 take turns: how many of others went while this one could have gone, too
     logic [7:0]      could;
     logic [7:0][3:0] passed;
@@ -334,6 +407,11 @@ module tb_l1
     always_ff @(posedge clk) if (tell && rst_n) begin
         // K: a miss in the first TLB of data (0) or code (1) ends with an entry of the second (1) or of the tables (2)
         // Q: a request to the L2. Y, in l1.cpp: to the system
+        // J: a job of the L2 and its line. B: a probe of the L2 is answered
+        if (`LL.st == `LL.LOOK) $write("J %0d %0d cmd %0d hit %0d state %0d %0d\n", clock, `LL.j, `LL.jc, `LL.hit, `LL.e[`LL.hw].st, {`LL.jl, 6'd0});
+        if (`LL.st == `LL.FILL_END) $write("J %0d fill state %0d %0d\n", clock, `LL.t[`LL.ft].st, {`LL.t[`LL.ft].line, 6'd0});
+        if (`LL.st == `LL.PB_TEST) $write("J %0d probe want %0d next %0d hit %0d state %0d to %0d data %0d; %0d\n", clock, `LL.jwant, `LL.jnext, `LL.hit, `LL.p_old, `LL.p_new, `LL.jdata, {`LL.jl, 6'd0});
+        if (sp_done) $write("B %0d hit %0d data %0d state %0d %0d\n", clock, sp_hit, sp_data, `LL.sp_st, {sp_line, 6'd0});
         if (`MU.mr_v && `MU.mr_ready) $write("Q %0d %0d %0d %0d\n", clock, `MU.mr_id, `MU.mr_cmd, {`MU.mr_line, 6'd0});
         if (`LS.u_tlb.done && `LS.u_tlb.st != 2'd0) $write("K %0d 0 %0d %0d\n", clock, `LS.u_tlb.st, {`LS.u_tlb.mq_lin, 12'd0});
         if (`FE.u_tlb.done && `FE.u_tlb.st != 2'd0) $write("K %0d 1 %0d %0d\n", clock, `FE.u_tlb.st, {`FE.u_tlb.mq_lin, 12'd0});

@@ -24,7 +24,8 @@ module k7_l2
     input  logic [2:0]        mw_n,
     input  logic [63:0]       mw_d,
     output logic              mw_ready,
-    output logic              pb_v, pb_inv, pb_cln, pb_rd,
+    output logic              pb_v, pb_inv, pb_rd,
+    output moesi_t            pb_to,
     output pline_t            pb_line,
     input  logic              pb_done, pb_hit, pb_data,
     input  moesi_t            pb_st,
@@ -117,7 +118,6 @@ module k7_l2
         FL_READ, FL_SEND, FL_END,
         FILL, FILL_END,
         PB_ASK, PB_DATA, PB_KEEP, PB_GIVE, PB_LOOK, PB_TEST, PB_READ, PB_SEND,
-        UP_SEND,
         MG_READ, MG_WRITE,
         VIN_LOOK, VIN_TEST, VIN_WRITE, VIN_SEND
     } st_t;
@@ -189,13 +189,14 @@ module k7_l2
 
     // ---- What a probe does (specification 5.2 and 9.8) ----
     logic   p_inv, p_cln, p_dirty;
-    moesi_t p_old, p_new;
+    moesi_t p_old, p_new, p_to;                 // p_to: for L1. Without the L2 it is the only one that knows the state
     always_comb begin
         p_old   = !on ? jst : e[hw].st == L_E && jdata ? L_M : e[hw].st;
         p_dirty = p_old inside {L_M, L_O};
         // If dirty becomes invalid, L1 loses the line even if it is clean
         p_inv   = jnext == 3'd5 || (jnext == 3'd3 && (!on || e[hw].st inside {L_M, L_E}));
         p_cln   = jnext inside {3'd1, 3'd2, 3'd3};
+        p_to    = p_cln ? L_S : !on && jnext == 3'd4 ? L_E : !on && jnext != 3'd6 ? L_M : L_O;
         unique case (jnext)
             3'd1:    p_new = L_E;
             3'd2:    p_new = L_S;
@@ -264,8 +265,8 @@ module k7_l2
 
     logic asked, told_;                         // a probe of L1: until it is done; the answer has not been used yet
     assign pb_v = asked;
-    task automatic ask(logic inv, logic cln, logic rd, pline_t l);
-        asked <= 1'b1; pb_inv <= inv; pb_cln <= cln; pb_rd <= rd; pb_line <= l;
+    task automatic ask(logic inv, moesi_t to, logic rd, pline_t l);
+        asked <= 1'b1; pb_inv <= inv; pb_to <= to; pb_rd <= rd; pb_line <= l;
     endtask
 
     task automatic send(logic from_vb, logic probe, logic sh, pline_t l);
@@ -327,10 +328,13 @@ module k7_l2
                             if (hit && e[hw].st inside {L_M, L_O}) st <= FL_READ;
                             else st <= FL_END;
                             if (hit) val[hw][set_of(jl)] <= 1'b0;
+                        end else if (jc == C_UP && !on) begin
+                            // L1 could lose the line while the bus has the request. So it gives it back, and asks for all of it
+                            js <= L_I; jo <= jl; st <= OUT_PROBE; ask(1'b1, L_S, 1'b0, jl);
                         end else if (jc == C_UP) begin
                             js <= L_M; st <= ACK;
                             if (hit && e[hw].st inside {L_M, L_E}) tags[hw][set_of(jl)].st <= L_M;
-                            else if (hit || !on) begin st <= IDLE; t[ji[2:0]] <= '{v: 1'b1, up: 1'b1, cmd: jc, line: jl, io: jio, st: L_I, default: '0}; end
+                            else if (hit) begin st <= IDLE; t[ji[2:0]] <= '{v: 1'b1, up: 1'b1, cmd: jc, line: jl, io: jio, st: L_I, default: '0}; end
                             else js <= L_I;                                 // it has gone since then
                         end else if (l_read) begin
                             js <= jc == C_RDM ? L_M : jc == C_RD && e[hw].st inside {L_M, L_E} ? L_E : L_S;
@@ -341,28 +345,26 @@ module k7_l2
                         else begin
                             t[ji[2:0]] <= '{v: 1'b1, fill: on, cmd: jc, line: jl, io: jio, way: old, st: L_I, default: '0};
                             jw <= old; jo <= {e[old].tag, set_of(jl)};
-                            if (on && ev[old]) begin st <= OUT_PROBE; ask(1'b1, 1'b0, 1'b0, {e[old].tag, set_of(jl)}); end
+                            if (on && ev[old]) begin st <= OUT_PROBE; ask(1'b1, L_S, 1'b0, {e[old].tag, set_of(jl)}); end
                         end
                     end
                     J_UP: if (t[ji[2:0]].all && !hit) begin
                         // The line had gone, and the system gives a new one (ASSUMPTION A61). L1 asks for it again if it wanted the right only
                         js <= L_I;
-                        if (on) begin
-                            t[ji[2:0]].up <= 1'b0; t[ji[2:0]].fill <= 1'b1; t[ji[2:0]].way <= old;
-                            t[ji[2:0]].nak <= jc == C_UP; if (jc == C_UP) t[ji[2:0]].told <= '1;
-                            jw <= old; jo <= {e[old].tag, set_of(jl)};
-                            if (ev[old]) begin st <= OUT_PROBE; ask(1'b1, 1'b0, 1'b0, {e[old].tag, set_of(jl)}); end
-                        end else begin t[ji[2:0]].v <= 1'b0; eb <= td[ji[2:0]]; st <= UP_SEND; end
+                        t[ji[2:0]].up <= 1'b0; t[ji[2:0]].fill <= 1'b1; t[ji[2:0]].way <= old;
+                        t[ji[2:0]].nak <= jc == C_UP; if (jc == C_UP) t[ji[2:0]].told <= '1;
+                        jw <= old; jo <= {e[old].tag, set_of(jl)};
+                        if (ev[old]) begin st <= OUT_PROBE; ask(1'b1, L_S, 1'b0, {e[old].tag, set_of(jl)}); end
                     end else begin                                          // the system has answered
                         t[ji[2:0]].v <= 1'b0;
                         js <= t[ji[2:0]].st == L_M ? L_M : L_I;
-                        if (t[ji[2:0]].st == L_M) begin
-                            if (hit) tags[hw][set_of(jl)].st <= L_M;
+                        if (t[ji[2:0]].st == L_M && hit) begin
+                            tags[hw][set_of(jl)].st <= L_M;
                             st <= jc == C_UP ? ACK : READ;
-                        end else if (jc == C_UP) st <= ACK;
+                        end else if (jc == C_UP) begin js <= L_I; st <= ACK; end
                         else begin st <= LOOK; j <= J_REQ; end              // refused: the line is needed, too
                     end
-                    J_PROBE: if (hit || !on) begin st <= PB_ASK; ask(p_inv, p_cln, !on && jwant[0], jl); end
+                    J_PROBE: if (hit || !on) begin st <= PB_ASK; ask(p_inv, p_to, !on && jwant[0], jl); end
                              else begin sp_done <= 1'b1; sp_hit <= 1'b0; sp_data <= 1'b0; sp_st <= L_I; end
                     J_MERGE: if (hit) st <= MG_READ;
                              else mg_done <= 1'b1;
@@ -373,8 +375,12 @@ module k7_l2
             ACK: st <= IDLE;
 
             // The old line: L1 gives it back first
-            OUT_PROBE: if (told_) begin told_ <= 1'b0; st <= jdata ? OUT_DATA : OUT_LOOK; end
-            OUT_DATA:  if (vb_full && vb_probe && !s_v) begin send(1'b1, 1'b0, e[jw].st == L_O, jo); val[jw][set_of(jo)] <= 1'b0; st <= IDLE; end
+            OUT_PROBE: if (told_) begin told_ <= 1'b0; st <= jdata ? OUT_DATA : on ? OUT_LOOK : ACK; end
+            OUT_DATA:  if (vb_full && vb_probe && !s_v) begin
+                send(1'b1, 1'b0, on ? e[jw].st == L_O : vb_sh, jo);
+                if (on) val[jw][set_of(jo)] <= 1'b0;
+                st <= on ? IDLE : ACK;
+            end
             OUT_LOOK:  st <= OUT_TEST;                                      // L1 may have given it back in the meantime
             OUT_TEST:  if (e[jw].st inside {L_M, L_O}) st <= OUT_READ;
                        else begin val[jw][set_of(jo)] <= 1'b0; st <= IDLE; end
@@ -408,6 +414,12 @@ module k7_l2
                     jhit <= 1'b1;
                 end
                 sp_st <= p_old;
+                // The right to write is not asked for any more if the line has gone. A request that the bus has is its affair
+                if (p_new == L_I) for (int i = 0; i < 8; i++)
+                    if (t[i].v && t[i].up && !t[i].sent && t[i].line == jl && !(sr_v && sr_ready && sr_id == 3'(i))) begin
+                        t[i].sent <= 1'b1; t[i].got <= '1; t[i].all <= 1'b0; t[i].st <= L_I;
+                        if (sr_id == 3'(i)) c_hold <= 1'b0;
+                    end
                 st <= hit && !jdata && (jwant[0] || (jwant[1] && p_dirty)) ? PB_READ : PB_SEND;
             end
             PB_READ:   if (r_done) begin jdata <= 1'b1; st <= PB_SEND; js <= L_O; end
@@ -416,8 +428,6 @@ module k7_l2
                 js <= L_I;
                 sp_done <= 1'b1; sp_hit <= jhit; sp_data <= jdata && jwant != 2'd0; st <= IDLE;
             end
-
-            UP_SEND:   if (!s_v) begin send(1'b0, 1'b0, 1'b0, jl); st <= ACK; end
 
             MG_READ:   if (r_done) st <= MG_WRITE;
             MG_WRITE:  if (r_done) begin mg_done <= 1'b1; st <= IDLE; end
