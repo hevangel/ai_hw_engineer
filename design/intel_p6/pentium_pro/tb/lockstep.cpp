@@ -3,7 +3,7 @@
 // x86 translator); at HLT the memories. The second-level cache is a model
 // with a fixed or random latency.
 //
-// lockstep [-l latency] [-r seed] [-n clocks] [-stall clocks] [-ferr|-ignne] [-v] [-free] [-prof] [-stages] image
+// lockstep [-l latency] [-r seed] [-n clocks] [-stall clocks] [-ferr|-ignne] [-v] [-free] [-expect-hlt EIP] [-prof] [-stages] image
 // -stages: clocks from a restart of fetching to each of the twelve stages
 // An image with paging on has, behind start address and mode, CR3 at FFE8h and
 // the controls at FFECh (bits of tb_core's `paging`). A page fault of the core
@@ -90,10 +90,16 @@ static uint32_t unpack(uint32_t f) { return (f & 1) | (f & 2) << 1 | (f & 4) << 
 int main(int argc, char **argv) {
     bool legacy_service = false, ignore_errors = false;
     unsigned ferr_clocks = 0;
+    uint64_t expected_hlt = UINT64_MAX;
     const char *image = nullptr; uint64_t limit = 20000000, stall_limit = 3000; int lat = 4, verbose = 0, rnd = 0, seed = 1; bool free_ = false, prof = false, stages = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (a == "-l") lat = atoi(argv[++i]); else if (a == "-r") { rnd = 1; seed = atoi(argv[++i]); } else if (a == "-n") limit = strtoull(argv[++i], 0, 10);
+        else if (a == "-expect-hlt" && i+1 < argc) {
+            char *end;
+            expected_hlt = strtoull(argv[++i], &end, 0);
+            if (end == argv[i] || *end || expected_hlt > UINT32_MAX) return 2;
+        }
         else if (a == "-ferr") legacy_service = true;
         else if (a == "-ignne") ignore_errors = true;
         else if (a == "-stall") stall_limit = strtoull(argv[++i], 0, 10);
@@ -508,6 +514,11 @@ int main(int argc, char **argv) {
         bad = true;
     }
     if (!bad && !faulted && !(t->halted && (t->vector & 0x200))) { printf("stopped: vector %x at %08x\n", t->vector, t->vector_eip); bad = true; }
+    if (!bad && expected_hlt != UINT64_MAX &&
+        (faulted || t->vector != 0x200 || t->vector_eip != expected_hlt)) {
+        printf("expected HLT at %08x, got vector %x at %08x\n", unsigned(expected_hlt), t->vector, t->vector_eip);
+        bad = true;
+    }
     if (!bad && !faulted && !free_ && t->vector_eip != upc) { printf("HLT at %08x, reference %08x\n", t->vector_eip, upc); bad = true; }
     if (bad) {
         printf("FAIL %s after %lu instructions, clock %lu\n", image, (unsigned long)n, (unsigned long)clk);

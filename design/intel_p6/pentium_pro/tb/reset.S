@@ -20,6 +20,15 @@ start:
     jne fail
     mov al, 0x51
     out 0x80, al
+.ifdef ATOMIC
+    /* Caches still disabled. Each dword spans two package transfers.
+       The agent writes a new value before granting each request. */
+    mov eax, 0xcafef00d
+    xchg dword ptr [0x601e], eax
+    cmp eax, 0x01234567
+    jne fail
+    lock add dword ptr [0x601e], 1
+.endif
     lgdt [0x500]
     mov ecx, 0x2ff
     rdmsr

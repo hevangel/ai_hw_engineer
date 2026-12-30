@@ -16,12 +16,27 @@ and segment registers load in real and protected mode. Real-mode interrupts and 
 Directed tests cover call gates, the LDT, code limits, virtual-8086 entry and interrupts,
 self-modifying code with L2, x87 exceptions, packed BCD and transcendental instructions.
 The optional bus model supports retries and deferred replies. Hardware task switches
-support 16-bit and 32-bit TSS layouts. The local APIC uses a message interface. MTRRs and page attributes select the memory type. Pin-level bus timing remains open. PC boot is unverified.
+support 16-bit and 32-bit TSS layouts. The local APIC uses a message interface. MTRRs and page attributes select the memory type. Locked instructions and descriptor updates use an exclusive grant. Pin-level
+bus timing and a complete PC boot remain unverified.
 
 Run `scripts/run_reset.sh` for the package test. It maps a one-MiB test ROM
 at the reset vector and observes the external memory and I/O handshakes.
 The test covers the startup sequence through protected mode and HLT.
 It requires GNU as and ld with i386 support and Verilator.
+
+To exercise the original FreeDOS 1.3 boot sector, run these commands here
+with Python, Unicorn 2.1.4, GNU binutils and Verilator installed.
+
+```sh
+scripts/build_core.sh bus -GBUS=1
+scripts/run_freedos.sh work/bus/lockstep
+```
+
+The script downloads the pinned Floppy Edition archive from ibiblio with
+curl. Pass an existing archive as the second argument for an offline run.
+This CPU test starts in real mode with a minimal BIOS fixture. It stops
+at the kernel entry breakpoint and checks all 46,485 loaded bytes.
+The kernel and command interpreter have yet to run in this fixture.
 
 [Specification](spec/spec.md) · [Implementation plan](plans/implementation_plan.md) ·
 [Test plan](plans/testplan.md) · [Handoff](plans/handoff.md) · [Report](report/final_report.md) · [Tracker #422](https://github.com/hevangel/ai_hw_engineer/issues/422)

@@ -471,3 +471,37 @@ and 4 MB leaves. Nine seeds passed 1,116,791 translations. The MOB passed
 The BUS=1 run passed 177 directed images, 210 paging programs, 50 real-mode
 programs, 50 x87 programs and 60 random integer programs. Lint and generic
 synthesis checks passed for the changed MMU and system sequencer.
+
+### FreeDOS loader
+
+The BUS=1 core ran the unmodified 512-byte FreeDOS 1.3 boot sector
+from `144m/x86BOOT.img` in the official Floppy Edition archive. The
+fixture starts at 1000:0000, sets up minimal INT 10h and INT 13h
+services and transfers control to 0000:7c00. Sector reads copy data
+from a RAM-backed disk. The core executes the loader and BIOS code
+without emulator stepping. A DR0 execution breakpoint at linear 600h
+checks that the loader transferred control to 0060:0000. The handler
+compares the 46,485 bytes in memory with an independent FAT12 extraction
+of KERNEL.SYS before reaching the designated HLT.
+
+The run took 429,042 clocks, including the check, or 452,723 clocks
+with random delays at seed 13. Both retired 131,253 instructions and
+906,506 micro-ops. Flipping one bit in the first sector of the guest's
+kernel copy produced the failure HLT at BEh instead of BCh, which the
+runner rejected. This test ends before kernel execution. It does not
+cover BIOS POST, a physical floppy controller or a DOS prompt.
+
+### Package lock arbitration
+
+`scripts/run_reset.sh` runs two ROMs from the reset vector. The baseline
+still ends at F012Bh after 2,430 clocks. The second reaches the same HLT
+after 2,514 clocks. Before enabling caching it performs XCHG and LOCK ADD
+across a 32-byte boundary. The memory agent changes the dword immediately
+before each grant. The checks require two reads and two masked writes
+under each grant, the exchanged value in EAX, and the entire new dword
+at release. ADD carries across the split. This tests one processor against
+an external memory agent.
+
+On the revised RTL all ten BUS=1 C benchmarks reproduced the previous
+clock counts. The exception suite passed 200 programs including 1,794
+maskable interrupts and 852 NMIs.

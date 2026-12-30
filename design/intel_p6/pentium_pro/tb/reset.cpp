@@ -9,7 +9,11 @@
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     static std::array<char, 1 << 20> rom;
-    if (!std::ifstream("work/reset.bin", std::ios::binary).read(rom.data(), rom.size())) return 1;
+    bool atomic = argc > 1 && !std::strcmp(argv[1], "+atomic");
+    if (!std::ifstream(atomic ? "work/reset_atomic.bin" : "work/reset.bin", std::ios::binary).read(rom.data(), rom.size())) return 1;
+    // The other agent can update the UC operand until ownership passes
+    // to the processor. Check the entire dword at each release.
+    unsigned age = 0, releases = 0, transfers = 0;
     Vp6_chip t;
     struct Read { unsigned id, addr, due, beat; };
     std::deque<Read> reads;
@@ -23,7 +27,23 @@ int main(int argc, char **argv) {
     t.io_rdata = 0x89abcdef;
     for (unsigned c = 0; c < 30000; ++c) {
         t.clk = 0;
-        t.lock_grant = 1;
+        if (c >= 4 && t.lock_req) {
+            if (!atomic || releases == 2) return 1;
+            if (++age == 9) {
+                uint32_t value = releases ? 0x9876ffff : 0x01234567;
+                std::memcpy(&rom[0x601e], &value, 4);
+            }
+        } else if (age) {
+            uint32_t value;
+            std::memcpy(&value, &rom[0x601e], 4);
+            if (transfers != 4 || value != (releases ? 0x98770000u : 0xcafef00du)) {
+                std::printf("FAIL: lock %u released after %u transfers, value %08x\n", releases, transfers, value);
+                return 1;
+            }
+            ++releases;
+            transfers = age = 0;
+        }
+        t.lock_grant = age >= 9;
         t.ignne_n = 1;
         t.rst_n = c >= 4;
         t.io_ready = c % 3 == 0;
@@ -38,9 +58,23 @@ int main(int argc, char **argv) {
         t.nc_grant = c % 3 != 0;
         t.eval();
         if (t.rst_n && t.nc_v && t.nc_grant) {
-            if (t.nc_write || t.nc_type != 0 || !t.nc_be) return 1;
+            if (t.nc_type != 0 || !t.nc_be) return 1;
+            if (t.nc_pa == (0x6000 >> 5) || t.nc_pa == (0x6020 >> 5)) {
+                bool high = transfers & 1;
+                if (!t.lock_grant || transfers >= 4 || t.nc_write != (transfers >= 2) ||
+                    t.nc_pa != ((0x6000 >> 5) + high) || t.nc_be != (high ? 3u : 0xc0000000u)) {
+                    std::printf("FAIL: unexpected locked transfer %u at clock %u\n", transfers, c);
+                    return 1;
+                }
+                if (t.nc_write) {
+                    unsigned off = high ? 0 : 30;
+                    std::memcpy(&rom[(t.nc_pa << 5) + off],
+                                reinterpret_cast<const char*>(&t.nc_wdata) + off, 2);
+                }
+                ++transfers;
+            } else if (t.nc_write) return 1;
             if (!direct && (t.nc_pa != (0xfffffff0u >> 5) || t.nc_be != 0xffff0000)) return 1;
-            ++direct;
+            if (!t.nc_write) ++direct;
             std::memcpy(&t.nc_rdata, &rom[(t.nc_pa << 5) & (rom.size()-1)], 32);
             t.eval();
         }
@@ -63,9 +97,9 @@ int main(int argc, char **argv) {
             ++step;
         }
         if (t.halted) {
-            bool ok = direct && requests && step == 4 && t.vector == 0x200;
-            std::printf("%s: reset through protected mode, %u transfers, %u line reads, %u direct reads, vector %x EIP %x, %u clocks\n",
-                        ok ? "PASS" : "FAIL", step, requests, direct, t.vector, t.vector_eip, c);
+            bool ok = releases == (atomic ? 2u : 0u) && !age && direct && requests && step == 4 && t.vector == 0x200;
+            std::printf("%s: reset through protected mode, %u locks, %u transfers, %u line reads, %u direct reads, vector %x EIP %x, %u clocks\n",
+                        ok ? "PASS" : "FAIL", releases, step, requests, direct, t.vector, t.vector_eip, c);
             return !ok;
         }
         t.clk = 1;
