@@ -186,6 +186,8 @@ int main(int argc, char **argv) {
     auto code = [&](uint32_t la, uint8_t *o) { for (int j = 0; j < 16; j++) o[j] = um[translate(um, cr3, ctl, la + j) & (SIZE - 1)]; };
     Vtb_core *t = new Vtb_core;
     t->ignne_n = !ignore_errors;
+    unsigned lock_age = 0;
+    bool lock_owned = false;
     // The x87 registers, when nothing is between the core's retirement and its register file
     auto check_fp = [&]() {
         uint32_t sw = 0, tag = 0; uc_reg_read(uc, UC_X86_REG_FPSW, &sw); uc_reg_read(uc, UC_X86_REG_FPTAG, &tag);
@@ -217,6 +219,17 @@ int main(int argc, char **argv) {
         if (!ib && !iq.empty() && iq.front().due <= clk) { ic = iq.front(); iq.pop_front(); ib = 4; }
         if (ib) { t->irs_v = 1; t->irs_chunk = ((ic.pa >> 3) & 3) ^ (4 - ib); memcpy(&t->irs_d, &mem[(ic.pa & (SIZE - 32)) + 8 * t->irs_chunk], 8); ib--; }
         t->rq_ready = !rnd || rng() % 4; t->irq_ready = !rnd || rng() % 4; t->ev_ready = !rnd || rng() % 4;
+        // Delay each grant and hold it until the core drops its request.
+        // The package agent must exclude competing memory/snoop traffic.
+        if (!t->rst_n || !t->lock_req) {
+            if (lock_owned && verbose) puts("lock released");
+            lock_age = 0;
+            lock_owned = false;
+        } else if (++lock_age == 7) {
+            lock_owned = true;
+            if (verbose) puts("lock granted");
+        }
+        t->lock_grant = lock_owned;
         t->nc_grant = !rnd || rng() % 4;
         t->eval();
         if (t->rst_n && t->nc_v && t->nc_grant) {

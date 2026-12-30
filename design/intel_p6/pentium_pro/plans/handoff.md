@@ -43,8 +43,8 @@ Open points in what exists:
   for example result bus, wake-up and selection.
 - SORT and VM are slower than on the K5 in clocks (0.83 and 0.68), because they mispredict much and the pipeline is long.
 - The alias table is reset when a mispredicted branch retires, as in the P6. The directed loop loses 13 clocks per misprediction; the minimum is 9.
-- Paging: the error code of a read-modify-write of a missing page reports a read (ASSUMPTION P20); check it before
-  software depends on it. User mode is tested only at block level. Clocks with paging on have not been studied.
+- Check the write fault code for read-modify-write operations on original hardware (P20).
+  Exercise competing bus agents during locked operations and measure the cost of global exclusion on WB lines.
 - ASSUMPTION P17: the stages BTB1 and IFU0 share a clock. No source says so; it makes Intel's three penalties come out right.
 
 ## Where the missing parts connect

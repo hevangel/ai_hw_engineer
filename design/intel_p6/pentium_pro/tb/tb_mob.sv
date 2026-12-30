@@ -33,6 +33,7 @@ module tb_mob;
     logic branch_taken, rep_exit;
     p6_ooo dut (.*);
     logic ld_ready, sta_ready, ld_v, sta_v, std_v; tag_t ld_tag, sta_tag, std_tag; logic [31:0] ld_la, sta_la; logic [63:0] std_d;
+    logic t_rmw;
     logic [1:0] t_v, t_hit, t_fault; logic [1:0][31:0] t_la; logic [1:0][35:12] t_pa; logic t_wake;
     wb_t ld_wb; logic sta_fin, std_fin, sta_fault; tag_t sta_ftag, std_ftag; logic sb_empty;
     logic rq_v, rq_own, rq_ready, rs_v = 0, rs_shared = 0, ev_v, ev_ready, sn_v = 0, sn_inv = 0, sn_hit, sn_hitm;

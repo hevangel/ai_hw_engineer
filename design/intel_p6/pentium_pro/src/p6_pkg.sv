@@ -74,6 +74,8 @@ package p6_pkg;
         logic        br;                         // branch: may be mispredicted
         logic [1:0]  check_br;                   // distance to branch before committing side effects
         logic        first, last;                // of an instruction
+        logic        rmw;                        // check write permission on the operand load
+        logic        locked;                     // explicit LOCK or memory XCHG
         logic        rep_end;                    // interruptible REP iteration boundary
         logic        flush;                      // restart fetching after retirement
         logic        fault;                      // exception found by the front end

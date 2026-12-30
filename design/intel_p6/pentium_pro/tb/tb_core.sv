@@ -2,6 +2,8 @@
 module tb_core
     import p6_pkg::*;
 #(parameter bit BP = 1, parameter int DECODERS = 3, parameter bit INORDER = 0, parameter int MSHR = 4, parameter bit FORWARD = 1, parameter bit L2 = 1, parameter bit BUS = 0, parameter int IOQ = 4) (
+    output logic lock_req,                       // exclusive access until deasserted
+    input  logic lock_grant,
     // Non-allocating memory cycle. The agent supplies the addressed bytes
     // and accepts masked writes only in a clock with nc_v and nc_grant.
     output logic nc_v, nc_write,

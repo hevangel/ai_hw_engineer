@@ -7,6 +7,8 @@ module p6_core
     import p6_pkg::*;
 #(parameter bit BP = 1, parameter int DECODERS = 3, parameter int ROB_N = 40, parameter int RS_N = 20, parameter bit INORDER = 0,
   parameter int MSHR = 4, parameter bit FORWARD = 1, parameter bit POWER_ON = 0) (
+    output logic lock_req,                       // exclusive access until deasserted
+    input  logic lock_grant,
     // Non-allocating memory cycle. The agent supplies the addressed bytes
     // and accepts masked writes only in a clock with nc_v and nc_grant.
     output logic nc_v, nc_write,
@@ -188,10 +190,39 @@ module p6_core
         .q, .q_n, .q_pop, .empty(front_empty));
 
     // Engine
+    // V3 7.1.2. Serialize on both sides of a locked instruction. Grant
+    // covers every microcode line and the entire retired store, including
+    // both halves of a split operand. Never wait for grant with older
+    // stores outstanding. A cleared instruction cannot strand the lock.
+    typedef enum logic [1:0] {NORMAL, ACQUIRE, EXCLUSIVE, RELEASE} lock_state_t;
+    lock_state_t lock_state;
+    logic [1:0] admit;
+    logic descriptor_lock;
+    assign lock_req = descriptor_lock || lock_state != NORMAL;
+    always_comb begin
+        admit = 0;
+        for (int i = 0; i < 3; i++) if (2'(i) < q_n && admit == 2'(i)) begin
+            if (lock_state == NORMAL && !q[i].locked) admit = 2'(i+1);
+            if (lock_state == EXCLUSIVE && q[i].locked &&
+                (i == 0 || !q[i].first)) admit = 2'(i+1);
+        end
+    end
+    always_ff @(posedge clk) begin
+        case (lock_state)
+            NORMAL: if (q_n != 0 && q[0].locked && empty && sb_empty && !sbusy && !clear && !go)
+                        lock_state <= ACQUIRE;
+            ACQUIRE: if (lock_grant) lock_state <= EXCLUSIVE;
+            EXCLUSIVE: for (int i = 0; i < 3; i++)
+                if (2'(i) < q_pop && q[i].last) lock_state <= RELEASE;
+            RELEASE: if (empty && sb_empty) lock_state <= NORMAL;
+        endcase
+        if (clear && lock_state != NORMAL) lock_state <= RELEASE;
+        if (!rst_n) lock_state <= NORMAL;
+    end
     logic [4:0] ready, lb_room, sb_room; iss_t [4:0] iss; tag_t tail, head, restart_tag, nuke_tag;
     logic [1:0] fin_v, fin_fault; tag_t [1:0] fin_tag;
     logic [2:0] rt_v; tag_t [2:0] rt_tag; uop_t [2:0] rt_u;
-    p6_ooo #(.ROB_N(ROB_N), .RS_N(RS_N), .INORDER(INORDER), .POWER_ON(POWER_ON)) u_ooo (.clk, .rst_n, .code_store, .q, .q_n, .q_pop, .lb_room, .sb_room, .tail, .ready, .iss, .wb,
+    p6_ooo #(.ROB_N(ROB_N), .RS_N(RS_N), .INORDER(INORDER), .POWER_ON(POWER_ON)) u_ooo (.clk, .rst_n, .code_store, .q, .q_n(admit), .q_pop, .lb_room, .sb_room, .tail, .ready, .iss, .wb,
         .fin_v, .fin_tag, .fin_fault, .hold, .shadow, .head_eip, .branch_taken, .rep_exit, .branch_target, .at_boundary, .int_take(at_boundary), .rt_v, .rt_tag, .rt_u, .nuke, .nuke_tag, .refetch, .boundary(), .restart, .clear, .fault, .flush, .restart_tag, .head, .empty,
         .fp_abort, .ignne_n, .fp_ne(sys.ne), .fp_mask(sys.fcw[5:0]), .fsw_clex, .fsw_init, .fsw, .sy_fsel(fsel), .sy_fpwe(fpwe), .sy_fpd(fpd), .sy_frd(frd), .fsw_we, .fsw_d, .sy_we(swe), .sy_w16(sw16), .sy_t1(st1), .sy_r(sreg_r), .sy_d(sreg_d), .sy_fwe(sfl), .sy_f(sfl_d), .sy_eax, .sy_ecx, .sy_edx, .sy_esi, .sy_edi, .sy_ebx, .sy_ebp, .sy_esp(sesp), .sy_t0(st0), .sy_af(saf));
     p6_port0 #(.ROB_N(ROB_N)) u_p0 (.clk, .rst_n, .ready(ready[0]), .iss(iss[0]), .wb(wb[0]), .head, .restart, .clear, .restart_tag, .fcw(sys.fcw));
@@ -284,7 +315,7 @@ module p6_core
     assign fin_fault[0] = store_fault || unaligned[fin_tag[0]];
     logic [ROB_N-1:0] seg_bad;                   // of the memory micro-op with that tag
     always_ff @(posedge clk) begin
-        if (e2.v) seg_bad[e2.tag] <= violates(e2, 0);
+        if (e2.v) seg_bad[e2.tag] <= violates(e2, e2.u.rmw);
         if (e3.v) seg_bad[e3.tag] <= violates(e3, 1);
         if (!rst_n) seg_bad <= '0;
     end
@@ -292,6 +323,7 @@ module p6_core
         e2 <= iss[2]; e3 <= iss[3]; e4 <= iss[4];
         if (!rst_n) begin e2.v <= 0; e3.v <= 0; e4.v <= 0; end
     end
+    logic t_rmw;
     logic [1:0] t_v; logic [1:0][31:0] t_la;
     assign ready[4] = 1;
     logic apic_en, apic_ready, apic_req, apic_write, apic_dword, pmi;
@@ -314,7 +346,7 @@ module p6_core
     p6_mob #(.ROB_N(ROB_N), .MSHR(MSHR), .FORWARD(FORWARD)) u_mob (.data_type, .direct_load, .direct_store, .direct_ack, .direct_inv(nc_grant && nc_write), .direct_inv_pa(nc_pa), .direct_data(nc_rdata),
         .direct_pa, .direct_mask, .direct_wdata, .direct_type, .clk, .rst_n, .apic_en, .apic_ready, .apic_page, .apic_req, .apic_write, .apic_dword, .apic_addr, .apic_wdata, .apic_rdata, .cache_req, .cache_wb, .data_empty, .fetch_v(ic_v), .fetch_reset(refetch || sgo), .fetch_line(ic_pa[35:5]), .fetch_wait, .code_store, .al_u(q), .al_n(q_pop), .tail, .lb_room, .sb_room,
         .ld_ready(ready[2]), .sta_ready(ready[3]), .ld_v(e2.v), .ld_tag(e2.tag), .ld_la(agu(e2)), .sta_v(e3.v), .sta_tag(e3.tag), .sta_la(agu(e3)),
-        .std_v(e4.v), .std_tag(e4.tag), .std_d(e4.b[63:0]), .t_v, .t_la, .t_hit, .t_fault,
+        .std_v(e4.v), .std_tag(e4.tag), .std_d(e4.b[63:0]), .t_rmw, .t_v, .t_la, .t_hit, .t_fault,
         .t_pa, .t_wake, .unaligned, .seg_bad, .t_old, .w_v(cw_v && !direct_walk), .w_pa(cw_pa), .w_hi, .w_set(cw_set), .w_exp, .w_ack(walk_cached_ack), .w_d(cached_walk),
         .w_wr(cw_wr), .w_be(sc_be), .w_wd(sc_wd), .ld_wb(load_result), .sta_fin(fin_v[0]), .std_fin(fin_v[1]), .sta_fault(store_fault),
         .sta_ftag(fin_tag[0]), .std_ftag(fin_tag[1]), .rt_v, .rt_tag, .head, .restart, .clear, .restart_tag, .nuke, .nuke_tag, .sb_empty,
@@ -341,7 +373,7 @@ module p6_core
     p6_mmu u_mmu (.i_attr, .d_attr, .w_attr, .clk, .rst_n, .sys, .flush(sflush), .flush_all(sflush_all), .inv(sinv), .inv_la(sinv_la), .drop(clear || go || dgo),
         .forget(sabort), .sup(sbusy && sm_sup),
         .i_v(it_v), .i_la(it_la), .i_old(!sbusy && empty && front_empty && fetch_empty && sb_empty), .i_hit(it_hit), .i_fault(it_fault), .i_pa(it_pa),
-        .d_v(mm_v), .d_la(mm_la), .d_old(mm_old), .d_hit(mm_hit), .d_fault(mm_fault), .d_pa(t_pa), .wake(t_wake),
+        .d_rmw(!sbusy && t_rmw), .d_v(mm_v), .d_la(mm_la), .d_old(mm_old), .d_hit(mm_hit), .d_fault(mm_fault), .d_pa(t_pa), .wake(t_wake),
         .i_cr2, .d_cr2, .i_err, .d_err, .w_v, .w_pa, .w_hi, .w_set, .w_exp, .w_ack, .w_d);
 
     // What the oldest micro-op reports: an exception of its port, or the
@@ -377,7 +409,7 @@ module p6_core
         .intr(apic_en && sw_enabled ? extint || apic_intr : intr), .intr_vec(local_irq ? apic_vec : intr_vec),
         .nmi(apic_en && sw_enabled ? apic_nmi : nmi), .inta(cpu_ack), .hold, .head_eip, .branch_taken, .branch_target, .dr, .data_ctrl, .data_enabled, .data_match, .io_v, .io_write, .io_port, .io_size, .io_wdata, .io_ready, .io_rdata, .port_imm(rt_u[0].imm[17:10]), .take(at_boundary), .retired, .rep_more, .shadow, .halted_if0, .fault, .code, .f_err(ferr), .f_cr2(fcr2), .eip(rt_u[0].eip), .next(rt_u[0].next), .dst(rt_u[0].d.r), .oseg(rt_u[0].seg), .osz(rt_u[0].d.sz), .t1(st1), .reg_w16(sw16),
         .sb_empty, .fp_ip_we, .fp_dp_we, .fp_ip, .fp_dp, .fp_op, .fp_seg, .fsw, .fps, .a16(rt_u[0].a16), .fsel, .fpwe, .fpd, .frd, .fsw_we, .fsw_d, .fps_we, .fps_top, .fps_empty, .fsw_clex, .fsw_init, .df, .eax(sy_eax), .ecx(sy_ecx), .edx(sy_edx), .esi(sy_esi), .edi(sy_edi), .ebx(sy_ebx), .ebp(sy_ebp), .insns, .uops, .branches, .esp(sesp), .t0(st0), .af(saf), .reg_we(swe), .reg_r(sreg_r), .reg_d(sreg_d), .fl_we(sfl), .fl(sfl_d), .df_d(sdf),
-        .busy(sbusy), .m_v(sm_v), .m_wr(sm_wr), .m_sup(sm_sup), .m_la(sm_la), .m_hit(sm_wr ? mm_hit[1] : mm_hit[0]),
+        .descriptor_lock, .lock_grant, .busy(sbusy), .m_v(sm_v), .m_wr(sm_wr), .m_sup(sm_sup), .m_la(sm_la), .m_hit(sm_wr ? mm_hit[1] : mm_hit[0]),
         .m_fault(sm_wr ? mm_fault[1] : mm_fault[0]), .m_pa(sm_wr ? t_pa[1] : t_pa[0]), .m_cr2(d_cr2), .m_err(d_err), .forget(sabort),
         .tlb_flush(sflush), .tlb_flush_all(sflush_all), .tlb_inv(sinv), .inv_la(sinv_la),
         .c_v(sc_v), .c_wr(sc_wr), .c_pa(sc_pa), .c_be(sc_be), .c_wd(sc_wd), .c_ack(sc_ack), .c_rd(w_d),

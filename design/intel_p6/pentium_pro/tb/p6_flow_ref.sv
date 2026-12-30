@@ -117,9 +117,16 @@ module p6_flow_ref
         if (m) begin put(EA(P_LD, T(0, s), s)); E = T(0, s); end else E = X(x.rm, s);
     endtask
     // The same for an operand that is written afterwards
+    function automatic uop_t for_write(input uop_t load);
+        load.rmw = 1;
+        return load;
+    endfunction
     task automatic rmw(input logic [1:0] s);
-        src(s);
-        if (m) put(EA(P_STA, no, s));
+        if (m) begin
+            E = T(0, s);
+            put(for_write(EA(P_LD, E, s)));
+            put(EA(P_STA, no, s));
+        end else E = X(x.rm, s);
     endtask
     task automatic push(input logic [1:0] s, input uop_t d);
         put(RA(P_STA, no, s, R(ESP, sw), -bytes(s), 3'd2)); put(d); put(SP(-bytes(s)));
@@ -184,7 +191,7 @@ module p6_flow_ref
             end
             8'h63: if (!sys.pe || sys.efl[17]) put(F(6)); else begin
                 E = m ? T(0, 1) : X(x.rm, 1);
-                if (m) begin put(EA(P_LD, E, 1)); put(EA(P_STA, no, 1)); end
+                if (m) begin put(for_write(EA(P_LD, E, 1))); put(EA(P_STA, no, 1)); end
                 put(A(P_01, X_ARPL, E, E, X(x.rg, 1), 1, 2, 2));
                 if (m) put(SD(E));
             end
@@ -424,7 +431,8 @@ module p6_flow_ref
                 if (v == 1) put(A(P_01, X_SX16, T(1, 2), no, T(1, 1), 2, 0, 0));
                 lea(T(2, 2), 2);
                 put(A(P_0, X_LEA + {5'b0, v}, T(2, 2), T(2, 2), T(1, 2), 2, 0, 0));
-                put(RA(P_LD, T(0, v), v, T(2, aw), 0, x.seg));
+                t = RA(P_LD, T(0, v), v, T(2, aw), 0, x.seg);
+                t.rmw = x.op[4:3] != 0; put(t);
                 if (x.op[4:3] != 0) put(RA(P_STA, no, v, T(2, aw), 0, x.seg));
                 put(A(P_01, X_BT + {5'b0, x.op[4:3]}, x.op[4:3] == 0 ? no : T(0, v), T(0, v), X(x.rg, v), v, 2'b01, 0));
                 if (x.op[4:3] != 0) put(SD(T(0, v)));
@@ -445,7 +453,7 @@ module p6_flow_ref
             end
             8'haf: begin src(v); put(A(P_0, X_IMUL, X(x.rg, v), X(x.rg, v), E, v, FA, 0)); end
             8'hb0, 8'hb1: begin                  // CMPXCHG
-                src(w); if (m) put(EA(P_STA, no, w)); else begin put(MOV(T(0, w), E)); end
+                rmw(w); if (!m) begin put(MOV(T(0, w), E)); end
                 put(A(P_01, X_CMP, no, R(EAX, w), T(0, w), w, FA, 0));
                 put(A(P_01, X_CC, T(1, 2), T(0, w), no, 2, 0, 2'b10)); put(A(P_01, X_CC, T(2, 2), R(EAX, w), no, 2, 0, 2'b10));
                 sel(m ? T(1, w) : E, T(1, w), G, 4'd4, w);
@@ -468,7 +476,7 @@ module p6_flow_ref
                 else begin put(MOV(G, T(1, w))); put(MOV(E, T(2, w))); end
             end
             8'hc7: if (x.rg != 1 || !m) put(F(6)); else begin   // CMPXCHG8B
-                put(EA(P_LD, T(0, 3), 3)); put(EA(P_STA, no, 3));
+                put(for_write(EA(P_LD, T(0, 3), 3))); put(EA(P_STA, no, 3));
                 put(A(P_01, X_HIGH, T(1, 2), T(0, 2), no, 2, 0, 0));
                 put(A(P_01, X_XOR, T(2, 2), T(0, 2), R(EAX, 2), 2, 0, 0)); put(A(P_01, X_XOR, T(3, 2), T(1, 2), R(EDX, 2), 2, 0, 0));
                 put(A(P_01, X_ZF, no, T(2, 2), T(3, 2), 2, 2'b10, 2'b10));
@@ -488,6 +496,7 @@ module p6_flow_ref
             u[i].df = !x.tb && x.op[7:1] == 7'h7e ? x.op[0] : df;
             u[i].first = skip + 5'(i) == 0 && it == 0;
             u[i].last = skip + 5'(i + 1) == k && !(more && !x.tb && x.op == 8'hc8);
+            u[i].locked = !x.tb && x.mem && x.op[7:1] == 7'h43;
             u[i].rep_end = u[i].last && more;
             u[i].bt = bt; u[i].br = u[i].br && br;
         end

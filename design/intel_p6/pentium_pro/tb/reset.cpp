@@ -23,6 +23,7 @@ int main(int argc, char **argv) {
     t.io_rdata = 0x89abcdef;
     for (unsigned c = 0; c < 30000; ++c) {
         t.clk = 0;
+        t.lock_grant = 1;
         t.ignne_n = 1;
         t.rst_n = c >= 4;
         t.io_ready = c % 3 == 0;

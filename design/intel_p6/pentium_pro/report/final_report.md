@@ -426,3 +426,23 @@ core and package. The reset ROM reached HLT in 2,430 clocks.
 Before adding the pin, the REP build also passed 210 paging programs,
 50 x87 programs, 50 real-mode programs and 60 randomized integer
 programs. The ten C benchmarks reproduced the combined-filter clocks.
+
+### Atomic instructions and descriptor updates
+
+In the BUS=1 bench, 175 directed images passed with a delayed exclusive
+grant. The uncached split XCHG trace showed grant, two reads, two masked
+writes and release in that order. When its second page was read-only,
+the previous implementation issued both reads before #PF. The corrected
+XCHG, ADD and SHL traces show zero device transfers. The LDT trace shows
+a second descriptor read under grant before the accessed-bit write.
+A failed busy-bit write left TR unchanged.
+
+The five locked operations in `lock_rmw` took 290 clocks with the grant
+on the seventh request clock, compared with 190 clocks at e088476a where
+the prefix was ignored. This includes serializing WB operands. The model
+depends on external arbitration for exclusion. The bench delays grants
+but does not simulate two contending CPUs.
+
+The decoder matched 1,175,809 micro-ops from 643,840 instructions. Lint
+and generic synthesis checks passed for the front end, MOB, MMU, system
+sequencer, core wiring and package.

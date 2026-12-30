@@ -15,7 +15,7 @@ module tb_mmu
     logic wake; logic [31:0] i_cr2, d_cr2; logic [3:0] i_err, d_err;
     logic w_v, w_hi, w_ack = 0; logic [35:3] w_pa; logic [6:5] w_set; logic [31:0] w_exp; logic [63:0] w_d = 0;
     logic [4:3] i_attr, w_attr; logic [1:0][4:3] d_attr;
-    p6_mmu dut (.*);
+    p6_mmu dut (.d_rmw(1'b0), .*);
 
     // ------------------------------------------------------------------
     // Memory: quadwords by address

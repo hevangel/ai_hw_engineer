@@ -51,6 +51,7 @@ module p6_mob
     input  tag_t          std_tag,
     input  logic [63:0]   std_d,
     // Translation in M2, same clock: 0 load, 1 store address
+    output logic          t_rmw,
     output logic [1:0]    t_v,
     output logic [1:0][31:0] t_la,
     input  logic [1:0]    t_hit, t_fault,
@@ -122,7 +123,7 @@ module p6_mob
         logic            v;
         tag_t            tag;
         logic [1:0]      sz;
-        logic            sx;
+        logic            sx, rmw;
         logic [SB_N-1:0] older;                  // stores before this load that are still buffered
         why_t            why;
         idx_t            sb;                     // store waited for
@@ -279,6 +280,7 @@ module p6_mob
     logic fromcache;
     assign l2v = m2v && lb[m2i].v && lb[m2i].why == W_PIPE;
     assign across = 6'(lb[m2i].la[4:0]) + 6'(bytes(lb[m2i].sz)) > 6'd32;
+    assign t_rmw = lb[m2i].rmw;
     assign t_la = {s2la, m2la};
     // A segment violation stands for a translation that says no
     logic [1:0] sbad, xhit, xflt;
@@ -695,7 +697,7 @@ module p6_mob
             t = 7'(tail) + 7'(i) >= 7'(ROB_N) ? 6'(7'(tail) + 7'(i) - 7'(ROB_N)) : tail + 6'(i);
             if (al_u[i].port == P_LD) begin
                 lb[p] <= '0; lb[p].v <= 1; lb[p].tag <= t; lb[p].why <= W_NEW;
-                lb[p].sz <= al_u[i].op[1:0]; lb[p].sx <= al_u[i].op[2];
+                lb[p].sz <= al_u[i].op[1:0]; lb[p].sx <= al_u[i].op[2]; lb[p].rmw <= al_u[i].rmw;
                 for (int e = 0; e < SB_N; e++) lb[p].older[e] <= sb[e].v && !(commit && 4'(e) == sh);
                 // stores allocated in this clock, before the load
                 begin

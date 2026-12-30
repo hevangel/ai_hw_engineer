@@ -55,13 +55,18 @@ def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000, transfe
             frame = 4 if i == 14 else i
             struct.pack_into("<I", mem, 0xb000 + 4*i, (frame << 12) | 3)
         put(0x4080, "mov byte ptr [0xe087],0x43; nop; cmp ebx,1; jne bad; hlt; bad: ud2")
+    if name == "desc_busy_fault":
+        struct.pack_into("<I", mem, 0xa000, 0xb003)
+        for i in range(16):
+            struct.pack_into("<I", mem, 0xb000 + 4*i, (i << 12) | (1 if i == 1 else 3))
     if name.startswith("mt_split_"):
         struct.pack_into("<I", mem, 0xa000, 0xb003)
         for i in range(16):
-            if i == 7 and name == "mt_split_fault":
+            if i == 7 and name.endswith("_fault"):
                 continue
             attr = 16 if i in (6, 7) else 0
-            struct.pack_into("<I", mem, 0xb000 + 4*i, (i << 12) | attr | 3)
+            access = 1 if i == 7 and name.endswith("_ro") else 3
+            struct.pack_into("<I", mem, 0xb000 + 4*i, (i << 12) | attr | access)
         struct.pack_into("<I", mem, 0x6ffe, 0x98765432)
     if name in ("mt_pcd", "mt_pwt"):
         # The walk itself is uncached. Map the two table pages the
@@ -181,7 +186,7 @@ def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000, transfe
         result = subprocess.run([*command, "-v", str(path)], text=True, stdout=subprocess.PIPE)
         print(result.stdout, end="", flush=True)
         result.check_returncode()
-        actual = [line for line in result.stdout.splitlines() if line.startswith("direct ")]
+        actual = [line for line in result.stdout.splitlines() if line.startswith(("direct ", "lock "))]
         if actual != transfers:
             raise AssertionError(f"{name} expected {transfers}, got {actual}")
 
@@ -612,7 +617,7 @@ image("ac_uc", "mov ecx,0x200; mov eax,0x6000; xor edx,edx; wrmsr; "
       "push 0x23; push 0xa000; push 0x40002; push 0x43; push 0x5100; iretd", 17,
       "cmp dword ptr [esp],0; jne bad; cmp dword ptr [esp+4],0x5100; jne bad; "
       "cmp dword ptr ss:[0x6000],0x12345678; jne bad; hlt; bad: ud2",
-      transfers=["direct 0 R 6000 0000000f"])
+      transfers=["lock granted", "lock released", "direct 0 R 6000 0000000f"])
 
 # A single BSP with the local APIC at its default address.
 lapic = "mov edi,0xfee00000; mov dword ptr [edi+0xf0],0x1ff; "
@@ -688,3 +693,56 @@ image("mt_split_fault", split + "ud2", 14,
       transfers=[])
 image("mt_split_ok", split + "cmp eax,0x98765432; jne bad; hlt; bad: ud2", 14, "ud2",
       transfers=["direct 0 R 6fe0 c0000000", "direct 0 R 7000 00000003"])
+
+# V3 7.1.2.2. Emit the prefix explicitly so the assembler cannot
+# canonicalize away a deliberately illegal combination.
+for op, encoding in [
+    ("nop", "0x90"), ("reg", "1,0xc0"), ("cmp", "0x39,3"),
+    ("bt", "15,0xa3,3"), ("mov", "0x89,3"), ("src", "3,3"),
+    ("cpuid", "15,0xa2"),
+]:
+    image("lock_bad_" + op, ".byte 0xf0," + encoding, 6,
+          "cmp dword ptr [esp],0x4000; jne bad; hlt; bad: ud2", transfers=[])
+
+locked = ["lock granted", "lock released"]
+image("lock_rmw", "mov ebx,0x6000; .byte 0xf0; add [ebx],ecx; stc; .byte 0xf0; adc [ebx],ecx; "
+      ".byte 0xf0; xadd [ebx],ecx; cmp ecx,0x1234567d; jne bad; mov eax,0x1234567f; "
+      ".byte 0xf0; cmpxchg [ebx],ecx; jne bad; .byte 0xf0; btr dword ptr [ebx],2; "
+      "jnc bad; cmp dword ptr [ebx],0x12345679; jne bad; hlt; bad: ud2", 13, "ud2",
+      transfers=locked * 5)
+image("lock_cx8", "mov eax,[0x6000]; xor edx,edx; .byte 0xf0; cmpxchg8b [0x6000]; "
+      "jne bad; cmp dword ptr [0x6004],2; jne bad; hlt; bad: ud2", 13, "ud2", transfers=locked)
+image("lock_xchg", "mov ecx,0x200; mov eax,0x6000; xor edx,edx; wrmsr; inc ecx; "
+      "mov eax,0xfffff800; mov edx,15; wrmsr; mov eax,0x12345678; xchg [0x601e],eax; "
+      "test eax,eax; jnz bad; cmp dword ptr [0x601e],0x12345678; jne bad; hlt; bad: ud2",
+      13, "ud2", transfers=["lock granted", "direct 0 R 6000 c0000000", "direct 0 R 6020 00000003",
+                           "direct 0 W 6000 c0000000", "direct 0 W 6020 00000003", "lock released",
+                           "direct 0 R 6000 c0000000", "direct 0 R 6020 00000003"])
+image("mt_split_lock_fault", split.replace("mov eax,[0x6ffe]", "xchg [0x6ffe],eax"), 14,
+      "cmp dword ptr [esp],2; jne bad; mov eax,cr2; cmp eax,0x7000; jne bad; hlt; bad: ud2",
+      transfers=locked)
+
+# The second page is present but read-only. Even the first UC read would
+# have observable side effects. Verify both translations before either.
+for op, body, trace in [("xchg", "xchg [0x6ffe],eax", locked),
+                        ("add", "add [0x6ffe],eax", []),
+                        ("shift", "shl dword ptr [0x6ffe],1", [])]:
+    image("mt_split_" + op + "_ro",
+          split.replace("0x80000000", "0x80010000").replace("mov eax,[0x6ffe]", body), 14,
+          "cmp dword ptr [esp],3; jne bad; mov eax,cr2; cmp eax,0x7000; jne bad; hlt; bad: ud2",
+          transfers=trace)
+
+# Uncached LDT. Only the first load needs to update the accessed bit.
+# The descriptor must be fetched again after the delayed grant.
+image("desc_access", "mov eax,0x30; lldt ax; mov ecx,0x200; mov eax,0x2000; xor edx,edx; "
+      "wrmsr; inc ecx; mov eax,0xfffff800; mov edx,15; wrmsr; mov eax,4; mov fs,ax; "
+      "mov gs,ax; cmp dword ptr gs:[0],0x12345678; jne bad; hlt; bad: ud2", 13, "ud2",
+      transfers=["direct 0 R 2400 000000ff", "lock granted", "direct 0 R 2400 000000ff",
+                 "direct 0 W 2400 00000020", "lock released", "direct 0 R 2400 000000ff"])
+image("desc_busy", "mov eax,0x50; ltr ax; cmp byte ptr [0x1055],0x8b; jne bad; "
+      "str ax; cmp ax,0x50; jne bad; hlt; bad: ud2", 13, "ud2", transfers=locked)
+image("desc_busy_fault", "mov esp,0x9000; mov eax,0xa000; mov cr3,eax; mov eax,cr0; "
+      "or eax,0x80010000; mov cr0,eax; mov eax,0x50; ltr ax", 14,
+      "cmp dword ptr [esp],3; jne bad; mov eax,cr2; cmp eax,0x1055; jne bad; "
+      "str ax; test ax,ax; jnz bad; cmp byte ptr [0x1055],0x89; jne bad; hlt; bad: ud2",
+      transfers=locked)

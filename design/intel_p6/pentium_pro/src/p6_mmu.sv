@@ -36,6 +36,7 @@ module p6_mmu
     output logic          i_hit, i_fault,
     output logic [35:12]  i_pa,
     // Data: 0 load, 1 store address
+    input  logic          d_rmw,                 // port 0 requests write permission
     input  logic [1:0]    d_v,
     input  logic [1:0][31:0] d_la,
     input  logic [1:0]    d_old,
@@ -101,7 +102,7 @@ module p6_mmu
         if (pg && ifv && i_old && ifp == i_la[31:12]) begin i_hit = 1; i_fault = 1; end
         for (int k = 0; k < 2; k++) begin
             logic wr;
-            wr = k != 0;
+            wr = k != 0 || d_rmw;
             d_hit[k] = !pg || (ds_h[k] && allowed(ds_us[k], ds_rw[k], wr) && (!wr || ds_d[k])) ||
                               (dl_h[k] && allowed(dl_us[k], dl_rw[k], wr) && (!wr || dl_d[k]));
             d_attr[k] = !pg ? 0 : ds_h[k] ? ds_attr[k] : dl_attr[k];
@@ -114,7 +115,7 @@ module p6_mmu
     // ------------------------------------------------------------------
     // Requests that missed: 0 load, 1 store, 2 fetch. Served in turn
     typedef struct packed {
-        logic         v, old;
+        logic         v, old, write_access;
         logic [31:0]  la;
     } req_t;
     req_t p [3];
@@ -122,9 +123,9 @@ module p6_mmu
     req_t in [3];
     always_comb begin
         miss[0] = d_v[0] && !d_hit[0]; miss[1] = d_v[1] && !d_hit[1]; miss[2] = i_v && !i_hit;
-        in[0] = '{v: 1'b1, old: d_old[0], la: d_la[0]};
-        in[1] = '{v: 1'b1, old: d_old[1], la: d_la[1]};
-        in[2] = '{v: 1'b1, old: i_old, la: i_la};
+        in[0] = '{write_access: d_rmw, v: 1'b1, old: d_old[0], la: d_la[0]};
+        in[1] = '{write_access: 1'b1, v: 1'b1, old: d_old[1], la: d_la[1]};
+        in[2] = '{write_access: 1'b0, v: 1'b1, old: i_old, la: i_la};
     end
 
     typedef enum logic [2:0] {W_IDLE, W_PDPT, W_PDE, W_PTE, W_MARKD, W_MARK, W_END} st_t;
@@ -177,7 +178,6 @@ module p6_mmu
     /* verilator lint_on UNUSEDSIGNAL */
     always_comb begin
         leaf = big ? pde : pte;
-        wr = cur == 1;
         us = big ? pde[2] : pde[2] && pte[2];
         rw = big ? pde[1] : pde[1] && pte[1];
         rs = (pde[0] && (rsvd64(pde) || (big && (pae ? pde[20:13] != 0 : pde[21:12] != 0)))) || (!big && pde[0] && pte[0] && rsvd64(pte));
@@ -233,7 +233,7 @@ module p6_mmu
         if (d_v[0] && d_fault[0] || d_v[1] && d_fault[1]) dfv <= 0;
         case (st)
             W_IDLE: if (any) begin
-                cur <= pick; last <= pick; curold <= p[pick].old; la <= p[pick].la; p[pick].v <= 0; stale <= 0; big <= 0; pte <= '0;
+                wr <= p[pick].write_access; cur <= pick; last <= pick; curold <= p[pick].old; la <= p[pick].la; p[pick].v <= 0; stale <= 0; big <= 0; pte <= '0;
                 st <= pae && !pdv[p[pick].la[31:30]] ? W_PDPT : W_PDE;
             end
             // ASSUMPTION P19: a PDPTE register is loaded at its first use

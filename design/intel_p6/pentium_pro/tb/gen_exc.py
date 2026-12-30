@@ -421,8 +421,8 @@ def case(kind, user):
             expect(14, 14, u, emit(f"add ebx, dword ptr [{a}]"))
         elif op == "store":
             expect(14, 14, u | 2, emit(f"mov dword ptr [{a}], ebx"))
-        elif op == "rmw":                         # ASSUMPTION P20: the load faults first
-            expect(14, 14, u, emit(f"add dword ptr [{a}], ebx"))
+        elif op == "rmw":
+            expect(14, 14, u | 2, emit(f"add dword ptr [{a}], ebx"))
         elif op == "rep":                         # faults in the middle and goes on
             emit(f"cld; mov esi, {DATA}; mov edi, {(n << 12) - 16}; mov ecx, 12")
             before = n - 1

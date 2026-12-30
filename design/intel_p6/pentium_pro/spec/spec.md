@@ -30,7 +30,7 @@ handshake interface uses the core clock throughout.
 
 The package starts in real mode at F000:FFF0 with a hidden CS base of
 FFFF0000h (V3 table 8-1). EDX matches CPUID.1, EAX indicates a successful
-self-test and CR0 reads 60000010h. Cache disable and no-write-through are
+self-test and CR0 reads 60000010h. CR0.CD forces uncached accesses. CR0.NW is
 register state only. The test bench can separately inject a program state
 directly into `p6_core` for lockstep testing.
 
@@ -342,7 +342,7 @@ The RTL marks each with `ASSUMPTION Pn`.
 | P17 | BTB1 and IFU0 share a clock | See Pipeline |
 | P18 | TLB replacement is round robin | Not published |
 | P19 | A PDPTE register is loaded at its first use after CR3 was written | V3 3.8 loads all four with CR3; to change with MOV CR3 |
-| P20 | A read-modify-write of a missing page reports a read (W/R = 0), because its load faults first | Not checked against a processor |
+| P20 | An integer read-modify-write checks write permission on its operand load and reports W/R = 1 on #PF | A missing-page ADD produced error 6 in user mode on AMD EPYC 9V74. Original Pentium Pro unverified |
 | P21 | Delivery, IRET and the system instructions are sequenced by `p6_sys` and not by microcode | A design choice; only the clock counts differ |
 | P22 | The interrupt vector is on `intr_vec` in the clock of `inta` | The bus agent does not model interrupt acknowledge cycles |
 | P27 | The second-level cache replaces by a tree of three bits per set | Not published for the second level |
@@ -476,3 +476,26 @@ An interrupt between iterations of a repeated string instruction saves
 RF in the return frame (V3 5.5.3). The microcode's internal count and
 condition exits complete the instruction without reporting a taken
 architectural branch. IRET restores RF for the resumed instruction.
+
+### Exclusive memory access
+
+V3 7.1.2 permits LOCK on memory destinations of ADD, ADC, AND, OR, XOR,
+SUB, SBB, INC, DEC, NEG, NOT, BTS, BTR, BTC, XADD, CMPXCHG, CMPXCHG8B
+and XCHG. A memory XCHG is implicitly locked. An invalid combination
+raises #UD without requesting ownership.
+
+The core drains older work before raising `lock_req`. The package agent
+must complete conflicting operations before asserting `lock_grant`, then
+exclude competing accesses and snoops until the request falls. It must
+continue serving this core's transfers throughout ownership. The core
+holds the request through the last buffered write, including split and
+write-combined stores. This transaction model uses global exclusion even
+for a single WB line that hardware could lock in cache.
+
+The system sequencer rereads descriptors that need accessed or busy
+updates under the same grant. It keeps ownership across a task switch.
+The walker compares and updates page table entries in a single cache
+operation or a single non-allocating grant. The agent must supply the
+prior word on that grant. Integer read-modify-write operands require
+write access before the load, including on both pages of a split device
+operand (P20).

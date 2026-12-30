@@ -3,6 +3,8 @@
 module p6_chip
     import p6_pkg::*;
 #(parameter int L2_KB = 256, parameter int IOQ = 4) (
+    output logic lock_req,                       // exclusive access until deasserted
+    input  logic lock_grant,
     // Non-allocating memory cycle. The agent supplies the addressed bytes
     // and accepts masked writes only in a clock with nc_v and nc_grant.
     output logic nc_v, nc_write,

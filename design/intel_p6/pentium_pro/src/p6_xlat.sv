@@ -311,5 +311,13 @@ module p6_xlat
             [8'hc8:8'hcf]: l = L_BSWAP;
             default: flt = V_NOTYET;
         endcase
+        // V3 7.1.2.2. Check the decoded form so register destinations,
+        // BT without modification, and comparisons cannot acquire LOCK#.
+        // Preserve earlier length, segment and instruction-fetch faults.
+        if (x.lock && !(l inside {L_ALU_M, L_ADC_M, L_INC_M, L_NOT_M, L_NEG_M,
+                L_XCHG_M, L_XADD_M, L_CX_M, L_CX8, L_BT16W, L_BT32W, L_BTIW_M}) &&
+                !(l == L_FAULT && flt inside {10'd13,10'd14})) begin
+            l = L_FAULT; flt = 6; br = 0; direct = 0; fa = FA_NONE;
+        end
     end
 endmodule

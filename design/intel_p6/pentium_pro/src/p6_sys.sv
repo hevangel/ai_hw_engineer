@@ -88,6 +88,8 @@ module p6_sys
     output logic [5:0]    fl,
     output logic          df_d,
     // Translation
+    output logic          descriptor_lock,
+    input  logic          lock_grant,
     output logic          busy,                  // fetching stands still
     output logic          m_v, m_wr, m_sup,
     output logic [31:0]   m_la,
@@ -135,7 +137,7 @@ module p6_sys
     output logic [31:0]   ev_err, ev_eip
 );
     typedef enum logic [6:0] {
-        IDLE, DRAIN, START, MT, MA,
+        IDLE, DRAIN, START, MT, MA, RECHECK, TR_COMMIT,
         GATE, GATEC, CSC, TSSR, TSSC, SSC, ACC1, ACC2, ARG, PUSH, COMMIT,
         POPC, RCS, ROUT, RSS, RACC1, RACC2, RET,
         DTR, LDTR, TRD, CPU_WRITE, DONE, SHUT, HALT, RSSC,
@@ -310,6 +312,16 @@ module p6_sys
     assign off = {1'b0, cur[2:0]};
     assign piece = mlen - mdone < 4'd8 - off ? mlen - mdone : 4'd8 - off;
     always_comb for (int i = 0; i < 8; i++) bmask[8*i +: 8] = {8{4'(i) < piece}};
+    // V3 7.1.2.1. If a descriptor may need an accessed or busy bit
+    // update, repeat the entire read under exclusive ownership. Use only
+    // the second copy for validation, even for an unaligned table.
+    logic [63:0] read_word;
+    logic recheck_descriptor;
+    assign read_word = mrd | (((c_rd >> {off[2:0], 3'b0}) & bmask) << {mdone[2:0], 3'b0});
+    assign recheck_descriptor = !descriptor_lock && !mwr && mlen == 8 &&
+        (ret inside {TRD, T_CHECK} ||
+         (ret == FARD && !read_word[44] && read_word[43:40] inside {4'h1, 4'h9}) ||
+         (ret inside {CSC, SSC, ROUT, RACC1, SEGD, FARD, T_SEGC} && read_word[44] && !read_word[40]));
     assign m_v = st == MT;
     assign m_wr = mwr;
     assign m_sup = msup;
@@ -656,6 +668,9 @@ module p6_sys
                     swi <= 0; hw <= 0; dlv <= 1; st <= real_ ? RINT : GATE; \
                 end \
             end
+        // A task switch can touch several descriptors. Keep ownership
+        // through the sequence, releasing on delivery restart or exit.
+        if (st inside {GATE, RINT, DONE, SHUT, IDLE}) descriptor_lock <= 0;
         nmi_q <= nmi;
         if (nmi && !nmi_q) nmi_pend <= 1;
         // A single instruction may retire over several cycles. Accumulate
@@ -930,10 +945,13 @@ module p6_sys
                 end else begin mpa <= m_pa; st <= MA; end
             end
             MA: if (c_ack) begin
-                mrd <= mrd | (((c_rd >> {off[2:0], 3'b0}) & bmask) << {mdone[2:0], 3'b0});
+                mrd <= read_word;
                 mdone <= mdone + piece;
-                st <= mdone + piece == mlen ? ret : MT;
+                if (mdone + piece != mlen) st <= MT;
+                else if (recheck_descriptor) begin descriptor_lock <= 1; st <= RECHECK; end
+                else st <= ret;
             end
+            RECHECK: if (lock_grant) begin mdone <= 0; mrd <= 0; st <= MT; end
 
             // --------------------------------------------------------------
             // Delivery: gate, code segment, new stack, frame
@@ -1375,18 +1393,22 @@ module p6_sys
                 if (mrd[44] || (mrd[43:40] & 4'b0111) != 4'b0001 || mrd[41]) `RAISE(8'd13, sel_err(nsel, 1'b0))
                 else if (!mrd[47]) `RAISE(8'd11, sel_err(nsel, 1'b0))
                 else begin
-                    tr_access <= mrd[47:40] | 8'h02; tr_sel <= nsel; tss32 <= mrd[43]; tr_base <= dbase(mrd); tr_limit <= mrd[55] ? {mrd[51:48], mrd[15:0], 12'hfff} : {12'b0, mrd[51:48], mrd[15:0]};
-                    // the descriptor becomes busy
-                    `ACCESS(gsel + 32'd5, 4'd1, 1'b1, {56'b0, mrd[47:42], 1'b1, mrd[40]}, 1'b1, DONE)
-                    ev <= 1; ev_eip <= reip;
+                    // A fault writing the busy bit must leave TR unchanged.
+                    csd <= mrd;
+                    `ACCESS(gsel + 32'd5, 4'd1, 1'b1, {56'b0, mrd[47:42], 1'b1, mrd[40]}, 1'b1, TR_COMMIT)
                 end
+            end
+            TR_COMMIT: begin
+                tr_access <= csd[47:40] | 8'h02; tr_sel <= nsel; tss32 <= csd[43];
+                tr_base <= dbase(csd); tr_limit <= dlim(csd);
+                st <= DONE; ev <= 1; ev_eip <= reip;
             end
             DONE: begin st <= IDLE; forget <= 1; end
             default: ;
         endcase
         if (mc_shutdown) begin st <= SHUT; stop_vector <= 18; end
         if (!rst_n) begin
-            data_pending <= 0; data_partial <= 0;
+            descriptor_lock <= 0; data_pending <= 0; data_partial <= 0;
             dr <= 0; dr6 <= 32'hffff0ff0; dr7 <= 32'h400;
             step_before <= 0; step_pending <= 0; fcw <= rst_sys.fcw; st <= IDLE; dlv <= 0; swi <= 0; hw <= 0; nmi_q <= 0; nmi_pend <= 0; nmi_blk <= 0; sti_shadow <= 0; cr2 <= 0; pf_err <= 0;
             cr0 <= POWER_ON ? 32'h60000010 : {26'b0, rst_sys.ne, 5'h10} | {28'b0, rst_sys.ts, rst_sys.em, rst_sys.mp, rst_sys.pe} | {rst_sys.pg, 14'b0, rst_sys.wp, 16'b0};

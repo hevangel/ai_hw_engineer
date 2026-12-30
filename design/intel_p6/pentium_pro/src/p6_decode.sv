@@ -112,6 +112,12 @@ module p6_decode
             u[i].fp_record = esc && !control_fp;
             if (esc) u[i].fp_opcode = {x.op[2:0], x.mod_bits, x.rg, x.rm};
             u[i].last = 3'(i + 1) == n && (seq == S_END || seq == S_LOOP);
+            u[i].rmw = f[i].port == P_LD && l inside {
+                L_ALU_M, L_ADC_M, L_INC_M, L_NOT_M, L_NEG_M, L_XCHG_M, L_XADD_M,
+                L_CX_M, L_CX8, L_BTW, L_BTIW_M, L_ARPL_M, L_SHI_M, L_SHC_M, L_SHZ_M,
+                L_RCI_M, L_RCC_M, L_RCZ_M, L_SHLDI_M, L_SHLDC_M, L_SHLDZ_M,
+                L_SHRDI_M, L_SHRDC_M, L_SHRDZ_M};
+            u[i].locked = first != L_FAULT && (x.lock || first == L_XCHG_M);
             u[i].rep_end = u[i].last && seq == S_LOOP;
         end
     end
