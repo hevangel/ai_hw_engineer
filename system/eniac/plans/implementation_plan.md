@@ -15,3 +15,6 @@ Add a column hopper, decimal decoder and signed transmitter to the stepper. Expo
 
 ## Full multiplier deck
 Extend the existing hopper and implement clear-receive and paired output transfers. Generate the fixed input deck on the host, reconstruct products from RTL transmissions and expose the results for inspection.
+
+## Printer
+Model original group assignments, print and coupling switches and logical gang punch columns. Collect completed cards and expose live punch state in the panel.

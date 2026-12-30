@@ -369,6 +369,29 @@ def capture(root, browser):
             page.mouse.move(0, 0)
             page.screenshot(path=root / "assets/reader.jpg", quality=92, full_page=True)
             page.click("#readerPanel summary")
+            page.click("#printerPanel summary")
+            page.click("#printerExample")
+            wait("#count", "0")
+            page.click("#step")
+            wait("#count", "1")
+            page.click("#step")
+            wait("#task", "Read the punched result")
+            page.click("#run")
+            wait("#status", "Stopped")
+            wait("#count", "82")
+            wait("#answer", "-1234500000")
+            assert page.inner_text("#cardRows").split()[1:6] == [
+                "00001",
+                "−12345",
+                "00000",
+                "09876",
+                "54321",
+            ]
+            page.mouse.move(0, 0)
+            page.screenshot(
+                path=root / "assets/printer.jpg", quality=92, full_page=True
+            )
+            page.click("#printerPanel summary")
         if c["id"] == "ibm_650":
             page.click("#deck")
             wait("#task", "Punch a table")
@@ -400,6 +423,20 @@ def capture(root, browser):
             page.click("#reset")
             wait("#frames", "0 / 348")
         if c["id"] == "eniac":
+            page.click("#printerPanel summary")
+            page.click("#printerExample")
+            wait("#answer", "0")
+            page.uncheck("#Print2")
+            page.click("#applyPrinter")
+            wait("#count", "0")
+            page.click("#run")
+            wait("#status", "Stopped")
+            assert page.inner_text("#cardRows").split()[2:4] == ["−12345", "·····"]
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            page.click("#printerPanel summary")
+            page.click("#reset")
+            wait("#count", "0")
+            assert not page.locator("#cardTray").is_visible()
             page.click("#dividePanel summary")
             page.click("#readerPanel summary")
             page.fill("#eniacHopper", "12 -3 - - - - - -")

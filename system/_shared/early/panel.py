@@ -145,6 +145,18 @@ def eniac_patch(body, *, limit=8):
             )
             commands.append(f"PUT {24+i} {word:x}")
             continue
+        if fields == ["PRINT"]:
+            enabled = int_field(body, "printMask", 0, 65535, 65535)
+            links = int_field(body, "coupling", 0, 32767, 0x552A)
+            word = (
+                (1 << 40)
+                | (1 << 32)
+                | ((i == len(lines) - 1) << 33)
+                | (links << 16)
+                | enabled
+            )
+            commands.append(f"PUT {24+i} {word:x}")
+            continue
         single = {"MUL": 34, "READ": 37, "UNLOAD": 38, "PUNCH": 40}
         if len(fields) == 1 and fields[0] in single:
             word = (1 << single[fields[0]]) | ((i == len(lines) - 1) << 33)
@@ -215,6 +227,8 @@ class Panel:
 
     def collect(self, sim, state):
         if state["cycles"] == 0:
+            self.printed = []
+            self.partial_card = [0] * 80
             self.products = []
             self.product_high = None
             self.history = []
@@ -228,6 +242,12 @@ class Panel:
         for row in state["trace"]:
             self.history.append(row)
             sample = int(row[1], 16)
+            if self.config["fmt"] == "patch" and sample & (1 << 87):
+                column = (sample >> 11) & 127
+                self.partial_card[column] = sample & 2047
+                if column == 0:
+                    self.printed.append(self.partial_card)
+                    self.partial_card = [0] * 80
             if self.config["fmt"] == "patch" and (sample >> 85) & 3:
                 word = int(format(sample & ((1 << 41) - 1), "x"))
                 if (sample >> 85) & 3 == 1:
@@ -297,6 +317,10 @@ class Panel:
             history=self.history.copy(),
             paper=self.paper,
         )
+        if self.config["fmt"] == "patch":
+            state.update(
+                printed=self.printed.copy(), partialCard=self.partial_card.copy()
+            )
         if state["halted"] or state["fault"]:
             self.runner.set_running(False)
         if not self.runner.running:

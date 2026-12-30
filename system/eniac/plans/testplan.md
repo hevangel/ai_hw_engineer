@@ -15,3 +15,6 @@ Check §2.6 positive and negative pairs at each card boundary and after transmis
 
 ## Full multiplier deck
 Run 85 passes without resetting. Compare every transmitted product with the independent signed integer oracle. Split one punch across host calls, check invalid combinations and verify the final cards and reset in Chromium.
+
+## Printer
+Check all 16 original connections with independent field arithmetic, minus punches, suppressed groups, carry across coupled groups, repeated passes, split host batches and reset. Capture the interactive exercise and check phone layout.

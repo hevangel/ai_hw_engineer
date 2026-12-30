@@ -46,3 +46,9 @@ The manual describes a test procedure and leaves wiring choices to the operator.
 ## Continuous multiplier deck
 
 The [full-deck capture](../assets/multiplier-deck.jpg) shows the second comparison method from §2.3. Each pass used 80 column reads, two factor replacements, eleven multiplication steps and two output transfers. The run completed 85 passes in 8,075 logical steps without a reset. All 85 output records agreed with independent Python integer products and the browser’s BigInt comparison. The first card’s output was split across simulator calls to check that the tray waits for both words. Invalid punch settings, a negative low word and invalid clear-receive counts faulted. The comparison covers full-precision numerical results. Printer mechanics and punch timing remain open.
+
+## Printer and gang punch
+
+The [printer capture](../assets/printer.jpg) uses teaching values and the original PX-12-301 group connections. The independent test constructs expected holes from decimal magnitudes and signs. It checks all 80 columns across 12 consecutive cards, including a batch break one column before the first card completes. It also covers disabled magnets, two uncoupled negative halves, a carry across ten trailing zeroes, invalid printer controls and reset. The browser exercise uses two broadcasts followed by 80 logical column steps. Its phone-width variation disables group 3 and checks that group 2 still receives the carry.
+
+The model substitutes the pass number for the five master programmer decades and assumes fixed sequential plugboard connections. The tests do not cover mechanical feed, row timing or the emitter hubs.

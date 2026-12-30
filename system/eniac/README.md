@@ -123,10 +123,22 @@ B A 2 1
 
 Choose **Connect and clear**, select accumulator 2 and run. A and B supply 12 and −3, giving 9. **Feed deck** instead connects READ and UNLOAD, a shortcut that clears and fills counters 1–8 in turn for visual inspection. Each line holds eight signed integers or dashes for blank fields. The editor accepts up to eight custom cards. The built-in multiplier test uses all 85 slots.
 
+## Print an 80-column result
+
+![ENIAC printer exercise with the original group wiring and an 80-column result card](assets/printer.jpg)
+
+The printer controlled an IBM gang punch. Operators could take a result card to a separate machine to list or check the numbers. The [printer drawings](https://bitsavers.trailing-edge.com/pdf/univOfPennsylvania/eniac/ENIAC_Operating_Manual_Jun46.pdf#page=43) show sixteen groups of five digits and switches to couple neighboring groups.
+
+1. Open **Printer and IBM gang punch** and press **Load printer exercise**. Step twice to place two teaching values in accumulators 13–20, then **Run**.
+2. Read the second and third groups together. The first minus hole sits above the digit 1. Accumulator 13 holds M 87655 00000, so the punched magnitude is 12345 00000. Coupling lets the carry cross the five trailing zeroes.
+3. Clear **Print** on group 3, press **Connect and clear** in the printer panel, then **Run**. The third group now has five blank columns. It still passes the carry to group 2.
+
+Add `PRINT` to custom wiring to capture the original group connections. H and L select high and low halves. Group 1 uses the current pass in place of the master programmer decades. The tray shows newest cards first. Each dot marks an unpunched column. The simulation uses straight-through column wiring and puts a minus indication on the first column of a field. `PUNCH` remains a separate shortcut for the multiplier pair.
+
 ## Verification and boundaries
 
 Run `system/eniac/scripts/run_all.sh --capture` with Chromium and Python Playwright to reproduce the checks and screenshot. [The independent test](tb/accumulators.py) checks all twenty readings after every transmission.
 
-The [SystemVerilog](src/system_top.sv) implements a restricted stepper, a signed decimal accumulator bank, a full-precision multiplier, a fractional divider and square rooter, and three two-bank function tables. A broadcast takes one step. Multiplication takes ten digit steps and one combination step. The original counter test uses two presets. The reader uses fixed ten-column groups with the minus punch in the first column. Mechanical feed, split groups, independent concurrent chains, product rounding, simultaneous table transfers and pulse timing remain open. The panel is an interpretation of the accumulator front view.
+The [SystemVerilog](src/system_top.sv) implements a restricted stepper, a signed decimal accumulator bank, a full-precision multiplier, a fractional divider and square rooter, and three two-bank function tables. A broadcast takes one step. Multiplication takes ten digit steps and one combination step. The original counter test uses two presets. The reader uses fixed ten-column groups with the minus punch in the first column. Mechanical feed, split reader groups, arbitrary printer plugboard routing, independent concurrent chains, product rounding, simultaneous table transfers and pulse timing remain open. The panel is an interpretation of the accumulator front view.
 
 [Specification](spec/spec.md) · [Implementation plan](plans/implementation_plan.md) · [Test plan](plans/testplan.md) · [Results](report/final_report.md) · [Shared host](../_shared/early/README.md)

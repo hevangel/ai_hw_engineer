@@ -299,3 +299,51 @@ def check(panel):
             continue
         raise AssertionError(invalid)
     print("ENIAC §2.6 eight cards, signed groups, J/K and reader faults passed")
+
+    def printer(mask=65535, links=0x552A, passes=1):
+        return panel.control(
+            dict(
+                action="PATCH",
+                stages="PRINT",
+                passes=passes,
+                card21=0,
+                card22=0,
+                printMask=mask,
+                coupling=links,
+            )
+        )
+
+    def punched_field(n, width):
+        holes = [1 << int(d) for d in str(abs(n)).zfill(width)]
+        if n < 0:
+            holes[0] |= 1024
+        return holes
+
+    fields = [-1234500000, 987654321, -1, 54321, 9999999999, -987654321, 0, -9999999999]
+    presets = [f"PUT {i} {int(v<0)}{v%10**10:010d}" for i, v in enumerate(fields, 13)]
+    expected = sum(
+        (punched_field(v, 5 if i == 16 else 10) for i, v in enumerate(fields, 13)), []
+    )
+    s = panel.runner.act(printer(passes=12) + presets + ["RUN 79"])
+    assert (
+        not s["printed"]
+        and s["partialCard"] == [0] + punched_field(1, 5)[1:] + expected
+    )
+    s = panel.runner.act("RUN 881")
+    assert s["halted"] and not s["fault"] and s["cycles"] == 960
+    assert s["printed"] == [punched_field(i, 5) + expected for i in range(1, 13)]
+    s = panel.runner.act(printer(mask=2) + presets + ["RUN 80"])
+    assert s["printed"] == [[0] * 5 + punched_field(-12345, 5) + [0] * 70]
+    s = panel.runner.act(printer(mask=6, links=0) + ["PUT 13 19999999999", "RUN 80"])
+    assert s["printed"] == [[0] * 5 + punched_field(-1, 5) * 2 + [0] * 65]
+    # Coupling three groups carries the correction through ten trailing zeroes.
+    s = panel.runner.act(
+        printer(mask=14, links=6) + ["PUT 13 19999900000", "PUT 14 0", "RUN 80"]
+    )
+    assert s["printed"] == [[0] * 5 + punched_field(-(10**10), 15) + [0] * 60]
+    assert not panel.runner.act("RESET")["printed"]
+    for cmd in ("PUT 24 10380000000", "PUT 24 10700000000"):
+        assert panel.runner.act(printer() + [cmd, "RUN 1"])["fault"]
+    print(
+        "ENIAC PX-12 printer groups, coupling, minus punches and 12 consecutive cards passed"
+    )

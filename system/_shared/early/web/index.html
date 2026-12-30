@@ -90,6 +90,29 @@
             aria-label="Output cards, newest first"
           ></pre>
         </section>
+        <details id="printerPanel">
+          <summary>Printer and IBM gang punch</summary>
+          <p>
+            Print enables five columns. Couple joins a group to the next one on
+            the right. H and L mean high and low digits. MP shows the pass
+            number.
+          </p>
+          <div id="printerSwitches"></div>
+          <button id="printerExample">Load printer exercise</button>
+          <button id="applyPrinter">Connect and clear</button>
+          <p>
+            Load sets up two broadcasts and PRINT. After changing switches,
+            connect again and Run. You can also add PRINT to your own wiring.
+          </p>
+        </details>
+        <section id="cardTray" hidden>
+          <strong id="trayCount"></strong>
+          <pre
+            id="cardRows"
+            tabindex="0"
+            aria-label="Numbered output cards, newest first"
+          ></pre>
+        </section>
         <details id="readerPanel">
           <summary>Card reader and constant transmitter</summary>
           <p>
@@ -442,6 +465,27 @@ C1 A * 18&#10;C2 A * 2</textarea>
           <code>A A 2 1</code> and <code>B A 2 1</code> on separate lines.
           Connect and clear, select accumulator 2 and Run. The first A names a
           group and the second selects addition. The answer is 9.
+        </p>
+        <h2>Why the printer punches holes</h2>
+        <p>
+          ENIAC sent results to an IBM gang punch. A card could go to another
+          machine for listing or checking. Sixteen switches choose which groups
+          of five digits reach the card. A row-11 hole over the first digit
+          marks a negative number.
+        </p>
+        <p>
+          Open Printer and IBM gang punch. Choose Load printer exercise, then
+          Run. Read groups 2 and 3 together. Accumulator 13 holds M 87655 00000.
+          Converting that counter reading to −1,234,500,000 requires a carry
+          from the five zeroes into group 2. The two groups print as −12345 and
+          00000 with just one sign hole.
+        </p>
+        <p>
+          Turn off Print in group 3. Choose Connect and clear, then Run. The
+          second half is blank but the carry still reaches group 2. Restore
+          Print and turn off Couple in group 2 to treat the halves as separate
+          five-digit fields. The exercise uses teaching values and the original
+          printer connections.
         </p>
         <h2>Follow a trial subtraction</h2>
         <p>

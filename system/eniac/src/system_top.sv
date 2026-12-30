@@ -13,7 +13,9 @@ module system_top(
     logic [10:0] hopper [0:6799];
     logic [40:0] constants [0:7];
     logic [6:0] deck_size, cards_read;
-    wire replace_input = patch[39], punch_product = patch[40];
+    wire replace_input = patch[39], punch_product = patch[40] && !patch[32];
+    wire printing = patch[40] && patch[32];
+    logic print_strobe, correction_in;
     logic [1:0] output_half;
     logic [40:0] output_word;
     logic [35:0] magnitude;
@@ -42,8 +44,8 @@ module system_top(
                       address == 663 ? 96'(deck_size) :
                       address >= 664 && address < 672 ? 96'(constants[addr[2:0]]) :
                       address >= 672 && address < 7472 ? 96'(hopper[13'(address-672)]) : 0;
-    assign display = 96'({output_half,deck_size,cards_read,punched_table,busy,trial,punched, punched_bank, punched_row, passes,sent,
-                          output_half != 0 ? output_word :
+    assign display = 96'({print_strobe,output_half,deck_size,cards_read,punched_table,busy,trial,punched, punched_bank, punched_row, passes,sent,
+                          output_half != 0 || print_strobe ? output_word :
                           patch[34] && !punched ? mem[12] :
                           patch[36] && patch[5] && !punched ? mem[5] : mem[2]});
 
@@ -82,6 +84,32 @@ module system_top(
             if (rows[i]) digit_in = 4'(i);
     end
     wire [40:0] transmitted = receive_word(0,{1'b0,magnitude,digit_in},minus);
+
+    // PX-12-301, original static connections. Group 1 shows the pass.
+    wire [19:0] groups [0:15];
+    wire [15:0] group_minus;
+    wire [15:0] joins = {1'b0,patch[30:16]};
+    wire [15:0] linked_left = {patch[30:16],1'b0};
+    wire [6:0] pass_number = passes+1;
+    assign groups[0] = {12'b0,4'(pass_number/10),4'(pass_number%10)};
+    assign group_minus[0] = 0;
+    for (genvar k=1; k<16; k++) begin : printer_inputs
+        localparam integer acc = k <= 7 ? 13+(k-1)/2 : 17+(k-8)/2;
+        localparam integer shift = (k<7 ? k%2 : 1-k%2)*20;
+        assign groups[k] = mem[acc][shift+:20];
+        assign group_minus[k] = linked_left[k] ? group_minus[k-1] : mem[acc][40];
+    end
+    // Work back from the units column. A coupled boundary passes
+    // the correction even when its output magnets are switched off.
+    wire [3:0] slot = 4'd15 - 4'(sent/5);
+    wire [2:0] position_in_group = 3'(sent%5);
+    wire [3:0] raw_digit = groups[slot][{position_in_group,2'b00}+:4];
+    wire add_one = position_in_group==0 && !joins[slot] ? 1'b1 : correction_in;
+    wire [3:0] comp_digit = 4'd9 - raw_digit + 4'(add_one);
+    wire [3:0] print_digit = !group_minus[slot] ? raw_digit :
+                             comp_digit==10 ? 0 : comp_digit;
+    wire sign_punch = group_minus[slot] && !linked_left[slot] && position_in_group==4;
+    wire [10:0] magnets = patch[6'(slot)] ? {sign_punch,10'b1 << print_digit} : 0;
 
     // PX-6-311. Each pair consists of two ten-decade accumulators.
     wire multiply = patch[34];
@@ -176,10 +204,11 @@ module system_top(
         patch[3:1] > 4 || (paired && (count[0] || patch[3:1] != 0));
     wire bad_reader = (reading && unloading) || patch[36:34] != 0 || patch[32:0] != 0 ||
         (reading ? (cards_read >= deck_size || bad_column) : cards_read == 0);
+    wire bad_print = patch[39:34] != 0 || patch[31];
     wire bad_output = patch[39:34] != 0 || patch[32:0] != 0 || mem[12][40];
     wire bad_replace = replace_input && (patch[38:34] != 0 || subtract || count != 1);
     wire bad_patch = bad_replace || (busy && !divide_unit) || mem[23] == 0 || mem[23] > 99 ||
-        (pc == 7 && !last) || (punch_product ? bad_output : reading || unloading ? bad_reader : divide_unit ? bad_divide : lookup ? bad_lookup : multiply ? (patch[32:0] != 0 || overflow) :
+        (pc == 7 && !last) || (printing ? bad_print : punch_product ? bad_output : reading || unloading ? bad_reader : divide_unit ? bad_divide : lookup ? bad_lookup : multiply ? (patch[32:0] != 0 || overflow) :
         (source == 0 || source == 31 || (source >= 23 && cards_read == 0) ||
         receivers == 0 || |(receivers & (20'b1 << (source-1))) ||
         count == 0 || count > 99));
@@ -187,6 +216,8 @@ module system_top(
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             output_half <= 0;
+            print_strobe <= 0;
+            correction_in <= 0;
             output_word <= 0;
             cards_read <= 0;
             deck_size <= 0;
@@ -225,6 +256,7 @@ module system_top(
         end else if (step && !halted && !fault) begin
             punched <= 0;
             output_half <= 0;
+            print_strobe <= 0;
             if (bad_patch) fault <= 1;
             else if (divide_unit && !busy) begin
                 busy <= 1;
@@ -261,7 +293,11 @@ module system_top(
                 mem[14] <= {1'b0,next_right[39:0]};
                 sent <= sent+1;
             end else begin
-                if (punch_product) begin
+                if (printing) begin
+                    print_strobe <= 1;
+                    output_word <= {23'b0,7'd79-sent,magnets};
+                    correction_in <= comp_digit==10;
+                end else if (punch_product) begin
                     output_half <= sent == 0 ? 1 : 2;
                     output_word <= sent == 0 ? mem[11] : mem[12];
                 end else if (reading) begin
@@ -293,7 +329,7 @@ module system_top(
                     for (int i=1; i<=20; i++)
                         if (receivers[i-1]) mem[i] <= replace_input ? sender : receive_word(mem[i],sender,subtract);
                 end
-                if (punch_product ? sent == 0 : reading ? sent < 79 : unloading ? sent < 7 : (!multiply && !divide_unit && sent+1 < count)) sent <= sent+1;
+                if (printing || reading ? sent < 79 : punch_product ? sent == 0 : unloading ? sent < 7 : (!multiply && !divide_unit && sent+1 < count)) sent <= sent+1;
                 else if (!last) begin
                     sent <= 0;
                     pc <= pc+1;

@@ -179,8 +179,12 @@ function productDigits(location) {
     memory[location + 1].padStart(10, "0")
   );
 }
+function printing(s) {
+  const word = number(memory[24 + s.pc]);
+  return Boolean(word & (1n << 40n)) && Boolean(word & (1n << 32n));
+}
 function punching(s) {
-  return Boolean(number(memory[24 + s.pc]) & (1n << 40n));
+  return !printing(s) && Boolean(number(memory[24 + s.pc]) & (1n << 40n));
 }
 function referenceProduct(i) {
   const unit = 1111111111n,
@@ -429,6 +433,9 @@ function drawReader({ index, size, column, holes, groups }) {
       "#ffc467",
     );
   }
+  drawHoles(holes, column);
+}
+function drawHoles(holes, column) {
   for (let r = 0; r < 12; r++) {
     const row = r < 2 ? 12 - r : r - 2,
       y = 62 + 10 * r;
@@ -442,9 +449,84 @@ function drawReader({ index, size, column, holes, groups }) {
   }
   if (column < 80) box(40 + column * 7, 38, 6, 144, "#ab3f2877");
 }
+const printerSources = [
+  "MP",
+  "13H",
+  "13L",
+  "14H",
+  "14L",
+  "15H",
+  "15L",
+  "16L",
+  "17H",
+  "17L",
+  "18H",
+  "18L",
+  "19H",
+  "19L",
+  "20H",
+  "20L",
+];
+function printedGroup(card, i) {
+  return card
+    .slice(i * 5, i * 5 + 5)
+    .map((mask) =>
+      mask ? (mask & 1024 ? "−" : "") + Math.log2(mask & 1023) : "·",
+    )
+    .join("");
+}
+function drawPrinter(s) {
+  const sent = Number((number(s.acc) >> 41n) & 127n);
+  const card = s.halted && s.printed.length ? s.printed.at(-1) : s.partialCard;
+  const setting = number(memory[24 + s.pc]);
+  label("IBM GANG PUNCH    /    " + sent + " OF 80 COLUMNS", 320, 25, 15);
+  box(24, 38, 592, 144, "#e8d5a3");
+  for (let i = 0; i < 16; i++) {
+    const x = 40 + i * 35;
+    if (i) box(x, 40, 1, 140, "#bda67d");
+    label(i + 1, x + 17, 52, 11, "#523f2a");
+    label(printerSources[i], x + 17, 204, 12);
+    lamp(x + 17, 224, Boolean(setting & (1n << BigInt(i))), 6);
+    if (setting & (1n << BigInt(i + 16))) box(x + 27, 222, 15, 4, "#c69a52");
+    label(printedGroup(card, i), x + 17, 253, 10, "#ffc467");
+  }
+  label("PRINT LAMPS    /    GOLD BARS JOIN GROUPS", 320, 280, 12);
+  drawHoles(card, sent < 80 ? 79 - sent : 80);
+}
+function printerMask(name, count) {
+  let mask = 0;
+  for (let i = 0; i < count; i++) if ($(name + i).checked) mask |= 1 << i;
+  return mask;
+}
 let patchState;
 if (c.fmt === "patch") {
   $("address").max = 31;
+  printerSources.forEach((source, i) => {
+    const cell = document.createElement("div");
+    cell.innerHTML = "<strong>" + (i + 1) + " · " + source + "</strong>";
+    for (const name of ["Print", "Couple"]) {
+      if (i === 15 && name === "Couple") continue;
+      const key = document.createElement("input");
+      key.type = "checkbox";
+      key.id = name + i;
+      key.defaultChecked = name === "Print" || Boolean(0x552a & (1 << i));
+      const label = document.createElement("label");
+      label.append(key, name);
+      cell.append(label);
+    }
+    $("printerSwitches").append(cell);
+  });
+  $("printerExample").onclick = () => {
+    for (const key of $("printerSwitches").querySelectorAll("input"))
+      key.checked = key.defaultChecked;
+    $("stages").value = "J R 13,15,17,19 1\nK R 14,16,18,20 1\nPRINT";
+    $("passes").value = 1;
+    $("card21").value = -1234500000;
+    $("card22").value = 987654321;
+    $("inspectAcc").value = "13";
+    $("wireForm").requestSubmit();
+  };
+  $("applyPrinter").onclick = () => $("wireForm").requestSubmit();
   for (let x = -2; x <= 101; x++) {
     tableRows[0].push([x * x, (x * (x + 1)) / 2]);
     tableRows[1].push([2 * x + 1, x + 1]);
@@ -536,6 +618,8 @@ if (c.fmt === "patch") {
       );
     request("PATCH", {
       stages: $("stages").value,
+      printMask: printerMask("Print", 16),
+      coupling: printerMask("Couple", 15),
       hopper: /^\s*READ\s*$/im.test($("stages").value)
         ? $("eniacHopper").value
         : undefined,
@@ -553,6 +637,20 @@ function updatePatch(s) {
   $("watch").firstChild.data = "Acc. " + index;
   put("answer", value >= 1e10 ? value - 2e10 : value);
   showProducts(s);
+  $("cardTray").hidden = !s.printed.length;
+  put("trayCount", "Output cards · " + s.printed.length);
+  put(
+    "cardRows",
+    s.printed
+      .map(
+        (card, i) =>
+          String(i + 1).padStart(3, "0") +
+          "   " +
+          printerSources.map((_, j) => printedGroup(card, j)).join(" "),
+      )
+      .reverse()
+      .join("\n"),
+  );
   const mul = multiplierActive(s) || punching(s);
   $("productPanel").hidden = !mul;
   $("tableDeck").hidden = !s.cards.length;
@@ -572,6 +670,16 @@ function updatePatch(s) {
       .join("\n"),
   );
   put("divResult", "");
+  if (printing(s)) {
+    put("kind", "Printer · PX-12");
+    put("task", "Read the punched result");
+    put(
+      "lesson",
+      "Each lamp enables five columns. A gold bar couples neighbors. A hole above the digits marks minus. Step works from the units end so carries travel left.",
+    );
+    draw(s);
+    return;
+  }
   if (s.reader) {
     put(
       "kind",
@@ -1163,6 +1271,10 @@ function draw(s) {
       label("FRAMES READ    " + format(s.acc), 320, 256, 21);
       break;
     case "patch": {
+      if (printing(s)) {
+        drawPrinter(s);
+        break;
+      }
       if (s.reader) {
         drawReader(s.reader);
         break;
