@@ -192,7 +192,7 @@ module k7_biu
         bh_strict = 1'b0;
         for (int i = 0; i < 4; i++) if (wrb[i].v && wrb[i].strict) bh_strict = 1'b1;
         want = sr_v || ur_v || pw_v || sw_v;
-        idle = rx_idle && pq_idle && m_free == '1 && v_free == '1 && bh_v == '0 && !say_q && !want;
+        idle = rx_idle && pq_idle && m_free == '1 && v_free == '1 && bh_v == '0 && credit == '0 && !say_q && !want;
     end
 
     // ---- The next command: the three kinds take turns ----
@@ -425,9 +425,11 @@ module k7_biu
     always_ff @(posedge clk) if (s_start) f_probe <= sw_probe;
     always_comb if (s_ok) assume (sw_probe == f_probe && sw_line == vdb[s_i].line);
     always_comb for (int i = 0; i < 8; i++) f_other[i] = vdb[i].v || (vdb[i].fill && !(s_ok && s_i == 3'(i) && f_probe));
-    // Six groups of rules, proved one at a time. Each may count on all of them in the clock before
-    logic [5:0] f_bad;
+    // 27 groups of rules, proved one at a time. Each may count on all of them in the clock before
+    logic [26:0] f_bad;
     logic       f_held;
+    logic [7:0][2:0] f_own;                     // whose line comes into this buffer: so no two requests have the same one
+    always_ff @(posedge clk) if (n_slot) f_own[v_i] <= m_i;
     initial f_held = 1'b1;
     always_ff @(posedge clk) f_held <= f_bad == '0;
     always_comb begin
@@ -445,16 +447,16 @@ module k7_biu
         for (int i = 0; i < 8; i++) if ((vdb[i].line[35:11] != '0) || (maf[i].v && maf[i].a[35:11] != '0)) f_bad[0] = 1'b1;
         for (int i = 0; i < 8; i++) if (vdb[i].fill && (vdb[i].v || vdb[i].p || vdb[i].tx)) f_bad[0] = 1'b1;
         for (int i = 0; i < 8; i++) if (maf[i].v) begin
-            // 3: a line that is not kept has its own buffer
+            // 3 to 10: a line that is not kept has a buffer, which nobody else has
             if (maf[i].drop) begin
-                if (!(maf[i].cmd[4] && vdb[maf[i].slot].fill && (vdb[maf[i].slot].line == '0) == (maf[i].a[35:6] == '0) && !(s_ok && s_i == maf[i].slot))) f_bad[3] = 1'b1;
-                for (int j = 0; j < i; j++) if (maf[j].v && maf[j].drop && maf[j].slot == maf[i].slot) f_bad[3] = 1'b1;
+                if (!(maf[i].cmd[4] && vdb[maf[i].slot].fill && (vdb[maf[i].slot].line == '0) == (maf[i].a[35:6] == '0) && !(s_ok && s_i == maf[i].slot))) f_bad[3 + i] = 1'b1;
+                if (f_own[maf[i].slot] != 3'(i)) f_bad[3 + i] = 1'b1;
             end
-            // 4: no request for a line that is in a victim buffer (EV6 table 4-34); 5: or on its way there. For line 0: any other
+            // 19 to 26: no request for a line that is in a victim buffer (EV6 table 4-34); 11 to 18: or on its way there. For line 0: any other
             // one could have this name
             for (int j = 0; j < 8; j++) if (maf[i].cmd[4] && vdb[j].line == '0 && maf[i].a[35:6] == '0) begin
-                if (vdb[j].v) f_bad[4] = 1'b1;
-                if (vdb[j].fill && !(maf[i].drop && maf[i].slot == 3'(j)) && !(s_ok && s_i == 3'(j) && f_probe)) f_bad[5] = 1'b1;
+                if (vdb[j].v) f_bad[19 + i] = 1'b1;
+                if (vdb[j].fill && !(maf[i].drop && maf[i].slot == 3'(j)) && !(s_ok && s_i == 3'(j) && f_probe)) f_bad[11 + i] = 1'b1;
             end
         end
         // 1: numbers are free when they are used again

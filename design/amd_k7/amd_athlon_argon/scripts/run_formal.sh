@@ -32,7 +32,7 @@ I="-verify -tempinduct -prove-asserts -seq 1 -maxsteps 1"
     echo "secc|k7_secc|src/k7_secc.sv|prove|-verify -prove-asserts"
     echo "secc-cover|k7_secc|src/k7_secc.sv|cover|-prove cov 0 -falsify"
     for m in conn btx bprb; do echo "$m|k7_$m|src/k7_$m.sv|prove|$I"; done
-    for i in {0..5}; do echo "biu-$i|k7_biu -D F_PART=$i|src/k7_biu.sv|prove|$I"; done
+    for i in {0..26}; do echo "biu-$i|k7_biu -D F_PART=$i|src/k7_biu.sv|prove|$I"; done
     echo "conn-cover|k7_conn|src/k7_conn.sv|cover|-seq 90 -prove cov 0 -falsify"
     echo "btx-cover|k7_btx|src/k7_btx.sv|cover|-seq 9 -prove cov 0 -falsify"
     echo "bprb-cover|k7_bprb|src/k7_bprb.sv|cover|-seq 14 -prove cov 0 -falsify"

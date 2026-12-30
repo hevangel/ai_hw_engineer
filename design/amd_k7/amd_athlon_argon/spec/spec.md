@@ -312,7 +312,7 @@ CONNECT and CLKFWDRST are sampled, and PROCRDY changes, at the rising edge of SY
 | State | Leaves it |
 | --- | --- |
 | Connect | 1: CONNECT falls, after a Halt or Stop Grant special cycle |
-| Disconnect Pending | 2: a wake-up event: Connect special cycle, the disconnection is cancelled. 3: all is answered: PROCRDY falls, the core clock slows down |
+| Disconnect Pending | 2: a wake-up event: Connect special cycle, the disconnection is cancelled. 3: all is answered and all credits are back: PROCRDY falls, the core clock slows down |
 | Disconnect | 4: wake-up, or CONNECT rises: PROCRDY rises, full clock |
 | Connect Pending 1 | 5: CLKFWDRST falls |
 | Connect Pending 2 | 6: three SYSCLK later the clocks run. Connect special cycle if there was a wake-up (A59) |
