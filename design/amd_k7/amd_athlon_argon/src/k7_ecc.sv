@@ -33,17 +33,17 @@ module k7_ecc
     end
 
 `ifdef FORMAL
-    // Any two of the bits may be wrong
+    // Any two of the bits may be wrong. For zeros: all functions are sums, so other data only add what has no syndrome.
+    // test_types.py tries all pairs with random data
     logic [71:0] f_e;
     always_comb begin
-        assume (in == ({c, d} ^ f_e));
-        assume ($countones(f_e) <= 2);
+        assume ($countones(f_e) <= 2 && d == '0);
         if ($countones(f_e) == 0) assert (!one && !two);
         if ($countones(f_e) == 1) assert (one && !two);
         if ($countones(f_e) <= 1) assert (q == d);
         if ($countones(f_e) == 2) assert (two && !one);
     end
-    assign f_e = $anyseq;
+    assign f_e = in ^ {c, d};                   // `in` is free, and so are the wrong bits
     (* keep *) logic cov;
     assign cov = two;
 `endif

@@ -513,6 +513,7 @@ Every access has one of the types UC, CD, WC, WT, WP, WB. CD is "cache disabled"
   TOP_MEM divides them, if SYSCFG allows it; else all are devices.
 - **The type is found when a TLB is loaded, and kept there** (OPT p. 250: the K7 "only caches the mapping for just that 4-Kbyte piece"). A page of 2 or 4 MB
   into which the border of a range falls gets an entry for 4 KB, any other one entry. With CR0.PG = 0 the TLBs hold entries, too, with linear = physical (A39).
+  As the hardware does not know which pieces belong to a page, INVLPG removes all pieces of large pages.
 - A write to an MTRR, to the PAT or to SYSCFG flushes the TLBs (A39). Reserved bits and undefined types give #GP (OPT p. 251, 257).
 
 | Type | Load, code | Store |
@@ -521,9 +522,15 @@ Every access has one of the types UC, CD, WC, WT, WP, WB. CD is "cache disabled"
 | WT | Through the caches, state S only | Changes the line where it is, and goes to memory. No new line (OPT table 12) |
 | WP | As WT | To memory only; a cached line keeps its old contents (OPT table 12) |
 | WC | Only the bytes asked for; also speculatively | To memory, combined |
-| UC, CD | Only the bytes asked for, once, when it is the oldest MacroOp and all older stores are in memory | To memory, each by itself |
+| UC, CD | Only the bytes asked for, when it is the oldest MacroOp and all older stores are in memory | To memory, each by itself |
 
-- For WC and CD, and for MOVNTQ, a line that the caches have is first removed from all of them, to memory if changed (A42).
+- For WC and CD, and for MOVNTQ, a line that the caches have is first removed from all of them, to memory if changed (A42). Code that is not cacheable: always.
+- An access with one part in WC and one in cacheable memory is done in program order as a whole.
+- A UC or CD load is done once, unless its instruction faults after it: a split access whose other page is missing, or a read-modify-write.
+  The instruction runs again then, and so does the load. Younger cacheable loads may be done before it; step 6 settles that together with the bus, and step 7 that an
+  external interrupt does not come between the load and its end.
+- Nobody tells the I-cache about stores to a line that is not cacheable. So the fetch reads such a line only when no store to it is left, and gives it up when the address of
+  one becomes known (A48).
 - **Table entries** that are not WB are read like that, too. Accessed and dirty bits are set by one read and one write that nothing comes between.
 - **Code** that is not cacheable is fetched by lines. The line is used until the fetch leaves it, and read again the next time (A48).
 - Prefetches of uncached memory do nothing. Loads take data from older stores in LS2 only in WB and WT memory; else they wait until these have left (A49).
@@ -534,14 +541,14 @@ Four of 64 bytes (SP), sent in order. Each store that is not WB enters one, eigh
 
 - **WC** stores combine in any order within one line. **WT** stores combine upwards without gaps within one quadword. **UC, CD and WP** do not combine.
 - Only the last buffer is open. It is **closed** by a store that is not WB and does not fit (other line, other type, WT not next), by all 64 bytes valid (WC), by
-  byte 7 of a quadword (WT), 16 clocks after the last WT store, by a UC or CD read, by a WC read of the same line, by a page walk that sets a bit,
+  byte 7 of a quadword (WT), 16 clocks after the last WT store, by a UC or CD read, by a read of the same line that has to wait for it (WC, or a whole line), by a page walk that sets a bit,
   and by a signal from the core for I/O, locks, serializing and flushing instructions and SFENCE (steps 7 and 9).
 - **Commands** for a closed buffer, by OPT table 10: one WrQWs if every quadword is full or empty; else one WrLWs for each half that is not empty, if every doubleword is
   full or empty; else for each quadword that is not empty one WrQWs, WrLWs (exactly one doubleword) or WrBytes.
 - **Reads** choose the command in the same way: RdQWs for eight bytes, RdLWs for an aligned doubleword, else RdBytes with a mask (A44).
 - **Order** (A43): a read of a line, or a WC read, waits for the buffers that hold part of its line. A UC or CD read waits until all are empty. A WB store waits until no
   buffer holds a UC, CD, WT or WP store, so other processors see these stores in program order; WC stores may be seen late (EXT, SFENCE).
-- A WT store also changes the line in the L2, and removes it from the I-cache.
+- A WT store also changes the line in the L2, and removes it from the I-cache. If the line lies in another place of the D-cache (9.3), it leaves all caches first.
 - MOVNTQ is a WC store in WB, WT and WC memory; in UC, CD and WP memory the type wins (A45).
 
 ### 9.8 L2
@@ -561,7 +568,7 @@ Four of 64 bytes (SP), sent in order. Each store that is not WB enters one, eigh
 
 ### 9.9 Memory side
 
-What the bus of step 6 will get, one request per clock, answers in any order, eight bytes per clock each way:
+What the bus of step 6 will get. Five channels, each with one request at a time; answers in any order, eight bytes per clock each way:
 read of a line (to read, to write, of code), right to write, read of up to eight bytes, write of parts of a line, write of a line; and probes from the other side.
 Each says if it goes to memory or to devices; a line from devices is read with RdQWs. Open until later: LOCK (7c), order of loads against probes (6), APIC space, which is CD (11).
 

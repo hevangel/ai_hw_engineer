@@ -1,7 +1,7 @@
 # AMD Athlon Model 1: test plan
 
 **State:** decode path, pipe, lengths, MacroOps, integer latencies and timing, forwarding, caches, TLBs, paging, code that changes
-itself, disputes for lines and random integer programs are tested
+itself, disputes for lines, memory types, write buffers, L2 and random integer programs are tested
 (`scripts/run_sim.sh`, [report](../report/final_report.md)). All else here has not run yet.
 
 ## References, all independent of the RTL
@@ -14,7 +14,7 @@ itself, disputes for lines and random integer programs are tested
 | x87, MMX, MMX extensions | The host processor through a tracer |
 | 3DNow! | The K6-2's exact-arithmetic model, extended from EXT for the five new instructions |
 | Division tables | Bound of DIV lemma 4.2, for all 32,768 indices |
-| Write combining, memory types | OPT tables 9, 10, 15, 16 |
+| Write combining, memory types | OPT tables 9, 10, 15, 16, typed in from the page (`tb/memtypes.py`) |
 | Bus | Monitor written from EV6 and NB, not from `k7_biu.sv`; it checks formats, credits, states and data order |
 | CPUID | ID table 19 |
 
@@ -27,6 +27,9 @@ difference is always traced to its cause.
 - All 72, 18 and 36 entries, 88 FP registers, 12 and 32 load/store entries full, then a mispredicted branch or a fault.
 - Each forwarding rule with a store of every size and offset; two accesses to one bank in one clock.
 - Accesses across two lines through different linear addresses, so many that they dispute the lines: the program has to end.
+- Every cell of OPT tables 15 and 16; every closing event of table 9; buffers for each rule of table 10.
+- Pages of all types next to each other and under each other's MTRRs, code and page tables in them, too; uncached accesses in program order.
+- Lines that leave the L2 all the time (a simulator with 16 sets), at each clock ratio, with wrong bits in the RAMs.
 - Probes at every state of a line, also while it is a victim, in LS2, or between a request and its data.
 - Data returned out of order, with every wrap order; credits at zero; probe queue full.
 - Disconnection cancelled in each state of DS-G figure 7.

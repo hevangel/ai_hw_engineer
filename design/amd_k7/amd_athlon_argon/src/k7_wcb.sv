@@ -148,6 +148,8 @@ module k7_wcb
     logic        f_out;                         // the byte leaves in this clock
     logic [7:0]  f_val;
     logic        f_in;
+    logic [3:0]  f_has;
+    logic        f_last;                        // no younger buffer has the byte
     always_comb begin
         assume (rst_n == past);
         assume (!w_v || (w_be != '0 && w_kind inside {B_ONE, B_WC, B_WT}));
@@ -162,8 +164,6 @@ module k7_wcb
         else if (f_in) begin f_wait <= 1'b1; f_d <= w_d[8 * f_a[2:0] +: 8]; end
         else if (f_out && f_last) f_wait <= 1'b0;
     end
-    logic [3:0] f_has;
-    logic       f_last;                         // no younger buffer has the byte
     always_comb begin
         for (int i = 0; i < 4; i++) f_has[i] = h_v[i] && b[i].line == f_a[35:6] && b[i].be[f_a[5:0]] && !(2'(i) == head && sent[f_a[5:3]]);
         f_last = (f_has & ~(4'd1 << head)) == '0;
@@ -181,6 +181,17 @@ module k7_wcb
         end
         // Only the newest buffer can be open, and only WC in more than one quadword
         for (int i = 0; i < 4; i++) if (h_v[i] && 2'(i) != last) assert (b[i].closed);
+        // For the induction: the youngest buffer with the byte has the last value; only a closed buffer is on its way
+        for (int k = 0; k < 4; k++) begin
+            logic [1:0] i;
+            logic       young;
+            i = head + 2'(k); young = f_has[i];
+            for (int j = k + 1; j < 4; j++) if (f_has[2'(head + 2'(j))]) young = 1'b0;
+            if (young) assert (d[i][8 * f_a[5:0] +: 8] == f_d);
+        end
+        if (sent != '0) assert (n != 3'd0 && h.closed);
+        if (n != 3'd0) assert (left != '0);
+        for (int i = 0; i < 4; i++) if (h_v[i]) assert (b[i].be != '0);
     end
     (* keep *) logic cov;
     assign cov = past && f_out && !f_last && pw.cmd == P_LWS;

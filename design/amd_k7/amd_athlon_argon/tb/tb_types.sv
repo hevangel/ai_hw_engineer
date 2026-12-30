@@ -26,8 +26,14 @@ module tb_types
     output logic [7:0]   pw_mask, pw_be,
     output logic [2:0]   pw_n,
     output logic [63:0]  pw_d,
-    input  logic         pw_ready
+    input  logic         pw_ready,
+    input  logic [63:0]  e_d,
+    input  logic [71:0]  e_x,                   // wrong bits
+    output logic [63:0]  e_q,
+    output logic         e_one, e_two
 );
+    logic [7:0] e_c;
+    k7_ecc u_ecc (.d(e_d), .c(e_c), .in({e_c, e_d} ^ e_x), .q(e_q), .one(e_one), .two(e_two));
     part_t pw;
     assign {pw_cmd, pw_a, pw_mask, pw_io} = pw;
     k7_mtrr #(.N(1)) u_mtrr (.clk, .rst_n, .cd, .we, .a, .d, .q, .known, .bad, .changed(), .page, .pat, .flat, .four, .mem, .whole);

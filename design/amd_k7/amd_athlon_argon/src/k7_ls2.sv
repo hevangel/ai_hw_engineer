@@ -101,6 +101,10 @@ module k7_ls2
     logic          dispute;
     logic          failed;                      // w_fail in the clock before
 
+    function automatic ent_t2 fresh(lsq_t a);
+        fresh = ent_t2'(0);
+        fresh.v = 1'b1; fresh.a = a; fresh.busy = 1'b1; fresh.w = W_NONE;
+    endfunction
     function automatic logic [15:0] bytes(lsq_t a);
         return bytes_of(a.lin[2:0], a.msz);
     endfunction
@@ -362,7 +366,7 @@ module k7_ls2
         end
         for (int i = 0; i < N; i++) if (die[i]) q[i].v <= 1'b0;
         for (int p = 0; p < 2; p++) if (in_v[p]) begin
-            q[next[p]] <= '{v: 1'b1, a: in[p], busy: 1'b1, w: W_NONE, default: '0};
+            q[next[p]] <= fresh(in[p]);
         end
         failed <= w_fail;
         // Accesses that give up try again at once. They must not keep the oldest store from the ports

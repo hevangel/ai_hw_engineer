@@ -2,7 +2,7 @@
 
 Tools: Yosys with `read_slang` and its SAT solver, as for the K6. Each proof has a cover that must be reachable.
 
-**State:** alignment, ICU, future file, integer scheduler, LS2, D-cache and TLBs are proved (`scripts/run_formal.sh`, [report](../report/final_report.md)).
+**State:** alignment, ICU, future file, integer scheduler, LS2, D-cache, TLBs, write buffers and check bits are proved (`scripts/run_formal.sh`, [report](../report/final_report.md)).
 The rest has not run yet.
 
 | Module | Property | Method |
@@ -16,6 +16,7 @@ The rest has not run yet.
 | D-cache | At most one way hits; no write to a line in state S, O or I; changed data leave only towards memory | Induction, 16 sets |
 | TLBs | At most one hit; a flush removes everything it should | Induction, 4 entries and 2 sets; LRU alone |
 | Write combining | Each byte leaves once, with its last value; closing events of OPT table 9 | Bounded |
+| Check bits of the L2 | One wrong bit of 72 is corrected, two are found | SAT over all pairs, for zeros; the code is linear, and simulation tries all pairs with random data |
 | Bus | Requests never exceed the credits; each request ID is free before reuse; each probe is answered once and in order | Induction |
 | Connection | Only the transitions of DS-G figure 7 | Induction |
 

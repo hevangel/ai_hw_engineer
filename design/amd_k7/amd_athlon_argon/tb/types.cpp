@@ -41,6 +41,20 @@ int main() {
             for (;;) { t.clk = 0; t.eval(); bool ok = t.w_ok; if (ok) printf("S %d\n", clocks); step(); if (ok) break; }
             t.w_v = 0;
         }
+        if (*c == 'X') {                            // check bits: all single and double errors of n random words
+            int n, count = 0;
+            if (scanf("%d", &n) != 1) return 1;
+            while (n--) for (int i = -1; i < 72; i++) for (int j = i; j < 72; j++) {
+                if (i < 0 && j >= 0) break;
+                t.e_d = (u64)rng() << 32 | rng();
+                t.e_x[0] = t.e_x[1] = t.e_x[2] = 0;
+                if (i >= 0) { t.e_x[i / 32] ^= 1u << i % 32; if (j != i) t.e_x[j / 32] ^= 1u << j % 32; }
+                t.eval(); count++;
+                int bits = i < 0 ? 0 : i == j ? 1 : 2;
+                if (t.e_one != (bits == 1) || t.e_two != (bits == 2) || (bits < 2 && t.e_q != t.e_d)) { printf("X %d %d wrong\n", i, j); return 0; }
+            }
+            printf("X %d\n", count);
+        }
         if (*c == 'N') { int n; if (scanf("%d", &n) != 1) return 1; while (n--) step(); }
         if (*c == 'C') { t.close = 1; step(); t.close = 0; }
         if (*c == 'Y') { unsigned s; if (scanf("%u", &s) != 1) return 1; slow = true; rng.seed(s); }

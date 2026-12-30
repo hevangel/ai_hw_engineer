@@ -185,6 +185,9 @@ module tb_l1
 `define L2 u_mem.u_l1.u_lsu.u_ls2
 `define MU u_mem.u_l1.u_miss
 `define FE u_mem.u_l1.u_fetch
+`define LL u_mem.u_l2
+`define UN u_mem.u_l1.u_unc
+`define WB u_mem.u_l1.u_wcb
 `define TG u_mem.u_l1.u_lsu.u_dc.u_tags
 `define DC u_mem.u_l1.u_lsu.u_dc
     logic [5:0] hold;
@@ -246,6 +249,26 @@ module tb_l1
         seen[39] = u_mem.u_l1.u_walk.r_v && u_mem.u_l1.u_walk.r_ok && u_mem.u_l1.u_walk.st inside {3'd3, 3'd4} && u_mem.u_l1.u_walk.in != u_mem.u_l1.u_walk.last;
         seen[40] = |{`LS.s_take[0] && `LS.cv[0] && `LS.c[0].t.msz == 3'd3, `LS.s_take[1] && `LS.cv[1] && `LS.c[1].t.msz == 3'd3};
         seen[41] = `LS.cv[0] && `LS.c[0].k == K_LOAD && `LS.c[0].split && `LS.c[0].t.msz == 3'd3 && `LS.hit[0];
+        // L2
+        seen[42] = `LL.st == `LL.READ && `LL.r_done;                        // a line from the L2
+        seen[43] = `LL.st == `LL.OUT_PROBE;                                 // a line leaves for a new one
+        seen[44] = `LL.st == `LL.OUT_SEND || `LL.st == `LL.OUT_DATA;        // and memory needs it
+        seen[45] = `LL.turn;                                                // L1 gives back a line in between
+        seen[46] = `LL.sr_v && `LL.sr_cmd == C_UP;                          // the right is asked for
+        seen[47] = `LL.st == `LL.LOOK && `LL.j == `LL.J_UP && `LL.t[`LL.ji[2:0]].st != L_M && `LL.jc != C_UP;       // refused, and the line gone
+        seen[48] = `LL.st == `LL.VIN_WRITE;
+        seen[49] = `LL.st == `LL.FL_SEND;                                   // uncached access: the L2 has the only copy
+        seen[50] = `LL.st == `LL.MG_WRITE;                                  // WT store
+        seen[51] = `LL.err_one;
+        // Write buffers, uncached accesses
+        seen[52] = pw_v && pw_ready && !pw_last && pw_cmd == P_LWS;
+        seen[53] = `WB.n[2];
+        seen[54] = `UN.st == `UN.ASK && `UN.strict;
+        seen[55] = `UN.st == `UN.HOLD && `UN.store;
+        seen[56] = `UN.st == `UN.WRITE;                                     // bits of a table that is not cacheable
+        seen[57] = `FE.once;
+        seen[58] = u_mem.u_l1.u_miss.wb_close;                              // a line is needed that an open buffer has a part of
+        seen[59] = `FE.job == 2'd1 && `FE.j_ok && `FE.last_q && `FE.m[`FE.jk].nc && `FE.p_mid;      // an instruction goes on behind such a line
         bad = '0;
         for (int n = 0; n < 2; n++) begin
             // A line lies in one place

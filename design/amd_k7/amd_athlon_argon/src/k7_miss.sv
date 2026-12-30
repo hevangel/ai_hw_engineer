@@ -157,6 +157,7 @@ module k7_miss
     assign im_ask  = im_line[ic];
     assign fl_done = rs == R_DONE;
     logic code_ok, probe_ok;
+    logic [1:0] im_on;                          // this miss of the I-cache is under way
     always_comb begin
         code_ok = im_v[ic] && is[ic] == G_LOOK && !im_busy && !(fl_v && fl_line == im_line[ic]);
         fl_ok   = fl_v && rs == R_IDLE;
@@ -190,7 +191,6 @@ module k7_miss
     end
 
     // Before that, the I-cache waits for the D-cache
-    logic [1:0] im_on;
     always_comb for (int i = 0; i < 2; i++) im_on[i] = im_v[i] && (is[i] != G_LOOK || (ns != N_IDLE && nf == F_CODE && ni[0] == 1'(i)));
     always_comb for (int i = 0; i < 2; i++)
         im_go[i] = im_on[i] || (im_v[i] && (ns == N_IDLE && code_ok && !fl_ok && ic == 1'(i)));
@@ -222,15 +222,19 @@ module k7_miss
     // ---- Requests ----
     logic       c_v, c_hold;
     logic [3:0] c_id, c_q;
+    logic [2:0] c_last;                         // the last one that was taken
     always_comb begin
         c_v = 1'b0; c_id = '0; wb_close = 1'b0;
-        for (int i = 1; i >= 0; i--) if (im_v[i] && is[i] == G_ASK) begin
-            if (wb_open && wb_last == im_line[i]) wb_close = 1'b1;
-            if (!waits(im_line[i]) && !held(im_line[i])) begin c_v = 1'b1; c_id = 4'(6 + i); end
-        end
-        for (int i = 5; i >= 0; i--) if (m[i].v && m[i].s == M_ASK) begin
-            if (wb_open && wb_last == m[i].line) wb_close = 1'b1;
-            if (!waits(m[i].line) && !held(m[i].line)) begin c_v = 1'b1; c_id = 4'(i); end
+        // They take turns: a buffer that is free again and again must not keep the others waiting
+        for (int k = 8; k >= 1; k--) begin
+            logic [2:0] i;
+            pline_t     l;
+            i = c_last + 3'(k);
+            l = i[2:1] == 2'b11 ? im_line[i[0]] : m[i].line;
+            if (i[2:1] == 2'b11 ? im_v[i[0]] && is[i[0]] == G_ASK : m[i].v && m[i].s == M_ASK) begin
+                if (wb_open && wb_last == l) wb_close = 1'b1;
+                if (!waits(l) && !held(l)) begin c_v = 1'b1; c_id = {1'b0, i}; end
+            end
         end
         if (rs == R_ASK) begin c_v = 1'b1; c_id = 4'd8; end
         if (c_hold) begin c_v = 1'b1; c_id = c_q; end      // a request does not change until it is taken
@@ -268,6 +272,7 @@ module k7_miss
         end
         c_hold <= mr_v && !mr_ready; c_q <= mr_id;
         if (mr_v && mr_ready) begin
+            if (!mr_id[3]) c_last <= mr_id[2:0];
             if (mr_id[3]) rs <= R_WAIT;
             else if (mr_id[2:1] == 2'b11) is[mr_id[0]] <= G_WAIT;
             else m[mr_id[2:0]].s <= M_WAIT;
@@ -349,7 +354,7 @@ module k7_miss
         if (!rst_n) begin
             for (int i = 0; i < 6; i++) m[i].v <= 1'b0;
             is <= {G_LOOK, G_LOOK}; ns <= N_IDLE; vh <= '0; vc <= '0; vn <= '0; l_act <= 1'b0; l_fly <= 1'b0; c_hold <= 1'b0; ic <= 1'b0;
-            pb_done <= 1'b0; last <= '0; rs <= R_IDLE;
+            pb_done <= 1'b0; last <= '0; rs <= R_IDLE; c_last <= '1;
         end
     end
 endmodule

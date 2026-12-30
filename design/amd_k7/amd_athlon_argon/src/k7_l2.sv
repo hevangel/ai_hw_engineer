@@ -59,7 +59,7 @@ module k7_l2
     input  logic [71:0]       ram_q,
     output logic              err_one, err_two
 );
-`ifdef F_SMALL                                  // for synthesis: 16 sets
+`ifdef L2_SMALL                                 // for synthesis and for a test: 16 sets
     localparam int LOW = 4;
 `else
     localparam int LOW = 12;

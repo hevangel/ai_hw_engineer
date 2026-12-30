@@ -66,7 +66,7 @@ module k7_unc
         held = 1'b0;
         for (int k = 0; k < 4; k++) if (wb_v[k] && wb_line[k] == at[35:6]) held = 1'b1;
         wk_go = st == IDLE && wk_v;
-        fl_v    = st == REMOVE || was;
+        fl_v    = (st == REMOVE && m.t != T_UC) || was;     // it stays until `fl_done`
         fl_line = at[35:6];
         // ASSUMPTION A44: only the bytes of the load
         ur_v = st == ASK;

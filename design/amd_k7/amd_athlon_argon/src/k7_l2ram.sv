@@ -42,8 +42,8 @@ module k7_l2ram
     logic [1:0][2:0] vn;
     logic [71:0] raw;
     logic [7:0]  c;
+    logic        e1, e2;
     k7_ecc u_ecc (.d(w_d), .c, .in(raw), .q(r_d), .one(e1), .two(e2));
-    logic e1, e2;
     assign idle = !busy;
     assign w_n  = k;
     assign one  = r_v && e1;

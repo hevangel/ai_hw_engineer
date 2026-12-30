@@ -266,7 +266,7 @@ class Oracle:
             for t, a, k, v in parts:
                 be = (1 << k) - 1 << (a & 7)
                 name = commands(a & ~63, be << 8 * (a >> 3 & 7))[0][0]
-                if value is None and types & {"UC", "CD"}:
+                if value is None and types & {"UC", "CD", "WC"} and types != {"WC"}:        # half WC, half cacheable: in order, too
                     out.append(("U", a & ~7, be, name))
                 if value is not None and t in ("UC", "CD", "WP"):
                     out.append(("u", a & ~7, be, (v & (1 << 8 * k) - 1) << 8 * (a & 7), name))
@@ -433,7 +433,16 @@ SEEN = {i: s for i, s in enumerate((
     ("the line of a victim is there", ""), ("LS2 frees four places", "flat"), ("the walker waits for a port", "paging"),
     ("a page fault is removed", "paging pae"), ("the right to write is refused", ""),
     ("both lines of a split access miss", "flat paging"), ("a probe waits", ""), ("a table changes during a walk", ""),
-    ("a load gets 64 bits of a store", "flat"), ("a load of 64 bits is split", "flat paging")))}
+    ("a load gets 64 bits of a store", "flat"), ("a load of 64 bits is split", "flat paging"),
+    ("a line from the L2", "flat paging small"), ("a line leaves the L2", "small"), ("the L2 writes a line to memory", "small"),
+    ("L1 gives a line back while another one leaves", ""), ("the system is asked for the right to write", "flat types"),
+    ("the right is refused, and the line is lost", ""), ("a dirty line goes from L1 to L2", "flat small"),
+    ("an uncached access finds a dirty line in the L2", "types"), ("a WT store changes the L2", "types"),
+    ("a wrong bit is corrected", "flat types"), ("doublewords leave a write buffer together", "types"),
+    ("all write buffers are used", "types"), ("a load in program order", "types"), ("a store has its line removed first", "types"),
+    ("bits of an uncached table", "types"), ("code that is not cacheable", "types"),
+    ("a line is needed that an open write buffer has a part of", "types"),
+    ("an instruction goes on behind an uncached line", "types")))}
 
 
 class Builder(tc.Builder):
@@ -710,6 +719,9 @@ def one(rng, part):
     """A random program."""
     if part == "aliases":
         return aliases(rng)
+    if part == "small":
+        part = rng.choice(["types", "types", "paging", "flat", "code", "aliases"])
+        return one(rng, part)
     if part == "types":
         p = one_(rng, rng.choice(["flat", "paging", "paging", "pae", "code", "real"]), True)
         if p:
@@ -895,7 +907,7 @@ def random_part(rng, count, name):
 
 # ---------------------------------------------------------------- timing
 
-def second(code, setup=b"", memory=(), pad=28):
+def second(code, setup=b"", memory=(), pad=28, flags=0):
     """The events of code that runs twice, the second time from the caches: {instruction's offset: {stage: [clocks]}}.
     ESP counts; registers begin with the values of `setup` both times."""
     start = b"\xbc\x02\x00\x00\x00"
@@ -905,7 +917,7 @@ def second(code, setup=b"", memory=(), pad=28):
     body = head + code
     loop = b"\x90" * 300 + b"\x4c\x0f\x85" + (-(len(body) + 307) & FULL).to_bytes(4, "little")
     eip = 0x40000
-    p = Program(M32 | TRACE | CALM, eip, 1)
+    p = Program(M32 | TRACE | CALM | flags, eip, 1)
     p.memory = [(eip, start + body + loop + UD)] + list(memory)
     p.zero = [a for a in range(0, 0x30)]
     end = eip + len(start) + len(body) + len(loop) - 1
@@ -921,7 +933,7 @@ def second(code, setup=b"", memory=(), pad=28):
                 place = e[2] & 3
         elif e[2] in tags:
             tags[e[2]].setdefault(e[0], []).append(e[1])
-    return out if place == 0 else second(code, setup, memory, pad + 1)      # it has to begin a line
+    return out if place == 0 else second(code, setup, memory, pad + 1, flags)      # it has to begin a line
 
 
 def table(name, code, expect, setup, memory=()):
@@ -1012,7 +1024,19 @@ def test_timing(rng, count):
         a, b = run(text)
         assert b["C"][-1] - a["C"][-1] == late, "%s: %s %s" % (text, a, b)
         n += 1
-    print("PASS: timing, %d cases of loads and stores" % (n + 1))
+    # A line from the L2, at each clock of its RAMs: from the address operation to data. Another line of the same place in L1
+    # has taken it away before. The RAMs' clock runs free, so two results are possible or more
+    clocks = {}
+    for ratio, name in enumerate(("1/2", "2/5", "1/3", "2/3")):
+        for wait in range(12):
+            # MOV EAX, [EBX]; MOV EAX, [EAX+EBX+8000h]; MOV EAX, [EAX+EBX+10000h]; IMUL EAX, EAX ...; MOV EAX, [EAX+EBX]
+            code = h("8b03 8b841800800000 8b841800000100".replace(" ", "")) + h("0fafc0") * (wait % 6) + h("01c0") * (wait // 6) + h("8b0418")
+            out = second(b"".join([code]), setup, flags=ratio << 8)
+            s = out[len(code) - 3]
+            clocks.setdefault(name, set()).add(use(s))
+            n += 1
+    print("PASS: timing, %d cases of loads and stores; a load from the L2: %s clocks" % (
+        n + 1, ", ".join("%d to %d (RAMs at %s)" % (min(v), max(v), k) for k, v in clocks.items())))
 
 
 def identity(modes, big):
@@ -1076,6 +1100,31 @@ def test_sizes(rng, count):
     assert sorted(jumps([a, b, a + 64, b + 64], 3)[0]) == [a, a + 64, b, b + 64], "I-cache, ways"      # a miss brings the next line, too
     many = jumps([a, b, c], 3)[0]
     assert many == [a, b, c] * 3, "I-cache, three lines in two ways: %s" % many
+    # L2: 512 KB, two ways of 256 KB, the line used least recently goes. What it does not have comes from the system
+    def second_level(ranges, rounds, flags=0):
+        """Loops through (first address, lines). Returns the lines that the system was asked for in each round."""
+        code = b"\x31\xc0"
+        for x, n in ranges * rounds:                    # MOV EBX, x; ADD EBX, EAX, which is zero; MOV ECX, n; L: MOV EAX, [EBX]; ADD EBX, 64; DEC ECX; JNZ L
+            code += b"\xbb" + x.to_bytes(4, "little") + b"\x01\xc3\xb9" + n.to_bytes(4, "little") + bytes.fromhex("8b0383c3404975f8")
+        nonlocal cases
+        cases += 1
+        p = Program(M32 | TRACE | CALM | flags, 0x40000, 1)
+        p.memory = [(0x40000, code + UD)]
+        p.zero = sorted({i for x, n in ranges for i in range(x >> 12, x + 64 * n + 4095 >> 12)})
+        out = simulate([p])[0]
+        assert out.error is None and out.traps[-1][0] == 1, (out.error, out.traps)
+        return [e[4] for e in out.events if e[0] == "Y" and e[2] < 6 and any(x <= e[4] < x + 64 * n for x, n in ranges)]        # not wrong paths
+    line = lambda x, n: [x + 64 * i for i in range(n)]
+    a, b, c = 0x201000, 0x241000, 0x281000                  # the code is in sets 0 to 7, these begin in set 64
+    x, y = a + 0x8000, a + 0x10000                          # the same place in L1, another one here
+    each = lambda *x: [(y, 1) for y in x]
+    assert second_level(each(a, b, x, y, a, c, a, b), 1) == [a, b, x, y, c, b], "L2, replacement"
+    assert second_level(each(a, b, a, c, a), 1) == [a, b, c, a], "L2: it does not see what L1 has, and takes it away"
+    some = lambda *x: [y for z in x for y in line(z, 600)]
+    assert second_level([(a, 600), (b, 600)], 3) == some(a, b), "L2, two ways"
+    assert second_level([(a, 600), (b, 600), (c, 600)], 2) == some(a, b, c) * 2, "L2, three lines in two ways"
+    assert second_level([(a, 1536)], 2, L2_OFF) == line(a, 1536) * 2, "L2 off"
+    assert second_level([(a, 4032), (b, 4032)], 2) == line(a, 4032) + line(b, 4032), "L2, size"
     # TLBs. Each list is walked through twice; what counts is the second time
     small = lambda n: [0x400000 + 0x1040 * i for i in range(n)]
     page = lambda x: x & ~0xFFF
@@ -1157,6 +1206,11 @@ def test_aliases(rng, count):
 def test_types(rng, count):
     """Pages and ranges of all memory types."""
     random_part(rng, count, "types")
+
+
+def test_small(rng, count):
+    """All kinds of programs. For a simulator whose L2 has 16 sets: lines leave it all the time."""
+    random_part(rng, count, "small")
 
 
 def test_real(rng, count):

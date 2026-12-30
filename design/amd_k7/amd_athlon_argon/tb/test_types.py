@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of the type registers (OPT tables 15 to 17) and of the write buffers (OPT tables 9 and 10) by themselves.
 
-usage: test_types.py SIMULATOR SEED COUNT [part ...]       parts: registers page combine commands
+usage: test_types.py SIMULATOR SEED COUNT [part ...]       parts: registers page combine commands check
 """
 import random
 import subprocess
@@ -268,9 +268,16 @@ def test_commands(rng, count):
     print("PASS: commands, %d buffers, %d quadwords" % (len(bufs), n))
 
 
+def test_check(rng, count):
+    """Check bits of the L2: every wrong bit is corrected, every pair is found."""
+    out = simulate(["X %d" % max(count // 20, 10)])[0]
+    assert len(out) == 2, out
+    print("PASS: check, %s words with no, one or two wrong bits" % out[1])
+
+
 def main():
     seed, count = int(sys.argv[2]), int(sys.argv[3])
-    for part in sys.argv[4:] or "registers page combine commands".split():
+    for part in sys.argv[4:] or "registers page combine commands check".split():
         globals()["test_" + part](random.Random("%d %s" % (seed, part)), count)
 
 
