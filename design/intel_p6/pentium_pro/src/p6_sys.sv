@@ -22,7 +22,8 @@
 module p6_sys
     import p6_pkg::*;
 #(parameter bit POWER_ON = 0) (
-    output logic apic_en, pmi,
+    output mtrr_t mtrr,
+    output logic cache_disabled, apic_en, pmi,
     output logic [35:12] apic_page,
     input  logic mc_valid, mc_uc, mc_pcc,
     input  logic [2:0] mc_bank,
@@ -214,7 +215,8 @@ module p6_sys
     assign far_transfer = st == DONE && ev == 1 && rcode[9:7] == 3'b010 &&
                           sop inside {SY_JMPF, SY_CALLF, SY_RETF, SY_IRET};
     logic mc_pending, mc_shutdown, mc_take;
-    p6_msr u_msr (.apic_en, .apic_page, .pmi, .mc_valid, .mc_uc, .mc_pcc, .mc_bank, .mc_addr, .mc_code, .clk, .mce(cr4[6]),
+    assign cache_disabled = cr0[30];
+    p6_msr #(.POWER_ON(POWER_ON)) u_msr (.mtrr, .apic_en, .apic_page, .pmi, .mc_valid, .mc_uc, .mc_pcc, .mc_bank, .mc_addr, .mc_code, .clk, .mce(cr4[6]),
         .mc_pending, .mc_shutdown, .mc_take, .rst_n, .halted(st == HALT), .execute(st == START && !hw), .op(rcode),
         .eax, .ecx, .edx, .cpl, .tsd(cr4[2]), .pce(cr4[8]), .insns, .uops, .branches,
         .btf, .transfer(branch_taken || delivered || far_transfer),

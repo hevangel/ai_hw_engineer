@@ -14,6 +14,7 @@ module tb_mmu
     logic [1:0] d_v = 0, d_old = 0, d_hit, d_fault; logic [1:0][31:0] d_la = 0; logic [1:0][35:12] d_pa;
     logic wake; logic [31:0] i_cr2, d_cr2; logic [3:0] i_err, d_err;
     logic w_v, w_hi, w_ack = 0; logic [35:3] w_pa; logic [6:5] w_set; logic [31:0] w_exp; logic [63:0] w_d = 0;
+    logic [4:3] i_attr, w_attr; logic [1:0][4:3] d_attr;
     p6_mmu dut (.*);
 
     // ------------------------------------------------------------------

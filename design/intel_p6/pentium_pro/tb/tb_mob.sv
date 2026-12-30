@@ -40,6 +40,12 @@ module tb_mob;
     logic [35:5] ev_pa, sn_pa = 0; logic [255:0] ev_d, sn_d;
     // The page walker's port: see below
     logic [1:0] t_old; logic w_wr = 0; logic [7:0] w_be = 0; logic [63:0] w_wd = 0; logic w_v = 0, w_hi = 0, w_ack; logic [35:3] w_pa = 0; logic [6:5] w_set = 0; logic [31:0] w_exp = 0; logic [63:0] w_d;
+    logic [1:0][2:0] data_type = {2{MT_WB}};
+    logic direct_load, direct_store, direct_ack = 0;
+    logic [255:0] direct_data = 0, direct_wdata;
+    logic [35:5] direct_pa;
+    logic [31:0] direct_mask;
+    logic [2:0] direct_type;
     logic apic_en = 0, apic_ready = 0, apic_req, apic_write, apic_dword;
     logic [35:12] apic_page = 0;
     logic [11:0] apic_addr;

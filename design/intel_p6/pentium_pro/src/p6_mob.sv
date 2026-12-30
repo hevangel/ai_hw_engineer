@@ -15,6 +15,14 @@ module p6_mob
   parameter int MSHR = 4, parameter bit FORWARD = 1) (
     input  logic          clk, rst_n, cache_req, cache_wb,
     output logic          data_empty,
+    input  logic [1:0][2:0] data_type,
+    output logic          direct_load, direct_store,
+    input  logic          direct_ack,
+    input  logic [255:0]  direct_data,
+    output logic [35:5]   direct_pa,
+    output logic [31:0]   direct_mask,
+    output logic [255:0]  direct_wdata,
+    output logic [2:0]    direct_type,
     input  logic          apic_en, apic_ready,
     input  logic [35:12]  apic_page,
     output logic          apic_req, apic_write, apic_dword,
@@ -139,6 +147,7 @@ module p6_mob
         logic        tlb, go, part;              // address waits for translation, is to be dispatched again, second line
         logic [31:0] la;
         logic [35:5] pa0, pa1;
+        logic [2:0] type0, type1;
         logic [63:0] d;
     } sb_t;
     sb_t sb [SB_N];
@@ -269,6 +278,8 @@ module p6_mob
     assign apic_addr = apic_write ? sb[sh].la[11:0] : m2la[11:0];
     assign apic_dword = apic_write ? sb[sh].sz == 2 : lb[m2i].sz == 2;
     assign apic_wdata = sb[sh].d[31:0];
+    assign direct_load = l2v && xhit[0] && !xflt[0] && !apic_load && data_type[0] != MT_WB &&
+                         t_old[0] && !clear;
     // A store address that is in its own M2 is already visible
     function automatic logic known(input idx_t e);
         return sb[e].av || (s2ok && s2i == e && xhit[1] && !xflt[1]);
@@ -324,6 +335,10 @@ module p6_mob
             why = apic_read && apic_ready ? W_DONE : W_GO;
             fwd = 1; fwdd = {32'd0, apic_rdata};
         end
+        else if (l2v && data_type[0] != MT_WB) begin
+            why = direct_load && direct_ack ? W_DONE : W_GO;
+            fwd = 0; line = direct_data;
+        end
         else if (!seen) begin
             if (hit) fromcache = 1;
             else begin
@@ -372,6 +387,16 @@ module p6_mob
     logic cpart, cgo, cneed, chit, cw, cbank; logic [35:5] cpa; logic [31:0] cm; logic [255:0] cd; logic clast;
     assign apic_store = apic_en && sb[sh].pa0[35:12] == apic_page;
     assign apic_write = apic_store && sb[sh].v && sb[sh].senior && sb[sh].av && sb[sh].dv;
+    logic [2:0] store_type;
+    logic [63:0] load_mask;
+    assign store_type = cpart ? sb[sh].type1 : sb[sh].type0;
+    assign direct_store = !apic_store && store_type != MT_WB &&
+                          sb[sh].v && sb[sh].senior && sb[sh].av && sb[sh].dv;
+    assign load_mask = ((64'd1 << bytes(lb[m2i].sz)) - 1) << lb[m2i].la[4:0];
+    assign direct_pa = direct_store ? cpa : pa[35:5];
+    assign direct_mask = direct_store ? cm : m2part ? load_mask[63:32] : load_mask[31:0];
+    assign direct_type = direct_store ? store_type : data_type[0];
+    assign direct_wdata = cd;
     logic cfb;                                   // the line is on its way
     logic cnew;
     logic fdone; logic [1:0] fi;                 // a complete line goes into the cache
@@ -387,7 +412,7 @@ module p6_mob
         for (int w = 0; w < 2; w++) if (ms[cpa[11:5]][w] != I && tg[cpa[11:5]][w] == cpa[35:12]) begin
             cw = w[0]; chit = ms[cpa[11:5]][w] >= X;
         end
-        cgo = !apic_store && sb[sh].v && sb[sh].senior && sb[sh].av && sb[sh].dv;
+        cgo = store_type == MT_WB && !apic_store && sb[sh].v && sb[sh].senior && sb[sh].av && sb[sh].dv;
         // ASSUMPTION P8: banks are quadwords; a load in the same bank goes first
         cbank = 0;
         for (int b = 0; b < 32; b++) if (l2v && fromcache && cm[b] && b[4:3] == m2la[4:3]) cbank = 1;
@@ -404,7 +429,7 @@ module p6_mob
         fdirty = ms[fb[fi].pa[11:5]][fw] == M;
         fgo = fdone && !(fdirty && ew) && !sn_v;
         cneed = cgo && chit && !cbank && !fgo && !sn_v;
-        commit = (cneed && clast) || (apic_write && apic_ready);
+        commit = ((cneed || (direct_store && direct_ack)) && clast) || (apic_write && apic_ready);
     end
 
     // ------------------------------------------------------------------
@@ -516,6 +541,7 @@ module p6_mob
             if (!s2part) begin sb[s2i].la <= s2la; sb[s2i].split <= s2first; end
             if (!xhit[1]) sb[s2i].tlb <= 1;
             else begin
+                if (s2part) sb[s2i].type1 <= data_type[1]; else sb[s2i].type0 <= data_type[1];
                 if (s2part) sb[s2i].pa1 <= {t_pa[1], s2la[11:5]}; else sb[s2i].pa0 <= {t_pa[1], s2la[11:5]};
                 if (s2first && !xflt[1]) begin sb[s2i].part <= 1; sb[s2i].go <= 1; end
                 else begin
@@ -530,6 +556,7 @@ module p6_mob
         end
 
         // Commit
+        if (direct_store && direct_ack) cpart <= !clast;
         if (cneed) begin
             for (int b = 0; b < 32; b++) if (cm[b]) da[cpa[11:5]][cw][8*b +: 8] <= cd[8*b +: 8];
             ms[cpa[11:5]][cw] <= M; lru[cpa[11:5]] <= !cw;

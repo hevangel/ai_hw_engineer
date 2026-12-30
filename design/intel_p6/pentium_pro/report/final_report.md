@@ -321,3 +321,11 @@ interrupt and a performance-counter overflow. The handlers checked ISR
 state and EOI. The updated decoder sweep matched 1,175,809 micro-ops for
 643,840 instructions. The reset ROM, lint and generic synthesis of the
 APIC, MSR, MOB, system, front-end and wrapper logic passed.
+
+### Memory type registers
+
+The BUS=1 build passed 147 self-checking programs, including 15 new
+memory-type cases. Those 15 also passed with randomized grants. The
+register bench covered all 88 fixed ranges, eight variable pairs and
+page cache controls. The reset ROM verified that MTRRs start disabled
+and configured write-back memory before entering protected mode.

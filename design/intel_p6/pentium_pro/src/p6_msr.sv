@@ -2,7 +2,8 @@
 // A serializing operation samples all source registers before writeback.
 module p6_msr
     import p6_pkg::*;
-(
+#(parameter bit POWER_ON = 0) (
+    output mtrr_t mtrr,
     input  logic mc_valid, mc_uc, mc_pcc,
     input  logic [2:0] mc_bank,
     input  logic [35:0] mc_addr,
@@ -58,6 +59,11 @@ module p6_msr
             int_from <= 0; int_to <= 0;
         end
     end
+    logic mt_selected, mt_invalid;
+    logic [63:0] mt_value;
+    p6_mtrr #(.POWER_ON(POWER_ON)) ranges (.clk, .rst_n, .index(ecx), .data({edx, eax}),
+        .writing(op == V_WRMSR), .commit_wr(wr), .selected(mt_selected), .invalid(mt_invalid),
+        .value(mt_value), .cfg(mtrr));
     logic mc_selected, mc_invalid;
     logic [63:0] mc_value;
     p6_mca mca (.clk, .rst_n, .mce, .mc_take, .mc_pending, .mc_shutdown,
@@ -71,7 +77,7 @@ module p6_msr
             V_CPUID: case (eax)
                 0: result = {32'h756e6547, 32'h49656e69, 32'h6c65746e, 32'd2};
                 // Family 6 model 1 stepping 7. Advertise implemented facilities.
-                1: result = {32'd0, 32'h0000e1f9 | (apic_en ? 32'h200 : 32'd0), 32'd0, 32'h617};
+                1: result = {32'd0, 32'h0000f1f9 | (apic_en ? 32'h200 : 32'd0), 32'd0, 32'h617};
                 default: result = {32'd0, 32'h00420a06, 32'd0, 32'h03020101};
             endcase
             V_RDTSC: begin rd = tsc; gp = tsd && cpl != 0; end
@@ -100,7 +106,8 @@ module p6_msr
                         rd = {32'b0, sel[ecx[0]]};
                         if (op == V_WRMSR && (edx != 0 || (ecx[0] && eax[22]))) gp = 1;
                     end
-                    default: begin rd = mc_value; gp |= !mc_selected || mc_invalid; end
+                    default: if (mt_selected) begin rd = mt_value; gp |= mt_invalid; end
+                             else begin rd = mc_value; gp |= !mc_selected || mc_invalid; end
                 endcase
             end
             default: ;

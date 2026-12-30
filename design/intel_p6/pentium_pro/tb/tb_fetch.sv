@@ -8,6 +8,7 @@ module tb_fetch;
     logic [31:0] go_la = 0, bp_la, t_la, la1;
     logic bp_req, bp_use, bp_hit, t_v, t_hit = 0, t_fault, ic_v, ic_hit = 0;
     logic [3:0] bp_off; logic [31:0] bp_tgt; logic [15:0] bp_known; rsp_t bp_rsp, bp_rsp_b;
+    logic [4:3] t_attr = 0, ic_attr;
     logic [35:12] t_pa; logic [35:4] ic_pa; logic [127:0] ic_d;
     insn_t [2:0] x; logic [1:0] x_n, x_room = 0;
     logic empty;

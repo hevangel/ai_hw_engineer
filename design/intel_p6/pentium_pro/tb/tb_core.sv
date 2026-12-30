@@ -2,6 +2,15 @@
 module tb_core
     import p6_pkg::*;
 #(parameter bit BP = 1, parameter int DECODERS = 3, parameter bit INORDER = 0, parameter int MSHR = 4, parameter bit FORWARD = 1, parameter bit L2 = 1, parameter bit BUS = 0, parameter int IOQ = 4) (
+    // Non-allocating memory cycle. The agent supplies the addressed bytes
+    // and accepts masked writes only in a clock with nc_v and nc_grant.
+    output logic nc_v, nc_write,
+    output logic [2:0] nc_type,
+    output logic [35:5] nc_pa,
+    output logic [31:0] nc_be,
+    output logic [255:0] nc_wdata,
+    input  logic nc_grant,
+    input  logic [255:0] nc_rdata,
     input  logic          clk, rst_n,
     input  logic          mode32,
     input  logic [31:0]   base, rst_eip,

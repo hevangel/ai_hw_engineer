@@ -32,6 +32,8 @@ module p6_fetch
     output logic          t_v,
     output logic [31:0]   t_la,
     input  logic          t_hit, t_fault,
+    input  logic [4:3]    t_attr,
+    output logic [4:3]    ic_attr,
     input  logic [35:12]  t_pa,
     // Instruction cache, in IFU1
     output logic          ic_v,
@@ -222,7 +224,7 @@ module p6_fetch
         if (go3) begin c[n] <= ch; n = n + 2'd1; v2 <= 0; end
         cn <= n;
         if (go2) begin
-            v1 <= 0; v2 <= 1; m2 <= in; pa2 <= t_pa;
+            v1 <= 0; v2 <= 1; m2 <= in; pa2 <= t_pa; ic_attr <= t_attr;
             if (np != 0) np <= np - 2'd1;
         end
         if (go1) begin v1 <= 1; la1 <= pc; pc <= {pc[31:4] + 28'd1, 4'b0}; end

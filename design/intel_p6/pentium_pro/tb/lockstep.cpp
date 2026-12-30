@@ -211,7 +211,17 @@ int main(int argc, char **argv) {
         if (!ib && !iq.empty() && iq.front().due <= clk) { ic = iq.front(); iq.pop_front(); ib = 4; }
         if (ib) { t->irs_v = 1; t->irs_chunk = ((ic.pa >> 3) & 3) ^ (4 - ib); memcpy(&t->irs_d, &mem[(ic.pa & (SIZE - 32)) + 8 * t->irs_chunk], 8); ib--; }
         t->rq_ready = !rnd || rng() % 4; t->irq_ready = !rnd || rng() % 4; t->ev_ready = !rnd || rng() % 4;
+        t->nc_grant = !rnd || rng() % 4;
         t->eval();
+        if (t->rst_n && t->nc_v && t->nc_grant) {
+            auto *line = &mem[(t->nc_pa << 5) & (SIZE - 1)];
+            memcpy(&t->nc_rdata, line, 32);
+            t->eval();
+            if (t->nc_write) for (unsigned j = 0; j < 32; ++j)
+                if ((t->nc_be >> j) & 1) line[j] = ((const unsigned char *)&t->nc_wdata)[j];
+            if (verbose) printf("direct %u %c %llx %08x\n", t->nc_type, t->nc_write ? 'W' : 'R',
+                                (unsigned long long)t->nc_pa << 5, t->nc_be);
+        }
         if (t->rst_n) {
             if (t->rq_v && t->rq_ready) { dq.push_back({t->rq_id, t->rq_pa, clk + wait()}); miss++; touched.insert(t->rq_pa >> 5); }
             if (t->irq_v && t->irq_ready) { iq.push_back({0, t->irq_pa, clk + wait()}); imiss++; }

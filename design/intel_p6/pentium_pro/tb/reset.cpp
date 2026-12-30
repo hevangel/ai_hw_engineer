@@ -13,7 +13,7 @@ int main(int argc, char **argv) {
     Vp6_chip t;
     struct Read { unsigned id, addr, due, beat; };
     std::deque<Read> reads;
-    unsigned step = 0, requests = 0;
+    unsigned step = 0, requests = 0, direct = 0;
     t.intr = t.nmi = t.intr_vec = t.snoop = t.invalidate = t.snoop_pa = 0;
     t.apic_id = t.tx_status = t.rr_valid = t.rr_data = t.rx_valid = t.rx_msg = 0;
     t.tx_ready = 1;
@@ -33,9 +33,17 @@ int main(int argc, char **argv) {
             std::memcpy(&t.data_in, &rom[(r.addr ^ (8 * r.beat)) & (rom.size()-1)], 8);
             if (++r.beat == 4) reads.pop_front();
         }
+        t.nc_grant = c % 3 != 0;
         t.eval();
+        if (t.rst_n && t.nc_v && t.nc_grant) {
+            if (t.nc_write || t.nc_type != 0 || !t.nc_be) return 1;
+            if (!direct && (t.nc_pa != (0xfffffff0u >> 5) || t.nc_be != 0xffff0000)) return 1;
+            ++direct;
+            std::memcpy(&t.nc_rdata, &rom[(t.nc_pa << 5) & (rom.size()-1)], 32);
+            t.eval();
+        }
         if (t.rst_n && t.req && t.grant) {
-            if (!requests && (t.pa >> 2) != (0xfffffff0u >> 5)) {
+            if (!direct) {
                 std::printf("FAIL: reset line %llx\n", (unsigned long long)t.pa << 3);
                 return 1;
             }
@@ -53,9 +61,9 @@ int main(int argc, char **argv) {
             ++step;
         }
         if (t.halted) {
-            bool ok = step == 4 && t.vector == 0x200;
-            std::printf("%s: reset through protected mode, %u transfers, %u reads, vector %x EIP %x, %u clocks\n",
-                        ok ? "PASS" : "FAIL", step, requests, t.vector, t.vector_eip, c);
+            bool ok = direct && requests && step == 4 && t.vector == 0x200;
+            std::printf("%s: reset through protected mode, %u transfers, %u line reads, %u direct reads, vector %x EIP %x, %u clocks\n",
+                        ok ? "PASS" : "FAIL", step, requests, direct, t.vector, t.vector_eip, c);
             return !ok;
         }
         t.clk = 1;

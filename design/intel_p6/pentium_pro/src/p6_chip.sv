@@ -3,6 +3,15 @@
 module p6_chip
     import p6_pkg::*;
 #(parameter int L2_KB = 256, parameter int IOQ = 4) (
+    // Non-allocating memory cycle. The agent supplies the addressed bytes
+    // and accepts masked writes only in a clock with nc_v and nc_grant.
+    output logic nc_v, nc_write,
+    output logic [2:0] nc_type,
+    output logic [35:5] nc_pa,
+    output logic [31:0] nc_be,
+    output logic [255:0] nc_wdata,
+    input  logic nc_grant,
+    input  logic [255:0] nc_rdata,
     input  logic [3:0] apic_id,
     output logic tx_valid, rx_hit, rx_retry, rx_focus, apic_smi, apic_init,
     output apic_msg_t tx_msg,

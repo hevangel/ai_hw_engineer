@@ -420,3 +420,21 @@ register accesses. The timer prescaler counts core clocks. Until software
 enables the APIC through SVR, the external pins deliver INTR and NMI
 directly. INIT and SMI requests are exported to the package. Multiprocessor
 startup and system management mode remain unverified.
+
+### Memory types and physical access
+
+The MTRR registers cover 88 fixed subranges below 1 MiB and eight variable
+ranges with 36-bit physical addresses (V3 11.11). The TLBs retain leaf
+PCD/PWT bits. Walks use the attributes of the referencing entry or CR3.
+The core combines these bits with the physical memory type (V3 Table 11-4).
+The package starts with MTRRs disabled. The program bench starts after
+firmware setup with WB as the default. Software has to flush cached data
+and translations when changing active mappings.
+
+WB requests use the cache hierarchy. Other requests use a separate
+32-byte port with a byte mask. The agent supplies the addressed data
+and accepts masked writes on a clock with both nc_v and nc_grant.
+Priority runs from retired stores through walker/system accesses, data
+loads at the ROB head and finally instruction reads. Page marking reads
+the original word before updating it on that grant. CR0.CD conservatively
+bypasses the caches. The port models transactions and omits pin timing.

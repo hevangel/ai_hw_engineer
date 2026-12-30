@@ -8,6 +8,8 @@ module p6_tlb #(parameter int SETS = 16, parameter int WAYS = 4, parameter int P
     input  logic [PORTS-1:0][31:12] la,
     output logic [PORTS-1:0]        hit, us, rw, d,
     output logic [PORTS-1:0][35:12] pa,
+    output logic [PORTS-1:0][4:3]   attr,
+    input  logic [4:3]              fill_attr,
     input  logic                    fill,
     input  logic [31:12]            fill_la,
     input  logic [35:12]            fill_pa,
@@ -20,6 +22,7 @@ module p6_tlb #(parameter int SETS = 16, parameter int WAYS = 4, parameter int P
     localparam int SW = SETS > 1 ? $clog2(SETS) : 1, WW = $clog2(WAYS);
     typedef struct packed {
         logic         g, us, rw, d;
+        logic [4:3]   attr;
         logic [31:12] tag;
         logic [35:12] pa;
     } ent_t;
@@ -40,9 +43,9 @@ module p6_tlb #(parameter int SETS = 16, parameter int WAYS = 4, parameter int P
     always_comb for (int p = 0; p < PORTS; p++) begin
         logic [SW-1:0] s;
         s = set_of(la[p]);
-        hit[p] = 0; us[p] = 0; rw[p] = 0; d[p] = 0; pa[p] = '0;
+        hit[p] = 0; us[p] = 0; rw[p] = 0; d[p] = 0; pa[p] = '0; attr[p] = 0;
         for (int w = 0; w < WAYS; w++) if (v[s][w] && same(e[s][w].tag, la[p])) begin
-            hit[p] = 1; us[p] = e[s][w].us; rw[p] = e[s][w].rw; d[p] = e[s][w].d; pa[p] = e[s][w].pa;
+            hit[p] = 1; us[p] = e[s][w].us; rw[p] = e[s][w].rw; d[p] = e[s][w].d; pa[p] = e[s][w].pa; attr[p] = e[s][w].attr;
             // The part of the address inside a large page passes unchanged
             if (LARGE) begin
                 pa[p][20:12] = la[p][20:12];
@@ -63,7 +66,7 @@ module p6_tlb #(parameter int SETS = 16, parameter int WAYS = 4, parameter int P
 
     always_ff @(posedge clk) begin
         if (fill) begin
-            e[fs][fw] <= '{g: fill_g, us: fill_us, rw: fill_rw, d: fill_d, tag: fill_la, pa: fill_pa};
+            e[fs][fw] <= '{attr: fill_attr, g: fill_g, us: fill_us, rw: fill_rw, d: fill_d, tag: fill_la, pa: fill_pa};
             v[fs][fw] <= 1;
             if (fw == rr[fs] && &v[fs]) rr[fs] <= rr[fs] + 1'b1;
         end

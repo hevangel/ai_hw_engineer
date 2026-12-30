@@ -7,6 +7,15 @@ module p6_core
     import p6_pkg::*;
 #(parameter bit BP = 1, parameter int DECODERS = 3, parameter int ROB_N = 40, parameter int RS_N = 20, parameter bit INORDER = 0,
   parameter int MSHR = 4, parameter bit FORWARD = 1, parameter bit POWER_ON = 0) (
+    // Non-allocating memory cycle. The agent supplies the addressed bytes
+    // and accepts masked writes only in a clock with nc_v and nc_grant.
+    output logic nc_v, nc_write,
+    output logic [2:0] nc_type,
+    output logic [35:5] nc_pa,
+    output logic [31:0] nc_be,
+    output logic [255:0] nc_wdata,
+    input  logic nc_grant,
+    input  logic [255:0] nc_rdata,
     input  logic [3:0] apic_id,
     output logic tx_valid, rx_hit, rx_retry, rx_focus, apic_smi, apic_init,
     output apic_msg_t tx_msg,
@@ -121,12 +130,56 @@ module p6_core
     logic fetch_wait, cache_hit;
     logic cache_req, data_empty, code_empty;
     assign l2_flush = cache_req && data_empty && code_empty;
-    assign ic_hit = cache_hit && !fetch_wait;
+    logic [1:0] mm_v, mm_old, mm_hit, mm_fault; logic [1:0][31:0] mm_la;
+    mtrr_t mtrr;
+    logic cache_disabled;
+    logic [4:3] i_attr, ic_attr, w_attr, sys_attr;
+    logic [1:0][4:3] d_attr;
+    logic [1:0][2:0] data_type;
+    logic [2:0] code_type, walk_type, direct_type;
+    logic [127:0] cached_code;
+    logic direct_load, direct_store, direct_ack, direct_fetch, direct_walk, walk_cached_ack;
+    logic [35:5] direct_pa;
+    logic [31:0] direct_mask;
+    logic [255:0] direct_wdata;
+    logic [63:0] cached_walk, direct_word, marked_word;
+    logic [31:0] old_entry;
+    logic mark;
+    for (genvar i = 0; i < 2; i++) begin : g_type
+        assign data_type[i] = cache_disabled ? MT_UC : memory_type(mtrr, t_pa[i], d_attr[i]);
+    end
+    always_ff @(posedge clk) if (sm_v && mm_hit[sm_wr]) sys_attr <= d_attr[sm_wr];
+    assign code_type = cache_disabled ? MT_UC : memory_type(mtrr, ic_pa[35:12], ic_attr);
+    assign walk_type = cache_disabled ? MT_UC : memory_type(mtrr, cw_pa[35:12], w_v ? w_attr : sys_attr);
+    assign direct_fetch = ic_v && !fetch_wait && code_type != MT_WB;
+    assign direct_walk = cw_v && walk_type != MT_WB;
+    // Retired stores before table walks, then head loads, then fetch.
+    // Accessed/dirty updates read the old word and conditionally replace
+    // it during the same grant, using the same comparison as the MOB.
+    assign nc_v = direct_store || direct_walk || direct_load || direct_fetch;
+    assign nc_type = direct_store ? direct_type : direct_walk ? walk_type : direct_load ? direct_type : code_type;
+    assign nc_pa = direct_store ? direct_pa : direct_walk ? cw_pa[35:5] : direct_load ? direct_pa : ic_pa[35:5];
+    assign nc_be = direct_store ? direct_mask :
+                   direct_walk ? 32'(w_v ? 8'hff : sc_be) << {cw_pa[4:3], 3'b0} :
+                   direct_load ? direct_mask : ic_pa[4] ? 32'hffff0000 : 32'hffff;
+    assign direct_word = nc_rdata[{cw_pa[4:3], 6'b0} +: 64];
+    assign old_entry = w_hi ? direct_word[63:32] : direct_word[31:0];
+    assign mark = |cw_set && (old_entry & ~32'h60) == (w_exp & ~32'h60);
+    assign nc_write = direct_store || (direct_walk && (cw_wr || mark));
+    assign marked_word = direct_word | (64'(cw_set) << (w_hi ? 37 : 5));
+    assign nc_wdata = direct_store ? direct_wdata :
+                       256'(cw_wr ? sc_wd : marked_word) << {cw_pa[4:3], 6'b0};
+    assign direct_ack = nc_grant && (direct_store || !direct_walk);
+    assign cw_ack = direct_walk ? nc_grant && !direct_store : walk_cached_ack;
+    assign w_d = direct_walk ? direct_word : cached_walk;
+    assign ic_hit = code_type == MT_WB ? cache_hit && !fetch_wait :
+                    direct_fetch && nc_grant && !direct_walk && !direct_load && !direct_store;
+    assign ic_d = code_type == MT_WB ? cached_code : nc_rdata[{ic_pa[4], 7'b0} +: 128];
     insn_t [2:0] x; logic [1:0] x_n, x_room;
     p6_fetch #(.BP(BP)) u_fetch (.clk, .rst_n, .d32(sys.cs32), .go(go || dgo), .go_la(go ? go_la : dgo_la), .stop(fault || at_boundary || stopped || (sbusy && !sgo)),
         .bp_req, .bp_use, .bp_la, .bp_hit, .bp_off, .bp_tgt, .bp_known, .bp_rsp, .bp_rsp_b,
-        .t_v(it_v), .t_la(it_la), .t_hit(it_hit), .t_fault(it_fault), .t_pa(it_pa), .ic_v, .ic_pa, .ic_hit, .ic_d, .x, .x_n, .x_room, .empty(fetch_empty));
-    p6_icache u_icache (.clk, .rst_n, .cache_req, .code_empty, .v(ic_v && !fetch_wait), .pa(ic_pa), .hit(cache_hit), .d(ic_d), .rq_v(irq_v), .rq_pa(irq_pa), .rq_ready(irq_ready),
+        .t_v(it_v), .t_la(it_la), .t_hit(it_hit), .t_fault(it_fault), .t_pa(it_pa), .t_attr(i_attr), .ic_attr, .ic_v, .ic_pa, .ic_hit, .ic_d, .x, .x_n, .x_room, .empty(fetch_empty));
+    p6_icache u_icache (.clk, .rst_n, .cache_req, .code_empty, .v(ic_v && !fetch_wait && code_type == MT_WB), .pa(ic_pa), .hit(cache_hit), .d(cached_code), .rq_v(irq_v), .rq_pa(irq_pa), .rq_ready(irq_ready),
         .rs_v(irs_v), .rs_chunk(irs_chunk), .rs_d(irs_d), .inv((sn_v && sn_inv) || iinv_v), .inv_pa(iinv_v ? iinv_pa : sn_pa));
 
     uop_t [2:0] q; logic [1:0] q_n, q_pop;
@@ -257,10 +310,11 @@ module p6_core
         .intr(apic_intr), .extint, .vector(apic_vec), .ack(apic_ack), .nmi(apic_nmi),
         .smi(apic_smi), .init_out(apic_init), .tx_valid, .tx_msg, .tx_ready, .tx_status,
         .rr_valid, .rr_data, .rx_valid, .rx_msg, .rx_hit, .rx_retry, .rx_focus, .apr, .rx_rdata);
-    p6_mob #(.ROB_N(ROB_N), .MSHR(MSHR), .FORWARD(FORWARD)) u_mob (.clk, .rst_n, .apic_en, .apic_ready, .apic_page, .apic_req, .apic_write, .apic_dword, .apic_addr, .apic_wdata, .apic_rdata, .cache_req, .cache_wb, .data_empty, .fetch_v(ic_v), .fetch_reset(refetch || sgo), .fetch_line(ic_pa[35:5]), .fetch_wait, .code_store, .al_u(q), .al_n(q_pop), .tail, .lb_room, .sb_room,
+    p6_mob #(.ROB_N(ROB_N), .MSHR(MSHR), .FORWARD(FORWARD)) u_mob (.data_type, .direct_load, .direct_store, .direct_ack, .direct_data(nc_rdata),
+        .direct_pa, .direct_mask, .direct_wdata, .direct_type, .clk, .rst_n, .apic_en, .apic_ready, .apic_page, .apic_req, .apic_write, .apic_dword, .apic_addr, .apic_wdata, .apic_rdata, .cache_req, .cache_wb, .data_empty, .fetch_v(ic_v), .fetch_reset(refetch || sgo), .fetch_line(ic_pa[35:5]), .fetch_wait, .code_store, .al_u(q), .al_n(q_pop), .tail, .lb_room, .sb_room,
         .ld_ready(ready[2]), .sta_ready(ready[3]), .ld_v(e2.v), .ld_tag(e2.tag), .ld_la(agu(e2)), .sta_v(e3.v), .sta_tag(e3.tag), .sta_la(agu(e3)),
         .std_v(e4.v), .std_tag(e4.tag), .std_d(e4.b[63:0]), .t_v, .t_la, .t_hit, .t_fault,
-        .t_pa, .t_wake, .seg_bad, .t_old, .w_v(cw_v), .w_pa(cw_pa), .w_hi, .w_set(cw_set), .w_exp, .w_ack(cw_ack), .w_d,
+        .t_pa, .t_wake, .seg_bad, .t_old, .w_v(cw_v && !direct_walk), .w_pa(cw_pa), .w_hi, .w_set(cw_set), .w_exp, .w_ack(walk_cached_ack), .w_d(cached_walk),
         .w_wr(cw_wr), .w_be(sc_be), .w_wd(sc_wd), .ld_wb(load_result), .sta_fin(fin_v[0]), .std_fin(fin_v[1]), .sta_fault(store_fault),
         .sta_ftag(fin_tag[0]), .std_ftag(fin_tag[1]), .rt_v, .rt_tag, .head, .restart, .clear, .restart_tag, .nuke, .nuke_tag, .sb_empty,
         .rq_v, .rq_id, .rq_pa, .rq_own, .rq_ready, .rs_v, .rs_id, .rs_chunk, .rs_d, .rs_shared, .ev_v, .ev_pa, .ev_d, .ev_ready,
@@ -279,12 +333,11 @@ module p6_core
 
     // Instruction fetch is the oldest when nothing is left in the machine.
     // The system unit uses the data ports
-    logic [1:0] mm_v, mm_old, mm_hit, mm_fault; logic [1:0][31:0] mm_la;
     assign mm_v = sbusy ? {sm_v && sm_wr, sm_v && !sm_wr} : t_v;
     assign mm_la = sbusy ? {sm_la, sm_la} : t_la;
     assign mm_old = sbusy ? 2'b11 : t_old;
     assign t_hit = mm_hit; assign t_fault = mm_fault;
-    p6_mmu u_mmu (.clk, .rst_n, .sys, .flush(sflush), .flush_all(sflush_all), .inv(sinv), .inv_la(sinv_la), .drop(clear || go || dgo),
+    p6_mmu u_mmu (.i_attr, .d_attr, .w_attr, .clk, .rst_n, .sys, .flush(sflush), .flush_all(sflush_all), .inv(sinv), .inv_la(sinv_la), .drop(clear || go || dgo),
         .forget(sabort), .sup(sbusy && sm_sup),
         .i_v(it_v), .i_la(it_la), .i_old(!sbusy && empty && front_empty && fetch_empty && sb_empty), .i_hit(it_hit), .i_fault(it_fault), .i_pa(it_pa),
         .d_v(mm_v), .d_la(mm_la), .d_old(mm_old), .d_hit(mm_hit), .d_fault(mm_fault), .d_pa(t_pa), .wake(t_wake),
@@ -311,7 +364,7 @@ module p6_core
     assign retired = insns != 0;
     logic kind_sy;                               // p6_sys takes it
     assign kind_sy = fault && (sys.pe || !sys.cs32 || (code[9:8] == 2'b01 && code[7:0] != 0));
-    p6_sys #(.POWER_ON(POWER_ON)) u_sys (.check_alignment, .mc_valid, .mc_uc, .mc_pcc, .mc_bank, .mc_addr, .mc_code, .clk, .rst_n, .cache_req, .cache_wb, .cache_done, .rst_sys, .sys, .apic_en, .apic_page, .pmi,
+    p6_sys #(.POWER_ON(POWER_ON)) u_sys (.mtrr, .cache_disabled, .check_alignment, .mc_valid, .mc_uc, .mc_pcc, .mc_bank, .mc_addr, .mc_code, .clk, .rst_n, .cache_req, .cache_wb, .cache_done, .rst_sys, .sys, .apic_en, .apic_page, .pmi,
         .intr(apic_en && sw_enabled ? extint || apic_intr : intr), .intr_vec(local_irq ? apic_vec : intr_vec),
         .nmi(apic_en && sw_enabled ? apic_nmi : nmi), .inta(cpu_ack), .hold, .head_eip, .branch_taken, .branch_target, .dr, .data_ctrl, .data_enabled, .data_match, .io_v, .io_write, .io_port, .io_size, .io_wdata, .io_ready, .io_rdata, .port_imm(rt_u[0].imm[17:10]), .take(at_boundary), .retired, .shadow, .halted_if0, .fault, .code, .f_err(ferr), .f_cr2(fcr2), .eip(rt_u[0].eip), .next(rt_u[0].next), .dst(rt_u[0].d.r), .oseg(rt_u[0].seg), .osz(rt_u[0].d.sz), .t1(st1), .reg_w16(sw16),
         .sb_empty, .fp_ip_we, .fp_dp_we, .fp_ip, .fp_dp, .fp_op, .fp_seg, .fsw, .fps, .a16(rt_u[0].a16), .fsel, .fpwe, .fpd, .frd, .fsw_we, .fsw_d, .fps_we, .fps_top, .fps_empty, .fsw_clex, .fsw_init, .df, .eax(sy_eax), .ecx(sy_ecx), .edx(sy_edx), .esi(sy_esi), .edi(sy_edi), .ebx(sy_ebx), .ebp(sy_ebp), .insns, .uops, .branches, .esp(sesp), .t0(st0), .af(saf), .reg_we(swe), .reg_r(sreg_r), .reg_d(sreg_d), .fl_we(sfl), .fl(sfl_d), .df_d(sdf),

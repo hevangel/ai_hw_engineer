@@ -16,7 +16,7 @@ and segment registers load in real and protected mode. Real-mode interrupts and 
 Directed tests cover call gates, the LDT, code limits, virtual-8086 entry and interrupts,
 self-modifying code with L2, x87 exceptions, packed BCD and transcendental instructions.
 The optional bus model supports retries and deferred replies. Hardware task switches
-support 16-bit and 32-bit TSS layouts. The local APIC uses a message interface. Pin-level bus timing remains open. PC boot is unverified.
+support 16-bit and 32-bit TSS layouts. The local APIC uses a message interface. MTRRs and page attributes select the memory type. Pin-level bus timing remains open. PC boot is unverified.
 
 Run `scripts/run_reset.sh` for the package test. It maps a one-MiB test ROM
 at the reset vector and observes the external memory and I/O handshakes.

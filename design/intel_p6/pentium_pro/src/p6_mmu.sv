@@ -48,6 +48,8 @@ module p6_mmu
     // Page table entries in the data cache: the quadword at w_pa. With `w_set`
     // bits are set in its low or high (`w_hi`) half, if that half still is
     // `w_exp` apart from the accessed and dirty bits
+    output logic [4:3]    i_attr, w_attr,
+    output logic [1:0][4:3] d_attr,
     output logic          w_v,
     output logic [35:3]   w_pa,
     output logic          w_hi,
@@ -64,6 +66,8 @@ module p6_mmu
     // pages, all four-way
     logic fill, fill_i, fill_large, fill_g, fill_us, fill_rw, fill_d;
     logic [31:12] fill_la; logic [35:12] fill_pa;
+    logic [4:3] fill_attr, is_attr, il_attr;
+    logic [1:0][4:3] ds_attr, dl_attr;
     logic is_h, is_us, is_rw, il_h, il_us, il_rw;
     logic [35:12] is_pa, il_pa;
     logic [1:0] ds_h, ds_us, ds_rw, ds_d, dl_h, dl_us, dl_rw, dl_d;
@@ -71,13 +75,13 @@ module p6_mmu
     logic [1:0][31:12] dvp;
     assign dvp = {d_la[1][31:12], d_la[0][31:12]};
     /* verilator lint_off PINCONNECTEMPTY */
-    p6_tlb #(.SETS(16), .WAYS(4)) u_is (.clk, .rst_n, .pae, .la(i_la[31:12]), .hit(is_h), .us(is_us), .rw(is_rw), .d(), .pa(is_pa),
+    p6_tlb #(.SETS(16), .WAYS(4)) u_is (.clk, .rst_n, .pae, .la(i_la[31:12]), .hit(is_h), .us(is_us), .rw(is_rw), .d(), .pa(is_pa), .attr(is_attr), .fill_attr,
         .fill(fill && fill_i && !fill_large), .fill_la, .fill_pa, .fill_g, .fill_us, .fill_rw, .fill_d, .flush, .flush_all, .inv, .inv_la(inv_la[31:12]));
-    p6_tlb #(.SETS(1), .WAYS(4), .LARGE(1)) u_il (.clk, .rst_n, .pae, .la(i_la[31:12]), .hit(il_h), .us(il_us), .rw(il_rw), .d(), .pa(il_pa),
+    p6_tlb #(.SETS(1), .WAYS(4), .LARGE(1)) u_il (.clk, .rst_n, .pae, .la(i_la[31:12]), .hit(il_h), .us(il_us), .rw(il_rw), .d(), .pa(il_pa), .attr(il_attr), .fill_attr,
         .fill(fill && fill_i && fill_large), .fill_la, .fill_pa, .fill_g, .fill_us, .fill_rw, .fill_d, .flush, .flush_all, .inv, .inv_la(inv_la[31:12]));
-    p6_tlb #(.SETS(16), .WAYS(4), .PORTS(2)) u_ds (.clk, .rst_n, .pae, .la(dvp), .hit(ds_h), .us(ds_us), .rw(ds_rw), .d(ds_d), .pa(ds_pa),
+    p6_tlb #(.SETS(16), .WAYS(4), .PORTS(2)) u_ds (.clk, .rst_n, .pae, .la(dvp), .hit(ds_h), .us(ds_us), .rw(ds_rw), .d(ds_d), .pa(ds_pa), .attr(ds_attr), .fill_attr,
         .fill(fill && !fill_i && !fill_large), .fill_la, .fill_pa, .fill_g, .fill_us, .fill_rw, .fill_d, .flush, .flush_all, .inv, .inv_la(inv_la[31:12]));
-    p6_tlb #(.SETS(2), .WAYS(4), .PORTS(2), .LARGE(1)) u_dl (.clk, .rst_n, .pae, .la(dvp), .hit(dl_h), .us(dl_us), .rw(dl_rw), .d(dl_d), .pa(dl_pa),
+    p6_tlb #(.SETS(2), .WAYS(4), .PORTS(2), .LARGE(1)) u_dl (.clk, .rst_n, .pae, .la(dvp), .hit(dl_h), .us(dl_us), .rw(dl_rw), .d(dl_d), .pa(dl_pa), .attr(dl_attr), .fill_attr,
         .fill(fill && !fill_i && fill_large), .fill_la, .fill_pa, .fill_g, .fill_us, .fill_rw, .fill_d, .flush, .flush_all, .inv, .inv_la(inv_la[31:12]));
     /* verilator lint_on PINCONNECTEMPTY */
 
@@ -91,6 +95,7 @@ module p6_mmu
 
     logic iok;
     always_comb begin
+        i_attr = !pg ? 0 : is_h ? is_attr : il_attr;
         iok = (is_h && allowed(is_us, is_rw, 0)) || (il_h && allowed(il_us, il_rw, 0));
         i_hit = !pg || iok; i_fault = 0; i_pa = !pg ? {4'b0, i_la[31:12]} : is_h ? is_pa : il_pa;
         if (pg && ifv && i_old && ifp == i_la[31:12]) begin i_hit = 1; i_fault = 1; end
@@ -99,6 +104,7 @@ module p6_mmu
             wr = k != 0;
             d_hit[k] = !pg || (ds_h[k] && allowed(ds_us[k], ds_rw[k], wr) && (!wr || ds_d[k])) ||
                               (dl_h[k] && allowed(dl_us[k], dl_rw[k], wr) && (!wr || dl_d[k]));
+            d_attr[k] = !pg ? 0 : ds_h[k] ? ds_attr[k] : dl_attr[k];
             d_pa[k] = !pg ? {4'b0, d_la[k][31:12]} : ds_h[k] ? ds_pa[k] : dl_pa[k];
             d_fault[k] = 0;
             if (pg && dfv && dfk == wr && d_old[k] && dfp == d_la[k][31:12]) begin d_hit[k] = 1; d_fault[k] = 1; end
@@ -216,6 +222,9 @@ module p6_mmu
         else fill_pa = {4'b0, pde[31:22], 10'b0};
     end
     assign fill_us = us; assign fill_rw = rw;
+    assign fill_attr = leaf[4:3];
+    assign w_attr = st == W_PTE || st == W_MARK ? pde[4:3] :
+                    pae && (st == W_PDE || st == W_MARKD) ? pdpte[la[31:30]][4:3] : sys.cr3[4:3];
     assign fill_d = leaf[6] || wr;
     assign fill_g = sys.pge && leaf[8];
 

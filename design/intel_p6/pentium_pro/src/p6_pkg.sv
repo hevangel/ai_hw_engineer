@@ -269,4 +269,38 @@ package p6_pkg;
         logic trig, level;
         logic [7:0] dest, vector;
     } apic_msg_t;
+    // V3 11.11. The addresses here are 36-bit physical page numbers.
+    localparam logic [2:0] MT_UC = 0, MT_WC = 1, MT_WT = 4, MT_WP = 5, MT_WB = 6;
+    typedef struct packed {
+        logic enable, fixed_en;
+        logic [2:0] fallback;
+        logic [10:0][63:0] fixed_range;
+        logic [7:0][35:0] base, mask;
+    } mtrr_t;
+    function automatic logic [2:0] memory_type(input mtrr_t cfg, input logic [35:12] page,
+                                               input logic [4:3] attr);
+        logic [2:0] kind;
+        logic [3:0] regno;
+        logic [2:0] slot;
+        logic matched;
+        kind = cfg.fallback;
+        matched = 0;
+        if (!cfg.enable) return MT_UC;
+        if (cfg.fixed_en && page[35:20] == 0) begin
+            if (!page[19]) begin regno = 0; slot = page[18:16]; end
+            else if (!page[18]) begin regno = 1 + 4'(page[17]); slot = page[16:14]; end
+            else begin regno = 3 + 4'(page[17:15]); slot = page[14:12]; end
+            kind = cfg.fixed_range[regno][{slot, 3'b0} +: 3];
+        end else for (int i = 0; i < 8; i++) begin
+            if (cfg.mask[i][11] && ((page ^ cfg.base[i][35:12]) & cfg.mask[i][35:12]) == 0) begin
+                if (!matched) kind = cfg.base[i][2:0];
+                else if (kind != cfg.base[i][2:0]) kind = MT_UC;
+                matched = 1;
+            end
+        end
+        // Table 11-4. WC is overridden only by PCD and PWT together.
+        if (attr[4] && (kind != MT_WC || attr[3])) return MT_UC;
+        if (attr[3] && kind == MT_WB) return MT_WT;
+        return kind;
+    endfunction
 endpackage

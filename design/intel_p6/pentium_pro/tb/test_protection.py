@@ -48,6 +48,15 @@ def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000):
     if name.startswith("ac_"):
         access = "mov dword ptr ss:[0x6001],eax" if name == "ac_store" else "mov eax,dword ptr ss:[0x6001]"
         put(0x5100, access + "; int 0x30; ud2")
+    if name in ("mt_pcd", "mt_pwt"):
+        # The walk itself is uncached. Map the two table pages the
+        # same way when the test reads their accessed and dirty bits.
+        struct.pack_into("<I", mem, 0xa000, 0xb013)
+        for i in range(16):
+            attr = 16 if i in (4, 10, 11) else 0
+            if i == 6:
+                attr = 16 if name == "mt_pcd" else 8
+            struct.pack_into("<I", mem, 0xb000 + 4*i, (i << 12) | attr | 3)
     if name.startswith("bound_"):
         struct.pack_into("<iihh", mem, 0x601e, -3, 12, -2, 3)
     if name == "branch_exception":
@@ -145,7 +154,7 @@ def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000):
     path = out / (name + ".bin")
     path.write_bytes(mem)
     # L2 maintenance walks 2048 sets in at least two clocks per set.
-    watchdog = ["-stall", "6000"] if name in ("invd", "wbinvd") else []
+    watchdog = ["-stall", "6000"] if name in ("invd", "wbinvd") or name.startswith("mt_") else []
     subprocess.run([sys.argv[1], "-free", "-n", "20000", *watchdog, str(path)], check=True)
 
 
@@ -562,3 +571,28 @@ for source, trigger in [
           "hlt; bad: ud2", 0x30,
           "test dword ptr [edi+0x110],0x10000; jz bad; mov dword ptr [edi+0xb0],0; "
           "inc ebx; iretd; bad: ud2")
+
+# Write a split line, discard both caches without writeback and verify
+# the result in backing memory. WB lines would lose the new value.
+direct_store = ("mov dword ptr [0x601e],0x76543210; invd; "
+                "cmp dword ptr [0x601e],0x76543210; jne bad; hlt; bad: ud2")
+image("mt_cap", "mov ecx,0xfe; rdmsr; cmp eax,0x508; jne bad; test edx,edx; jnz bad; "
+      "mov ecx,0x2ff; rdmsr; cmp eax,0x806; jne bad; hlt; bad: ud2", 13, "ud2")
+for kind in (0, 1, 4, 5):
+    image("mt_range_" + str(kind), "mov ecx,0x20e; mov eax,%d; xor edx,edx; wrmsr; "
+          "inc ecx; mov eax,0xfffff800; mov edx,15; wrmsr; rdmsr; cmp edx,15; jne bad; "
+          "cmp eax,0xfffff800; jne bad; " % (0x6000 | kind) + direct_store, 13, "ud2")
+image("mt_fixed", "mov ecx,0x250; mov eax,0x06060600; mov edx,0x06060606; wrmsr; "
+      "mov ecx,0x2ff; mov eax,0xc06; xor edx,edx; wrmsr; " + direct_store, 13, "ud2")
+image("mt_disabled", "mov ecx,0x2ff; xor eax,eax; xor edx,edx; wrmsr; " + direct_store, 13, "ud2")
+image("mt_cd", "mov eax,cr0; or eax,0x40000000; mov cr0,eax; " + direct_store, 13, "ud2")
+for name, reg, bits in [("type", 0x200, 2), ("mask", 0x201, 1), ("high", 0x2ff, 0x1000),
+                        ("fixed_type", 0x26f, 0x03000000), ("cap_write", 0xfe, 0)]:
+    image("mt_bad_" + name, f"mov ecx,{reg}; mov eax,{bits}; xor edx,edx; wrmsr", 13,
+          "cmp dword ptr [esp],0; jne bad; hlt; bad: ud2")
+
+for name in ("mt_pcd", "mt_pwt"):
+    image(name, "mov eax,0xa010; mov cr3,eax; mov eax,cr0; or eax,0x80000000; mov cr0,eax; "
+          "mov dword ptr [0x601e],0x76543210; invd; cmp dword ptr [0x601e],0x76543210; jne bad; "
+          "mov eax,[0xb018]; and eax,0x60; cmp eax,0x60; jne bad; "
+          "test dword ptr [0xa000],0x20; jz bad; hlt; bad: ud2", 14, "ud2")

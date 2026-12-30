@@ -21,6 +21,12 @@ start:
     mov al, 0x51
     out 0x80, al
     lgdt [0x500]
+    mov ecx, 0x2ff
+    rdmsr
+    or eax, edx
+    jnz fail
+    mov eax, 0x806
+    wrmsr
     mov eax, 0x11
     mov cr0, eax
     .byte 0x66,0xea

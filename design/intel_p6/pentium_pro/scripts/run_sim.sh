@@ -13,6 +13,8 @@ for v in "mob" "mob_mshr1 -GMSHR=1" "mob_nofwd -GFORWARD=0"; do
     set -- $v; d=$1; shift
     verilator $opt --top-module tb_mob --Mdir work/$d "$@" $engine src/p6_mob.sv tb/tb_mob.sv > work/build_$d.log 2>&1 & pids="${pids:-} $!"
 done
+verilator $opt --top-module tb_mtrr --Mdir work/mtrr_unit src/p6_pkg.sv src/p6_mtrr.sv tb/tb_mtrr.sv > work/build_mtrr_unit.log 2>&1
+work/mtrr_unit/Vtb_mtrr
 verilator $opt --top-module tb_mca --Mdir work/mca_unit src/p6_mca.sv tb/tb_mca.sv > work/build_mca_unit.log 2>&1
 work/mca_unit/Vtb_mca
 for depth in 1 4; do
