@@ -302,3 +302,13 @@ Generic synthesis and connectivity checks passed for the cache units,
 bus and wrappers. The serial x87 assist passed after merging duplicate
 arithmetic before the connectivity check. Native Yosys 0.72+148 reported
 7,161 MB peak memory for that unit alone.
+
+### Machine-check reporting
+
+The bus build passed 118 directed programs. Seven new cases cover CPUID
+and MCG_CAP, recording and clearing corrected errors, #MC delivery and
+return, and invalid MSR accesses. The separate bank test verified shutdown
+with CR4.MCE clear, nested shutdown and first-error preservation. Errors
+came from the test device at port 501h. The reset ROM passed in 2,400
+clocks. Lint, generic synthesis of the changed units, both bus queue
+depths and two L2 seeds at two set counts passed.

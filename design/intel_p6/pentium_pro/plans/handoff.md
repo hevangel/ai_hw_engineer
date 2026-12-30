@@ -31,10 +31,10 @@ repository; these historical measurements predate the latest system changes.
 
 ## Remaining work
 
-1. Verify task switches across page faults and address spaces. Implement memory types.
+1. Test recovery from faults during outgoing TSS writes. Implement memory types.
 2. Verify x87 rounding, unmasked responses and latency against hardware. FXCH takes a sequencer clock.
 3. External pin timing, error signaling and interrupt acknowledge.
-4. Local APIC, machine check and remaining PMU events.
+4. Local APIC, hardware error sources for machine check and remaining PMU events.
 5. Extend one-cycle proofs to sequences. Repeat speed comparisons and run historical software and final synthesis.
 
 Open points in what exists:

@@ -22,6 +22,10 @@
 module p6_sys
     import p6_pkg::*;
 #(parameter bit POWER_ON = 0) (
+    input  logic mc_valid, mc_uc, mc_pcc,
+    input  logic [2:0] mc_bank,
+    input  logic [35:0] mc_addr,
+    input  logic [15:0] mc_code,
     input  logic          clk, rst_n,
     input  sys_t          rst_sys,               // state after reset
     output sys_t          sys,
@@ -47,7 +51,7 @@ module p6_sys
     input  logic          take,                  // ... it has; `eip` is the instruction not started
     input  logic          retired,               // an instruction has retired
     output logic          shadow,                // one instruction runs before interrupts count again
-    output logic          halted_if0,            // HLT with interrupts off: only NMI wakes it
+    output logic          halted_if0,            // HLT with interrupts off: NMI or #MC can wake it
     // The oldest micro-op
     input  logic          fault,
     input  logic [7:0]    port_imm,
@@ -207,7 +211,9 @@ module p6_sys
     assign delivered = st == DONE && ev[1];
     assign far_transfer = st == DONE && ev == 1 && rcode[9:7] == 3'b010 &&
                           sop inside {SY_JMPF, SY_CALLF, SY_RETF, SY_IRET};
-    p6_msr u_msr (.clk, .rst_n, .halted(st == HALT), .execute(st == START && !hw), .op(rcode),
+    logic mc_pending, mc_shutdown, mc_take;
+    p6_msr u_msr (.mc_valid, .mc_uc, .mc_pcc, .mc_bank, .mc_addr, .mc_code, .clk, .mce(cr4[6]),
+        .mc_pending, .mc_shutdown, .mc_take, .rst_n, .halted(st == HALT), .execute(st == START && !hw), .op(rcode),
         .eax, .ecx, .edx, .cpl, .tsd(cr4[2]), .pce(cr4[8]), .insns, .uops, .branches,
         .btf, .transfer(branch_taken || delivered || far_transfer),
         .exception(delivered), .debug_trap(delivered && ev_vec == 1),
@@ -263,11 +269,12 @@ module p6_sys
                           (lower - io_port < (16'd1 << io_size) || io_port - lower <= mask);
         end
     end
-    assign hold = (cr0[0] || real_) && st == IDLE && !sti_shadow && (task_trap || step_pending || |data_pending || intr_req || nmi_req || |debug_match);
+    assign hold = (cr0[0] || real_) && st == IDLE && (mc_pending || (!sti_shadow && (task_trap || step_pending || |data_pending || intr_req || nmi_req || |debug_match)));
     assign shadow = sti_shadow || tf || |execute_enabled || |data_enabled;
     logic accept;                                // the interrupt is taken in this clock
-    assign accept = (st == IDLE && take) || (st == HALT && (intr_req || nmi_req));
-    assign inta = accept && !nmi_req && !task_trap && !step_pending && !(|data_pending) && (st == HALT || intr_req);
+    assign accept = (st == IDLE && take) || (st == HALT && (intr_req || nmi_req || mc_pending));
+    assign mc_take = accept && mc_pending;
+    assign inta = accept && !mc_pending && !nmi_req && !task_trap && !step_pending && !(|data_pending) && (st == HALT || intr_req);
     assign halted_if0 = st == HALT && !ifl;
 
     // ------------------------------------------------------------------
@@ -663,7 +670,8 @@ module p6_sys
             IDLE: if (take) begin
                 err <= 0; rcode <= 10'h3ff;
                 reip <= eip; dlv <= 1; swi <= 0; hw <= 1; st <= DRAIN; sti_shadow <= 0;
-                if (task_trap) begin
+                if (mc_pending) vec <= 8'd18;
+                else if (task_trap) begin
                     vec <= 8'd1; task_trap <= 0; dr6[15] <= 1;
                 end else if (step_pending || |data_pending) begin
                     vec <= 8'd1; step_pending <= 0; data_pending <= 0;
@@ -866,9 +874,10 @@ module p6_sys
                 ev <= 1; st <= DONE;
             end else cpu_reg <= cpu_reg + (rcode == V_CPUID ? 2'd1 : 2'd2);
 
-            HALT: if (intr_req || nmi_req) begin
+            HALT: if (mc_pending || intr_req || nmi_req) begin
                 reip <= rnext; dlv <= 1; swi <= 0; hw <= 1; err <= 0; st <= real_ ? RINT : GATE;
-                if (task_trap) begin
+                if (mc_pending) vec <= 8'd18;
+                else if (task_trap) begin
                     vec <= 8'd1; task_trap <= 0; dr6[15] <= 1;
                 end else if (step_pending || |data_pending) begin
                     vec <= 8'd1; step_pending <= 0; data_pending <= 0;
@@ -1342,6 +1351,7 @@ module p6_sys
             DONE: begin st <= IDLE; forget <= 1; end
             default: ;
         endcase
+        if (mc_shutdown) begin st <= SHUT; stop_vector <= 18; end
         if (!rst_n) begin
             data_pending <= 0; data_partial <= 0;
             dr <= 0; dr6 <= 32'hffff0ff0; dr7 <= 32'h400;

@@ -88,6 +88,10 @@ module tb_core
     assign l2_on = L2;
     assign core_rst_n = rst_n && l2_ready;
     p6_core #(.BP(BP), .DECODERS(DECODERS), .INORDER(INORDER), .MSHR(MSHR), .FORWARD(FORWARD)) dut (.*, .rst_n(core_rst_n),
+        // A test-device write supplies one machine-check event.
+        .mc_valid(io_v && io_ready && io_write && io_port == 16'h501),
+        .mc_bank(io_wdata[18:16]), .mc_uc(io_wdata[19]), .mc_pcc(io_wdata[20]),
+        .mc_addr(36'h123456789), .mc_code(io_wdata[15:0]),
         .rq_v(c_rq_v), .rq_id(c_rq_id), .rq_pa(c_rq_pa), .rq_own(c_rq_own), .rq_ready(c_rq_ready),
         .rs_v(c_rs_v), .rs_id(c_rs_id), .rs_chunk(c_rs_chunk), .rs_d(c_rs_d), .rs_shared(c_rs_shared),
         .ev_v(c_ev_v), .ev_pa(c_ev_pa), .ev_d(c_ev_d), .ev_ready(c_ev_ready),

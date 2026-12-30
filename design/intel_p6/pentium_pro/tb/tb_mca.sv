@@ -1,0 +1,48 @@
+// V3 16.3-16.5. Check shutdown and record priority outside the core so
+// shutdown cannot be confused with a successful HLT in a software test.
+module tb_mca;
+    logic clk = 0, rst_n, mce, writing, commit_wr, selected, invalid;
+    logic [31:0] index;
+    logic [63:0] data, value;
+    logic mc_valid, mc_uc, mc_pcc, mc_take, mc_pending, mc_shutdown;
+    logic [2:0] mc_bank;
+    logic [35:0] mc_addr;
+    logic [15:0] mc_code;
+    p6_mca dut (.*);
+    task automatic tick;
+        #1; clk = 1; #1; clk = 0; #1;
+    endtask
+    task automatic write_reg(input logic [31:0] regno, input logic [63:0] bits);
+        index = regno; data = bits; writing = 1; #1;
+        if (!selected || invalid) $fatal(1, "unexpected MSR rejection %h", index);
+        commit_wr = 1; tick(); writing = 0; commit_wr = 0;
+    endtask
+    task automatic init;
+        rst_n = 0; mce = 0; mc_valid = 0; mc_take = 0; writing = 0; commit_wr = 0;
+        mc_bank = 1; mc_addr = 36'h123456780; mc_code = 16'h123; mc_uc = 1; mc_pcc = 0;
+        tick(); rst_n = 1;
+        write_reg('h17b, '1); write_reg('h404, '1);
+    endtask
+    initial begin
+        init();
+        mc_valid = 1; tick();
+        if (!mc_shutdown || mc_pending) $fatal(1, "MCE clear");
+        init();
+        mce = 1; mc_pcc = 1; mc_valid = 1; tick();
+        index = 'h17a; #1;
+        if (value != 4 || !mc_pending || mc_shutdown) $fatal(1, "corrupt context");
+        mc_take = 1; mc_valid = 0; tick(); mc_take = 0;
+        if (mc_pending) $fatal(1, "event not consumed");
+        mc_valid = 1; mc_code = 'h456; mc_addr = 0; tick();
+        index = 'h405; #1;
+        if (!mc_shutdown || value != 64'hf600000000000123) $fatal(1, "nested error %h", value);
+        index = 'h406; #1;
+        if (value != 64'h123456780) $fatal(1, "first address lost");
+        init();
+        write_reg('h17b, 0);
+        mc_valid = 1; tick();
+        if (mc_pending || mc_shutdown) $fatal(1, "global disable");
+        $display("PASS: machine-check shutdown and record priority");
+        $finish;
+    end
+endmodule

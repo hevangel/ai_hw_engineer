@@ -15,6 +15,7 @@ int main(int argc, char **argv) {
     std::deque<Read> reads;
     unsigned step = 0, requests = 0;
     t.intr = t.nmi = t.intr_vec = t.snoop = t.invalidate = t.snoop_pa = 0;
+    t.mc_valid = t.mc_bank = t.mc_uc = t.mc_pcc = t.mc_addr = t.mc_code = 0;
     t.shared_line = t.response = 0;
     t.data_ready = 1;
     t.io_rdata = 0x89abcdef;

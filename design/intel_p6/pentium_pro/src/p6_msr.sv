@@ -3,7 +3,12 @@
 module p6_msr
     import p6_pkg::*;
 (
-    input logic clk, rst_n, execute, halted,
+    input  logic mc_valid, mc_uc, mc_pcc,
+    input  logic [2:0] mc_bank,
+    input  logic [35:0] mc_addr,
+    input  logic [15:0] mc_code,
+    input logic clk, rst_n, execute, halted, mce, mc_take,
+    output logic mc_pending, mc_shutdown,
     input logic [9:0] op,
     input logic transfer, exception, debug_trap,
     input logic [31:0] source_ip, target_ip,
@@ -42,6 +47,12 @@ module p6_msr
             int_from <= 0; int_to <= 0;
         end
     end
+    logic mc_selected, mc_invalid;
+    logic [63:0] mc_value;
+    p6_mca mca (.clk, .rst_n, .mce, .mc_take, .mc_pending, .mc_shutdown,
+        .mc_valid, .mc_uc, .mc_pcc, .mc_bank, .mc_addr, .mc_code,
+        .index(ecx), .data({edx, eax}), .writing(op == V_WRMSR), .commit_wr(wr),
+        .selected(mc_selected), .invalid(mc_invalid), .value(mc_value));
     assign wr = execute && op == V_WRMSR && !gp;
     always_comb begin
         gp = 0; rd = 0; result = 0;
@@ -49,7 +60,7 @@ module p6_msr
             V_CPUID: case (eax)
                 0: result = {32'h756e6547, 32'h49656e69, 32'h6c65746e, 32'd2};
                 // Family 6 model 1 stepping 7. Advertise implemented facilities.
-                1: result = {32'd0, 32'h0000a179, 32'd0, 32'h617};
+                1: result = {32'd0, 32'h0000e1f9, 32'd0, 32'h617};
                 default: result = {32'd0, 32'h00420a06, 32'd0, 32'h03020101};
             endcase
             V_RDTSC: begin rd = tsc; gp = tsd && cpl != 0; end
@@ -74,7 +85,7 @@ module p6_msr
                         rd = {32'b0, sel[ecx[0]]};
                         if (op == V_WRMSR && (edx != 0 || (ecx[0] && eax[22]))) gp = 1;
                     end
-                    default: gp = 1;
+                    default: begin rd = mc_value; gp |= !mc_selected || mc_invalid; end
                 endcase
             end
             default: ;

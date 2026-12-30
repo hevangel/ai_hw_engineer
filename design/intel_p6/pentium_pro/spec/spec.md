@@ -378,3 +378,18 @@ instruction cache, data cache and L2. WBINVD sends modified data through
 the eviction buffers in order from L1 to L2 to the package bus. Completion
 waits for the last accepted writeback beat. INVD drops resident dirty lines.
 The two-clock scan per clean L2 set is a model timing choice.
+
+### Machine checks
+
+The package accepts one error record per clock on mc_valid. mc_bank selects
+one of five consecutive MSR banks, mc_code carries the 16-bit error code
+and mc_addr is the physical address. mc_uc denotes an uncorrected error,
+mc_pcc a corrupt execution context. These inputs model reports from
+hardware units. The caches and bus do not generate ECC or parity events yet.
+
+The global and per-bank enables reset clear. The implementation accepts
+all-zero or all-one control writes and treats other masks as #GP. MC0_CTL
+does not yet alias the platform power-on register. Corrected errors can be
+polled. Enabled uncorrected errors cause #MC at an instruction boundary,
+or shutdown when CR4.MCE is clear or a machine check is already active.
+As events are asynchronous, EIPV is clear. RIPV depends on mc_pcc.

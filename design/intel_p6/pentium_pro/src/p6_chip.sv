@@ -3,6 +3,10 @@
 module p6_chip
     import p6_pkg::*;
 #(parameter int L2_KB = 256, parameter int IOQ = 4) (
+    input  logic mc_valid, mc_uc, mc_pcc,
+    input  logic [2:0] mc_bank,
+    input  logic [35:0] mc_addr,
+    input  logic [15:0] mc_code,
     input  logic clk, rst_n,
     input  logic intr, nmi,
     input  logic [7:0] intr_vec,

@@ -492,3 +492,24 @@ image("task_paged", paged_task + "mov eax,cr3; cmp eax,0xa000; jne bad; "
 image("task_page_fault", paged_task + "bad: ud2", 14,
       "cmp dword ptr [esp],0; jne bad; mov eax,cr2; cmp eax,0xa000; jne bad; "
       "cmp byte ptr [0x1065],0x89; jne bad; cmp dword ptr [0x2620],0; jne bad; hlt; bad: ud2")
+
+# The test device at port 501h reports errors from bank 2. The error IP
+# is asynchronous. The return point must still be restartable.
+mc_enable = ("mov eax,0x40; mov cr4,eax; mov ecx,0x17b; mov eax,-1; mov edx,-1; wrmsr; "
+             "mov ecx,0x408; wrmsr; mov edx,0x501; ")
+image("mc_cap", "mov eax,1; cpuid; and edx,0x4080; cmp edx,0x4080; jne bad; "
+      "mov ecx,0x179; rdmsr; cmp eax,0x105; jne bad; test edx,edx; jnz bad; "
+      "mov ecx,0x411; rdmsr; or eax,edx; jnz bad; hlt; bad: ud2", 13, "ud2")
+image("mc_corrected", mc_enable + "mov eax,0x20123; out dx,eax; out dx,eax; "
+      "mov ecx,0x409; rdmsr; cmp edx,0xd4000000; jne bad; cmp eax,0x123; jne bad; "
+      "mov ecx,0x40a; rdmsr; cmp eax,0x23456789; jne bad; cmp edx,1; jne bad; "
+      "mov ecx,0x409; xor eax,eax; xor edx,edx; wrmsr; rdmsr; or eax,edx; jnz bad; "
+      "hlt; bad: ud2", 18, "ud2")
+image("mc_delivery", mc_enable + "mov eax,0xa0123; out dx,eax; cmp ebx,1; jne bad; "
+      "mov ecx,0x17a; rdmsr; test eax,eax; jnz bad; hlt; bad: ud2", 18,
+      "mov ecx,0x17a; rdmsr; cmp eax,5; jne bad; mov ecx,0x409; rdmsr; "
+      "cmp edx,0xb4000000; jne bad; cmp eax,0x123; jne bad; "
+      "xor eax,eax; xor edx,edx; wrmsr; mov ecx,0x17a; wrmsr; inc ebx; iretd; bad: ud2")
+for name, op in [("cap_write", "mov ecx,0x179; wrmsr"), ("bad_status", "mov ecx,0x409; mov eax,1; wrmsr"),
+                 ("misc", "mov ecx,0x40b; rdmsr"), ("no_addr", "mov ecx,0x40e; rdmsr")]:
+    image("mc_" + name, op, 13, "cmp dword ptr [esp],0; jne bad; hlt; bad: ud2")
