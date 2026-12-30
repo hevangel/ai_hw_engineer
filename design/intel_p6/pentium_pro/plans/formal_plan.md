@@ -20,3 +20,23 @@ or equivalence of the full processor to the ISA.
 The sequential reference in `tb/tb_ooo.sv` checks value forwarding and
 recovery over many cycles. Use `tb/test_protection.py` for architectural
 checks that span the engine and the system sequencer.
+
+## Transitions across a clock edge
+
+Run `SEQUENTIAL=1 bash scripts/run_formal.sh` to keep the flip-flops and
+unroll two samples. The first sample captures the old controls and tags
+from arbitrary state. Assertions apply at the second sample. No reset
+sequence or assumed input traffic is required. The combined regression
+runs both modes.
+
+- The [RAT](../formal/p6_rat_seq.svh) drops mappings on clear, blocks new
+  allocation after restart until clear, and retains the waiting group's
+  valid bits and tags under backpressure.
+- The [RS](../formal/p6_rs_seq.svh) has no valid slots after reset or clear.
+  Issued entries leave the station before their slots can be reused.
+- The [ROB](../formal/p6_rob_seq.svh) empties on recovery and resets the
+  head on reset. With a valid starting head, it advances by the number of
+  retiring entries modulo the physical depth.
+
+These are transition properties. They do not prove eventual retirement
+or correct recovery over an arbitrary sequence of interacting units.

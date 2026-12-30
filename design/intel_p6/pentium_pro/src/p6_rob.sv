@@ -277,6 +277,9 @@ module p6_rob
             if (POWER_ON) rrf[2][31:0] <= 32'h617;  // same signature as CPUID.1
         end
     end
+`ifdef FORMAL_SEQ
+    `include "p6_rob_seq.svh"
+`endif
 `ifdef FORMAL
     `include "p6_rob.svh"
 `endif

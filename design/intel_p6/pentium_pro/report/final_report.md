@@ -354,3 +354,12 @@ byte, just as it does for the register fields. The package ROM took
 2,430 clocks, nine line reads and 54 direct reads after throttling
 uncached fetches. The MOB bench passed 200,000 micro-ops each with and
 without a second writer, including 49,256 snoops in the shared run.
+
+### Engine control across clock edges
+
+Both modes of [the formal checks](../plans/formal_plan.md) passed for
+the production RAT, 20-entry reservation station and 40-entry reorder
+buffer. Native Yosys reported peak memory of 198, 6,877 and 4,162 MB
+respectively for the transition proofs. The full regression runs these
+sequentially. The tests cover one transition from an arbitrary state.
+Recovery across multiple units remains open.

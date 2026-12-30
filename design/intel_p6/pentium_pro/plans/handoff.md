@@ -16,7 +16,7 @@ in the [implementation plan](implementation_plan.md), all measurements are in th
 | Plan step | State |
 |---|---|
 | 1 Predictor | Done: 512 entries, two-level, return stack of 16 with repair |
-| 2 Engine | Done: renaming, reorder buffer of 40, reservation station of 20. One-cycle control proofs in [formal plan](formal_plan.md) |
+| 2 Engine | Done: renaming, reorder buffer of 40, reservation station of 20. Combinational and clock transition proofs in [formal plan](formal_plan.md) |
 | 3 Execution | Integer and x87 including serial arithmetic assists. Timing and unmasked responses need further validation |
 | 4 Memory order buffer, data cache | Done, inside `p6_mob`; snoop port tested at block level |
 | 5 Fetch, decoders, microcode, core | Done for integer instructions, in twelve stages |
@@ -35,7 +35,7 @@ repository; these historical measurements predate the latest system changes.
 2. Verify x87 rounding, unmasked responses and latency against hardware. FXCH takes a sequencer clock.
 3. External pin timing, error signaling and interrupt acknowledge.
 4. Multiprocessor APIC startup, hardware error sources for machine check and remaining PMU events.
-5. Extend one-cycle proofs to sequences. Repeat speed comparisons and run historical software and final synthesis.
+5. Extend transition proofs to interactions across the engine. Repeat speed comparisons and run historical software and final synthesis.
 
 Open points in what exists:
 
