@@ -26,8 +26,11 @@ in the [implementation plan](implementation_plan.md), all measurements are in th
 
 The core runs 16- and 32-bit integer programs in lockstep with Unicorn, also with paging. Last full run: lint, block tests,
 360 random programs, 210 programs with paging, 200 with exceptions, front-end clocks, ten C programs in six variants and synthesis of thirteen
-units, all passed. Clock for clock it was 1.15 times as fast as the K5 and 1.48 times as fast as the Pentium of this
-repository; these historical measurements predate the latest system changes.
+units, all passed. The current nine-program comparison at `1d737460` measured geometric mean
+clock ratios of 1.34 for K5/P6 and 1.52 for Pentium/P6 before cleanup.
+See the report for measurement windows and the two slower workloads.
+Both memory configurations passed all 201 directed system programs.
+The package booted FreeDOS and returned to FreeCOM after VER in 5,876,881 clocks.
 
 ## Remaining work
 

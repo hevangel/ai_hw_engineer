@@ -30,11 +30,11 @@ def compile_(name, *opt):
                     f"-DB_{name}", *opt, *sys.argv[2:], here / "bench.c", "-o", elf], check=True)
     subprocess.run(["objcopy", "-O", "binary", "-j", ".text", "-j", ".data", elf, raw], check=True)
     sym = {l.split()[2]: int(l.split()[0], 16) for l in subprocess.run(["nm", elf], capture_output=True, text=True, check=True).stdout.splitlines()}
-    return raw.read_bytes(), sym["entry"]
+    return raw.read_bytes(), sym["entry"], sym["_end"]
 
 
 for n in names:
-    code, entry = compile_(n)
+    code, entry, _ = compile_(n)
     setup = asm("mov ax, 0x10; mov ds, ax; mov es, ax; mov ss, ax; mov fs, ax; mov gs, ax; mov esp, 0x7f000; xor eax, eax; xor ebx, ebx; xor ecx, ecx; xor edx, edx;"
                 "xor esi, esi; xor edi, edi; mov eax, cr0; mov cr0, eax", 0x80000)
     # The comparison starts behind the segment loads, with ESP set by the program
@@ -56,13 +56,17 @@ for n in names:
     uc.emu_start(entry, 0xfffff)
     check = uc.reg_read(X.UC_X86_REG_EAX)
 
-    code, entry = compile_(n, "-DTSC")
+    code, entry, end = compile_(n, "-DTSC")
     rom = bytearray(0x10000)
     rom[0x200:0x218] = GDT; rom[0x220:0x226] = struct.pack("<HI", 0x17, 0xf0200)
     b16 = asm("cli; cld; lgdt cs:[0x220]; mov eax, cr0; and eax, 0x9fffffff; or al, 1; mov cr0, eax", 0, keystone.KS_MODE_16) + b"\x66\xea" + struct.pack("<IH", 0xf0300, 8)
-    b32 = asm("mov ax, 0x10; mov ds, ax; mov es, ax; mov ss, ax; mov esp, 0x7f000; mov edi, 0x10000; mov ecx, 0x4000; xor eax, eax", 0xf0300) + b"\xf3\xab"
+    # Clear the linked image, including BSS, before copying initialized
+    # bytes. Clearing a fixed 64 KiB consumed most of tb_arch's timeout
+    # for small programs and missed the end of WALK. Start timing cold.
+    words = (end - ORG + 3) // 4
+    b32 = asm(f"mov ax, 0x10; mov ds, ax; mov es, ax; mov ss, ax; mov esp, 0x7f000; mov edi, 0x10000; mov ecx, {words}; xor eax, eax", 0xf0300) + b"\xf3\xab"
     b32 += asm(f"mov esi, 0xf0400; mov edi, 0x10000; mov ecx, {len(code) + 3 >> 2}", 0xf0300) + b"\xf3\xa5"
-    b32 += asm(f"jmp {entry}", 0xf0300 + len(b32))
+    b32 += asm(f"wbinvd; jmp {entry}", 0xf0300 + len(b32))
     rom[0:len(b16)] = b16; rom[0x300:0x300 + len(b32)] = b32; rom[0x400:0x400 + len(code)] = code
     rom[0xfff0:0xfff5] = b"\xea\x00\x00\x00\xf0"
     d = out / f"{n}.p5"; d.mkdir(exist_ok=True)

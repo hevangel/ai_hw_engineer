@@ -2,7 +2,7 @@
 
 **State: in progress.** The core runs 16- and 32-bit programs: fetch, decoders, microcode sequencer,
 out-of-order engine and data cache together, with paging, exceptions, interrupts, segments, the common x87
-instructions and the second-level cache. Pin-level bus timing and the APIC remain open. An
+instructions and the second-level cache. Pin-level bus timing and multiprocessor APIC startup remain open. An
 instruction that needs a missing part stops the core and reports it.
 
 | Block | Tests |
@@ -168,25 +168,47 @@ This shows that nothing changed; that the micro-ops are right is shown by the pr
 
 ## Speed of compiled programs
 
-Clocks for the same C programs (`tb/bench/bench.c`, gcc -O2 for the Pentium instruction set) on three processors of this
-repository, with their data in the first-level caches (`scripts/compare.sh`):
+The comparison at P6 RTL revision `1d737460` uses GCC 14.2.0 with
+`-O2 -march=pentium -mtune=generic` and the nine small programs from
+`tb/bench/bench.c`. Reproduce it with `scripts/compare.sh` after building
+the three benches listed there. WALK is the separate large-memory test.
+
+P6 and K5 execute the same binary in lockstep with Unicorn. The script
+checks that every retired workload instruction address matches between
+them. The interval below starts at retirement of the first instruction
+in `entry` and ends at retirement of the last instruction before WBINVD.
+The Pentium bench uses a separately compiled RDTSC wrapper around `run()`.
+Its ROM clears the linked image through the end of BSS, copies the program
+and flushes the cache before entering the benchmark. It checks the result
+against Unicorn and reports elapsed clocks as the sole difference from
+an expected zero. All nine checksums matched.
 
 | Program | P6 | K5 | Pentium | K5 / P6 | Pentium / P6 |
 |---|---|---|---|---|---|
-| SORT, quicksort | 193,190 | 159,803 | 178,832 | 0.83 | 0.93 |
-| CRC, table lookups | 122,142 | 121,928 | 194,783 | 1.00 | 1.59 |
-| LIST, linked list | 56,969 | 73,970 | 130,005 | 1.30 | 2.28 |
-| MATRIX, 16-bit product | 66,490 | 116,234 | 182,944 | 1.75 | 2.75 |
-| LZ, packer | 97,911 | 121,672 | 157,578 | 1.24 | 1.61 |
-| VM, bytecode interpreter | 160,568 | 108,484 | 153,953 | 0.68 | 0.96 |
-| CALLS, recursion | 32,581 | 43,556 | 44,985 | 1.34 | 1.38 |
-| STRING, words of a text | 179,938 | 203,111 | 213,189 | 1.13 | 1.18 |
-| BITS, cipher rounds | 26,372 | 40,502 | 37,651 | 1.54 | 1.43 |
-| Geometric mean | | | | 1.15 | 1.48 |
+| SORT, quicksort | 177,537 | 145,521 | 174,190 | 0.82 | 0.98 |
+| CRC, table lookups | 122,370 | 253,564 | 195,377 | 2.07 | 1.60 |
+| LIST, linked list | 57,088 | 155,471 | 130,069 | 2.72 | 2.28 |
+| MATRIX, 16-bit product | 67,523 | 118,629 | 182,554 | 1.76 | 2.70 |
+| LZ, packer | 102,790 | 131,788 | 167,858 | 1.28 | 1.63 |
+| VM, bytecode interpreter | 160,552 | 108,094 | 153,958 | 0.67 | 0.96 |
+| CALLS, recursion | 32,586 | 42,973 | 44,964 | 1.32 | 1.38 |
+| STRING, words of a text | 171,644 | 225,685 | 248,014 | 1.31 | 1.44 |
+| BITS, cipher rounds | 26,381 | 30,155 | 37,670 | 1.14 | 1.43 |
+| Geometric mean | | | | 1.34 | 1.52 |
 
-The K5 wins in SORT and VM. Their branches depend on random data, or are one indirect jump with many targets, and the
-P6 predictor cannot follow them. Each miss costs 13 clocks in a directed loop, inside Intel's 10 to 15; the short pipeline of the K5
-loses fewer. The real P6 accepted this for a higher clock rate, which these numbers leave out.
+P6 took fewer clocks on seven of nine programs. SORT has data-dependent
+branches and VM dispatches many targets through one indirect jump.
+Both cost more clocks on P6. The P6 front-end suite passed 119 checks
+with L2 disabled, including 215 line reads in the five-line replacement
+test and twelve consecutive pipeline stages after both a misprediction
+and an unknown branch.
+
+Including boot stub, WBINVD and HLT in the lockstep totals gives ratios
+of 1.25 and 1.41. The latter still uses the Pentium's shorter RDTSC
+interval. The processors also have different memory models. These are
+simulated clock counts, with no physical frequency measurement.
+
+### Historical feature comparisons
 
 Clocks with one feature switched off, second-level cache answering after 20 clocks (`scripts/run_core.sh`):
 
