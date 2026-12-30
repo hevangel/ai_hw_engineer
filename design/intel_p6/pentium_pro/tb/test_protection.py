@@ -45,6 +45,11 @@ def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000):
                 "mov eax,0x4100; xor ebx,ebx; .byte 0xea; .long %d; .short 0x18" % at)
     put(at, body + "; ud2")
     put(0x5000, handler)
+    if name.startswith("ac_"):
+        access = "mov dword ptr ss:[0x6001],eax" if name == "ac_store" else "mov eax,dword ptr ss:[0x6001]"
+        put(0x5100, access + "; int 0x30; ud2")
+    if name.startswith("bound_"):
+        struct.pack_into("<iihh", mem, 0x601e, -3, 12, -2, 3)
     if name == "branch_exception":
         put(0x4040, "ud2")
     if name == "branch_step":
@@ -513,3 +518,27 @@ image("mc_delivery", mc_enable + "mov eax,0xa0123; out dx,eax; cmp ebx,1; jne ba
 for name, op in [("cap_write", "mov ecx,0x179; wrmsr"), ("bad_status", "mov ecx,0x409; mov eax,1; wrmsr"),
                  ("misc", "mov ecx,0x40b; rdmsr"), ("no_addr", "mov ecx,0x40e; rdmsr")]:
     image("mc_" + name, op, 13, "cmp dword ptr [esp],0; jne bad; hlt; bad: ud2")
+
+# BOUND faults on the instruction. INTO traps at its successor.
+bound32 = ".byte 0x62,0x15; .long 0x601e; "  # EDX, pair straddles a cache line
+bound16 = ".byte 0x66,0x62,0x35; .long 0x6026; "  # SI
+image("bound_inclusive", "mov edx,-3; stc; " + bound32 + "jnc bad; mov edx,12; " + bound32 +
+      "mov esi,0x1234fffe; " + bound16 + "hlt; bad: ud2", 5, "ud2")
+for name, code in [("low", "mov edx,-4; " + bound32), ("high", "mov edx,13; " + bound32),
+                   ("word", "mov esi,0x12340004; " + bound16)]:
+    image("bound_" + name, code, 5, "cmp dword ptr [esp],0x4005; jne bad; hlt; bad: ud2")
+image("into_clear", "xor eax,eax; .byte 0xce; hlt", 4, "ud2")
+image("into_trap", "mov eax,0x7fffffff; add eax,1; .byte 0xce; cmp ebx,1; jne bad; hlt; bad: ud2",
+      4, "cmp dword ptr [esp],0x4009; jne bad; test dword ptr [esp+8],0x800; jz bad; inc ebx; iretd; bad: ud2")
+
+# Alignment checks apply only when CPL=3, CR0.AM=1 and EFLAGS.AC=1.
+for name, am, ac in [("load", True, True), ("store", True, True),
+                     ("no_am", False, True), ("no_ac", True, False)]:
+    fault = am and ac
+    image("ac_" + name, "mov eax,0x50; ltr ax; mov eax,cr0; "
+          + ("or eax,0x40000; " if am else "") +
+          "mov cr0,eax; push 0x23; push 0xa000; push " + ("0x40002" if ac else "2") +
+          "; push 0x43; push 0x5100; iretd", 17 if fault else 0x30,
+          ("cmp dword ptr [esp],0; jne bad; cmp dword ptr [esp+4],0x5100; jne bad; "
+           "cmp dword ptr ss:[0x6000],0x12345678; jne bad; hlt; bad: ud2" if fault else
+           "cmp eax,0x123456; jne bad; hlt; bad: ud2"), gate=0x8e if fault else 0xee)

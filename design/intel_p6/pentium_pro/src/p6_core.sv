@@ -199,6 +199,26 @@ module p6_core
         for (int i = 0; i < 3; i++) if (rt_v[i] && rt_u[i].port inside {P_LD, P_STA})
             data_match |= watched[rt_tag[i]];
     end
+    // V3 4.10.5. Check the linear address. Record #AC only when the
+    // complete operand passed the higher-priority segment and page checks.
+    logic check_alignment, store_fault;
+    logic [ROB_N-1:0] unaligned, ac_fault;
+    wb_t load_result;
+    function automatic logic misaligned(input logic [31:0] la, input logic [1:0] size);
+        return check_alignment && ((la & ((32'd1 << size) - 1)) != 0);
+    endfunction
+    always_ff @(posedge clk) begin
+        if (e2.v) unaligned[e2.tag] <= misaligned(agu(e2), e2.u.op[1:0]);
+        if (e3.v) unaligned[e3.tag] <= misaligned(agu(e3), e3.u.op[1:0]);
+        if (load_result.v) ac_fault[load_result.tag] <= !load_result.fault && unaligned[load_result.tag];
+        if (fin_v[0]) ac_fault[fin_tag[0]] <= !store_fault && unaligned[fin_tag[0]];
+        if (!rst_n) begin unaligned <= 0; ac_fault <= 0; end
+    end
+    always_comb begin
+        wb[2] = load_result;
+        wb[2].fault = load_result.fault || unaligned[load_result.tag];
+    end
+    assign fin_fault[0] = store_fault || unaligned[fin_tag[0]];
     logic [ROB_N-1:0] seg_bad;                   // of the memory micro-op with that tag
     always_ff @(posedge clk) begin
         if (e2.v) seg_bad[e2.tag] <= violates(e2, 0);
@@ -215,7 +235,7 @@ module p6_core
         .ld_ready(ready[2]), .sta_ready(ready[3]), .ld_v(e2.v), .ld_tag(e2.tag), .ld_la(agu(e2)), .sta_v(e3.v), .sta_tag(e3.tag), .sta_la(agu(e3)),
         .std_v(e4.v), .std_tag(e4.tag), .std_d(e4.b[63:0]), .t_v, .t_la, .t_hit, .t_fault,
         .t_pa, .t_wake, .seg_bad, .t_old, .w_v(cw_v), .w_pa(cw_pa), .w_hi, .w_set(cw_set), .w_exp, .w_ack(cw_ack), .w_d,
-        .w_wr(cw_wr), .w_be(sc_be), .w_wd(sc_wd), .ld_wb(wb[2]), .sta_fin(fin_v[0]), .std_fin(fin_v[1]), .sta_fault(fin_fault[0]),
+        .w_wr(cw_wr), .w_be(sc_be), .w_wd(sc_wd), .ld_wb(load_result), .sta_fin(fin_v[0]), .std_fin(fin_v[1]), .sta_fault(store_fault),
         .sta_ftag(fin_tag[0]), .std_ftag(fin_tag[1]), .rt_v, .rt_tag, .head, .restart, .clear, .restart_tag, .nuke, .nuke_tag, .sb_empty,
         .rq_v, .rq_id, .rq_pa, .rq_own, .rq_ready, .rs_v, .rs_id, .rs_chunk, .rs_d, .rs_shared, .ev_v, .ev_pa, .ev_d, .ev_ready,
         .sn_v, .sn_inv, .sn_pa, .sn_hit, .sn_hitm, .sn_d);
@@ -248,7 +268,8 @@ module p6_core
     // request that came from the decoder
     always_comb begin
         code = rt_u[0].port == P_NONE ? rt_u[0].imm[9:0] : rt_u[0].port == P_0 ? 10'd0 :
-               rt_u[0].port == P_1 ? 10'd13 : !seg_bad[rt_tag[0]] ? 10'd14 : rt_u[0].seg == 3'd2 ? 10'd12 : 10'd13;
+               rt_u[0].port == P_1 ? 10'd13 : ac_fault[rt_tag[0]] ? 10'd17 :
+               !seg_bad[rt_tag[0]] ? 10'd14 : rt_u[0].seg == 3'd2 ? 10'd12 : 10'd13;
         fcr2 = rt_u[0].port == P_NONE ? i_cr2 : d_cr2;
         ferr = rt_u[0].port == P_NONE ? i_err : d_err;
     end
@@ -264,7 +285,7 @@ module p6_core
     assign retired = insns != 0;
     logic kind_sy;                               // p6_sys takes it
     assign kind_sy = fault && (sys.pe || !sys.cs32 || (code[9:8] == 2'b01 && code[7:0] != 0));
-    p6_sys #(.POWER_ON(POWER_ON)) u_sys (.mc_valid, .mc_uc, .mc_pcc, .mc_bank, .mc_addr, .mc_code, .clk, .rst_n, .cache_req, .cache_wb, .cache_done, .rst_sys, .sys, .intr, .intr_vec, .nmi, .inta, .hold, .head_eip, .branch_taken, .branch_target, .dr, .data_ctrl, .data_enabled, .data_match, .io_v, .io_write, .io_port, .io_size, .io_wdata, .io_ready, .io_rdata, .port_imm(rt_u[0].imm[17:10]), .take(at_boundary), .retired, .shadow, .halted_if0, .fault, .code, .f_err(ferr), .f_cr2(fcr2), .eip(rt_u[0].eip), .next(rt_u[0].next), .dst(rt_u[0].d.r), .oseg(rt_u[0].seg), .osz(rt_u[0].d.sz), .t1(st1), .reg_w16(sw16),
+    p6_sys #(.POWER_ON(POWER_ON)) u_sys (.check_alignment, .mc_valid, .mc_uc, .mc_pcc, .mc_bank, .mc_addr, .mc_code, .clk, .rst_n, .cache_req, .cache_wb, .cache_done, .rst_sys, .sys, .intr, .intr_vec, .nmi, .inta, .hold, .head_eip, .branch_taken, .branch_target, .dr, .data_ctrl, .data_enabled, .data_match, .io_v, .io_write, .io_port, .io_size, .io_wdata, .io_ready, .io_rdata, .port_imm(rt_u[0].imm[17:10]), .take(at_boundary), .retired, .shadow, .halted_if0, .fault, .code, .f_err(ferr), .f_cr2(fcr2), .eip(rt_u[0].eip), .next(rt_u[0].next), .dst(rt_u[0].d.r), .oseg(rt_u[0].seg), .osz(rt_u[0].d.sz), .t1(st1), .reg_w16(sw16),
         .sb_empty, .fp_ip_we, .fp_dp_we, .fp_ip, .fp_dp, .fp_op, .fp_seg, .fsw, .fps, .a16(rt_u[0].a16), .fsel, .fpwe, .fpd, .frd, .fsw_we, .fsw_d, .fps_we, .fps_top, .fps_empty, .fsw_clex, .fsw_init, .df, .eax(sy_eax), .ecx(sy_ecx), .edx(sy_edx), .esi(sy_esi), .edi(sy_edi), .ebx(sy_ebx), .ebp(sy_ebp), .insns, .uops, .branches, .esp(sesp), .t0(st0), .af(saf), .reg_we(swe), .reg_r(sreg_r), .reg_d(sreg_d), .fl_we(sfl), .fl(sfl_d), .df_d(sdf),
         .busy(sbusy), .m_v(sm_v), .m_wr(sm_wr), .m_sup(sm_sup), .m_la(sm_la), .m_hit(sm_wr ? mm_hit[1] : mm_hit[0]),
         .m_fault(sm_wr ? mm_fault[1] : mm_fault[0]), .m_pa(sm_wr ? t_pa[1] : t_pa[0]), .m_cr2(d_cr2), .m_err(d_err), .forget(sabort),

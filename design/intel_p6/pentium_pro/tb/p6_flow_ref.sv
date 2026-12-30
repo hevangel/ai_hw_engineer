@@ -177,6 +177,11 @@ module p6_flow_ref
             [8'h6c:8'h6f]:
                 put(F({17'b0, x.seg, !x.as, |x.rep, 6'h1a, 1'b1, x.op[1],
                        x.op[0] ? (x.os ? 2'd3 : 2'd2) : 2'd1}));
+            8'h62: if (!m) put(F(6)); else begin
+                t = A(P_0, X_LEA, T(0, aw), x.base, x.idx, aw, 0, 0);
+                t.op = 7'(X_LEA) | {5'b0, x.sc}; t.imm = x.disp; put(t);
+                t = F({15'd0, x.rg, x.os, x.seg, 10'h1cd}); t.a16 = !x.as; put(t);
+            end
             8'h63: if (!sys.pe || sys.efl[17]) put(F(6)); else begin
                 E = m ? T(0, 1) : X(x.rm, 1);
                 if (m) begin put(EA(P_LD, E, 1)); put(EA(P_STA, no, 1)); end
@@ -287,6 +292,7 @@ module p6_flow_ref
             8'hca, 8'hcb: begin put(I(P_01, X_MOV, T(0, 2), no, im, 2, 0, 0)); put(F(sy(1, 15))); end
             8'hcc: put(F(V_SOFT | 3));
             8'hcd: put(F(V_SOFT | {24'b0, im[7:0]}));
+            8'hce: put(F(32'h1cc));
             8'hcf: put(F(sy(0, 1)));                                     // IRET
             8'h9d: begin put(RA(P_LD, T(0, v), v, R(ESP, sw), 0, 3'd2)); put(F(sy(1, 0))); end   // POPF
             8'hfa: put(F(sy(0, 8)));                                     // CLI

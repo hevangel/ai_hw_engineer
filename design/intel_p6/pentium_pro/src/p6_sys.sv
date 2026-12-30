@@ -67,7 +67,7 @@ module p6_sys
     input  logic [10:0]   fp_op,
     input  logic [2:0]    fp_seg,
     input  logic          sb_empty, cache_done,
-    output logic          cache_req, cache_wb,
+    output logic          cache_req, cache_wb, check_alignment,
     input  logic          df,
     // Registers, only written while nothing is in the engine
     /* verilator lint_off UNUSEDSIGNAL */
@@ -138,7 +138,7 @@ module p6_sys
         SEG, SEGD, SEGC, FAR, FARD, FARP, FARC, RINT, RPUSH, RDONE,
         FTAG, FENV, FENVD, FREG, FREGD, FREGH, FEND, VMSP, VMDS, VMGS, VMPUSH, MATH, IO_MAP, IO_BITS, IO_ACCESS, IO_MEM, IO_INDEX, IO_COUNT, VM_MAP, VM_ROUTE,
         T_BACK, T_LOOKUP, T_CHECK, T_READ, T_NEXT, T_SAVE, T_LINK, T_BUSY,
-        T_INSTALL, T_REGS, T_LDT, T_LDTC, T_SEG, T_SEGC, T_ADV, T_LIMIT, T_END, QUERY, CACHE_WAIT
+        T_INSTALL, T_REGS, T_LDT, T_LDTC, T_SEG, T_SEGC, T_ADV, T_LIMIT, T_END, QUERY, CACHE_WAIT, BOUNDS
     } st_t;
     st_t st, ret;
 
@@ -457,6 +457,7 @@ module p6_sys
     assign busy = st != IDLE;
     assign stop = st == SHUT;
     assign go = st == DONE;
+    assign check_alignment = cr0[18] && eflh[4] && cpl == 3;
     assign cache_req = st == CACHE_WAIT;
     assign cache_wb = rcode == V_WBINVD;
     assign stop_eip = reip;
@@ -565,6 +566,10 @@ module p6_sys
             default: query_ok &= mrd[44] || mrd[43:40] inside {1, 2, 3, 9, 11};
         endcase
     end
+    logic [7:0][31:0] integer_regs;
+    logic [31:0] bound_index;
+    assign integer_regs = {edi, esi, ebp, esp, ebx, edx, ecx, eax};
+    assign bound_index = integer_regs[rdst[2:0]];
     logic done_int, done_ret;
     assign done_int = st == COMMIT;
     assign done_ret = st == RET || st == VMGS;
@@ -692,6 +697,9 @@ module p6_sys
                     rseg <= code[2] ? port_imm[4:2] : 3'd0;
                     ra16 <= port_imm[1];
                 end
+                if (code == V_BOUND) begin
+                    rdst <= {2'b0, port_imm[6:4]}; wide <= port_imm[3]; rseg <= port_imm[2:0];
+                end
                 if (code == V_LAR || code == V_LSL) begin
                     rdst <= {2'b0, port_imm[2:0]}; wide <= port_imm[3];
                 end
@@ -746,6 +754,16 @@ module p6_sys
                             else if (!rcode[0]) dr6 <= (t0 & 32'h0000e00f) | 32'hffff0ff0;
                             else dr7 <= (t0 & 32'hffff23ff) | 32'h400;
                         end
+                    end
+                    else if (rcode == V_INTO) begin
+                        if (af[F_OF]) begin
+                            ev <= 0; vec <= 4; swi <= 1; dlv <= 1; err <= 0; st <= real_ ? RINT : GATE;
+                        end
+                    end else if (rcode == V_BOUND) begin
+                        ev <= 0;
+                        if (seg_fault(table_offset, slim[rseg], sattr[rseg], 0, wide ? 8'd8 : 8'd4))
+                            `RAISE(rseg == 2 ? 8'd12 : 8'd13, 32'd0)
+                        else `ACCESS(fea, wide ? 4'd8 : 4'd4, 1'b0, 64'd0, cpl != 3, BOUNDS)
                     end
                     else if (rcode == V_INVD || rcode == V_WBINVD) begin
                         ev <= 0;
@@ -868,6 +886,12 @@ module p6_sys
                 ev <= 1; st <= DONE;
             end
             MATH: if (math_done) begin ev <= 1; st <= DONE; end
+            BOUNDS: if (wide ? ($signed(bound_index) < $signed(mrd[31:0]) ||
+                                 $signed(bound_index) > $signed(mrd[63:32])) :
+                                ($signed(bound_index[15:0]) < $signed(mrd[15:0]) ||
+                                 $signed(bound_index[15:0]) > $signed(mrd[31:16])))
+                        `RAISE(8'd5, 32'd0)
+                    else begin ev <= 1; st <= DONE; end
             CACHE_WAIT: if (cache_done) begin ev <= 1; st <= DONE; end
             QUERY: begin ev <= 1; st <= DONE; end
             CPU_WRITE: if (cpu_reg == (rcode == V_CPUID ? 3 : 2)) begin

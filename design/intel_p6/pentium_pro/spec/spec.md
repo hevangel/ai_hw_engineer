@@ -393,3 +393,14 @@ does not yet alias the platform power-on register. Corrected errors can be
 polled. Enabled uncorrected errors cause #MC at an instruction boundary,
 or shutdown when CR4.MCE is clear or a machine check is already active.
 As events are asynchronous, EIPV is clear. RIPV depends on mc_pcc.
+
+### Bounds, overflow and alignment
+
+BOUND reads both signed limits through the system port. A value outside
+the inclusive interval causes #BR with the original instruction address.
+INTO delivers vector 4 with the successor address when OF is set.
+
+For ordinary MOB loads and stores, CPL 3 with CR0.AM and EFLAGS.AC set
+enables #AC(0). The linear address determines alignment. A segment or
+page fault takes priority. System-port accesses and special alignment
+rules for multi-part x87 operands need further coverage.
