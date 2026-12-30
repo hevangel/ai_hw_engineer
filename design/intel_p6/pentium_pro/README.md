@@ -19,7 +19,7 @@ The optional bus model supports retries and deferred replies. Hardware task swit
 support 16-bit and 32-bit TSS layouts. The local APIC uses a message interface. MTRRs and page attributes select the memory type. Locked instructions and descriptor updates use an exclusive grant. Pin-level
 bus timing and a complete PC boot remain unverified.
 
-Run `scripts/run_reset.sh` for the package test. It maps a one-MiB test ROM
+Run `scripts/run_reset.sh` for the package tests. Each maps a one-MiB image
 at the reset vector and observes the external memory and I/O handshakes.
 The baseline and split-lock ROMs both enter protected mode and halt.
 The second checks real-mode XCHG and LOCK ADD under delayed bus grants.
@@ -38,8 +38,22 @@ curl. Pass an existing archive as the second argument for an offline run.
 The first CPU test starts in real mode with a minimal BIOS fixture and
 checks all 46,485 loaded bytes at the kernel entry breakpoint. The second
 resumes the kernel and checks its startup banner through INT 10h. The
-fixture stops before DOS initialization completes. Set `FREEDOS_ZIP` to
-an absolute archive path to include both tests in `scripts/run_all.sh`.
+third boots to FreeCOM, types `VER` through INT 16h and checks both the
+response and the second prompt. The runner mirrors BIOS text with `-tty`.
+
+To run the shell test on the package from the reset vector, use
+
+```sh
+scripts/run_reset.sh
+scripts/run_freedos.sh --package
+```
+
+The shell tests place the original boot sector, kernel and command
+interpreter on a compact FAT12 volume with a minimal CONFIG.SYS and
+AUTOEXEC.BAT. BIOS services use RAM-backed sectors, a fixed clock and a
+scripted keyboard. This tests CPU startup without the installer, PC POST
+or a physical floppy controller. Set `FREEDOS_ZIP` to the absolute archive
+path to include all four tests in `scripts/run_all.sh`.
 
 [Specification](spec/spec.md) · [Implementation plan](plans/implementation_plan.md) ·
 [Test plan](plans/testplan.md) · [Handoff](plans/handoff.md) · [Report](report/final_report.md) · [Tracker #422](https://github.com/hevangel/ai_hw_engineer/issues/422)

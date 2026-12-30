@@ -35,7 +35,7 @@ repository; these historical measurements predate the latest system changes.
 2. Verify x87 rounding, unmasked responses and latency against hardware. FXCH takes a sequencer clock.
 3. External pin timing, error signaling and interrupt acknowledge.
 4. Multiprocessor APIC startup, hardware error sources for machine check and remaining PMU events.
-5. Extend transition proofs to interactions across the engine. Repeat speed comparisons and extend the FreeDOS test beyond the startup banner and run final synthesis.
+5. Extend transition proofs to interactions across the engine. Repeat speed comparisons, exercise more DOS software and run final synthesis.
 
 Open points in what exists:
 
@@ -67,7 +67,8 @@ The manuals are linked in the specification; keep them out of the repository.
 
 | Command | Purpose | Time on 4 cores |
 |---|---|---|
-| `scripts/run_freedos.sh work/bus/lockstep` | FreeDOS boot sector through kernel banner | varies |
+| `scripts/run_freedos.sh work/bus/lockstep` | Loader, kernel and FreeCOM VER command | varies |
+| `scripts/run_freedos.sh --package` | FreeCOM VER from hardware reset after building the package | varies |
 | `scripts/run_reset.sh` | ROM through protected-mode stack and I/O transfers | varies |
 | `scripts/run_lint.sh` | Lint with `-Wall` | seconds |
 | `scripts/build_core.sh core` | Lockstep bench in `work/core` | 30 s |

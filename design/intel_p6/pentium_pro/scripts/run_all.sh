@@ -9,5 +9,6 @@ bash run_reset.sh
 bash run_core.sh
 if [[ -n "${FREEDOS_ZIP:-}" ]]; then
     bash run_freedos.sh work/bus/lockstep "$FREEDOS_ZIP"
+    bash run_freedos.sh --package "$FREEDOS_ZIP"
 fi
 bash run_synth.sh

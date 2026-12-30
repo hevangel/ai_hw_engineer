@@ -3,7 +3,7 @@
 // x86 translator); at HLT the memories. The second-level cache is a model
 // with a fixed or random latency.
 //
-// lockstep [-l latency] [-r seed] [-n clocks] [-stall clocks] [-ferr|-ignne] [-v] [-free] [-expect-hlt EIP] [-prof] [-stages] image
+// lockstep [-l latency] [-r seed] [-n clocks] [-stall clocks] [-ferr|-ignne] [-v] [-tty] [-free] [-expect-hlt EIP] [-prof] [-stages] image
 // -stages: clocks from a restart of fetching to each of the twelve stages
 // An image with paging on has, behind start address and mode, CR3 at FFE8h and
 // the controls at FFECh (bits of tb_core's `paging`). A page fault of the core
@@ -88,6 +88,7 @@ static void on_exception(uc_engine *uc, uint32_t n, void *p) {
 static uint32_t unpack(uint32_t f) { return (f & 1) | (f & 2) << 1 | (f & 4) << 2 | (f & 8) << 3 | (f & 16) << 3 | (f & 32) << 6; }
 
 int main(int argc, char **argv) {
+    bool tty = false;
     bool legacy_service = false, ignore_errors = false;
     unsigned ferr_clocks = 0;
     uint64_t expected_hlt = UINT64_MAX;
@@ -100,6 +101,7 @@ int main(int argc, char **argv) {
             expected_hlt = strtoull(argv[++i], &end, 0);
             if (end == argv[i] || *end || expected_hlt > UINT32_MAX) return 2;
         }
+        else if (a == "-tty") tty = true;
         else if (a == "-ferr") legacy_service = true;
         else if (a == "-ignne") ignore_errors = true;
         else if (a == "-stall") stall_limit = strtoull(argv[++i], 0, 10);
@@ -215,6 +217,7 @@ int main(int argc, char **argv) {
     struct Rq { int id; uint64_t pa; uint64_t due; }; std::deque<Rq> dq, iq; Rq dc{}, ic{}; int db = 0, ib = 0, ops = 0;
     uint64_t clk = 0, n = 0, uops = 0, last = 0, miss = 0, imiss = 0, bads = 0, brs = 0;
     struct Pr { uint64_t clk, n, bad; }; std::map<uint32_t, Pr> pr;
+    uint32_t retired_ip[16] = {};
     uint32_t gpr[8] = {}, fl = 0; bool newins = true, bad = false; std::string hist[16];
     auto wait = [&] { return rnd ? rng() % 20 + 1 : (unsigned)lat; };
     std::set<uint64_t> touched;                  // lines that the caches have asked for
@@ -282,6 +285,13 @@ int main(int argc, char **argv) {
         if (t->rst_n && t->s_we && t->s_r < 8) gpr[t->s_r] = t->s_w16 ? (gpr[t->s_r] & ~0xffffu) | (t->s_d & 0xffff) : t->s_d;
         if (t->rst_n && t->s_fwe) fl = unpack(t->s_f);
         if (t->rst_n && t->s_ev) last = clk;
+        // Mirror real-mode BIOS teletype calls without intercepting them.
+        // Guest code still handles the interrupt. Avoid terminal controls.
+        if (tty && real_image && t->rst_n && t->s_ev == 2 && t->s_vec == 0x10 &&
+            (gpr[0] & 0xff00) == 0x0e00) {
+            unsigned ch = gpr[0] & 255;
+            if (ch == '\n' || (ch >= 32 && ch < 127)) { putchar(ch); fflush(stdout); }
+        }
         if (t->rst_n && t->s_ev && !free_) {
             uint32_t v, uf;
             if (t->s_ev == 1) {                  // a system instruction has ended
@@ -442,7 +452,14 @@ int main(int argc, char **argv) {
             if (fw & 1) fl = (fl & ~CF) | (unpack(f6) & CF);
             if (fw & 2) fl = (fl & CF) | (unpack(f6) & ~CF);
             if (!(t->t_end >> k & 1)) continue;
-            if (free_) { n++; continue; }
+            if (free_) {
+                retired_ip[n % 16] = t->t_eip[k];
+                if (verbose && !(n % 100000))
+                    fprintf(stderr, "clock %lu instruction %lu EIP %08x\n", (unsigned long)clk,
+                            (unsigned long)n, t->t_eip[k]);
+                n++;
+                continue;
+            }
             uint8_t p[16]; code(base + upc, p);
             int i = 0; bool rep = false; while (i < 14 && prefix(p[i])) { rep |= p[i] == 0xf2 || p[i] == 0xf3; i++; }
             uint8_t o = p[i]; rep &= (o >= 0xa4 && o <= 0xa7) || (o >= 0xaa && o <= 0xaf);
@@ -486,6 +503,7 @@ int main(int argc, char **argv) {
         edge();
         if (ack) intr = false;
     }
+    if (tty) putchar('\n');
     if (!free_ && events != expected.size()) { printf("%zu of %zu expected exceptions; halted %d vector %x at %08x\n", events, expected.size(), t->halted, t->vector, t->vector_eip); bad = true; }
     if (!bad && !free_ && fp_image) { tick(); edge(); if (!check_fp()) bad = true; }      // a tick without an edge would lose a chunk
     uint64_t c1 = clk;
@@ -522,7 +540,10 @@ int main(int argc, char **argv) {
     if (!bad && !faulted && !free_ && t->vector_eip != upc) { printf("HLT at %08x, reference %08x\n", t->vector_eip, upc); bad = true; }
     if (bad) {
         printf("FAIL %s after %lu instructions, clock %lu\n", image, (unsigned long)n, (unsigned long)clk);
-        for (uint64_t i = n < 10 ? 0 : n - 10; i < n; i++) puts(hist[i % 16].c_str());
+        for (uint64_t i = n < 10 ? 0 : n - 10; i < n; i++) {
+            if (free_) printf("retired EIP %08x\n", retired_ip[i % 16]);
+            else puts(hist[i % 16].c_str());
+        }
         return 1;
     }
     for (int i = 0; i < 200 || !t->sb_empty || db || !dq.empty(); i++) { if (i > 100000) { puts("FAIL: the store buffer does not drain"); return 1; } tick(); edge(); }

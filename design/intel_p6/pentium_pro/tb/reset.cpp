@@ -3,6 +3,7 @@
 #include "Vp6_chip.h"
 #include <array>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <fstream>
@@ -10,7 +11,11 @@ int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     static std::array<char, 1 << 20> rom;
     bool atomic = argc > 1 && !std::strcmp(argv[1], "+atomic");
-    if (!std::ifstream(atomic ? "work/reset_atomic.bin" : "work/reset.bin", std::ios::binary).read(rom.data(), rom.size())) return 1;
+    bool dos = argc == 3 && !std::strcmp(argv[1], "+freedos");
+    const char *file = dos ? "work/dos_reset.bin" : atomic ? "work/reset_atomic.bin" : "work/reset.bin";
+    if (!std::ifstream(file, std::ios::binary).read(rom.data(), rom.size())) return 1;
+    const auto success = dos ? std::strtoul(argv[2], nullptr, 16) : 0;
+    unsigned write_addr = 0, write_beat = 4, writes = 0;
     // The other agent can update the UC operand until ownership passes
     // to the processor. Check the entire dword at each release.
     unsigned age = 0, releases = 0, transfers = 0;
@@ -24,19 +29,19 @@ int main(int argc, char **argv) {
     t.mc_valid = t.mc_bank = t.mc_uc = t.mc_pcc = t.mc_addr = t.mc_code = 0;
     t.shared_line = t.response = 0;
     t.data_ready = 1;
-    t.io_rdata = 0x89abcdef;
-    for (unsigned c = 0; c < 30000; ++c) {
+    t.io_rdata = dos ? 0xffffffff : 0x89abcdef;
+    for (unsigned c = 0; c < (dos ? 16000000u : 30000u); ++c) {
         t.clk = 0;
         if (c >= 4 && t.lock_req) {
-            if (!atomic || releases == 2) return 1;
-            if (++age == 9) {
+            if (!dos && (!atomic || releases == 2)) return 1;
+            if (++age == 9 && !dos) {
                 uint32_t value = releases ? 0x9876ffff : 0x01234567;
                 std::memcpy(&rom[0x601e], &value, 4);
             }
         } else if (age) {
             uint32_t value;
             std::memcpy(&value, &rom[0x601e], 4);
-            if (transfers != 4 || value != (releases ? 0x98770000u : 0xcafef00du)) {
+            if (!dos && (transfers != 4 || value != (releases ? 0x98770000u : 0xcafef00du))) {
                 std::printf("FAIL: lock %u released after %u transfers, value %08x\n", releases, transfers, value);
                 return 1;
             }
@@ -83,11 +88,26 @@ int main(int argc, char **argv) {
                 std::printf("FAIL: reset line %llx\n", (unsigned long long)t.pa << 3);
                 return 1;
             }
-            if (t.write_line) return 1;
-            ++requests;
-            reads.push_back({t.id, unsigned(t.pa << 3), c+6, 0});
+            if (t.write_line) {
+                if (!dos || write_beat != 4 || t.pa >= (rom.size() >> 3)) return 1;
+                write_addr = unsigned(t.pa << 3);
+                write_beat = 0;
+            } else {
+                ++requests;
+                reads.push_back({t.id, unsigned(t.pa << 3), c+6, 0});
+            }
         }
-        if (t.io_v && t.io_ready) {
+        if (t.data_v && t.data_ready) {
+            if (t.intervention || write_beat != t.beat) return 1;
+            std::memcpy(&rom[write_addr + 8 * write_beat], &t.data_out, 8);
+            if (++write_beat == 4) ++writes;
+        }
+        if (dos && t.io_v && t.io_ready) {
+            if (t.io_write && t.io_port == 0xe9) {
+                unsigned ch = t.io_wdata & 255;
+                if (ch == 10 || (ch >= 32 && ch < 127)) { putchar(ch); fflush(stdout); }
+            }
+        } else if (t.io_v && t.io_ready) {
             bool ok = (step == 0 || step == 3)
                 ? t.io_write && t.io_port == 0x80 && !t.io_size &&
                   (t.io_wdata & 255) == (step == 0 ? 0x51 : 0xa5)
@@ -95,6 +115,12 @@ int main(int argc, char **argv) {
                   ((step == 1 && t.io_write && t.io_wdata == 0x12345678) || (step == 2 && !t.io_write));
             if (!ok) { std::printf("FAIL: I/O %u at port %x\n", step, t.io_port); return 1; }
             ++step;
+        }
+        if (t.halted && dos) {
+            bool ok = direct && requests && writes && t.vector == 0x200 && t.vector_eip == success;
+            std::printf("\n%s: FreeDOS from reset, %u line reads, %u writebacks, vector %x EIP %x, %u clocks\n",
+                        ok ? "PASS" : "FAIL", requests, writes, t.vector, t.vector_eip, c);
+            return !ok;
         }
         if (t.halted) {
             bool ok = releases == (atomic ? 2u : 0u) && !age && direct && requests && step == 4 && t.vector == 0x200;

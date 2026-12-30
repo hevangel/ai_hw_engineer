@@ -518,3 +518,50 @@ As a negative control, changing only the expected final version digit to
 control proofs passed on the updated micro-op layout, comprising the
 single-state and transition checks for the register alias table,
 reservation station and reorder buffer.
+
+### FreeDOS shell and command execution
+
+The shell fixture extracts KERNEL.SYS and FREEDOS/BIN/COMMAND.COM from
+the pinned 1.3 boot floppy by following the FAT12 chain of each directory
+and file. A new volume keeps the original boot sector and packs the two
+unmodified binaries and minimal startup files into the first 640 sectors.
+The BIOS supplies these sectors from A0000h through EFFFFh. It reports
+640 KiB of conventional memory. INT 16h advances the simulated BIOS tick
+count during polling. The RTC is fixed and no PC timer interrupts are
+needed in this test.
+
+After comparing the entire kernel at its entry point, the fixture waits
+for the first drive prompt before supplying the four scan-code and ASCII
+pairs for VER and Enter. It ignores the version text printed at startup.
+Success requires the version string after Enter, a second prompt and the
+designated HLT. The observed output included
+
+```text
+A:\>ver
+
+FreeCom version 0.85a - WATCOMC - XMS_Swap [Jul 10 2021 19:28:06]
+A:\>
+```
+
+The BUS=1 fixture retired 2,288,474 instructions and 5,655,227 micro-ops
+in both runs. Fixed latency took 5,845,320 clocks. Randomized grants at
+seed 13 took 5,903,146 clocks. These are self-checking guest runs with
+the BIOS and command interpreter executing on the RTL. Unicorn does
+not step the guest in this mode.
+
+### FreeDOS from the package reset vector
+
+The package reached the second prompt and halted at the expected offset
+02C8h after 5,876,881 clocks. The agent counted 13,144 line reads and 1,618
+complete writebacks. It supplies read data in critical-word-first order
+and accepts the four beats of each dirty line. The console text above
+also appeared through I/O port E9h on this run.
+
+This path starts with the reset alias at FFFFFFF0h and no injected
+registers, lockstep header or preloaded sector at 7C00h. Firmware reloads
+CS, enables WB caching, installs the BIOS services and reads the boot
+sector via INT 13h. The memory agent models a one-MiB address space.
+The compact RAM disk and scripted BIOS remain part of the test bench.
+This verifies the transaction interface and the boot path through VER.
+Pin timing, a complete chipset and general PC hardware compatibility
+remain open.

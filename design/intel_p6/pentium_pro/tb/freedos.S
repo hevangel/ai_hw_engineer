@@ -6,6 +6,16 @@
 .section .text
 start:
     cli
+.ifdef PACKAGE
+    /* The reset vector is aliased at FFFFFFF0h. Cache main memory
+       only after the far jump has reloaded the real-mode CS base. */
+    mov ecx, 0x2ff
+    xor edx, edx
+    mov eax, 0x806
+    wrmsr
+    mov eax, 0x10
+    mov cr0, eax
+.endif
     xor ax, ax
     mov ss, ax
     mov sp, 0x7c00
@@ -24,6 +34,26 @@ start:
     mov word ptr [0x48], offset memory
     mov word ptr [0x4a], cs
 .endif
+.ifdef SHELL
+    mov word ptr [0x410], 0x21
+    mov word ptr [0x44], offset equipment
+    mov word ptr [0x46], cs
+    mov word ptr [0x58], offset keyboard
+    mov word ptr [0x5a], cs
+    mov word ptr [0x68], offset time
+    mov word ptr [0x6a], cs
+    mov word ptr [0x54], offset extended
+    mov word ptr [0x56], cs
+.endif
+.ifdef PACKAGE
+    /* Read sector zero through the same BIOS service as the guest. */
+    mov ax, 0x201
+    mov bx, 0x7c00
+    mov cx, 1
+    xor dx, dx
+    int 0x13
+    jc fail
+.endif
     mov eax, 0x600
     mov dr0, eax
     mov eax, 0x401
@@ -38,9 +68,14 @@ memory:
     iret
 /* Ignore loader progress dots until the full kernel has been checked. */
 cursor: .word 0xffff
+.ifndef SHELL
 banner: .ascii "FreeDOS kernel 2043"
 end_banner:
 .endif
+.endif
+.ifdef SHELL
+.include "tb/freedos_shell.inc"
+.else
 video:
     cmp ah, 0x0e
     jne fail
@@ -65,13 +100,39 @@ video_done:
 .endif
     iret
 
-/* Read one CHS sector from the mapped prefix of the pinned image.
+.endif
+
+/* Read CHS sectors from the mapped prefix of the pinned image.
    Geometry is 18 sectors per track, two heads. */
 disk:
+.ifdef SHELL
+    test ah, ah
+    jz reset_disk
+    test dl, dl
+    jnz absent
+    cmp ah, 8
+    je geometry
+    cmp ah, 2
+    je read
+absent:
+    mov ah, 1
+    stc
+    retf 2
+geometry:
+    mov bx, 4
+    mov cx, 0x4f12
+    mov dx, 0x0101
+reset_disk:
+    xor ah, ah
+    retf 2
+read:
+    mov cs:[count], al
+.else
     cmp ax, 0x0201
     jne fail
     test dl, dl
     jnz fail
+.endif
     pusha
     push ds
     movzx ax, ch
@@ -82,14 +143,31 @@ disk:
     movzx si, cl
     add ax, si
     dec ax
+.ifdef SHELL
+    movzx cx, byte ptr cs:[count]
+    test cx, cx
+    jz fail
+    add cx, ax
+    cmp cx, 641
+.else
     cmp ax, 1536
+.endif
     jae fail
     shl ax, 5
+.ifdef SHELL
+    add ax, 0xa000
+.else
     add ax, 0x4000
+.endif
     mov ds, ax
     xor si, si
     mov di, bx
+.ifdef SHELL
+    movzx cx, byte ptr cs:[count]
+    shl cx, 7
+.else
     mov cx, 128
+.endif
     rep movsd
     pop ds
     popa
@@ -119,7 +197,11 @@ check:
     jne fail
     mov ax, 0x60
     mov ds, ax
+.ifdef SHELL
+    mov ax, cs
+.else
     mov ax, 0x3000
+.endif
     mov es, ax
     xor si, si
     mov di, 0x1000

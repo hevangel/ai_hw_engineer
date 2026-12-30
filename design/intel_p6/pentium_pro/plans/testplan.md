@@ -79,3 +79,20 @@ The legacy test (`ferr_wait`) runs with CR0.NE clear. The bench waits
 complete, FNSTSW must still report divide-by-zero, and FNCLEX must
 release FERR#. The native case (`mf_ignne`) holds IGNNE# low from reset
 and requires #MF with NE set. The 64-clock delay is a test stimulus.
+
+## FreeDOS through the command prompt
+
+Use the pinned Floppy Edition archive as described in the README. The
+core tests stop at the verified kernel entry, the kernel version banner
+and the prompt following VER. The shell fixture supplies keystrokes
+only after the first prompt. It must see the FreeCOM version after
+Enter and before the second prompt. A failure halt has a different EIP.
+The `-tty` option mirrors printable INT 10h teletype output. In free-run
+mode the bench retains the last ten retired offsets for diagnostics.
+
+Run `scripts/run_reset.sh` and then `scripts/run_freedos.sh --package`
+for a separate startup test. Check the first uncached fetch at the reset
+alias, the firmware's read of sector zero, line reads and writebacks,
+port E9h console output and the designated HLT. The loader and shell
+execute with delayed grants. The synthetic BIOS and compact disk
+exercise a fixed path, with a scripted keyboard and no PC timer IRQs.
