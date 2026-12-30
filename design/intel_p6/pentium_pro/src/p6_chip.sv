@@ -28,6 +28,7 @@ module p6_chip
     input  logic clk, rst_n,
     input  logic intr, nmi,
     input  logic [7:0] intr_vec,
+    input  logic ignne_n,
     output logic inta, ferr_n, halted,
     output logic [31:0] vector, vector_eip, cr2,
     output logic [3:0] pf_err,

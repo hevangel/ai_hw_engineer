@@ -71,3 +71,11 @@ The C program comparison in `scripts/run_core.sh` includes BUS=1. Each
 program ends with WBINVD and HLT. The compiled-program watchdog allows
 30,000 clocks without retirement for the L2 scan and dirty writebacks.
 The ordinary lockstep watchdog stays at 3,000 clocks.
+
+## External x87 error service
+
+The legacy test (`ferr_wait`) runs with CR0.NE clear. The bench waits
+64 clocks of asserted FERR# before driving IGNNE# low. WAIT must then
+complete, FNSTSW must still report divide-by-zero, and FNCLEX must
+release FERR#. The native case (`mf_ignne`) holds IGNNE# low from reset
+and requires #MF with NE set. The 64-clock delay is a test stimulus.

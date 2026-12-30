@@ -3,7 +3,7 @@
 // x86 translator); at HLT the memories. The second-level cache is a model
 // with a fixed or random latency.
 //
-// lockstep [-l latency] [-r seed] [-n clocks] [-stall clocks] [-v] [-free] [-prof] [-stages] image
+// lockstep [-l latency] [-r seed] [-n clocks] [-stall clocks] [-ferr|-ignne] [-v] [-free] [-prof] [-stages] image
 // -stages: clocks from a restart of fetching to each of the twelve stages
 // An image with paging on has, behind start address and mode, CR3 at FFE8h and
 // the controls at FFECh (bits of tb_core's `paging`). A page fault of the core
@@ -88,10 +88,14 @@ static void on_exception(uc_engine *uc, uint32_t n, void *p) {
 static uint32_t unpack(uint32_t f) { return (f & 1) | (f & 2) << 1 | (f & 4) << 2 | (f & 8) << 3 | (f & 16) << 3 | (f & 32) << 6; }
 
 int main(int argc, char **argv) {
+    bool legacy_service = false, ignore_errors = false;
+    unsigned ferr_clocks = 0;
     const char *image = nullptr; uint64_t limit = 20000000, stall_limit = 3000; int lat = 4, verbose = 0, rnd = 0, seed = 1; bool free_ = false, prof = false, stages = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (a == "-l") lat = atoi(argv[++i]); else if (a == "-r") { rnd = 1; seed = atoi(argv[++i]); } else if (a == "-n") limit = strtoull(argv[++i], 0, 10);
+        else if (a == "-ferr") legacy_service = true;
+        else if (a == "-ignne") ignore_errors = true;
         else if (a == "-stall") stall_limit = strtoull(argv[++i], 0, 10);
         else if (a == "-v") verbose = 1; else if (a == "-free") free_ = true; else if (a == "-prof") prof = true; else if (a == "-stages") stages = true; else image = argv[i];
     }
@@ -181,6 +185,7 @@ int main(int argc, char **argv) {
     // Instruction bytes at a linear address
     auto code = [&](uint32_t la, uint8_t *o) { for (int j = 0; j < 16; j++) o[j] = um[translate(um, cr3, ctl, la + j) & (SIZE - 1)]; };
     Vtb_core *t = new Vtb_core;
+    t->ignne_n = !ignore_errors;
     // The x87 registers, when nothing is between the core's retirement and its register file
     auto check_fp = [&]() {
         uint32_t sw = 0, tag = 0; uc_reg_read(uc, UC_X86_REG_FPSW, &sw); uc_reg_read(uc, UC_X86_REG_FPTAG, &tag);
@@ -244,8 +249,14 @@ int main(int argc, char **argv) {
             if (intr && !sti_shadow && if_set()) { if (++waited > 3000) { printf("interrupt not taken\n"); bad = true; } }
             if (nmi && !in_nmi && !sti_shadow) { if (++waited_nmi > 3000) { printf("NMI not taken\n"); bad = true; } }
         }
+        if (legacy_service) t->ignne_n = ferr_clocks < 64;
         t->intr = intr; t->nmi = nmi; t->intr_vec = vec;
         tick();
+        if (legacy_service && !t->ferr_n) {
+            // Give the waiting instruction time to reach retirement.
+            // Assert the pin on the next falling edge.
+            ++ferr_clocks;
+        }
         const bool ack = t->rst_n && t->inta;
         if (ack) acked = t->intr_vec;
         // Writes of the system unit
@@ -478,6 +489,10 @@ int main(int argc, char **argv) {
             else if (exc.cr2 != t->cr2) { printf("cr2: core %08x reference %08x at %08x\n", t->cr2, exc.cr2, upc); bad = true; }
             else faulted = true;
         }
+    }
+    if (legacy_service && (ferr_clocks < 64 || !t->ferr_n)) {
+        printf("legacy x87 service: FERR# low for %u clocks, final pin %u\n", ferr_clocks, t->ferr_n);
+        bad = true;
     }
     if (!bad && !faulted && !(t->halted && (t->vector & 0x200))) { printf("stopped: vector %x at %08x\n", t->vector, t->vector_eip); bad = true; }
     if (!bad && !faulted && !free_ && t->vector_eip != upc) { printf("HLT at %08x, reference %08x\n", t->vector_eip, upc); bad = true; }

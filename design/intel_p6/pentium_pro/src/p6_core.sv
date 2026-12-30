@@ -46,6 +46,7 @@ module p6_core
     input  logic [7:0]    intr_vec,
     input  logic          nmi,
     output logic          inta,
+    input  logic          ignne_n,               // active-low external x87 error override
     output logic          ferr_n,                // external x87 error when CR0.NE is clear
     output logic          halted,                // stopped by an exception, or HLT with IF clear
     output logic [31:0]   vector, vector_eip,    // bit 9: HLT, bit 8: instruction not implemented yet
@@ -192,7 +193,7 @@ module p6_core
     logic [2:0] rt_v; tag_t [2:0] rt_tag; uop_t [2:0] rt_u;
     p6_ooo #(.ROB_N(ROB_N), .RS_N(RS_N), .INORDER(INORDER), .POWER_ON(POWER_ON)) u_ooo (.clk, .rst_n, .code_store, .q, .q_n, .q_pop, .lb_room, .sb_room, .tail, .ready, .iss, .wb,
         .fin_v, .fin_tag, .fin_fault, .hold, .shadow, .head_eip, .branch_taken, .rep_exit, .branch_target, .at_boundary, .int_take(at_boundary), .rt_v, .rt_tag, .rt_u, .nuke, .nuke_tag, .refetch, .boundary(), .restart, .clear, .fault, .flush, .restart_tag, .head, .empty,
-        .fp_abort, .fp_ne(sys.ne), .fp_mask(sys.fcw[5:0]), .fsw_clex, .fsw_init, .fsw, .sy_fsel(fsel), .sy_fpwe(fpwe), .sy_fpd(fpd), .sy_frd(frd), .fsw_we, .fsw_d, .sy_we(swe), .sy_w16(sw16), .sy_t1(st1), .sy_r(sreg_r), .sy_d(sreg_d), .sy_fwe(sfl), .sy_f(sfl_d), .sy_eax, .sy_ecx, .sy_edx, .sy_esi, .sy_edi, .sy_ebx, .sy_ebp, .sy_esp(sesp), .sy_t0(st0), .sy_af(saf));
+        .fp_abort, .ignne_n, .fp_ne(sys.ne), .fp_mask(sys.fcw[5:0]), .fsw_clex, .fsw_init, .fsw, .sy_fsel(fsel), .sy_fpwe(fpwe), .sy_fpd(fpd), .sy_frd(frd), .fsw_we, .fsw_d, .sy_we(swe), .sy_w16(sw16), .sy_t1(st1), .sy_r(sreg_r), .sy_d(sreg_d), .sy_fwe(sfl), .sy_f(sfl_d), .sy_eax, .sy_ecx, .sy_edx, .sy_esi, .sy_edi, .sy_ebx, .sy_ebp, .sy_esp(sesp), .sy_t0(st0), .sy_af(saf));
     p6_port0 #(.ROB_N(ROB_N)) u_p0 (.clk, .rst_n, .ready(ready[0]), .iss(iss[0]), .wb(wb[0]), .head, .restart, .clear, .restart_tag, .fcw(sys.fcw));
     p6_port1 u_p1 (.cs_limit(sys.limit[1]), .clk, .rst_n, .ready(ready[1]), .iss(iss[1]), .wb(wb[1]), .target(jtgt), .br(jv), .bu(ju));
 

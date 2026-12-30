@@ -410,3 +410,19 @@ completed copy checks that RF clears on the internal exit branch. The
 reference bench retains IRET's restored RF separately until the next
 instruction completes, because Unicorn otherwise exposes it in PUSHFD.
 The decoder comparison passed 643,840 instructions and 1,175,809 micro-ops.
+
+### External x87 error handling
+
+The package exposes IGNNE# alongside FERR#. All 158 directed programs
+passed on the bus build. With no service, the legacy test stopped at
+WAIT for the entire 500-clock watchdog interval. A controller asserting
+IGNNE# after 64 clocks of FERR# let the same image complete and clear
+the pending status. The native case still delivered #MF with IGNNE#
+low. Both cases also passed with randomized bus waits. The ROB
+single-cycle proof checks the pending-error restriction on all three
+retirement slots. Lint and synthesis checks passed for the engine,
+core and package. The reset ROM reached HLT in 2,430 clocks.
+
+Before adding the pin, the REP build also passed 210 paging programs,
+50 x87 programs, 50 real-mode programs and 60 randomized integer
+programs. The ten C benchmarks reproduced the combined-filter clocks.

@@ -12,6 +12,8 @@ module tb_core
     input  logic nc_grant,
     input  logic [255:0] nc_rdata,
     input  logic          clk, rst_n,
+    input  logic          ignne_n,
+    output logic          ferr_n,
     input  logic          mode32,
     input  logic [31:0]   base, rst_eip,
     input  logic          intr, nmi,
@@ -56,7 +58,6 @@ module tb_core
     // [0]: misprediction found in stage 10, [1]: unknown branch found in stage 7
     output logic [1:0][11:0][7:0] t_stage
 );
-    logic ferr_n;
     sys_t rst_sys;
     always_comb begin
         rst_sys = '0; rst_sys.cs32 = mode32; rst_sys.ss32 = mode32; rst_sys.efl = 32'h2; rst_sys.fcw = 16'h037f;

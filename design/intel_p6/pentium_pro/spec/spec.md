@@ -207,7 +207,10 @@ The sequencer saves and restores instruction and operand pointers, selectors and
 CR0.EM and TS gate x87 execution. WAIT also checks MP. Unmasked exceptions set pending
 status at retirement and suppress the destination. With NE set a waiting operation
 raises #MF. With NE clear the core asserts FERR# and waits for external service.
-IGNNE# and exact results for unmasked rounding exceptions remain open.
+The active-low package input IGNNE# releases the waiting operation only
+with NE clear (V3, CR0.NE). Tie it high without an external controller.
+The pending status and FERR# remain until software clears the error.
+Exact results for unmasked rounding exceptions remain open.
 
 FBLD and FBSTP use packed decimal conversion on port 0. D9 constants and transcendental
 operations use `p6_math` after draining the ROB. The sequencer transfers the stack

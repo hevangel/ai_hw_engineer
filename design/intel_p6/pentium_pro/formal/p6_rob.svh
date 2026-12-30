@@ -15,6 +15,8 @@ always_comb begin
         for (int i = 0; i < 3; i++) if (rt_v[i]) begin
             assert (rt_tag[i] < 6'(ROB_N));
             assert (rob[rt_tag[i]].done && !rob[rt_tag[i]].fault);
+            if (rt_u[i].fp_wait && |(fsw[10:5] & ~fp_mask))
+                assert (!fp_ne && !ignne_n);
             if (i != 0) assert (!rob[rt_tag[i]].taken);
             if (rt_u[i].check_br != 0) begin
                 assert (7'(i) + 7'(rt_u[i].check_br) < cnt);

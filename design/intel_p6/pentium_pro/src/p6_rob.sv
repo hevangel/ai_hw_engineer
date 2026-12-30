@@ -57,7 +57,7 @@ module p6_rob
     output logic [31:0]   sy_esp, sy_t0, sy_t1,
     output logic [5:0]    sy_af,
     // x87 status of the retired micro-ops
-    input  logic          fp_ne,
+    input  logic          fp_ne, ignne_n,
     input  logic [5:0]    fp_mask,
     output logic          fp_abort,
     input  logic          fsw_clex,              // FNCLEX
@@ -180,9 +180,10 @@ module p6_rob
                 stop = 1;
                 if (i == 0) begin refetch = 1; clear = 1; end
             end
-            if (!stop && rou[t].fp_wait && |(fsw[10:5] & ~fp_mask)) begin
+            if (!stop && rou[t].fp_wait && (fp_ne || ignne_n) && |(fsw[10:5] & ~fp_mask)) begin
                 stop = 1;
-                // With NE clear, wait here for the external IRQ handler.
+                // V3 CR0.NE. Legacy service can release WAIT with IGNNE#.
+                // Native #MF delivery is independent of the external pin.
                 if (i == 0 && fp_ne) begin
                     fault = 1; clear = 1;
                     rt_u[i].port = P_NONE; rt_u[i].imm = 32'd16;

@@ -171,6 +171,10 @@ def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000, transfe
     # L2 maintenance walks 2048 sets in at least two clocks per set.
     watchdog = ["-stall", "6000"] if name in ("invd", "wbinvd") or name.startswith("mt_") else []
     command = [sys.argv[1], "-free", "-n", "20000", *watchdog]
+    if name == "ferr_wait":
+        command.append("-ferr")
+    if name == "mf_ignne":
+        command.append("-ignne")
     if transfers is None:
         subprocess.run([*command, str(path)], check=True)
     else:
@@ -256,6 +260,16 @@ image("mf", "mov eax,0x31; mov cr0,eax; mov word ptr [0x6100],0x37b; "
       "fldcw [0x6100]; fld1; fldz; .byte 0xde,0xf9; fnstsw ax; "
       "and eax,0xb884; cmp eax,0xb084; jne bad; wait; cmp ebx,1; jne bad; "
       "hlt; bad: ud2", 16, "fnclex; inc ebx; iretd")
+# With NE clear the external controller waits 64 clocks after FERR#
+# before asserting IGNNE#. WAIT can then retire, with ZE still latched.
+image("ferr_wait", "mov eax,0x11; mov cr0,eax; mov word ptr [0x6100],0x37b; "
+      "fldcw [0x6100]; fld1; fldz; .byte 0xde,0xf9; wait; fnstsw ax; "
+      "test ax,4; jz bad; fnclex; wait; fnstsw ax; test ax,4; jnz bad; hlt; bad: ud2",
+      16, "ud2")
+# Asserting the pin cannot bypass #MF when NE is set.
+image("mf_ignne", "mov eax,0x31; mov cr0,eax; mov word ptr [0x6100],0x37b; "
+      "fldcw [0x6100]; fld1; fldz; .byte 0xde,0xf9; wait; ud2", 16,
+      "fnstsw ax; test ax,4; jz bad; fnclex; hlt; bad: ud2")
 # Invalid conversion to a word must leave the memory destination untouched.
 image("mf_store", "mov eax,0x31; mov cr0,eax; mov word ptr [0x6100],0x37e; "
       "fldcw [0x6100]; mov eax,0x7fffffff; mov [0x6200],eax; fild dword ptr [0x6200]; "
