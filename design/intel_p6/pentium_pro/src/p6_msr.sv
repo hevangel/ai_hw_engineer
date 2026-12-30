@@ -9,6 +9,8 @@ module p6_msr
     input  logic [15:0] mc_code,
     input logic clk, rst_n, execute, halted, mce, mc_take,
     output logic mc_pending, mc_shutdown,
+    output logic apic_en, pmi,
+    output logic [35:12] apic_page,
     input logic [9:0] op,
     input logic transfer, exception, debug_trap,
     input logic [31:0] source_ip, target_ip,
@@ -20,12 +22,21 @@ module p6_msr
     output logic gp,
     output logic [3:0][31:0] result             // EBX EDX ECX EAX
 );
+    logic wr, lbr;
+    logic [1:0] overflow;
+    assign pmi = |overflow;
+    always_ff @(posedge clk) begin
+        if (wr && ecx == 32'h1b) begin
+            apic_page <= {edx[3:0], eax[31:12]};
+            apic_en <= apic_en && eax[11];
+        end
+        if (!rst_n) begin apic_en <= 1; apic_page <= 24'h0fee00; end
+    end
     logic [63:0] tsc, rd;
     logic [1:0][39:0] pmc;
     logic [1:0][31:0] sel;
     logic [1:0][1:0] events;
     logic [1:0] qualified, prev;
-    logic wr, lbr;
     logic [31:0] branch_from, branch_to, int_from, int_to;
     // V3 10.4.3. #DB freezes the previous pair before handler entry.
     always_ff @(posedge clk) begin
@@ -60,7 +71,7 @@ module p6_msr
             V_CPUID: case (eax)
                 0: result = {32'h756e6547, 32'h49656e69, 32'h6c65746e, 32'd2};
                 // Family 6 model 1 stepping 7. Advertise implemented facilities.
-                1: result = {32'd0, 32'h0000e1f9, 32'd0, 32'h617};
+                1: result = {32'd0, 32'h0000e1f9 | (apic_en ? 32'h200 : 32'd0), 32'd0, 32'h617};
                 default: result = {32'd0, 32'h00420a06, 32'd0, 32'h03020101};
             endcase
             V_RDTSC: begin rd = tsc; gp = tsd && cpl != 0; end
@@ -72,6 +83,10 @@ module p6_msr
                 gp = cpl != 0;
                 case (ecx)
                     32'h10: rd = tsc;
+                    32'h1b: begin
+                        rd = {28'b0, apic_page, apic_en, 2'b0, 1'b1, 8'b0};
+                        if (op == V_WRMSR && (|edx[31:4] || |eax[10:9] || |eax[7:0])) gp = 1;
+                    end
                     32'h1d9: begin
                         rd = {62'b0, btf, lbr};
                         if (op == V_WRMSR && (edx != 0 || eax[31:2] != 0)) gp = 1;
@@ -107,15 +122,20 @@ module p6_msr
             qualified[i] = sel[i][31:24] == 0 ? events[i] != 0 :
                            ((8'(events[i]) >= sel[i][31:24]) ^ sel[i][23]);
         end
+        logic [40:0] incremented;
+        assign incremented = {1'b0, pmc[i]} + (sel[i][18] || sel[i][31:24] != 0 ? 41'd1 : 41'(events[i]));
         always_ff @(posedge clk) begin
+            overflow[i] <= 0;
             prev[i] <= qualified[i];
             if (wr && ecx == 32'h186 + i) begin sel[i] <= eax; prev[i] <= 0; end
             // P6 writes sign-extend the low 32 bits to the 40-bit counter.
             if (wr && ecx == 32'hc1 + i) pmc[i] <= {{8{eax[31]}}, eax};
             else if (sel[0][22] && (cpl != 3 ? sel[i][17] : sel[i][16]) && qualified[i] &&
-                     (!sel[i][18] || !prev[i]))
-                pmc[i] <= pmc[i] + (sel[i][18] || sel[i][31:24] != 0 ? 40'd1 : 40'(events[i]));
-            if (!rst_n) begin pmc[i] <= 0; sel[i] <= 0; prev[i] <= 0; end
+                     (!sel[i][18] || !prev[i])) begin
+                pmc[i] <= incremented[39:0];
+                overflow[i] <= incremented[40] && sel[i][20];
+            end
+            if (!rst_n) begin overflow[i] <= 0; pmc[i] <= 0; sel[i] <= 0; prev[i] <= 0; end
         end
     end
     always_ff @(posedge clk) begin

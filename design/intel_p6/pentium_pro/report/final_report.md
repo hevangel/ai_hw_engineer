@@ -312,3 +312,12 @@ with CR4.MCE clear, nested shutdown and first-error preservation. Errors
 came from the test device at port 501h. The reset ROM passed in 2,400
 clocks. Lint, generic synthesis of the changed units, both bus queue
 depths and two L2 seeds at two set counts passed.
+
+### Local APIC and protection
+
+The APIC build passed all 132 images, including signed bounds, INTO,
+alignment, APICBASE relocation and disable, a self-directed IPI, a timer
+interrupt and a performance-counter overflow. The handlers checked ISR
+state and EOI. The updated decoder sweep matched 1,175,809 micro-ops for
+643,840 instructions. The reset ROM, lint and generic synthesis of the
+APIC, MSR, MOB, system, front-end and wrapper logic passed.

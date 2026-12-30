@@ -404,3 +404,19 @@ For ordinary MOB loads and stores, CPL 3 with CR0.AM and EFLAGS.AC set
 enables #AC(0). The linear address determines alignment. A segment or
 page fault takes priority. System-port accesses and special alignment
 rules for multi-part x87 operands need further coverage.
+
+### Local APIC
+
+The package exposes the local APIC's message interface. It uses the
+repository Pentium controller as a starting point, with a fifth LVT
+entry for performance-counter overflow. The sender and receiver exchange
+decoded messages. The external agent handles arbitration and checksums.
+The APIC ID comes from the package input. APICBASE defaults to FEE00900h
+for the bootstrap processor. Clearing the global enable lasts until reset.
+
+APIC data reads wait for the ROB head and older stores. Writes come from
+retired stores. Neither allocates cache lines. Program aligned dword
+register accesses. The timer prescaler counts core clocks. Until software
+enables the APIC through SVR, the external pins deliver INTR and NMI
+directly. INIT and SMI requests are exported to the package. Multiprocessor
+startup and system management mode remain unverified.

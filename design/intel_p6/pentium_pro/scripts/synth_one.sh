@@ -1,0 +1,17 @@
+#!/bin/sh
+# Check one unit using inputs staged by run_synth.sh.
+set -eu
+top=$1; box=; simplify='opt_expr; opt_clean'
+# Propagate the tied-off Pentium issue ports and merge duplicate arithmetic
+# before building the bit-level connectivity graph for check.
+[ "$top" != p6_math ] || simplify='opt -fast; opt_merge -share_all; opt_clean'
+[ "$top" != p6_math ] && [ "$top" != p6_sys ] || box="work/p5_fpu_pkg.sv work/p5_fpu_trans.sv work/p5_fpu.sv"
+[ "$top" != p6_fpx ] && [ "$top" != p6_port0 ] || box=work/p5_fpu_pkg.sv
+[ "$top" != p6_core ] && [ "$top" != p6_chip ] || box="work/p5_fpu_pkg.sv work/p5_fpu_trans.sv work/p5_fpu.sv"
+[ "$top" != p6_chip ] || box="$box --blackboxed-module p6_core --blackboxed-module p6_l2 --blackboxed-module p6_bus"
+[ "$top" != p6_sys ] || box="$box --blackboxed-module p6_math"
+[ "$top" != p6_core ] || for m in p6_apic p6_sys p6_mmu p6_bpu p6_fetch p6_icache p6_front p6_ooo p6_port0 p6_port1 p6_mob; do box="$box --blackboxed-module $m"; done
+${YOSYS:-yosys} -Q -p "read_slang --threads 1 --top $top $box -y src src/p6_pkg.sv src/$top.sv; hierarchy -check -top $top;
+    select -assert-none p:*; $simplify; check -assert; select -assert-none t:\$dlatch t:\$adlatch t:\$dlatchsr;
+    memory_collect; opt_clean; stat" > work/synth_$top.log 2>&1 || { tail -n 20 work/synth_$top.log; exit 1; }
+echo "PASS: synthesis of $top"

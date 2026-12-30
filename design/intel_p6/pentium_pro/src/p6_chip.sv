@@ -3,6 +3,15 @@
 module p6_chip
     import p6_pkg::*;
 #(parameter int L2_KB = 256, parameter int IOQ = 4) (
+    input  logic [3:0] apic_id,
+    output logic tx_valid, rx_hit, rx_retry, rx_focus, apic_smi, apic_init,
+    output apic_msg_t tx_msg,
+    input  logic tx_ready, rr_valid, rx_valid,
+    input  logic [1:0] tx_status,
+    input  logic [31:0] rr_data,
+    input  apic_msg_t rx_msg,
+    output logic [7:0] apr,
+    output logic [31:0] rx_rdata,
     input  logic mc_valid, mc_uc, mc_pcc,
     input  logic [2:0] mc_bank,
     input  logic [35:0] mc_addr,

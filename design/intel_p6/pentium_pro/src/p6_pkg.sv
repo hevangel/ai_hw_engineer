@@ -262,4 +262,11 @@ package p6_pkg;
         logic [31:0] tgt;
         rsp_t        rsp;                        // return stack after it, as predicted
     } insn_t;
+    // V3 7.4, APIC message payload at the agent boundary.
+    typedef struct packed {
+        logic eoi, logical;
+        logic [2:0] mode;
+        logic trig, level;
+        logic [7:0] dest, vector;
+    } apic_msg_t;
 endpackage

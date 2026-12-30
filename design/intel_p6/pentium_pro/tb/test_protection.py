@@ -542,3 +542,23 @@ for name, am, ac in [("load", True, True), ("store", True, True),
           ("cmp dword ptr [esp],0; jne bad; cmp dword ptr [esp+4],0x5100; jne bad; "
            "cmp dword ptr ss:[0x6000],0x12345678; jne bad; hlt; bad: ud2" if fault else
            "cmp eax,0x123456; jne bad; hlt; bad: ud2"), gate=0x8e if fault else 0xee)
+
+# A single BSP with the local APIC at its default address.
+lapic = "mov edi,0xfee00000; mov dword ptr [edi+0xf0],0x1ff; "
+image("apic_base", "mov ecx,0x1b; rdmsr; cmp eax,0xfee00900; jne bad; test edx,edx; jnz bad; "
+      "mov eax,0xfed00900; wrmsr; mov edi,0xfed00000; cmp dword ptr [edi+0x30],0x40011; jne bad; "
+      "mov dword ptr [edi+0x80],0x32; cmp dword ptr [edi+0x80],0x32; jne bad; "
+      "mov eax,0xfed00100; wrmsr; mov eax,0xfed00900; wrmsr; rdmsr; test eax,0x800; jnz bad; "
+      "mov eax,1; cpuid; test edx,0x200; jnz bad; hlt; bad: ud2", 13, "ud2")
+for source, trigger in [
+        ("self", "mov dword ptr [edi+0x300],0x40030; "),
+        ("timer", "mov dword ptr [edi+0x320],0x30; mov dword ptr [edi+0x3e0],11; "
+                  "mov dword ptr [edi+0x380],64; "),
+        ("pmu", "mov dword ptr [edi+0x340],0x30; mov ecx,0xc1; mov eax,-4; wrmsr; "
+                "mov ecx,0x186; mov eax,0x520079; xor edx,edx; wrmsr; ")]:
+    image("apic_" + source, lapic + trigger + "sti; nop; again: test ebx,ebx; jz again; "
+          "cli; cmp ebx,1; jne bad; test dword ptr [edi+0x110],0x10000; jnz bad; "
+          + ("test dword ptr [edi+0x340],0x10000; jz bad; " if source == "pmu" else "") +
+          "hlt; bad: ud2", 0x30,
+          "test dword ptr [edi+0x110],0x10000; jz bad; mov dword ptr [edi+0xb0],0; "
+          "inc ebx; iretd; bad: ud2")

@@ -15,6 +15,12 @@ module p6_mob
   parameter int MSHR = 4, parameter bit FORWARD = 1) (
     input  logic          clk, rst_n, cache_req, cache_wb,
     output logic          data_empty,
+    input  logic          apic_en, apic_ready,
+    input  logic [35:12]  apic_page,
+    output logic          apic_req, apic_write, apic_dword,
+    output logic [11:0]   apic_addr,
+    output logic [31:0]   apic_wdata,
+    input  logic [31:0]   apic_rdata,
     input  logic          fetch_v, fetch_reset,
     input  logic [35:5]   fetch_line,
     output logic          fetch_wait,
@@ -254,6 +260,15 @@ module p6_mob
     assign xhit = t_hit | sbad;
     assign xflt = t_fault | sbad;
     assign pa = {t_pa[0], m2la[11:3]};
+    // APIC reads are side-effecting. Wait for the head and the drain
+    // of all older stores. Only retired stores may write a register.
+    logic apic_load, apic_store, apic_read;
+    assign apic_load = apic_en && t_pa[0] == apic_page;
+    assign apic_read = l2v && xhit[0] && !xflt[0] && apic_load && t_old[0] && !clear;
+    assign apic_req = apic_read || apic_write;
+    assign apic_addr = apic_write ? sb[sh].la[11:0] : m2la[11:0];
+    assign apic_dword = apic_write ? sb[sh].sz == 2 : lb[m2i].sz == 2;
+    assign apic_wdata = sb[sh].d[31:0];
     // A store address that is in its own M2 is already visible
     function automatic logic known(input idx_t e);
         return sb[e].av || (s2ok && s2i == e && xhit[1] && !xflt[1]);
@@ -305,6 +320,10 @@ module p6_mob
         end
         if (l2v && !xhit[0]) why = W_TLB;
         else if (l2v && xflt[0]) why = W_DONE;
+        else if (l2v && apic_load) begin
+            why = apic_read && apic_ready ? W_DONE : W_GO;
+            fwd = 1; fwdd = {32'd0, apic_rdata};
+        end
         else if (!seen) begin
             if (hit) fromcache = 1;
             else begin
@@ -351,6 +370,8 @@ module p6_mob
     // ------------------------------------------------------------------
     // Commit of the oldest store
     logic cpart, cgo, cneed, chit, cw, cbank; logic [35:5] cpa; logic [31:0] cm; logic [255:0] cd; logic clast;
+    assign apic_store = apic_en && sb[sh].pa0[35:12] == apic_page;
+    assign apic_write = apic_store && sb[sh].v && sb[sh].senior && sb[sh].av && sb[sh].dv;
     logic cfb;                                   // the line is on its way
     logic cnew;
     logic fdone; logic [1:0] fi;                 // a complete line goes into the cache
@@ -366,7 +387,7 @@ module p6_mob
         for (int w = 0; w < 2; w++) if (ms[cpa[11:5]][w] != I && tg[cpa[11:5]][w] == cpa[35:12]) begin
             cw = w[0]; chit = ms[cpa[11:5]][w] >= X;
         end
-        cgo = sb[sh].v && sb[sh].senior && sb[sh].av && sb[sh].dv;
+        cgo = !apic_store && sb[sh].v && sb[sh].senior && sb[sh].av && sb[sh].dv;
         // ASSUMPTION P8: banks are quadwords; a load in the same bank goes first
         cbank = 0;
         for (int b = 0; b < 32; b++) if (l2v && fromcache && cm[b] && b[4:3] == m2la[4:3]) cbank = 1;
@@ -383,7 +404,7 @@ module p6_mob
         fdirty = ms[fb[fi].pa[11:5]][fw] == M;
         fgo = fdone && !(fdirty && ew) && !sn_v;
         cneed = cgo && chit && !cbank && !fgo && !sn_v;
-        commit = cneed && clast;
+        commit = (cneed && clast) || (apic_write && apic_ready);
     end
 
     // ------------------------------------------------------------------
