@@ -16,7 +16,7 @@ out = Path("work/protection")
 out.mkdir(parents=True, exist_ok=True)
 
 
-def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000):
+def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000, transfers=None):
     mem = bytearray(0x10000)
     struct.pack_into("<IIII", mem, 0xffe0, 0x3000, 32, 0, 32)
     # Flat code and data, bounded 32-bit code, user data, 16-bit code.
@@ -48,6 +48,14 @@ def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000):
     if name.startswith("ac_"):
         access = "mov dword ptr ss:[0x6001],eax" if name == "ac_store" else "mov eax,dword ptr ss:[0x6001]"
         put(0x5100, access + "; int 0x30; ud2")
+    if name.startswith("mt_split_"):
+        struct.pack_into("<I", mem, 0xa000, 0xb003)
+        for i in range(16):
+            if i == 7 and name == "mt_split_fault":
+                continue
+            attr = 16 if i in (6, 7) else 0
+            struct.pack_into("<I", mem, 0xb000 + 4*i, (i << 12) | attr | 3)
+        struct.pack_into("<I", mem, 0x6ffe, 0x98765432)
     if name in ("mt_pcd", "mt_pwt"):
         # The walk itself is uncached. Map the two table pages the
         # same way when the test reads their accessed and dirty bits.
@@ -155,7 +163,16 @@ def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000):
     path.write_bytes(mem)
     # L2 maintenance walks 2048 sets in at least two clocks per set.
     watchdog = ["-stall", "6000"] if name in ("invd", "wbinvd") or name.startswith("mt_") else []
-    subprocess.run([sys.argv[1], "-free", "-n", "20000", *watchdog, str(path)], check=True)
+    command = [sys.argv[1], "-free", "-n", "20000", *watchdog]
+    if transfers is None:
+        subprocess.run([*command, str(path)], check=True)
+    else:
+        result = subprocess.run([*command, "-v", str(path)], text=True, stdout=subprocess.PIPE)
+        print(result.stdout, end="", flush=True)
+        result.check_returncode()
+        actual = [line for line in result.stdout.splitlines() if line.startswith("direct ")]
+        if actual != transfers:
+            raise AssertionError(f"{name} expected {transfers}, got {actual}")
 
 
 for op, body, at in [
@@ -552,6 +569,16 @@ for name, am, ac in [("load", True, True), ("store", True, True),
            "cmp dword ptr ss:[0x6000],0x12345678; jne bad; hlt; bad: ud2" if fault else
            "cmp eax,0x123456; jne bad; hlt; bad: ud2"), gate=0x8e if fault else 0xee)
 
+# A faulting UC read must not trigger a device side effect. Only the
+# handler's aligned read is visible on the direct port.
+image("ac_uc", "mov ecx,0x200; mov eax,0x6000; xor edx,edx; wrmsr; "
+      "inc ecx; mov eax,0xfffff800; mov edx,15; wrmsr; "
+      "mov eax,0x50; ltr ax; mov eax,cr0; or eax,0x40000; mov cr0,eax; "
+      "push 0x23; push 0xa000; push 0x40002; push 0x43; push 0x5100; iretd", 17,
+      "cmp dword ptr [esp],0; jne bad; cmp dword ptr [esp+4],0x5100; jne bad; "
+      "cmp dword ptr ss:[0x6000],0x12345678; jne bad; hlt; bad: ud2",
+      transfers=["direct 0 R 6000 0000000f"])
+
 # A single BSP with the local APIC at its default address.
 lapic = "mov edi,0xfee00000; mov dword ptr [edi+0xf0],0x1ff; "
 image("apic_base", "mov ecx,0x1b; rdmsr; cmp eax,0xfee00900; jne bad; test edx,edx; jnz bad; "
@@ -596,3 +623,33 @@ for name in ("mt_pcd", "mt_pwt"):
           "mov dword ptr [0x601e],0x76543210; invd; cmp dword ptr [0x601e],0x76543210; jne bad; "
           "mov eax,[0xb018]; and eax,0x60; cmp eax,0x60; jne bad; "
           "test dword ptr [0xa000],0x20; jz bad; hlt; bad: ud2", 14, "ud2")
+
+for kind in (1, 4, 5):
+    setup = (f"mov ecx,0x200; mov eax,{0x6000 | kind}; xor edx,edx; wrmsr; "
+             "inc ecx; mov eax,0xfffff800; mov edx,15; wrmsr; ")
+    if kind == 1:
+        image("mt_wc", setup +
+              "mov dword ptr [0x6000],0x12345678; mov dword ptr [0x6004],0xabcdef01; "
+              "mov word ptr [0x6003],0x9876; mov byte ptr [0x601f],0x5a; "
+              "cmp dword ptr [0x6000],0x76345678; jne bad; "
+              "cmp dword ptr [0x6004],0xabcdef98; jne bad; "
+              "cmp byte ptr [0x601f],0x5a; jne bad; hlt; bad: ud2", 13, "ud2",
+              transfers=["direct 1 W 6000 800000ff", "direct 1 R 6000 0000000f",
+                         "direct 1 R 6000 000000f0", "direct 1 R 6000 80000000"])
+    else:
+        image(f"mt_clean_{kind}", setup + "invd; " +
+              "mov eax,[0x6000]; cmp eax,0x12345678; jne bad; cmp eax,[0x6000]; jne bad; "
+              "mov byte ptr [0x6001],0xff; cmp dword ptr [0x6000],0x1234ff78; jne bad; "
+              "hlt; bad: ud2", 13, "ud2",
+              transfers=[f"direct {kind} R 6000 ffffffff", f"direct {kind} W 6000 00000002",
+                         f"direct {kind} R 6000 ffffffff"])
+
+# The first half is UC. A fault on the upper page must suppress both
+# transfers. With both pages present, read each half exactly once.
+split = ("mov esp,0x9000; mov eax,0xa000; mov cr3,eax; mov eax,cr0; or eax,0x80000000; "
+         "mov cr0,eax; mov eax,[0x6ffe]; ")
+image("mt_split_fault", split + "ud2", 14,
+      "cmp dword ptr [esp],0; jne bad; mov eax,cr2; cmp eax,0x7000; jne bad; hlt; bad: ud2",
+      transfers=[])
+image("mt_split_ok", split + "cmp eax,0x98765432; jne bad; hlt; bad: ud2", 14, "ud2",
+      transfers=["direct 0 R 6fe0 c0000000", "direct 0 R 7000 00000003"])

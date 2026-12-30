@@ -17,7 +17,8 @@ module p6_mob
     output logic          data_empty,
     input  logic [1:0][2:0] data_type,
     output logic          direct_load, direct_store,
-    input  logic          direct_ack,
+    input  logic          direct_ack, direct_inv,
+    input  logic [35:5]   direct_inv_pa,
     input  logic [255:0]  direct_data,
     output logic [35:5]   direct_pa,
     output logic [31:0]   direct_mask,
@@ -55,6 +56,7 @@ module p6_mob
     input  logic [1:0]    t_hit, t_fault,
     input  logic [1:0][35:12] t_pa,
     input  logic          t_wake,                // the translation buffer has changed
+    input  logic [ROB_N-1:0] unaligned,          // #AC still requires translation of both pages
     input  logic [ROB_N-1:0] seg_bad,            // by tag: outside its segment, so a fault without translation
     output logic [1:0]    t_old,                 // the requester is the oldest, and no retired store is waiting
     // Page table entries for the walker, see p6_mmu
@@ -127,6 +129,7 @@ module p6_mob
         logic            sba, sbc;               // ... until its address is known, until it is in the cache
         logic [1:0]      fb;                     // line buffer waited for
         logic            part;                   // second line of an access across two
+        logic            probe, checked;         // translate both pages before a device read
         logic [63:0]     low;
         logic [31:0]     la;
         logic [35:5]     pa0;
@@ -156,7 +159,15 @@ module p6_mob
     logic commit;                                // the oldest store leaves
     assign lb_room = 5'(LB_N) - ln;
     assign sb_room = 5'(SB_N) - sn;
-    assign sb_empty = sn == 0;
+    // One 32-byte write-combining buffer. Only retired stores enter.
+    // Drain on a conflicting operation, a full line or four idle clocks.
+    logic [31:0] wc_mask;
+    logic [35:5] wc_pa;
+    logic [255:0] wc_data;
+    logic [1:0] wc_age;
+    logic wc_valid, wc_push, wc_drain, store_pending, bypass_store;
+    assign wc_valid = |wc_mask;
+    assign sb_empty = sn == 0 && !wc_valid;
 
     // Conservative record of code pages seen since the last pipeline flush.
     // Physical page numbers catch aliases. Collisions only cause a replay.
@@ -168,7 +179,7 @@ module p6_mob
         if (!rst_n || fetch_reset) fetched <= 0;
     end
     always_comb begin
-        fetch_wait = 0; code_store = 0;
+        fetch_wait = wc_valid && wc_pa == fetch_line; code_store = 0;
         for (int e = 0; e < SB_N; e++) begin
             logic same_line;
             same_line = sb[e].pa0 == fetch_line || (sb[e].split && sb[e].pa1 == fetch_line);
@@ -273,12 +284,31 @@ module p6_mob
     // of all older stores. Only retired stores may write a register.
     logic apic_load, apic_store, apic_read;
     assign apic_load = apic_en && t_pa[0] == apic_page;
-    assign apic_read = l2v && xhit[0] && !xflt[0] && apic_load && t_old[0] && !clear;
+    // A high-page fault must not consume the low bytes of a device.
+    // Check the high translation first after translating the low one.
+    logic load_ac, check_high, translation_only;
+    assign check_high = across && &lb[m2i].la[11:5] && !lb[m2i].part &&
+                        !lb[m2i].checked && (apic_load || data_type[0] != MT_WB);
+    assign translation_only = load_ac || check_high || lb[m2i].probe;
+    assign load_ac = unaligned[lb[m2i].tag];
+    assign apic_read = !translation_only && l2v && xhit[0] && !xflt[0] && apic_load && t_old[0] && !clear;
     assign apic_req = apic_read || apic_write;
     assign apic_addr = apic_write ? sb[sh].la[11:0] : m2la[11:0];
     assign apic_dword = apic_write ? sb[sh].sz == 2 : lb[m2i].sz == 2;
     assign apic_wdata = sb[sh].d[31:0];
-    assign direct_load = l2v && xhit[0] && !xflt[0] && !apic_load && data_type[0] != MT_WB &&
+    // WT and WP read misses request a full line. Allocate clean ways
+    // only, and invalidate the cached copy on write-through traffic.
+    logic cache_read, clean_way;
+    assign cache_read = data_type[0] inside {MT_WT, MT_WP};
+    always_comb begin
+        hit = 0; hw = 0; clean_way = lru[pa[11:5]];
+        for (int w = 0; w < 2; w++) begin
+            if (ms[pa[11:5]][w] != I && tg[pa[11:5]][w] == pa[35:12]) begin hit = 1; hw = w[0]; end
+            if (ms[pa[11:5]][w] == I) clean_way = w[0];
+        end
+        if (ms[pa[11:5]][clean_way] == M) clean_way = !clean_way;
+    end
+    assign direct_load = !translation_only && !(cache_read && hit) && l2v && xhit[0] && !xflt[0] && !apic_load && data_type[0] != MT_WB &&
                          t_old[0] && !clear;
     // A store address that is in its own M2 is already visible
     function automatic logic known(input idx_t e);
@@ -297,10 +327,9 @@ module p6_mob
         logic seen;
         logic [2:0] x;                           // chunk of a byte, with the line
         x = 0;
-        hit = 0; hw = 0; line = 0; why = W_DONE; wsb = 0; wsbc = 0; wsba = 0; wfb = 0; e = 0; d0 = 0; d1 = 0; fwd = 0; fwdd = 0; newfb = 0; seen = 0; fromcache = 0;
+        line = 0; why = W_DONE; wsb = 0; wsbc = 0; wsba = 0; wfb = 0; e = 0; d0 = 0; d1 = 0; fwd = 0; fwdd = 0; newfb = 0; seen = 0; fromcache = 0;
         havefb = 0; freefb = 0;
         for (int i = MSHR - 1; i >= 0; i--) if (!fb[i].v) begin havefb = 1; freefb = 2'(i); end
-        for (int w = 0; w < 2; w++) if (ms[pa[11:5]][w] != I && tg[pa[11:5]][w] == pa[35:12]) begin hit = 1; hw = w[0]; end
         line = da[pa[11:5]][hw];
         // Chunks this access reads
         want = 0;
@@ -330,14 +359,20 @@ module p6_mob
             end
         end
         if (l2v && !xhit[0]) why = W_TLB;
-        else if (l2v && xflt[0]) why = W_DONE;
+        // A page fault takes priority over #AC. Finish the translation
+        // without consuming device data if the access cannot retire.
+        else if (l2v && (xflt[0] || translation_only)) why = W_DONE;
         else if (l2v && apic_load) begin
             why = apic_read && apic_ready ? W_DONE : W_GO;
             fwd = 1; fwdd = {32'd0, apic_rdata};
         end
         else if (l2v && data_type[0] != MT_WB) begin
-            why = direct_load && direct_ack ? W_DONE : W_GO;
-            fwd = 0; line = direct_data;
+            fwd = 0;
+            if (cache_read && hit && t_old[0]) begin why = W_DONE; fromcache = 1; end
+            else begin
+                why = direct_load && direct_ack ? W_DONE : W_GO;
+                line = direct_data;
+            end
         end
         else if (!seen) begin
             if (hit) fromcache = 1;
@@ -385,18 +420,31 @@ module p6_mob
     // ------------------------------------------------------------------
     // Commit of the oldest store
     logic cpart, cgo, cneed, chit, cw, cbank; logic [35:5] cpa; logic [31:0] cm; logic [255:0] cd; logic clast;
+    assign cpa = cpart ? sb[sh].pa1 : sb[sh].pa0;
     assign apic_store = apic_en && sb[sh].pa0[35:12] == apic_page;
-    assign apic_write = apic_store && sb[sh].v && sb[sh].senior && sb[sh].av && sb[sh].dv;
+    assign apic_write = apic_store && store_pending && !wc_valid;
     logic [2:0] store_type;
     logic [63:0] load_mask;
     assign store_type = cpart ? sb[sh].type1 : sb[sh].type0;
-    assign direct_store = !apic_store && store_type != MT_WB &&
-                          sb[sh].v && sb[sh].senior && sb[sh].av && sb[sh].dv;
+    assign store_pending = sb[sh].v && sb[sh].senior && sb[sh].av && sb[sh].dv;
+    assign wc_push = store_pending && !apic_store && store_type == MT_WC &&
+                     (!wc_valid || (wc_pa == cpa && !(&wc_mask)));
+    assign wc_drain = wc_valid && !wc_push && (store_pending || &wc_age || &wc_mask || w_v);
+    assign bypass_store = store_pending && !apic_store && !wc_valid &&
+                          store_type != MT_WB && store_type != MT_WC;
+    assign direct_store = wc_drain || bypass_store;
     assign load_mask = ((64'd1 << bytes(lb[m2i].sz)) - 1) << lb[m2i].la[4:0];
-    assign direct_pa = direct_store ? cpa : pa[35:5];
-    assign direct_mask = direct_store ? cm : m2part ? load_mask[63:32] : load_mask[31:0];
-    assign direct_type = direct_store ? store_type : data_type[0];
-    assign direct_wdata = cd;
+    assign direct_pa = wc_drain ? wc_pa : direct_store ? cpa : pa[35:5];
+    assign direct_mask = wc_drain ? wc_mask : direct_store ? cm : cache_read ? 32'hffffffff : m2part ? load_mask[63:32] : load_mask[31:0];
+    assign direct_type = wc_drain ? MT_WC : direct_store ? store_type : data_type[0];
+    assign direct_wdata = wc_drain ? wc_data : cd;
+    always_ff @(posedge clk) begin
+        if (wc_push) begin
+            wc_pa <= cpa; wc_mask <= wc_mask | cm; wc_age <= 0;
+            for (int i = 0; i < 32; i++) if (cm[i]) wc_data[8*i +: 8] <= cd[8*i +: 8];
+        end else if (wc_valid && !(&wc_age)) wc_age <= wc_age + 1;
+        if (!rst_n || (wc_drain && direct_ack)) begin wc_mask <= 0; wc_age <= 0; end
+    end
     logic cfb;                                   // the line is on its way
     logic cnew;
     logic fdone; logic [1:0] fi;                 // a complete line goes into the cache
@@ -404,7 +452,6 @@ module p6_mob
     always_comb begin
         logic [63:0] m;
         logic [511:0] dd;
-        cpa = cpart ? sb[sh].pa1 : sb[sh].pa0;
         m = ((64'd1 << bytes(sb[sh].sz)) - 64'd1) << sb[sh].la[4:0];
         dd = 512'(sb[sh].d) << {sb[sh].la[4:0], 3'b0};
         cm = cpart ? m[63:32] : m[31:0]; cd = cpart ? dd[511:256] : dd[255:0];
@@ -412,7 +459,7 @@ module p6_mob
         for (int w = 0; w < 2; w++) if (ms[cpa[11:5]][w] != I && tg[cpa[11:5]][w] == cpa[35:12]) begin
             cw = w[0]; chit = ms[cpa[11:5]][w] >= X;
         end
-        cgo = store_type == MT_WB && !apic_store && sb[sh].v && sb[sh].senior && sb[sh].av && sb[sh].dv;
+        cgo = store_type == MT_WB && !apic_store && !wc_valid && store_pending;
         // ASSUMPTION P8: banks are quadwords; a load in the same bank goes first
         cbank = 0;
         for (int b = 0; b < 32; b++) if (l2v && fromcache && cm[b] && b[4:3] == m2la[4:3]) cbank = 1;
@@ -429,7 +476,7 @@ module p6_mob
         fdirty = ms[fb[fi].pa[11:5]][fw] == M;
         fgo = fdone && !(fdirty && ew) && !sn_v;
         cneed = cgo && chit && !cbank && !fgo && !sn_v;
-        commit = ((cneed || (direct_store && direct_ack)) && clast) || (apic_write && apic_ready);
+        commit = ((cneed || wc_push || (bypass_store && direct_ack)) && clast) || (apic_write && apic_ready);
     end
 
     // ------------------------------------------------------------------
@@ -439,7 +486,7 @@ module p6_mob
     logic [31:0] wold;
     logic senior_any;
     always_comb begin
-        senior_any = 0;
+        senior_any = wc_valid;
         for (int e = 0; e < SB_N; e++) if (sb[e].v && sb[e].senior) senior_any = 1;
         t_old[0] = lb[m2i].tag == head && !senior_any;
         t_old[1] = sb[s2i].tag == head && !senior_any;
@@ -503,7 +550,11 @@ module p6_mob
             m3tag <= lb[m2i].tag; m3sz <= lb[m2i].sz; m3sx <= lb[m2i].sx; m3d <= raw; m3f <= xhit[0] && xflt[0];
             lb[m2i].why <= why; lb[m2i].sb <= wsb; lb[m2i].sbc <= wsbc; lb[m2i].sba <= wsba; lb[m2i].fb <= wfb;
             if (why == W_DONE) begin
-                if (across && !lb[m2i].part && !xflt[0]) begin
+                if (lb[m2i].probe && !xflt[0]) begin
+                    lb[m2i].probe <= 0; lb[m2i].checked <= 1;
+                    lb[m2i].part <= 0; lb[m2i].why <= W_GO;
+                end else if (across && !lb[m2i].part && !xflt[0]) begin
+                    lb[m2i].probe <= check_high && !load_ac;
                     lb[m2i].part <= 1; lb[m2i].low <= raw; lb[m2i].why <= W_GO; lb[m2i].pa0 <= pa[35:5];
                 end else begin
                     m3v <= !clear;
@@ -555,8 +606,15 @@ module p6_mob
             sb[e].dv <= 1; sb[e].d <= std_d;
         end
 
+        if (direct_load && direct_ack && cache_read && !fgo && !sn_v &&
+            ms[pa[11:5]][clean_way] != M && !w_v) begin
+            ms[pa[11:5]][clean_way] <= S;
+            da[pa[11:5]][clean_way] <= direct_data;
+            tg[pa[11:5]][clean_way] <= pa[35:12];
+            lru[pa[11:5]] <= !clean_way;
+        end
         // Commit
-        if (direct_store && direct_ack) cpart <= !clast;
+        if (wc_push || (bypass_store && direct_ack)) cpart <= !clast;
         if (cneed) begin
             for (int b = 0; b < 32; b++) if (cm[b]) da[cpa[11:5]][cw][8*b +: 8] <= cd[8*b +: 8];
             ms[cpa[11:5]][cw] <= M; lru[cpa[11:5]] <= !cw;
@@ -580,6 +638,9 @@ module p6_mob
             if (rs_shared) fb[rs_id].shared <= 1;
         end
         if (ew && ev_ready) ew <= 0;
+        if (direct_inv) for (int w = 0; w < 2; w++)
+            if (tg[direct_inv_pa[11:5]][w] == direct_inv_pa[35:12])
+                ms[direct_inv_pa[11:5]][w] <= I;
         if (!rst_n || !cache_req) scan <= 0;
         else if (!scan[8] && !ew && !sn_v && !filling_cache && !w_v) begin
             if (cache_wb && ms[scan_set][scan_way] == M) begin

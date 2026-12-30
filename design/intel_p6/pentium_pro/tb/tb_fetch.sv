@@ -6,7 +6,7 @@ module tb_fetch;
     logic clk = 0, rst_n = 0, d32 = 1, go = 0, stop = 0;
     always #1 clk = !clk;
     logic [31:0] go_la = 0, bp_la, t_la, la1;
-    logic bp_req, bp_use, bp_hit, t_v, t_hit = 0, t_fault, ic_v, ic_hit = 0;
+    logic bp_req, bp_use, bp_hit, t_v, t_hit = 0, t_fault, ic_v, ic_accept, ic_hit = 0;
     logic [3:0] bp_off; logic [31:0] bp_tgt; logic [15:0] bp_known; rsp_t bp_rsp, bp_rsp_b;
     logic [4:3] t_attr = 0, ic_attr;
     logic [35:12] t_pa; logic [35:4] ic_pa; logic [127:0] ic_d;
@@ -79,7 +79,7 @@ module tb_fetch;
             r.hit = h; r.known = p.known[e[3:0]]; r.tgt = h ? p.tgt : i.tgt; r.rsp = h ? p.rsp : p.rsp_b;
             begin
                 // Fields that the instruction does not have show the bytes behind it
-                if (!ref_.m) begin i.rg = r.rg; i.rm = r.rm; end
+                if (!ref_.m) begin i.mod_bits = r.mod_bits; i.rg = r.rg; i.rm = r.rm; end
                 if (ref_.isz == 0) i.imm = r.imm;
                 if (r.tb || r.op != 8'hc8) i.imm2 = r.imm2;
                 if (i !== r) fail("instruction", i);

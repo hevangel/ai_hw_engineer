@@ -438,3 +438,20 @@ Priority runs from retired stores through walker/system accesses, data
 loads at the ROB head and finally instruction reads. Page marking reads
 the original word before updating it on that grant. CR0.CD conservatively
 bypasses the caches. The port models transactions and omits pin timing.
+
+A single 32-byte write-combining buffer merges bytes from retired WC
+stores. A later write wins for overlapping bytes. The buffer drains on
+a full line, a conflicting store, a cache-side page walk or four idle
+clocks. The idle interval is a modeling choice. Serializing operations
+wait for the buffer to empty. A same-line instruction fetch also waits.
+
+WT and WP data reads can allocate a clean L1 way. A masked direct write
+invalidates the matching copy on grant. If both ways are modified, a
+direct read returns its data without allocating. Instruction fetches,
+page walks and system accesses outside WB bypass both caches. The design
+does not allocate WT or WP lines in L2.
+
+For an ordinary unaligned load subject to #AC, the MOB checks the page
+translations and suppresses the data access. This preserves #PF priority.
+For a load crossing a page boundary with a non-WB or APIC first page,
+the MOB checks the second translation before issuing either device read.

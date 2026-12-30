@@ -338,3 +338,19 @@ the old walk would fill an empty slot. The test generator keeps
 non-PAE page tables distinct so that a PTE update followed by one
 INVLPG invalidates every affected mapping. The core also passed 12
 paged programs against Unicorn and two that edit their own tables.
+
+### Write combining and device reads
+
+The BUS=1 core passed 153 self-checking programs. Four overlapping WC
+stores produced one masked transaction (800000ffh). The WT and WP cases
+each observed one full-line read for two loads, a byte write, then a
+fresh read. The #AC and split-page #PF cases check the external trace
+as well as the exception frame. Both exposed extra reads before the
+fix. With both pages present the split load reads each half once.
+
+The fetch bench passed 9,000,010 instructions over nine seeds. It now
+compares the ModR/M mode bits only when the instruction has a ModR/M
+byte, just as it does for the register fields. The package ROM took
+2,430 clocks, nine line reads and 54 direct reads after throttling
+uncached fetches. The MOB bench passed 200,000 micro-ops each with and
+without a second writer, including 49,256 snoops in the shared run.

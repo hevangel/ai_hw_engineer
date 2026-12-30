@@ -22,7 +22,7 @@ module tb_mob;
     logic fp_ne = 1, fp_abort;
     logic fsw_clex = 0, fsw_init = 0, fsw_we = 0, sy_fpwe = 0; logic [10:0] fsw, fsw_d = 0;
     logic [2:0] sy_fsel = 0; logic [79:0] sy_fpd = 0, sy_frd;
-    logic [ROB_N-1:0] seg_bad = 0;
+    logic [ROB_N-1:0] seg_bad = 0, unaligned = 0;
     logic shadow = 0, at_boundary, int_take = 0;
     logic [31:0] sy_eax, sy_ecx, sy_edx, sy_esi, sy_edi, sy_ebx, sy_ebp;
     logic sy_we = 0, sy_w16 = 0, sy_fwe = 0; lreg_t sy_r = 0; logic [31:0] sy_d = 0, sy_esp, sy_t0, sy_t1; logic [5:0] sy_f = 0, sy_af;
@@ -41,6 +41,7 @@ module tb_mob;
     // The page walker's port: see below
     logic [1:0] t_old; logic w_wr = 0; logic [7:0] w_be = 0; logic [63:0] w_wd = 0; logic w_v = 0, w_hi = 0, w_ack; logic [35:3] w_pa = 0; logic [6:5] w_set = 0; logic [31:0] w_exp = 0; logic [63:0] w_d;
     logic [1:0][2:0] data_type = {2{MT_WB}};
+    logic direct_inv = 0; logic [35:5] direct_inv_pa = 0;
     logic direct_load, direct_store, direct_ack = 0;
     logic [255:0] direct_data = 0, direct_wdata;
     logic [35:5] direct_pa;

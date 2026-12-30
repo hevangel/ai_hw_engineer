@@ -157,8 +157,9 @@ module tb_mmu
     int idx [3], age [3]; bit on [3], old_ [3];
 
     task automatic answer(input int p, input bit hit, input bit fault, input logic [35:12] pa, input logic [31:0] cr2, input logic [3:0] err);
-        walk_t r; bit wr; longint leaf;
+        walk_t r; bit wr; longint leaf; logic [4:3] attr;
         wr = p == 2; r = walk(pool[idx[p]]);
+        attr = p == 0 ? i_attr : p == 1 ? d_attr[0] : d_attr[1];
         if (!hit) return;
         if (fault) begin
             if (!old_[p]) fail("fault for a speculative request");
@@ -167,11 +168,12 @@ module tb_mmu
             if (err !== {r.rs, sys.user, wr, r.present}) fail($sformatf("error code %b, want %b%b%b%b", err, r.rs, sys.user, wr, r.present));
             faults++;
         end else begin
-            if (!sys.pg) begin if (pa !== {4'b0, pool[idx[p]][31:12]}) fail("address without paging"); end
+            if (!sys.pg) begin if (attr != 0 || pa !== {4'b0, pool[idx[p]][31:12]}) fail("address without paging"); end
             else begin
                 if (!permits(r, wr)) fail($sformatf("port %0d translates %h without permission", p, pool[idx[p]]));
                 if (pa !== r.pa) fail($sformatf("port %0d: %h gives %h, want %h", p, pool[idx[p]], pa, r.pa));
                 leaf = r.large_ ? r.pde_a : r.pte_a;
+                if (attr !== rd4(leaf)[4:3]) fail($sformatf("port %0d: PCD/PWT %b, want %b", p, attr, rd4(leaf)[4:3]));
                 if (!rd4(r.pde_a)[5] || !rd4(leaf)[5]) fail("accessed bit missing");
                 if (wr && !rd4(leaf)[6]) fail("dirty bit missing");
             end

@@ -36,7 +36,7 @@ module p6_fetch
     output logic [4:3]    ic_attr,
     input  logic [35:12]  t_pa,
     // Instruction cache, in IFU1
-    output logic          ic_v,
+    output logic          ic_v, ic_accept,
     output logic [35:4]   ic_pa,
     input  logic          ic_hit,
     input  logic [127:0]  ic_d,
@@ -66,6 +66,7 @@ module p6_fetch
     logic fix; logic [31:0] fix_la;              // the predicted jump is not at the end of an instruction
     logic jump1;
     // IFU1
+    assign ic_accept = cn < 3 && !stop && !go;
     assign ic_v = v2 && !m2.pf; assign ic_pa = {pa2, m2.la[11:4]};
     assign go3 = v2 && (m2.pf || ic_hit) && cn < 3;
     always_comb begin ch = m2; ch.d = ic_d; end

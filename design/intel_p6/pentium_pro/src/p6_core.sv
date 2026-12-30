@@ -125,7 +125,7 @@ module p6_core
         .up_tgt(sys.base[1] + (ju.op == X_JIND ? jtgt : ju.imm)), .up_type(ju.bt), .up_taken(wb[1].taken),
         .restart(go || dgo), .restart_rsp(go ? go_rsp : dgo_rsp));
 
-    logic it_v; logic [31:0] it_la; logic ic_v, ic_hit; logic [35:4] ic_pa; logic [127:0] ic_d;
+    logic it_v; logic [31:0] it_la; logic ic_v, ic_accept, ic_hit; logic [35:4] ic_pa; logic [127:0] ic_d;
     logic [ROB_N-1:0] code_store;
     logic fetch_wait, cache_hit;
     logic cache_req, data_empty, code_empty;
@@ -151,7 +151,7 @@ module p6_core
     always_ff @(posedge clk) if (sm_v && mm_hit[sm_wr]) sys_attr <= d_attr[sm_wr];
     assign code_type = cache_disabled ? MT_UC : memory_type(mtrr, ic_pa[35:12], ic_attr);
     assign walk_type = cache_disabled ? MT_UC : memory_type(mtrr, cw_pa[35:12], w_v ? w_attr : sys_attr);
-    assign direct_fetch = ic_v && !fetch_wait && code_type != MT_WB;
+    assign direct_fetch = ic_accept && ic_v && !fetch_wait && code_type != MT_WB;
     assign direct_walk = cw_v && walk_type != MT_WB;
     // Retired stores before table walks, then head loads, then fetch.
     // Accessed/dirty updates read the old word and conditionally replace
@@ -178,7 +178,7 @@ module p6_core
     insn_t [2:0] x; logic [1:0] x_n, x_room;
     p6_fetch #(.BP(BP)) u_fetch (.clk, .rst_n, .d32(sys.cs32), .go(go || dgo), .go_la(go ? go_la : dgo_la), .stop(fault || at_boundary || stopped || (sbusy && !sgo)),
         .bp_req, .bp_use, .bp_la, .bp_hit, .bp_off, .bp_tgt, .bp_known, .bp_rsp, .bp_rsp_b,
-        .t_v(it_v), .t_la(it_la), .t_hit(it_hit), .t_fault(it_fault), .t_pa(it_pa), .t_attr(i_attr), .ic_attr, .ic_v, .ic_pa, .ic_hit, .ic_d, .x, .x_n, .x_room, .empty(fetch_empty));
+        .t_v(it_v), .t_la(it_la), .t_hit(it_hit), .t_fault(it_fault), .t_pa(it_pa), .t_attr(i_attr), .ic_attr, .ic_accept, .ic_v, .ic_pa, .ic_hit, .ic_d, .x, .x_n, .x_room, .empty(fetch_empty));
     p6_icache u_icache (.clk, .rst_n, .cache_req, .code_empty, .v(ic_v && !fetch_wait && code_type == MT_WB), .pa(ic_pa), .hit(cache_hit), .d(cached_code), .rq_v(irq_v), .rq_pa(irq_pa), .rq_ready(irq_ready),
         .rs_v(irs_v), .rs_chunk(irs_chunk), .rs_d(irs_d), .inv((sn_v && sn_inv) || iinv_v), .inv_pa(iinv_v ? iinv_pa : sn_pa));
 
@@ -310,11 +310,11 @@ module p6_core
         .intr(apic_intr), .extint, .vector(apic_vec), .ack(apic_ack), .nmi(apic_nmi),
         .smi(apic_smi), .init_out(apic_init), .tx_valid, .tx_msg, .tx_ready, .tx_status,
         .rr_valid, .rr_data, .rx_valid, .rx_msg, .rx_hit, .rx_retry, .rx_focus, .apr, .rx_rdata);
-    p6_mob #(.ROB_N(ROB_N), .MSHR(MSHR), .FORWARD(FORWARD)) u_mob (.data_type, .direct_load, .direct_store, .direct_ack, .direct_data(nc_rdata),
+    p6_mob #(.ROB_N(ROB_N), .MSHR(MSHR), .FORWARD(FORWARD)) u_mob (.data_type, .direct_load, .direct_store, .direct_ack, .direct_inv(nc_grant && nc_write), .direct_inv_pa(nc_pa), .direct_data(nc_rdata),
         .direct_pa, .direct_mask, .direct_wdata, .direct_type, .clk, .rst_n, .apic_en, .apic_ready, .apic_page, .apic_req, .apic_write, .apic_dword, .apic_addr, .apic_wdata, .apic_rdata, .cache_req, .cache_wb, .data_empty, .fetch_v(ic_v), .fetch_reset(refetch || sgo), .fetch_line(ic_pa[35:5]), .fetch_wait, .code_store, .al_u(q), .al_n(q_pop), .tail, .lb_room, .sb_room,
         .ld_ready(ready[2]), .sta_ready(ready[3]), .ld_v(e2.v), .ld_tag(e2.tag), .ld_la(agu(e2)), .sta_v(e3.v), .sta_tag(e3.tag), .sta_la(agu(e3)),
         .std_v(e4.v), .std_tag(e4.tag), .std_d(e4.b[63:0]), .t_v, .t_la, .t_hit, .t_fault,
-        .t_pa, .t_wake, .seg_bad, .t_old, .w_v(cw_v && !direct_walk), .w_pa(cw_pa), .w_hi, .w_set(cw_set), .w_exp, .w_ack(walk_cached_ack), .w_d(cached_walk),
+        .t_pa, .t_wake, .unaligned, .seg_bad, .t_old, .w_v(cw_v && !direct_walk), .w_pa(cw_pa), .w_hi, .w_set(cw_set), .w_exp, .w_ack(walk_cached_ack), .w_d(cached_walk),
         .w_wr(cw_wr), .w_be(sc_be), .w_wd(sc_wd), .ld_wb(load_result), .sta_fin(fin_v[0]), .std_fin(fin_v[1]), .sta_fault(store_fault),
         .sta_ftag(fin_tag[0]), .std_ftag(fin_tag[1]), .rt_v, .rt_tag, .head, .restart, .clear, .restart_tag, .nuke, .nuke_tag, .sb_empty,
         .rq_v, .rq_id, .rq_pa, .rq_own, .rq_ready, .rs_v, .rs_id, .rs_chunk, .rs_d, .rs_shared, .ev_v, .ev_pa, .ev_d, .ev_ready,
