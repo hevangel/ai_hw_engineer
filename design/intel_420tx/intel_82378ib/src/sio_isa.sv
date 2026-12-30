@@ -1,6 +1,7 @@
 // The 82378IB as owner of the ISA bus (data book 5.3, 5.4): SYSCLK, cycles
 // forwarded from PCI with 8/16-bit sizing and byte assembly, wait states,
-// ZEROWS#, I/O recovery, refresh and DMA cycles. Signals change on PCICLK;
+// ZEROWS#, I/O recovery, refresh and DMA cycles, and the rotation between
+// refresh, DMA and PCI with preemption. Signals change on PCICLK;
 // cycle lengths are whole SYSCLKs.
 `default_nettype none
 module sio_isa (
@@ -26,7 +27,18 @@ module sio_isa (
     input  wire logic        refresh_req,  // pulse from timer counter 1
     output logic             refresh_done,
 
+    // arbitration (5.4.5)
+    input  wire logic        pci_want,     // a PCI cycle was retried for DMA
+    input  wire logic        pci_served,   // the target completed a cycle
+    input  wire logic        nmi,          // pending: the CPU goes before DMA
+    input  wire logic        other_dreq,   // another channel is asking
+    output logic             preempt,      // end a type A, B or F service
+    input  wire logic        xref,         // an ISA master asks for refresh
+    output logic             refreshing,
+    output logic             sysclk_tick,  // last PCICLK of each SYSCLK
+
     // DMA controllers
+    input  wire logic        mem_ack,      // posted write buffers are flushed
     input  wire logic        hrq,
     output logic             hlda,
     // the read strobe names the direction; the write strobes are generated here
@@ -34,6 +46,10 @@ module sio_isa (
     input  wire logic        dma_memr_n, dma_memw_n, dma_ior_n, dma_iow_n,
     // verilator lint_on UNUSEDSIGNAL
     input  wire logic        dma_word,
+    input  wire logic        dma_half,     // one byte of a by-bytes transfer
+    input  wire logic [1:0]  dma_timing,   // 0 compatible, then types A, B, F
+    input  wire logic        dma_quiet,    // no EOP out for this channel now
+    input  wire logic        sg_busy,      // scatter/gather wants the chip
     input  wire logic [31:0] dma_addr,
     input  wire logic        dma_to_pci,   // address decode of dma_addr
     input  wire logic [7:0]  dma_dack_n,
@@ -72,6 +88,7 @@ module sio_isa (
     logic       tick;                       // last PCICLK of a SYSCLK
     assign last   = icd[2:0] == 3'b001 ? 2'd2 : 2'd3;
     assign tick   = phase >= last;
+    assign sysclk_tick = tick;
     assign sysclk = phase < 2'd2;
     always_ff @(posedge clk)
         phase <= (!rst_n || tick) ? 2'd0 : phase + 2'd1;
@@ -100,18 +117,67 @@ module sio_isa (
 
     // DMA cycle
     logic        to_mem, to_pci, d_word, mem16, got_done;
+    logic [3:0]  d_len;                     // command SYSCLKs, this one too
+    logic        d_quiet;
     logic [31:0] d_addr;
     logic [15:0] d_data;
     logic [7:0]  d_dack_n;
-    logic        d_tc, swap;
+    logic        d_tc, swap, d_half;
     assign swap = !d_word && d_addr[0] && mem16;       // Table 5-6
 
     logic is_dma;
     assign is_dma = state == D_SETUP || state == D_PCI || state == D_CMD
                     || state == D_END;
 
-    // ASSUMPTION A11: bus priority is refresh, then DMA, then PCI; the data
-    // book's three-way rotation is not modelled.
+    // ---- three-way arbitration (5.4.5) ----------------------------------
+    // Refresh, DMA and PCI rotate: whoever was served goes to the back.
+    // ASSUMPTION A9: the order is refresh, DMA, PCI.
+    typedef enum logic [1:0] {P_REF, P_DMA, P_PCI} party_t;
+    party_t     first;                      // highest priority now
+    logic       pci_pend;                   // a retried PCI master will return
+    logic [5:0] pci_wait;                   // how long the bus waits for it
+    logic       can_ref, can_dma, can_pci, hold_dma;
+    party_t     grant;
+    logic       any;
+    assign can_ref = ref_pend;
+    // ASSUMPTION A21: a PCI master ahead of DMA in the rotation is waited for
+    // 64 PCICLKs, and with an NMI pending always goes first.
+    assign hold_dma = pci_pend && (first == P_PCI || nmi);
+    assign can_dma = hrq && !pci_busy && !sg_busy && mem_ack && !hold_dma;
+    assign can_pci = req && !ack && (mem || recover == 4'd0);
+    always_comb begin
+        party_t order [3];
+        unique case (first)
+            P_DMA:   begin order[0] = P_DMA; order[1] = P_PCI; order[2] = P_REF; end
+            P_PCI:   begin order[0] = P_PCI; order[1] = P_REF; order[2] = P_DMA; end
+            default: begin order[0] = P_REF; order[1] = P_DMA; order[2] = P_PCI; end
+        endcase
+        grant = P_REF;
+        any = 1'b0;
+        for (int k = 2; k >= 0; k--)
+            if (order[k] == P_REF && can_ref || order[k] == P_DMA && can_dma
+                    || order[k] == P_PCI && can_pci) begin
+                grant = order[k];
+                any = 1'b1;
+            end
+    end
+
+    // ---- preemption of type A, B and F services (5.4.5.2) --------------
+    logic       pre_run;
+    logic [5:0] pre_cnt;                    // SYSCLKs since the request
+    assign preempt = pre_cnt == 6'd32;
+    always_ff @(posedge clk) begin
+        if (!rst_n || !hlda) begin
+            pre_run <= 1'b0; pre_cnt <= 6'd0;
+        end else begin
+            if (dma_timing != 2'b00 && (ref_pend || pci_pend || other_dreq))
+                pre_run <= 1'b1;
+            if (pre_run && tick && !preempt) pre_cnt <= pre_cnt + 6'd1;
+        end
+    end
+
+    logic ext_ref, ext_done;                // a refresh for an ISA master
+    assign refreshing = state == S_REF;
     logic start_dma;
     assign start_dma = state == S_IDLE && hlda && hrq
                        && !(dma_ior_n && dma_memr_n);
@@ -120,8 +186,8 @@ module sio_isa (
     assign m_req   = state == D_PCI;
     assign m_we    = to_mem;
     assign m_addr  = {d_addr[31:2], 2'b00};
-    assign m_be    = d_word ? (d_addr[1] ? 4'b1100 : 4'b0011)
-                            : 4'b0001 << d_addr[1:0];
+    assign m_be    = d_word && !d_half ? (d_addr[1] ? 4'b1100 : 4'b0011)
+                                       : 4'b0001 << d_addr[1:0];
     assign m_wdata = d_word ? {2{d_data}} : {4{d_data[7:0]}};
 
     // command lengths (5.3.2): 6 SYSCLK for 8-bit, 3 for 16-bit
@@ -151,9 +217,21 @@ module sio_isa (
             c_word <= 1'b0; c_addr <= 24'h0; c_wdata <= 16'h0; is16 <= 1'b0;
             sub <= 1'b0; n <= 4'd0; to_mem <= 1'b0; to_pci <= 1'b0;
             d_word <= 1'b0; d_addr <= 32'h0; d_data <= 16'h0; d_tc <= 1'b0;
-            d_dack_n <= 8'hFF; mem16 <= 1'b0; got_done <= 1'b0;
+            d_quiet <= 1'b0; d_len <= 4'd6; d_dack_n <= 8'hFF; mem16 <= 1'b0; got_done <= 1'b0;
+            d_half <= 1'b0; first <= P_REF; pci_pend <= 1'b0; pci_wait <= 6'd0;
+            ext_ref <= 1'b0; ext_done <= 1'b0;
         end else begin
             if (refresh_req) ref_pend <= 1'b1;
+            if (!xref) ext_done <= 1'b0;
+            if (pci_served) begin
+                pci_pend <= 1'b0; first <= P_REF;
+            end else if (pci_want) begin
+                pci_pend <= 1'b1; pci_wait <= 6'd0;
+            end else if (pci_pend && hold_dma && !hlda && state == S_IDLE
+                         && !pci_busy) begin
+                pci_wait <= pci_wait + 6'd1;
+                if (pci_wait == 6'd63) pci_pend <= 1'b0;
+            end
             if (tick && recover != 4'd0) recover <= recover - 4'd1;
             unique case (state)
                 S_IDLE: begin
@@ -162,22 +240,44 @@ module sio_isa (
                         to_mem <= !dma_ior_n;
                         to_pci <= dma_to_pci;
                         d_word <= dma_word;
+                        d_half <= dma_half;
+                        // Compatible timing is 8 SYSCLKs a transfer, types A,
+                        // B and F 6, 5 and 3; ISA memory gets compatible
+                        // timing whatever the channel says (4.2.3).
+                        unique case (dma_to_pci ? dma_timing : 2'b00)
+                            2'b00: d_len <= 4'd6;
+                            2'b01: d_len <= 4'd4;
+                            2'b10: d_len <= 4'd3;
+                            default: d_len <= 4'd1;
+                        endcase
                         d_addr <= dma_addr;
                         d_dack_n <= dma_dack_n;
+                        d_quiet <= dma_quiet;
                         d_tc <= 1'b0; got_done <= 1'b0;
                         state <= D_SETUP;
-                    end else if (tick && !hlda) begin
-                        if (ref_pend) begin
-                            n <= 4'd0;
-                            state <= S_REF;
-                        end else if (hrq && !pci_busy) begin
-                            hlda <= 1'b1;
-                        end else if (req && !ack && (mem || recover == 4'd0)) begin
-                            c_we <= we; c_mem <= mem; c_word <= word;
-                            c_addr <= addr; c_wdata <= wdata;
-                            sub <= 1'b0; is16 <= 1'b0;
-                            state <= S_ALE;
-                        end
+                    end else if (tick && hlda && xref && !ext_done) begin
+                        ext_ref <= 1'b1;
+                        n <= 4'd0;
+                        state <= S_REF;
+                    end else if (tick && !hlda && any) begin
+                        unique case (grant)
+                            P_REF: begin
+                                first <= P_DMA;
+                                n <= 4'd0;
+                                state <= S_REF;
+                            end
+                            P_DMA: begin
+                                first <= P_PCI;
+                                hlda <= 1'b1;
+                            end
+                            default: begin
+                                first <= P_REF;
+                                c_we <= we; c_mem <= mem; c_word <= word;
+                                c_addr <= addr; c_wdata <= wdata;
+                                sub <= 1'b0; is16 <= 1'b0;
+                                state <= S_ALE;
+                            end
+                        endcase
                     end
                 end
                 S_ALE: if (tick) begin
@@ -204,6 +304,8 @@ module sio_isa (
                         ref_pend <= 1'b0;
                         ref_addr <= ref_addr + 16'd1;
                         refresh_done <= 1'b1;
+                        ext_done <= ext_ref;
+                        ext_ref <= 1'b0;
                         state <= S_IDLE;
                     end else if (n != 4'd15) n <= n + 4'd1;
                 end
@@ -223,8 +325,7 @@ module sio_isa (
                         state <= D_END;
                 end
                 D_CMD: if (tick) begin
-                    // compatible timing: 8 SYSCLKs a transfer (5.4.4.1)
-                    if (n >= 4'd6 && iochrdy) begin
+                    if (n >= d_len && iochrdy) begin
                         if (to_mem) d_data <= swap ? {2{sd_i[7:0]}} : sd_i;
                         state <= to_pci && to_mem ? D_PCI : D_END;
                     end else if (n != 4'd15) n <= n + 4'd1;
@@ -266,11 +367,13 @@ module sio_isa (
     assign aen  = hlda || state == S_REF;
     assign sa   = is_dma ? d_addr[23:0]
                 : state == S_REF ? {8'h0, ref_addr} : c_addr;
-    assign sbhe_n = is_dma ? !(d_word || d_addr[0])
+    // half a word goes on the lane its address names
+    assign sbhe_n = is_dma ? !(d_word && !d_half || d_addr[0])
                            : !(c_addr[0] || c_word && !sub);
     assign refresh_n = state != S_REF;
     assign dack_n = is_dma ? d_dack_n : dma_dack_n;
-    assign tc     = is_dma ? d_tc || dma_done && dma_eop : dma_eop;
+    assign tc     = is_dma ? !d_quiet && (d_tc || dma_done && dma_eop)
+                           : !dma_quiet && dma_eop;
 
     logic writing;
     assign writing = (state == S_ALE || state == S_CMD) && c_we;
@@ -287,7 +390,8 @@ module sio_isa (
         end else if (is_dma && to_pci && !to_mem
                      && (state == D_CMD || state == D_END)) begin
             sd_o = d_data;                       // data fetched from PCI
-            sd_oe = d_word ? 2'b11 : 2'b01;
+            sd_oe = !d_word ? 2'b01
+                    : (!d_half ? 2'b11 : (d_addr[0] ? 2'b10 : 2'b01));
         end else if (d_active && !to_pci && swap) begin
             // byte swap between an 8-bit device and an odd 16-bit address
             sd_o = to_mem ? {2{sd_i[7:0]}} : {2{sd_i[15:8]}};
@@ -295,13 +399,20 @@ module sio_isa (
         end
     end
 `ifdef FORMAL
+    // the bus is granted only once the system has flushed (5.2.3)
+    always @(posedge clk)
+        if (rst_n && $rose(hlda)) assert ($past(mem_ack));
     // a DMA cycle only exists while the bus is granted to it
     always @(posedge clk)
         if (rst_n && is_dma) assert (hlda);
     // and PCI-originated and refresh cycles only while it is not
     always @(posedge clk)
-        if (rst_n && (state == S_ALE || state == S_CMD || state == S_REF))
+        if (rst_n && (state == S_ALE || state == S_CMD
+                      || state == S_REF && !ext_ref))
             assert (!hlda);
+    // with an NMI pending a waiting CPU goes before DMA
+    always @(posedge clk)
+        if (rst_n && $rose(hlda)) assert ($past(!(nmi && pci_pend)));
 `endif
 endmodule
 `default_nettype wire

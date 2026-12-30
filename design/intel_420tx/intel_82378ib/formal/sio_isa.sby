@@ -6,7 +6,7 @@ cover
 prove: mode prove
 prove: depth 16
 cover: mode cover
-cover: depth 80
+cover: depth 200
 
 [engines]
 smtbmc yices

@@ -12,6 +12,9 @@ CPU_SRC="$x386/intel_80386_pkg.sv $x386/intel_80386_decode.sv
     $cpu/src/i486_reference_cache_controller.sv $cpu/src/i486_reference.sv
     $cpu/src/i486_reference_bus32.sv $cpu/src/i486_reference_native32.sv"
 CDC_SRC=$(cd $cdc && . scripts/sources.sh && for f in $SRC; do printf '%s ' "$cdc/$f"; done)
+CDC_SRC="$CDC_SRC ../../design/intel_420tx/intel_82423tx/src/dpu_fifo.sv
+    ../../design/intel_420tx/intel_82423tx/src/intel_82423tx.sv
+    ../../design/intel_420tx/src/intel_420tx_host.sv"
 SIO_SRC="$(ls $sio/src/*.sv) ../../design/intel_8259/src/intel_8259.sv
     ../../design/intel_8237/src/intel_8237.sv
     ../../design/intel_8253_8254/src/intel_8253_8254.sv"

@@ -31,13 +31,20 @@ grants; address, byte enables, parity and result of 4000 transactions.
 repository's 82378IB: its ID and a register, an empty slot, both 8259s with an
 interrupt acknowledge, ISA reads and writes, a BIOS fetch, and ISA DMA both ways
 through the 8237A to DRAM, alone and while the processor reads DRAM or the SIO,
-and with a write-back cache over dirty lines; then all of it with posting and
+and with a write-back cache over dirty lines, one DMA read of lines the
+processor keeps dirtying while it also writes to ISA memory (BOFF#); then all
+of it with posting and
 bursts on.
 
 `tb/tb_l2.cpp`: the cache controller with SRAMs full of random bits and a DRAM
 model: random processor and PCI accesses that collide, in all four sizes, both
 policies and both hit timings, flushes with PCI masters in between, and a flat
-copy of memory to judge every read and the DRAM after a flush.
+copy of memory to judge every read and the DRAM after a flush. Directed: PCI
+reads and writes of dirty and clean lines.
+
+`tb/tb_mpost.cpp`: the arbiter, the cache and the memory posting buffer wired as
+in the chip, with a processor and a PCI master, every size and policy, posting
+and read around write.
 
 `tb/tb_dram.cpp`: the DRAM controller against `tb/dram_model.h`, which checks
 70 ns part limits and aliases addresses as parts of 9 to 11 address bits do:
@@ -48,3 +55,12 @@ BIOS-style sizing.
 those from installed memory) and random attribute map programming with 86Box.
 The write masks were taken from 86Box, so agreement on them is not independent
 evidence. SMRAM, row decode and I/O ports are not compared.
+
+Data: the controller has no data pins. `tb/tb_host.cpp`, `tb/tb_post.cpp`,
+`tb/tb_target.cpp`, `tb/tb_mpost.cpp` and `tb/tb_link.cpp` put the real 82423TX
+beside it; `tb/tb_l2.cpp` and `tb/tb_dram.cpp` model HD and MD themselves.
+
+BOFF#: the bus master of `tb/bfm486.h` drops a backed off transfer and runs it
+again, and puts garbage on the data bus meanwhile. `tb/tb_host.cpp` raises
+write backs at random under every kind of cycle. `saturn_486` checks that its
+486 model and the chip set never drive the data bus together.

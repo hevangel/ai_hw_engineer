@@ -11,6 +11,8 @@ module link_top (
     output logic [31:0]      d_o,
     input  wire logic        blast_n,
     output logic             brdy_n,
+    output logic             boff_n,
+    output logic             hd_driven,
     output logic             ken_n,
     output logic             intr,
     input  wire logic [15:0] irq,
@@ -63,9 +65,9 @@ module link_top (
     assign trdy_n   = s_trdy && (!c_tgt_oe || c_trdy);
     assign stop_n   = s_stop && (!c_tgt_oe || c_stop);
 
-    intel_82424tx cdc (
+    intel_420tx_host cdc (
         .clk, .rst_n, .ads_n, .m_io_n, .d_c_n, .w_r_n, .a, .be_n, .d_i, .d_o,
-        .blast_n, .smiact_n(1'b1), .brdy_n, .ken_n, .cpurst_req(), .init_req(),
+        .blast_n, .smiact_n(1'b1), .brdy_n, .boff_n, .hd_driven, .ken_n, .cpurst_req(), .init_req(),
         .deturbo(), .ras_n, .cas_n, .we_n, .ma, .md_i, .md_o, .md_oe(),
         .c_idx, .c_dw, .cd_o, .cd_i, .cwe_n, .coe_n, .ta_o, .ta_i, .valid_o,
         .valid_i, .twe_n, .dirty_o, .dirty_i, .dwe_n, .ahold, .eads_n, .a_o, .a_oe(), .memcs_n, .cbe_n_i(cbe_n),
@@ -84,7 +86,8 @@ module link_top (
         .stop_n_i(stop_n), .frame_n_o(s_frame), .irdy_n_o(s_irdy),
         .master_oe(s_master), .cbe_n_o(s_cbe), .devsel_n_o(s_devsel),
         .trdy_n_o(s_trdy), .stop_n_o(s_stop), .ad_o(s_ad), .ad_oe(s_ad_oe),
-        .serr_n(1'b1), .memcs_n, .aen, .refresh_n, .tc, .dack_n, .req0_n(1'b1), .req1_n(1'b1),
+        .serr_n(1'b1), .memcs_n, .aen, .refresh_n, .tc, .eop_i(1'b0), .lock_n_i(1'b1), .refresh_n_i(1'b1), .bus_park_oe(), .ecs_addr(), .ecs_en_n(), .memack_n(1'b0), .flshreq_n(), .memreq_n(), .ubusoe_n(),
+        .par_o(), .par_oe(), .master_n(1'b1), .sa_i(24'h0), .sbhe_n_i(1'b1), .memr_n_i(1'b1), .memw_n_i(1'b1), .ior_n_i(1'b1), .iow_n_i(1'b1), .isa_master(), .iochrdy_o(), .memcs16_o_n(), .dack_n, .req0_n(1'b1), .req1_n(1'b1),
         .cpureq_n(req_n), .cpugnt_n(gnt_n), .sa, .memr_n, .memw_n, .ior_n,
         .iow_n, .sd_o, .sd_i, .memcs16_n(1'b1), .iocs16_n(1'b1),
         .iochrdy(1'b1), .zerows_n(1'b1), .bios_cs, .pit_clk, .irq,

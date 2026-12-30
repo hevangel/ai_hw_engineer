@@ -47,4 +47,12 @@ The CPU to PCI buffer has no proof of its own.
 Second level cache, for one arbitrary dword, any size and policy, from an
 invalid cache: every processor or PCI read of it returns the value last
 written. Invariants tie the tag, valid, dirty and data bits to DRAM through
-fills, write-backs and flushes. Not proved: that a flush ends.
+fills, write-backs and flushes, and a PCI master never writes the data SRAMs.
+Not proved: that a flush ends.
+
+The two data proofs model what is outside the block: HD and the SRAMs for the
+cache, and the 82423TX's memory post buffer for the posting buffer.
+
+BOFF#: on the processor bus, no BRDY# from BOFF# to the rerun, no DRAM request
+and nothing decoded from the floated bus; in the cache, BOFF# only for a PCI
+write back, from the clock before the SRAMs drive HD.

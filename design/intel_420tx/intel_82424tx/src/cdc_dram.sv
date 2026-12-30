@@ -2,7 +2,9 @@
 // DRAM controller of the 82424TX for fast page mode SIMMs: five rows
 // (RAS[4:0]#), two 32-bit banks interleaved on A2 (CAS[3:0]# and CAS[7:4]#),
 // page mode by cycle type and CAS-before-RAS refresh every 15.6 us. One dword
-// per request. The clock counts are this design's (ASSUMPTION A13), chosen for
+// per request. The data is the 82423TX's: MSTB# takes read data from MD, or
+// ends a write, during which WE# (the chip's MR/W#) has the 82423TX drive MD.
+// The clock counts are this design's (ASSUMPTION A13), chosen for
 // 70 ns parts at 33 MHz; they are not Intel's 82424TX timing.
 module cdc_dram #(
     // 15.6 us in clocks of 33.3 and 25 MHz (shortened only in proofs)
@@ -20,9 +22,7 @@ module cdc_dram #(
     /* verilator lint_on UNUSEDSIGNAL */
     input  wire logic [2:0]  row,         // 0 to 4
     input  wire logic [3:0]  be,          // active high
-    input  wire logic [31:0] wdata,
     output logic             done,
-    output logic [31:0]      rdata,
     // configuration
     input  wire logic        page_write,  // 55h[0]
     input  wire logic        page_code,   // 55h[1]
@@ -30,14 +30,12 @@ module cdc_dram #(
     input  wire logic        refresh_off, // 55h[2]
     input  wire logic        cas_wait,    // 58h[0]
     input  wire logic        mhz33,       // 50h[0]
-    // DRAM, through the 82423TX for data
+    // DRAM
     output logic [4:0]       ras_n,
     output logic [7:0]       cas_n,
     output logic             we_n,
     output logic [10:0]      ma,
-    input  wire logic [31:0] md_i,
-    output logic [31:0]      md_o,
-    output logic             md_oe
+    output logic             mstb_n
 );
     typedef enum logic [3:0] {
         DIdle, DRowAddr, DRas, DWait, DCol, DCas, DDone,
@@ -61,7 +59,8 @@ module cdc_dram #(
     assign expired = timer_q >= (mhz33 ? Refresh33 : Refresh25) - 10'd1;
     assign keep    = we ? page_write : code ? page_code : page_read;
 
-    assign done = state_q == DDone;
+    assign done   = state_q == DDone;
+    assign mstb_n = state_q != DCas;
 
     // RAS precharge (two clocks) needs no counter: closing a page takes one
     // clock in DIdle, and at least one more passes before RAS falls again.
@@ -74,7 +73,6 @@ module cdc_dram #(
             state_q <= DIdle; open_q <= 1'b0; row_q <= '0; page_q <= '0;
             ref_q <= '0; timer_q <= '0; pending_q <= 1'b0;
             ras_n <= '1; cas_n <= '1; we_n <= 1'b1; ma <= '0;
-            md_o <= '0; md_oe <= 1'b0; rdata <= '0;
         end else begin
             timer_q <= expired ? '0 : timer_q + 10'd1;
             if (expired && !refresh_off) pending_q <= 1'b1;
@@ -92,8 +90,6 @@ module cdc_dram #(
                     if (hit) begin
                         ma <= col_addr;
                         we_n <= !we;
-                        md_o <= wdata;
-                        md_oe <= we;
                         state_q <= cas_wait ? DWait : DCol;
                     end else if (open_q) begin
                         open_q <= 1'b0;
@@ -113,8 +109,6 @@ module cdc_dram #(
                 DRas: begin                          // row address hold
                     ma <= col_addr;
                     we_n <= !we;
-                    md_o <= wdata;
-                    md_oe <= we;
                     state_q <= cas_wait ? DWait : DCol;
                 end
                 DWait: state_q <= DCol;
@@ -123,10 +117,8 @@ module cdc_dram #(
                     state_q <= DCas;
                 end
                 DCas: begin
-                    if (!we) rdata <= md_i;
                     cas_n <= '1;
                     we_n <= 1'b1;
-                    md_oe <= 1'b0;
                     state_q <= DDone;
                 end
                 DDone: begin
@@ -176,16 +168,15 @@ module cdc_dram #(
     always_comb if (rst_n) begin
         // One row at a time, except for a refresh
         if (!f_refresh) assert ((~ras_n & (~ras_n - 5'd1)) == 5'd0);
-        // WE# and the data bus are driven only around CAS#
+        // WE#, which has MD driven, only around CAS#
         assert (state_q <= DRefRas);
         if (state_q != DWait && state_q != DCol && state_q != DCas)
-            assert (we_n && !md_oe);
+            assert (we_n);
+        assert (mstb_n == (state_q != DCas));
         // CAS in an access: the row has been open two clocks
         if (state_q == DCas) assert (ras_n != 5'h1F && f_low >= 2'd1
                                      && cas_n != 8'hFF);
         if (!f_refresh && state_q != DCas) assert (cas_n == 8'hFF);
-        // A write has WE# and data before CAS# falls
-        if (state_q == DCas && !we_n) assert (md_oe);
         // The open page is the one RAS selects
         if (!f_refresh && state_q != DIdle && state_q != DRowAddr
             && state_q != DDone) assert (open_q);

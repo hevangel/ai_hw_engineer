@@ -61,3 +61,17 @@ Logs/netlists/traces live in the design's ignored `work/` directory: `run_all.lo
 ## Limits
 
 This is a functional single-clock reconstruction. Half-clock electrical timing, TTL/NMOS behavior, physical package replacement, physical-silicon differential tests are outside this sign-off. Spec assumptions A1-A4 remain explicit. The compatible CMOS datasheet clarifies source counts but its enhanced readback registers and different external-EOP semantics are not silently substituted for the Intel NMOS interface. Generic synthesis is not a placed/routed device implementation or a frequency/area estimate.
+
+## 2026-12-28: chip set extensions
+
+The `by_bytes`, `single_byte`, `preempt` and `cascade_access` ports were added
+for the 82378IB. With the inputs tied low, bounded model checking passes and
+the Verilator testbench passes (350723 checks). The unbounded ABC PDR task
+returned UNKNOWN with the tools used here, both with and without the change,
+so it was not re-established. The cover task did not finish within ten
+minutes and was stopped. Xezim and UVM were not rerun.
+
+`req_hide`, `req_active` and `req_pending` were added the same day for the
+82378IB's request delay. Bounded model checking and the Verilator testbench
+pass again with `req_hide` tied low (350723 checks). The lint script's
+testbench step needs a newer Verilator than 5.020.

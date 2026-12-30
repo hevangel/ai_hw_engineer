@@ -81,9 +81,10 @@ module intel_82423tx (
     dpu_fifo #(.WIDTH(32)) u_hp (
         .clk, .rst_n, .clear(1'b0), .push(h_write && !hm_p_n),
         .pop(ph_write && (p_xfer || irdy_n)), .wdata(hd_i), .head(hp_head));
-    // PCI master to memory
+    // PCI master to memory; PSTB# alone times it, as data is taken before
+    // TRDY# for a write that is not posted
     dpu_fifo #(.WIDTH(36)) u_pm (
-        .clk, .rst_n, .clear(1'b0), .push(pm_write && p_xfer),
+        .clk, .rst_n, .clear(1'b0), .push(pm_write),
         .pop(m_write && !mh_p_n), .wdata({parity(ad_i), ad_i}), .head(pm_head));
     // memory to PCI master; emptied whenever the PCI port turns to the host
     dpu_fifo #(.WIDTH(36)) u_mp (

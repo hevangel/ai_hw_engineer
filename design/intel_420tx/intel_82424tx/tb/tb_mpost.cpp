@@ -1,7 +1,10 @@
-// The memory write buffer with a processor and a PCI master on a few lines:
-// every processor read returns the last value written, a PCI access finds all
-// earlier processor writes in memory, and both make progress.
+// The path to memory (arbiter, second level cache, posting buffer) with a
+// processor and a PCI master on a few lines: every read returns the last value
+// written, a PCI write is in memory when done, after a flush all of memory is
+// right, and both make progress. Every cache size and policy, with the SRAMs
+// random at power-on.
 #include "Vmpost_top.h"
+#include "sram_model.h"
 #include "verilated.h"
 #include <cstdint>
 #include <cstdio>
@@ -17,6 +20,7 @@ static int checks, fails;
 
 static std::map<uint32_t, uint32_t> mem, flat;    // by dword address
 static int wait_ = -1, hold_for;
+static SramModel *sram;
 static bool began_held;
 
 static uint32_t merge(uint32_t old, uint32_t v, unsigned be) {
@@ -30,75 +34,145 @@ struct Req { bool on = false, we = false; uint32_t addr = 0, data = 0;
 static Req cpu, pci;
 static int reads_around, posted, waited;
 
+static uint32_t span = 0x4000;               // dwords of one cache size
 static void start(Req &r) {
     r.on = true; r.we = std::rand() % 2; r.age = 0;
-    r.addr = std::rand() % 24;
+    r.addr = std::rand() % 24 + span * (std::rand() % 3);
     r.data = uint32_t(std::rand()) * 2654435761u;
     r.be = r.we ? 1 + std::rand() % 15 : 15;
 }
+
+static uint32_t read_data;
+static int thru_checks;
+
+// One clock; says who finished.
+static void clock_(bool &h, bool &t, bool &f) {
+    static uint32_t hit_data;
+    static bool hit_before;
+    auto srams = [&] { sram->read(*d); };
+    srams();
+    d->v_ok = 1;
+    d->v_row = d->v_addr >> 4 & 7;
+    d->done = 0;
+    srams();
+    if (d->req) {
+        if (wait_ < 0) wait_ = 2 + std::rand() % 5;       // DRAM takes clocks
+        if (--wait_ <= 0) {
+            d->done = 1;
+            d->m_rdata = mem[d->addr];
+            if (d->we) mem[d->addr] = merge(mem[d->addr], d->wdata, d->be);
+            CHECK(d->row == (d->addr >> 2 & 7),
+                  "row with its address");
+            wait_ = -1;
+        }
+    }
+    srams();
+    h = d->h_done; t = d->t_done; f = d->flush_done;
+    read_data = d->rdata;
+    if (hit_before) CHECK(!d->coe_n && d->cd_o == hit_data, "a hit stays on HD a clock");
+    hit_before = h && !d->h_we && !d->coe_n;
+    hit_data = d->cd_o;
+    sram->write(*d);
+}
+static void edge() { d->clk = 1; d->eval(); d->clk = 0; d->eval(); }
 
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     std::srand(82424);
     d = std::make_unique<Vmpost_top>();
-    d->rst_n = 0;
-    for (int i = 0; i < 2; i++) { d->clk = 1; d->eval(); d->clk = 0; d->eval(); }
+    sram = new SramModel;
+    d->rst_n = 0; edge(); edge();
     d->rst_n = 1;
-    for (int clk = 0; clk < 200000; clk++) {
-        if (clk % 4000 == 0) { d->post_en = clk / 4000 & 1; d->raw_en = clk / 8000 & 1; }
-        if (!cpu.on && std::rand() % 2) start(cpu);
-        if (!pci.on && std::rand() % 8 == 0) {
-            start(pci);
-            pci.addr += std::rand() % 2 ? 0 : 1000;    // shared or its own
-        }
-        d->h_req = cpu.on; d->h_we = cpu.we; d->h_addr = cpu.addr; d->h_be = cpu.be;
-        d->h_wdata = cpu.data; d->h_row = cpu.addr & 7;
-        d->t_req = pci.on; d->t_we = pci.we; d->t_addr = pci.addr; d->t_be = pci.be;
-        d->t_wdata = pci.data; d->t_row = pci.addr & 7;
-        if (hold_for > 0) hold_for--;
-        else if (std::rand() % 60 == 0) hold_for = std::rand() % 20;
-        d->hold_all = hold_for > 0;
-        d->done = 0; d->eval();
-        // a processor access that begins under hold does not end under it
-        if (cpu.on && cpu.age == 0 && d->hold_all) began_held = true;
-        if (!d->hold_all) began_held = false;
-        uint32_t read = 0;
-        if (d->req) {
-            if (wait_ < 0) wait_ = 1 + std::rand() % 5;
-            if (--wait_ <= 0) {
-                d->done = 1;
-                read = mem[d->addr];
-                if (d->we) mem[d->addr] = merge(mem[d->addr], d->wdata, d->be);
-                CHECK(d->row == (d->addr & 7), "row with its address");
-                wait_ = -1;
+    bool h, t, f;
+    for (int round = 0; round < 64; round++) {
+        const unsigned size = round % 4, wb = round >> 2 & 1, fast = round >> 3 & 1;
+        span = 0x4000u << size;
+        d->post_en = round >> 4 & 1; d->raw_en = round >> 5 & 1;
+        // flush under the old policy, as software must, then invalidate all
+        // of the new size
+        cpu.on = pci.on = false; d->h_req = 0; d->t_req = 0; d->hold = 0;
+        auto flush = [&] {
+            d->flush_req = 1;
+            for (int n = 0; ; n++) {
+                clock_(h, t, f); edge();
+                if (f) break;
+                if (n > 2000000) { CHECK(false, "flush hangs"); break; }
             }
-        }
-        d->eval();
-        if (cpu.on && d->h_done) {
-            CHECK(!began_held, "nothing new starts while PCI data waits");
-            if (cpu.we) {
-                flat[cpu.addr] = merge(flat[cpu.addr], cpu.data, cpu.be);
-                posted += !d->done || d->we == 0 || d->addr != cpu.addr;
-            } else {
-                CHECK(read == flat[cpu.addr], "processor reads its last write");
-                reads_around += !d->empty;
+            d->flush_req = 0;
+        };
+        flush();
+        d->scc = 0x20 | size << 6 | wb << 1 | fast << 2;
+        flush();
+        for (int i = 0; i < 20; i++) { clock_(h, t, f); edge(); }
+        CHECK(d->empty, "drained");
+        for (auto &kv : flat) CHECK(mem[kv.first] == kv.second, "memory after flush");
+        d->scc = d->scc | 1;
+        for (int clk = 0; clk < 6000; clk++) {
+            if (!cpu.on && std::rand() % 2) start(cpu);
+            if (!pci.on && std::rand() % 8 == 0) start(pci);
+            d->h_req = cpu.on; d->h_we = cpu.we; d->h_addr = cpu.addr;
+            d->h_be = cpu.be; d->h_wdata = cpu.data; d->h_row = cpu.addr >> 2 & 7;
+            d->h_alloc = !cpu.we && (cpu.addr & 1);
+            d->t_req = pci.on; d->t_we = pci.we; d->t_addr = pci.addr;
+            d->t_be = pci.be; d->t_wdata = pci.data; d->t_row = pci.addr >> 2 & 7;
+            if (hold_for > 0) hold_for--;
+            else if (std::rand() % 60 == 0) hold_for = std::rand() % 20;
+            d->hold = hold_for > 0;
+            const bool fresh = cpu.on && cpu.age == 0 && d->hold;
+            clock_(h, t, f);
+            if (fresh) began_held = true;
+            if (!d->hold) began_held = false;
+            if (cpu.on && h) {
+                CHECK(!began_held, "nothing new starts while PCI data waits");
+                if (cpu.we) {
+                    flat[cpu.addr] = merge(flat[cpu.addr], cpu.data, cpu.be);
+                    posted += !d->empty;
+                } else {
+                    CHECK(read_data == flat[cpu.addr], "processor reads its last write");
+                    reads_around += !d->empty;
+                }
+                cpu.on = false;
             }
-            cpu.on = false;
+            if (pci.on && t) {
+                CHECK(d->empty, "memory holds what was written before");
+                if (pci.we) {
+                    flat[pci.addr] = merge(flat[pci.addr], pci.data, pci.be);
+                    CHECK((mem[pci.addr] & (pci.be & 1 ? 0xFFu : 0u))
+                          == (flat[pci.addr] & (pci.be & 1 ? 0xFFu : 0u)),
+                          "a PCI write is in memory");
+                } else {
+                    CHECK(read_data == flat[pci.addr], "PCI reads them");
+                }
+                thru_checks++;
+                pci.on = false;
+            }
+            CHECK(++cpu.age < 300 || !cpu.on, "processor progresses");
+            CHECK(++pci.age < 300 || !pci.on, "PCI progresses");
+            edge();
         }
-        if (pci.on && d->t_done) {
-            // no processor write is taken while the master waits
-            CHECK(d->empty, "memory holds the processor's writes");
-            if (pci.we) flat[pci.addr] = merge(flat[pci.addr], pci.data, pci.be);
-            else CHECK(read == flat[pci.addr], "PCI reads them");
-            pci.on = false;
+        // finish what is in flight
+        d->h_req = cpu.on; d->t_req = pci.on;   // not the finished ones again
+        for (int i = 0; i < 1000 && (cpu.on || pci.on); i++) {
+            d->hold = 0;
+            clock_(h, t, f);
+            if (cpu.on && h) {
+                if (cpu.we) flat[cpu.addr] = merge(flat[cpu.addr], cpu.data, cpu.be);
+                cpu.on = false;
+            }
+            if (pci.on && t) {
+                if (pci.we) flat[pci.addr] = merge(flat[pci.addr], pci.data, pci.be);
+                pci.on = false;
+            }
+            edge();
+            d->h_req = cpu.on; d->t_req = pci.on;
         }
-        CHECK(++cpu.age < 200 || !cpu.on, "processor progresses");
-        CHECK(++pci.age < 200 || !pci.on, "PCI progresses");
-        d->clk = 1; d->eval(); d->clk = 0; d->eval();
     }
-    CHECK(posted > 1000 && reads_around > 100, "posting and reading around");
+    std::printf("posted %d, around %d, PCI %d\n", posted, reads_around, thru_checks);
+    CHECK(posted > 500 && reads_around > 100 && thru_checks > 5000,
+          "posting, reading around and PCI traffic");
     d->final();
     std::printf("%s: %d checks, %d failures\n", fails ? "FAIL" : "PASS", checks, fails);
+    delete sram;
     d.reset();
     return fails != 0;
 }

@@ -78,7 +78,7 @@ module intel_82231 (
   logic [1:0]  dma_m_tc, dma_s_tc;
 
   intel_8237 #(.MASK_READ(1'b1)) dma_master (
-      .clk              (clk),
+      .by_bytes(4'h0), /* verilator lint_off PINCONNECTEMPTY */ .single_byte(), /* verilator lint_on PINCONNECTEMPTY */ .preempt(1'b0), .cascade_access(1'b0), .req_hide(4'h0), /* verilator lint_off PINCONNECTEMPTY */ .req_active(), .req_pending(), /* verilator lint_on PINCONNECTEMPTY */ .clk              (clk),
       .rst_n            (rst_n),
       .cs_n             (!dma_m_sel),
       .ior_n            (!io_rd_i),
@@ -107,7 +107,7 @@ module intel_82231 (
   );
 
   intel_8237 #(.MASK_READ(1'b1)) dma_slave (
-      .clk              (clk),
+      .by_bytes(4'h0), /* verilator lint_off PINCONNECTEMPTY */ .single_byte(), /* verilator lint_on PINCONNECTEMPTY */ .preempt(1'b0), .cascade_access(1'b0), .req_hide(4'h0), /* verilator lint_off PINCONNECTEMPTY */ .req_active(), .req_pending(), /* verilator lint_on PINCONNECTEMPTY */ .clk              (clk),
       .rst_n            (rst_n),
       .cs_n             (!dma_s_sel),
       .ior_n            (!io_rd_i),

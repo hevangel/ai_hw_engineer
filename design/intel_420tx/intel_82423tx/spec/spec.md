@@ -39,7 +39,7 @@ A PCI data transfers at an edge with IRDY#, TRDY# and DEVSEL# low.
 | Given-up PCI write | PSTB# low with IRDY# high, in a processor write, removes the head without a transfer (after a master or target abort) |
 | Processor reads memory | MSTB# with MR/W# high takes MD into a register; HSTB# with HW/R# low drives it on HD |
 | Processor reads PCI | PSTB# takes AD into a register when the data transfers; HSTB# drives it on HD |
-| PCI master writes memory | PSTB# pushes AD into a four-dword buffer when the data transfers; MR/W# low with MH/P# low drives its head on MD; MSTB# removes it |
+| PCI master writes memory | PSTB# pushes AD into a four-dword buffer, with or without TRDY# (a write that is not posted is taken before it); MR/W# low with MH/P# low drives its head on MD; MSTB# removes it |
 | PCI master reads memory | MSTB# with MH/P# low pushes MD into a four-dword buffer; PSTB# drives its head on AD; it is removed when the data transfers |
 
 - A push into a full buffer and a pop from an empty one are ignored. The CDC

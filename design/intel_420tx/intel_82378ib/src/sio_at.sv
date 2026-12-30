@@ -35,6 +35,7 @@ module sio_at (
     input  wire logic [15:0] irq,          // IRQ1, 3-7, 9-12, 14, 15
     input  wire logic        irq8_n,
     input  wire logic        ferr_irq13,   // FERR# or IRQ13, by 4Dh bit 5
+    output logic             fdc_dma_en,   // UBUSOE# follows DACK2#
     output logic             ignne_n,
     output logic             intr,
     output logic             nmi,
@@ -48,14 +49,33 @@ module sio_at (
     input  wire logic [7:0]  dreq,         // channel 4 is the cascade
     // verilator lint_on UNUSEDSIGNAL
     output logic [7:0]       dack_n,
+    input  wire logic        sysclk_tick,  // one per SYSCLK
+    output logic [7:0]       dma_pending,  // requests the arbiter sees
     output logic             dma_hrq,
     input  wire logic        dma_hlda,
     input  wire logic        dma_ready,
     output logic [31:0]      dma_addr,
     output logic             dma_memr_n, dma_memw_n, dma_ior_n, dma_iow_n,
     output logic             dma_done,     // one clock per byte or word
-    output logic             dma_word,     // channels 5-7
-    output logic             dma_eop       // terminal count
+    output logic             dma_word,     // a 16-bit device
+    output logic             dma_half,     // one byte of a by-bytes transfer
+    input  wire logic        preempt,      // end a demand or block service
+    input  wire logic        cascade_access, // an ISA master may program DMA
+    output logic             dma_eop,      // terminal count
+    output logic [1:0]       dma_timing,   // 0 compatible, then types A, B, F
+    output logic             dma_eop_input,// EOP is an input for this channel
+    input  wire logic        eop_i,        // EOP from the bus, active high
+    output logic [2:0]       dma_ch,       // channel on the bus
+
+    // scatter/gather channel loads
+    input  wire logic        op_req,       // held until op_done
+    input  wire logic        op_stop,      // only set the mask bit
+    input  wire logic        op_unmask,
+    input  wire logic [2:0]  op_ch,
+    input  wire logic [31:0] op_addr,
+    input  wire logic [15:0] op_count,
+    output logic             op_done,
+    input  wire logic        sg_irq
 );
     // ---- decode (Table 4-2) ----------------------------------------
     logic low;
@@ -83,8 +103,12 @@ module sio_at (
     assign cs_page_rsvd = cs_page && !page_named(addr[3:0]);
     assign cs_high = addr[15:4] == 12'h048 && addr[3:0] != 4'hF
                      && page_named(addr[3:0]);
-    // Extended mode registers: claimed, not implemented.
+    // Extended mode registers, write only (4.2.3).
     assign cs_ext  = addr == 16'h040B || addr == 16'h04D6;
+
+    // floppy digital output register: bit 3 is watched (4.5.4)
+    logic cs_dor;
+    assign cs_dor = addr == 16'h03F2 || addr == 16'h0372;
 
     assign claim = cs_dma1 || cs_dma2 || cs_pic1 || cs_pic2 || cs_pit || cs_61
                    || cs_page || cs_high || cs_ext;
@@ -93,7 +117,7 @@ module sio_at (
     // ASSUMPTION A10: a port 92h read returns the SIO's bits although the
     // cycle also runs on ISA.
     assign local_rd = claim || cs_92;
-    assign snoop    = cs_60 || cs_70 || cs_92 || cs_f0;
+    assign snoop    = cs_60 || cs_70 || cs_92 || cs_f0 || cs_dor;
 
     logic wr, rd;
     assign wr = strobe && we;
@@ -113,7 +137,7 @@ module sio_at (
         lines[2]  = 1'b0;                       // replaced by the slave
         lines[8]  = !irq8_n;
         lines[12] = icd[4] ? irq12_latch : irq[12];
-        lines[13] = cop ? ferr_latch : ferr_irq13;
+        lines[13] = (cop ? ferr_latch : ferr_irq13) || sg_irq;
     end
 
     logic       int1, int2, inta_n;
@@ -174,6 +198,7 @@ module sio_at (
 
     always_ff @(posedge clk) begin
         if (!rst_n) begin
+            fdc_dma_en <= 1'b0;
             port61 <= 4'h0; port92 <= 2'b00; nmi_off <= 1'b1;
             refresh_toggle <= 1'b0; out1_q <= 1'b1;   // no edge from reset rst_cnt <= 5'd0;
             serr_latch <= 1'b0; iochk_latch <= 1'b0; irq12_latch <= 1'b0;
@@ -184,6 +209,7 @@ module sio_at (
             if (refresh_done) refresh_toggle <= !refresh_toggle;
             if (rst_cnt != 5'd0) rst_cnt <= rst_cnt - 5'd1;
             if (wr && cs_61) port61 <= wdata[3:0];
+            if (wr && cs_dor) fdc_dma_en <= wdata[3];
             if (wr && cs_70) nmi_off <= wdata[7];
             if (wr && cs_92) begin
                 port92 <= wdata[1:0];
@@ -218,28 +244,122 @@ module sio_at (
     logic        tv1, tv2;
     logic        eop1_n, eop2_n;
     assign dma_eop = !eop1_n || !eop2_n;
+    // A scatter/gather load writes the channel registers through the 8237's
+    // own ports while DMA is off the bus: clear the byte pointer, address,
+    // count, put the pointer back where software left it, unmask.
+    logic [2:0] step;
+    logic [1:0] ff, ff_saved;             // copy of each byte pointer
+    logic       op_two, ld_on, ld_rd, ld_wr;
+    logic [3:0] ld_reg;
+    logic [7:0] ld_data;
+    logic [15:0] ld_addr;
+    assign op_two  = op_ch[2];
+    assign ld_addr = ext[op_ch][3:2] == 2'b01 ? op_addr[16:1] : op_addr[15:0];
+    assign ld_on   = op_req && !op_done;
+    always_comb begin
+        ld_rd = 1'b0; ld_wr = ld_on; ld_reg = 4'hC; ld_data = 8'h00;
+        if (op_stop) begin
+            ld_reg = 4'hA; ld_data = {5'b00000, 1'b1, op_ch[1:0]};
+        end else unique case (step)
+            3'd1, 3'd2: begin
+                ld_reg = {1'b0, op_ch[1:0], 1'b0};
+                ld_data = step == 3'd1 ? ld_addr[7:0] : ld_addr[15:8];
+            end
+            3'd3, 3'd4: begin
+                ld_reg = {1'b0, op_ch[1:0], 1'b1};
+                ld_data = step == 3'd3 ? op_count[7:0] : op_count[15:8];
+            end
+            3'd5: begin                  // reading toggles the pointer
+                ld_wr = 1'b0; ld_reg = {1'b0, op_ch[1:0], 1'b0};
+                ld_rd = ld_on && ff_saved[op_two];
+            end
+            3'd6: begin
+                ld_reg = 4'hA; ld_data = {6'b000000, op_ch[1:0]};
+                ld_wr = ld_on && op_unmask;
+            end
+            default: begin end
+        endcase
+    end
+
+    logic       c1_cs, c2_cs, c_rd, c_wr;
+    logic [3:0] c1_reg, c2_reg;
+    logic [7:0] c_data;
+    assign c1_cs  = ld_on ? !op_two && (ld_rd || ld_wr) : strobe && cs_dma1;
+    assign c2_cs  = ld_on ? op_two && (ld_rd || ld_wr) : strobe && cs_dma2;
+    assign c_rd   = ld_on ? ld_rd : rd;
+    assign c_wr   = ld_on ? ld_wr : wr;
+    assign c1_reg = ld_on ? ld_reg : addr[3:0];
+    assign c2_reg = ld_on ? ld_reg : addr[4:1];
+    assign c_data = ld_on ? ld_data : wdata;
+
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            step <= 3'd0; op_done <= 1'b0; ff <= 2'b00; ff_saved <= 2'b00;
+        end else begin
+            op_done <= ld_on && (op_stop || step == 3'd6);
+            step <= ld_on && !op_stop && step != 3'd6 ? step + 3'd1 : 3'd0;
+            if (ld_on && step == 3'd0) ff_saved <= ff;
+            if ((rd || wr) && cs_dma1) begin
+                if (!addr[3]) ff[0] <= !ff[0];
+                else if (wr && (addr[3:0] == 4'hC || addr[3:0] == 4'hD))
+                    ff[0] <= 1'b0;
+            end
+            if ((rd || wr) && cs_dma2) begin
+                if (!addr[4]) ff[1] <= !ff[1];
+                else if (wr && (addr[4:1] == 4'hC || addr[4:1] == 4'hD))
+                    ff[1] <= 1'b0;
+            end
+        end
+    end
+
     intel_8237 #(.MASK_READ(1'b1)) u_dma1 (
-        .clk, .rst_n, .cs_n(!(strobe && cs_dma1)), .ior_n(!rd), .iow_n(!wr),
-        .reg_addr(addr[3:0]), .data_i(wdata), .data_o(d1), .data_oe(),
+        .clk, .rst_n, .cs_n(!c1_cs), .ior_n(!c_rd), .iow_n(!c_wr),
+        .reg_addr(c1_reg), .data_i(c_data), .data_o(d1), .data_oe(),
         .dreq(dreq[3:0]), .dack(dack1), .hrq(hrq1), .hlda(!dack2[0]),
-        .ready(dma_ready), .eop_n(1'b1), .eop_out_n(eop1_n), .dma_addr(a1),
+        .ready(dma_ready), .eop_n(!(ext_eop && aen1)), .eop_out_n(eop1_n),
+        .dma_addr(a1),
         .addr_oe(), .adstb(), .aen(aen1), .memr_n(mr1), .memw_n(mw1),
         .dma_ior_n(ir1), .dma_iow_n(iw1), .transfer_valid(tv1),
-        .transfer_channel(ch1)
+        .transfer_channel(ch1), .by_bytes(bytes1), .single_byte(sb1), .preempt,
+        .cascade_access, .req_hide(hide[3:0]), .req_active(active[3:0]),
+        .req_pending(dma_pending[3:0])
     );
     intel_8237 #(.MASK_READ(1'b1)) u_dma2 (
-        .clk, .rst_n, .cs_n(!(strobe && cs_dma2)), .ior_n(!rd), .iow_n(!wr),
-        .reg_addr(addr[4:1]), .data_i(wdata), .data_o(d2), .data_oe(),
+        .clk, .rst_n, .cs_n(!c2_cs), .ior_n(!c_rd), .iow_n(!c_wr),
+        .reg_addr(c2_reg), .data_i(c_data), .data_o(d2), .data_oe(),
         .dreq({dreq[7:5], hrq1}), .dack(dack2), .hrq(hrq2), .hlda(dma_hlda),
-        .ready(dma_ready), .eop_n(1'b1), .eop_out_n(eop2_n), .dma_addr(a2),
+        .ready(dma_ready), .eop_n(!(ext_eop && !aen1)), .eop_out_n(eop2_n),
+        .dma_addr(a2),
         .addr_oe(), .adstb(), .aen(), .memr_n(mr2), .memw_n(mw2),
         .dma_ior_n(ir2), .dma_iow_n(iw2), .transfer_valid(tv2),
-        .transfer_channel(ch2)
+        .transfer_channel(ch2), .by_bytes(bytes2), .single_byte(sb2), .preempt,
+        .cascade_access, .req_hide(hide[7:4]), .req_active(active[7:4]),
+        .req_pending(dma_pending[7:4])
     );
+    // Compatible timing (5.4.4.5): the arbiter sees a DREQ only after eight
+    // whole SYSCLKs. A request withdrawn earlier is forgotten. Channel 4 is
+    // the first controller's own request and is not delayed again.
+    logic [7:0] active, hide;
+    logic [3:0] age [0:7];
+    always_comb
+        for (int c = 0; c < 8; c++)
+            hide[c] = c != 4 && ext[c][5:4] == 2'b00 && age[c] != 4'd9;
+    always_ff @(posedge clk)
+        for (int c = 0; c < 8; c++) begin
+            if (!rst_n || !active[c]) age[c] <= 4'd0;
+            else if (sysclk_tick && age[c] != 4'd9) age[c] <= age[c] + 4'd1;
+        end
+    // extended mode size 11: a 16-bit device counted by bytes
+    logic [3:0] bytes1, bytes2;
+    logic       sb1, sb2;
+    always_comb
+        for (int c = 0; c < 4; c++) begin
+            bytes1[c] = ext[c][3:2] == 2'b11;
+            bytes2[c] = ext[c + 4][3:2] == 2'b11;
+        end
     assign dma_hrq    = hrq2;
     assign dack_n     = {dack2[3:1], 1'b1, dack1};
     assign dma_done   = aen1 ? tv1 : tv2;
-    assign dma_word   = !aen1;
     assign dma_memr_n = aen1 ? mr1 : mr2;
     assign dma_memw_n = aen1 ? mw1 : mw2;
     assign dma_ior_n  = aen1 ? ir1 : ir2;
@@ -256,34 +376,126 @@ module sio_at (
             3'd6: page_of = 4'h9;  default: page_of = 4'hA;
         endcase
     endfunction
-    logic [3:0] p1, p2;
-    assign p1 = page_of({1'b0, ch1});
-    assign p2 = page_of({1'b1, ch2});
-    // ASSUMPTION A8: the high page is concatenated; the 32-bit carry of the
-    // extended mode is not modelled.
-    assign dma_addr = aen1 ? {high[p1], page[p1], a1}
-                           : {high[p2], page[p2][7:1], a2, 1'b0};
+    // ---- extended DMA (4.2.3, 4.2.10, 4.2.11, 5.4.6) ------------------
+    // Extended mode register bits 6:2: EOP input, timing, data size. Channels
+    // 0-3 start as 8-bit devices and 4-7 as 16-bit ones counted in words.
+    // Size 11 is a 16-bit device counted in bytes: the address moves by two
+    // and the count by the bytes moved.
+    // ASSUMPTION A22: counting down, the address is taken as even.
+    logic [6:2] ext [8];
+    logic [7:0] wide;                 // the address runs through all 32 bits
+    logic [7:0] down, again;          // mode register: decrement, autoinitialise
+    logic [7:0] base_page [8];
+    logic [7:0] base_high [8];
+    logic [2:0] ch;                   // the channel on the bus
+    logic [3:0] pg;
+    logic       shifted, by_two, ext_eop, ext_eop_q, finish;
+    logic [15:0] offset;
+
+    assign ch      = aen1 ? {1'b0, ch1} : {1'b1, ch2};
+    assign dma_ch  = ch;
+    assign pg      = page_of(ch);
+    assign shifted = ext[ch][3:2] == 2'b01;
+    assign offset  = aen1 ? a1 : a2;
+    assign dma_word      = ext[ch][2];
+    assign dma_half      = aen1 ? sb1 : sb2;
+    assign by_two        = ext[ch][3:2] == 2'b11 && !dma_half;
+    assign dma_timing    = ext[ch][5:4];
+    assign dma_eop_input = ext[ch][6];
+    assign ext_eop       = eop_i && ext[ch][6];
+    assign finish        = dma_eop || ext_eop || ext_eop_q;
+    assign dma_addr = shifted ? {high[pg], page[pg][7:1], offset, 1'b0}
+                              : {high[pg], page[pg], offset};
+
+    // The page part one step on, for a 64 KB or 128 KB boundary in wide mode.
+    logic        carry;
+    logic [15:0] upper, stepped;
+    assign carry   = down[ch] ? offset < (by_two ? 16'd2 : 16'd1)
+                              : offset > (by_two ? 16'hFFFD : 16'hFFFE);
+    assign upper   = shifted ? {high[pg], 1'b0, page[pg][7:1]} : {high[pg], page[pg]};
+    assign stepped = down[ch] ? upper - 16'd1 : upper + 16'd1;
+
+    // register writes that name a channel
+    logic       w_mode, w_ext, w_addr;
+    logic [2:0] w_ch, a_ch;
+    assign w_mode = wr && (cs_dma1 && addr[3:0] == 4'hB
+                           || cs_dma2 && addr[4:1] == 4'hB);
+    assign w_ext  = wr && cs_ext;
+    assign w_ch   = {w_mode ? cs_dma2 : addr[7], wdata[1:0]};   // 4D6h
+    assign w_addr = wr && (cs_dma1 && !addr[3] && !addr[0]
+                           || cs_dma2 && !addr[4] && !addr[1]);
+    assign a_ch   = cs_dma1 ? {1'b0, addr[2:1]} : {1'b1, addr[3:2]};
+
+    logic clear1, clear2;             // DMA Master Clear of one controller
+    assign clear1 = wr && cs_dma1 && addr[3:0] == 4'hD;
+    assign clear2 = wr && cs_dma2 && addr[4:1] == 4'hD;
 
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             for (int i = 0; i < 16; i++) begin
                 page[i] <= 8'h00; high[i] <= 8'h00;
             end
-        end else if (wr) begin
-            if (cs_page) page[addr[3:0]] <= wdata;
-            if (cs_high) high[addr[3:0]] <= wdata;
-            // Writing the low page or the address register clears the high
-            // page; so does Master Clear (4.2.6, 4.2.13).
-            if (cs_page) high[addr[3:0]] <= 8'h00;
-            if (cs_dma1 && !addr[3] && !addr[0])
-                high[page_of({1'b0, addr[2:1]})] <= 8'h00;
-            if (cs_dma2 && !addr[4] && !addr[1])
-                high[page_of({1'b1, addr[3:2]})] <= 8'h00;
-            for (int c = 0; c < 4; c++) begin
-                if (cs_dma1 && addr[3:0] == 4'hD)
-                    high[page_of(3'(c))] <= 8'h00;
-                if (cs_dma2 && addr[4:1] == 4'hD)
-                    high[page_of(3'(4 + c))] <= 8'h00;
+            for (int c = 0; c < 8; c++) begin
+                ext[c] <= c < 4 ? 5'b00000 : 5'b00001;
+                base_page[c] <= 8'h00; base_high[c] <= 8'h00;
+            end
+            wide <= 8'h00; down <= 8'h00; again <= 8'h00; ext_eop_q <= 1'b0;
+        end else begin
+            // a scatter/gather buffer: full 32-bit address
+            if (op_done && !op_stop) begin
+                page[page_of(op_ch)] <= op_addr[23:16];
+                high[page_of(op_ch)] <= op_addr[31:24];
+                base_page[op_ch] <= op_addr[23:16];
+                base_high[op_ch] <= op_addr[31:24];
+                wide[op_ch] <= 1'b1;
+            end
+
+            // the address has moved on (ASSUMPTION A8: in the clock the
+            // controller counts the transfer)
+            if (dma_done) begin
+                ext_eop_q <= 1'b0;
+                if (finish && again[ch]) begin
+                    page[pg] <= base_page[ch];
+                    high[pg] <= base_high[ch];
+                end else if (wide[ch] && carry) begin
+                    high[pg] <= stepped[15:8];
+                    page[pg] <= shifted ? {stepped[6:0], page[pg][0]}
+                                        : stepped[7:0];
+                end
+            end else if (ext_eop && dma_hlda)
+                ext_eop_q <= 1'b1;
+
+            if (w_mode) begin
+                down[w_ch] <= wdata[5];
+                again[w_ch] <= wdata[4];
+            end
+            if (w_ext) ext[w_ch] <= wdata[6:2];
+            if (wr) begin
+                if (cs_page) page[addr[3:0]] <= wdata;
+                if (cs_high) high[addr[3:0]] <= wdata;
+                // Writing the low page or the address register clears the high
+                // page and ends wide mode; so does Master Clear (4.2.13).
+                if (cs_page) high[addr[3:0]] <= 8'h00;
+                if (w_addr) high[page_of(a_ch)] <= 8'h00;
+                for (int c = 0; c < 8; c++) begin
+                    if (cs_page && addr[3:0] == page_of(3'(c))) begin
+                        base_page[c] <= wdata; base_high[c] <= 8'h00;
+                        wide[c] <= 1'b0;
+                    end
+                    if (cs_high && addr[3:0] == page_of(3'(c))) begin
+                        base_high[c] <= wdata;
+                        wide[c] <= 1'b1;
+                    end
+                    if (w_addr && a_ch == 3'(c)) begin
+                        base_high[c] <= 8'h00;
+                        wide[c] <= 1'b0;
+                    end
+                    if (c < 4 ? clear1 : clear2) begin
+                        high[page_of(3'(c))] <= 8'h00;
+                        base_high[c] <= 8'h00;
+                        wide[c] <= 1'b0;
+                    end
+                end
             end
         end
     end
