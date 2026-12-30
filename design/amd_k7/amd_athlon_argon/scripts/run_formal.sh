@@ -31,11 +31,12 @@ I="-verify -tempinduct -prove-asserts -seq 1 -maxsteps 1"
     echo "ecc-cover|k7_ecc|src/k7_ecc.sv|cover|-prove cov 0 -falsify"
     echo "secc|k7_secc|src/k7_secc.sv|prove|-verify -prove-asserts"
     echo "secc-cover|k7_secc|src/k7_secc.sv|cover|-prove cov 0 -falsify"
-    for m in conn btx bprb biu; do echo "$m|k7_$m|src/k7_$m.sv|prove|$I"; done
+    for m in conn btx bprb; do echo "$m|k7_$m|src/k7_$m.sv|prove|$I"; done
+    for i in {0..5}; do echo "biu-$i|k7_biu -D F_PART=$i|src/k7_biu.sv|prove|$I"; done
     echo "conn-cover|k7_conn|src/k7_conn.sv|cover|-seq 90 -prove cov 0 -falsify"
     echo "btx-cover|k7_btx|src/k7_btx.sv|cover|-seq 9 -prove cov 0 -falsify"
     echo "bprb-cover|k7_bprb|src/k7_bprb.sv|cover|-seq 14 -prove cov 0 -falsify"
-    echo "biu-cover|k7_biu|src/k7_biu.sv|cover|-seq 9 -prove cov 0 -falsify"
+    echo "biu-cover|k7_biu -D F_PART=0|src/k7_biu.sv|cover|-seq 9 -prove cov 0 -falsify"
     for i in {0..7}; do echo "wcb-$i|k7_wcb -D F_PART=$i|src/k7_wcb.sv|prove|$I"; done
     echo "wcb-cover|k7_wcb|src/k7_wcb.sv|cover|-seq 9 -prove cov 0 -falsify"
     for m in k7_ffile k7_icu k7_isched; do echo "$m-cover|$m -D F_SMALL|src/$m.sv|cover|-seq 9 -prove cov 0 -falsify"; done

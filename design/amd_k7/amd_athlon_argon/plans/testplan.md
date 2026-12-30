@@ -1,7 +1,7 @@
 # AMD Athlon Model 1: test plan
 
 **State:** decode path, pipe, lengths, MacroOps, integer latencies and timing, forwarding, caches, TLBs, paging, code that changes
-itself, disputes for lines, memory types, write buffers, L2 and random integer programs are tested
+itself, disputes for lines, memory types, write buffers, L2, bus and random integer programs are tested
 (`scripts/run_sim.sh`, [report](../report/final_report.md)). All else here has not run yet.
 
 ## References, all independent of the RTL
@@ -15,7 +15,7 @@ itself, disputes for lines, memory types, write buffers, L2 and random integer p
 | 3DNow! | The K6-2's exact-arithmetic model, extended from EXT for the five new instructions |
 | Division tables | Bound of DIV lemma 4.2, for all 32,768 indices |
 | Write combining, memory types | OPT tables 9, 10, 15, 16, typed in from the page (`tb/memtypes.py`) |
-| Bus | Monitor written from EV6 and NB, not from `k7_biu.sv`; it checks formats, credits, states and data order |
+| Bus | Model of the system at the pins (`tb/bus.h`), written from EV6, NB and DS, not from `k7_biu.sv`; it checks formats, credits, states and data order, and holds a second processor with caches of its own |
 | CPUID | ID table 19 |
 
 Known gaps of the references, from the K6: undefined flags, Unicorn with LOCK and x87, QEMU's signed task limit. A

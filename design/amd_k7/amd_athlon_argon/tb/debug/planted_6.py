@@ -6,7 +6,7 @@ BUS = "bus-flat bus-share bus-types bus-small"
 planted_2.FAULTS = [
     ("k7_pkg", "package k7_pkg;", "package k7_pkg;", BUS + " bus-order bus-paging"),     # unchanged
     # The first ones were mistakes of this step
-    ("k7_biu", " || (c_rvb && c_id[3] && c_id[1:0] == o_id[1:0])", "", "prove ^biu[|]"),
+    ("k7_biu", " || (c_rvb && c_id[3] && c_id[1:0] == o_id[1:0])", "", "prove ^biu-2[|]"),
     ("k7_biu", " || (c_rvb && c_id[3] && c_id[1:0] == o_id[1:0])", "", "bus-types"),
     ("k7_miss", "rq_alone ? '0 : ", "", "bus-small"),
     ("k7_btx", "sdataoutclk_n <= ~sdataoutclk_n;", "sdataoutclk_n <= sdataoutclk_n;", "prove ^btx[|]"),
@@ -26,7 +26,7 @@ planted_2.FAULTS = [
     ("k7_conn", "if (n == 5'd26) st <= S_READY;", "if (n == 5'd25) st <= S_READY;", "bus-flat"),
     # Bus unit
     ("k7_biu", "credit < 5'(CREDITS);\n        unique", "credit <= 5'(CREDITS);\n        unique", "bus-flat"),
-    ("k7_biu", "if (s_start && (sw_probe ? v_one : v_two)) begin", "if (s_start && v_one) begin", "prove ^biu[|]"),
+    ("k7_biu", "if (s_start && (sw_probe ? v_one : v_two)) begin", "if (s_start && v_one) begin", "prove ^biu-0[|]"),
     ("k7_biu", "sr_ready = m_one && !leaving(sr_line) &&", "sr_ready = m_one &&", "bus-small"),
     ("k7_biu", "if (vdb[i].p && vdb[i].line == pl) p_busy = 1'b1;", "", "bus-share"),
     ("k7_biu", "(maf[i].begun || maf[i].won || maf[i].lost) && maf[i].a[35:6] == pl) p_busy = 1'b1;", "1'b0) p_busy = 1'b1;", "bus-share"),

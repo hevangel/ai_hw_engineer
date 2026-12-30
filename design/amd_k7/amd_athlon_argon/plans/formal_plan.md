@@ -2,7 +2,7 @@
 
 Tools: Yosys with `read_slang` and its SAT solver, as for the K6. Each proof has a cover that must be reachable.
 
-**State:** alignment, ICU, future file, integer scheduler, LS2, D-cache, TLBs, write buffers and check bits are proved (`scripts/run_formal.sh`, [report](../report/final_report.md)).
+**State:** alignment, ICU, future file, integer scheduler, LS2, D-cache, TLBs, write buffers, check bits, order of loads and the bus unit are proved (`scripts/run_formal.sh`, [report](../report/final_report.md)).
 The rest has not run yet.
 
 | Module | Property | Method |
@@ -17,7 +17,11 @@ The rest has not run yet.
 | TLBs | At most one hit; a flush removes everything it should | Induction, 4 entries and 2 sets; LRU alone |
 | Write combining | Each byte leaves once, with its last value; closing events of OPT table 9 | Bounded |
 | Check bits of the L2 | One wrong bit of 72 is corrected, two are found | SAT over all pairs, for zeros; the code is linear, and simulation tries all pairs with random data |
-| Bus | Requests never exceed the credits; each request ID is free before reuse; each probe is answered once and in order | Induction |
+| LS2, order of loads | A line leaves, a load of it is done and an older load is not: something at least as old is done again | One step from any state, any two entries |
+| Bus unit (`k7_biu`) | Requests never exceed the credits; each ID is free before reuse; one victim buffer is always left for a probe; no read of a line that is in a victim buffer; writes leave in order | Induction. Receiver, transmitter, connection and probe unit are replaced by anything the protocol allows |
+| Probes (`k7_bprb`) | Each is answered once, in order, with what it found | Induction, an arbitrary one of the first eight probes |
+| Packets (`k7_btx`) | Four transfers, clocks with the data, an answer in one packet only | Induction |
+| Check bits of the bus | One wrong bit of 72 is corrected, two are found | SAT over all pairs |
 | Connection | Only the transitions of DS-G figure 7 | Induction |
 
 Multiplier and divider are too wide for these tools. They are covered by simulation against exact arithmetic; DIV holds

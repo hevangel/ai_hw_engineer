@@ -147,8 +147,8 @@ module k7_miss
     logic        n_gone;                        // the caches lose the line, so probes will not be asked for here
     assign n_gone  = (nf == F_PROBE && n_inv) || nf == F_FLUSH || (nf == F_CODE && im_nc[ni[0]]);
     assign sn_v    = ns == N_SNOOP;
-    assign sn_line = nl;
     pline_t      nl;
+    assign sn_line = nl;
     // ---- Victims ----
     typedef struct packed {logic probe, sh; pline_t line;} vic_t;
     vic_t [7:0]        vq;

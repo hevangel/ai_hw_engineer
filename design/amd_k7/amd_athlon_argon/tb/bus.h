@@ -310,7 +310,7 @@ struct Sys {
         if (vs) {                                       // the line is in the buffer only
             racing[0]++;
             if (vdb != vic->id) fail("VDB %d instead of %d", vdb, vic->id);
-            k1[l] = I;
+            if (want || next == 5) k1[l] = I;           // else it stays there and is still to be fetched
         } else switch (next) {
             case 0: if (!miss) k1[l] = s; break;
             case 1: if (!miss) k1[l] = E; break;
@@ -394,7 +394,8 @@ struct Sys {
                 for (size_t j = 0; j < pend.size(); j++) if (pend[j].op == c.op && pend[j].id == c.id) { pend.erase(pend.begin() + j); break; }
                 if (c.op == 4) { check(c.line, d, "victim"); save(c.line, d); return; }
                 if (c.pa == 0x1f8000000ull) { u32 y; memcpy(&y, d.data(), 4); special(y); return; }
-                if (c.pa >> 34) give_up2(c.line);
+                // Also for devices: fixed MTRRs can send reads to memory and writes to devices, which are one array here
+                give_up2(c.line);
                 for (int q = 0; q < 8; q++) for (int b = 0; b < 8; b++) {
                     int a = 8 * q + b; bool w;
                     if (c.op == 14) w = c.mask >> q & 1;
@@ -561,5 +562,9 @@ struct Sys {
     }
     bool done() { return flush.empty() && !busy(); }
     void finish() { while (!p2.empty()) give_up2(p2.begin()->first); }
-    bool may_write(u64 l) { int k = K(l); return k == E || k == M || dev.count(l); }
+    bool may_write(u64 l) {
+        int k = K(l);
+        if (k == S || k == O) for (auto &o : out) if (o->line == l && (o->type & 7) == 1) return true;     // E already; the answer is on its way
+        return k == E || k == M || dev.count(l);
+    }
 };

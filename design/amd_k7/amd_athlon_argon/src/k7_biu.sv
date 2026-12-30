@@ -425,36 +425,49 @@ module k7_biu
     always_ff @(posedge clk) if (s_start) f_probe <= sw_probe;
     always_comb if (s_ok) assume (sw_probe == f_probe && sw_line == vdb[s_i].line);
     always_comb for (int i = 0; i < 8; i++) f_other[i] = vdb[i].v || (vdb[i].fill && !(s_ok && s_i == 3'(i) && f_probe));
-    always_comb if (past && rst_n) begin
-        assert (credit <= 5'(CREDITS));
-        assert (f_other != '1);                                         // one is always left for a probe, or has its data
-        if (s_ok) assert (vdb[s_i].fill);
-        for (int i = 0; i < 8; i++) begin
-            if (vdb[i].fill) assert (!vdb[i].v && !vdb[i].p && !vdb[i].tx);
-            if (maf[i].v && maf[i].drop) begin
-                assert (maf[i].cmd[4] && vdb[maf[i].slot].fill && vdb[maf[i].slot].line == maf[i].a[35:6] && !(s_ok && s_i == maf[i].slot));
-                for (int j = 0; j < i; j++) if (maf[j].v && maf[j].drop) assert (maf[j].slot != maf[i].slot);
+    // Six groups of rules, proved one at a time. Each may count on all of them in the clock before
+    logic [5:0] f_bad;
+    logic       f_held;
+    initial f_held = 1'b1;
+    always_ff @(posedge clk) f_held <= f_bad == '0;
+    always_comb begin
+        assume (f_held);
+        // Lines are only compared with each other. There are 21 at a time (8 + 8 buffers, 5 inputs), so five bits make all cases
+        assume (sr_line[35:11] == '0 && ur.a[35:11] == '0 && sw_line[35:11] == '0 && pw.a[35:11] == '0 && pl[35:11] == '0);
+        assert (!f_bad[`F_PART]);
+    end
+    always_comb begin
+        f_bad = '0;
+        // 0: credits and the state of buffers
+        if (credit > 5'(CREDITS) || (k_take && credit >= 5'(CREDITS))) f_bad[0] = 1'b1;
+        if (f_other == '1) f_bad[0] = 1'b1;                             // one is always left for a probe, or has its data
+        if (s_ok && !vdb[s_i].fill) f_bad[0] = 1'b1;
+        for (int i = 0; i < 8; i++) if ((vdb[i].line[35:11] != '0) || (maf[i].v && maf[i].a[35:11] != '0)) f_bad[0] = 1'b1;
+        for (int i = 0; i < 8; i++) if (vdb[i].fill && (vdb[i].v || vdb[i].p || vdb[i].tx)) f_bad[0] = 1'b1;
+        for (int i = 0; i < 8; i++) if (maf[i].v) begin
+            // 3: a line that is not kept has its own buffer
+            if (maf[i].drop) begin
+                if (!(maf[i].cmd[4] && vdb[maf[i].slot].fill && (vdb[maf[i].slot].line == '0) == (maf[i].a[35:6] == '0) && !(s_ok && s_i == maf[i].slot))) f_bad[3] = 1'b1;
+                for (int j = 0; j < i; j++) if (maf[j].v && maf[j].drop && maf[j].slot == maf[i].slot) f_bad[3] = 1'b1;
             end
-            // A request does not leave for a line that is in a victim buffer (EV6 table 4-34)
-            for (int j = 0; j < 8; j++) if (maf[i].v && maf[i].cmd[4] && vdb[j].v) assert (vdb[j].line != maf[i].a[35:6]);
-            for (int j = 0; j < 8; j++) if (maf[i].v && maf[i].cmd[4] && vdb[j].fill && !(maf[i].drop && maf[i].slot == 3'(j)) && !(s_ok && s_i == 3'(j) && f_probe))
-                assert (vdb[j].line != maf[i].a[35:6]);
+            // 4: no request for a line that is in a victim buffer (EV6 table 4-34); 5: or on its way there. For line 0: any other
+            // one could have this name
+            for (int j = 0; j < 8; j++) if (maf[i].cmd[4] && vdb[j].line == '0 && maf[i].a[35:6] == '0) begin
+                if (vdb[j].v) f_bad[4] = 1'b1;
+                if (vdb[j].fill && !(maf[i].drop && maf[i].slot == 3'(j)) && !(s_ok && s_i == 3'(j) && f_probe)) f_bad[5] = 1'b1;
+            end
         end
-        // Numbers are free when they are used again
-        if (s_new || u_new) assert (!maf[m_i].v && !(s_new && u_new));
-        if (n_slot || (s_start && (sw_probe ? v_one : v_two))) assert (v_free[v_i] && !(n_slot && s_start));
-        if (pw_v && pw_ready && w_first) assert (!wrb[wt].v);
-        // The writes leave in order: what waits is a row from `wh` to `wt`
-        assert (2'(wt - wh) == 2'(f_len));
-        for (int i = 0; i < 4; i++) if (wrb[i].v) begin
-            if (wrb[i].tx) assert (!wrb[i].need);
-            if (wrb[i].rel) assert (wrb[i].tx);
-        end
+        // 1: numbers are free when they are used again
+        if ((s_new || u_new) && (maf[m_i].v || (s_new && u_new))) f_bad[1] = 1'b1;
+        if ((n_slot || (s_start && (sw_probe ? v_one : v_two))) && (!v_free[v_i] || (n_slot && s_start))) f_bad[1] = 1'b1;
+        if (pw_v && pw_ready && w_first && wrb[wt].v) f_bad[1] = 1'b1;
+        // 2: the writes leave in order: what waits is a row from `wh` to `wt`
+        if (2'(wt - wh) != 2'(f_len)) f_bad[2] = 1'b1;
+        for (int i = 0; i < 4; i++) if (wrb[i].v && ((wrb[i].tx && wrb[i].need) || (wrb[i].rel && !wrb[i].tx))) f_bad[2] = 1'b1;
         for (int i = 0; i < 4; i++) if (wrb[2'(wh + 2'(i))].v && wrb[2'(wh + 2'(i))].need)
-            for (int j = 0; j < i; j++) assert (wrb[2'(wh + 2'(j))].v && wrb[2'(wh + 2'(j))].need);
-        if (w_mid) assert (wrb[wt].v && !wrb[wt].need && !wrb[wt].tx && !wrb[wt].rel);
-        // A command is that of the buffer whose number it has
-        if (k_take) assert (credit < 5'(CREDITS));
+            for (int j = 0; j < i; j++) if (!(wrb[2'(wh + 2'(j))].v && wrb[2'(wh + 2'(j))].need)) f_bad[2] = 1'b1;
+        if (w_mid && !(wrb[wt].v && !wrb[wt].need && !wrb[wt].tx && !wrb[wt].rel)) f_bad[2] = 1'b1;
+        if (!past || !rst_n) f_bad = '0;
     end
     (* keep *) logic cov;
     assign cov = past && k_take && kind == 2'd2 && credit == 5'd3;
