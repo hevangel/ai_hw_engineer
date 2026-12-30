@@ -267,7 +267,7 @@ module p6_apic import p6_pkg::*; (
                 SMI: want_smi = 1;
                 NMI: want_nmi = 1;
                 INIT: want_init = 1;
-                default: ;               // StartUp concerns only a dual processor
+                default: ;               // The package consumes accepted startup messages
             endcase
         end
         clr_tmr = set_irr & ~set_tmr;

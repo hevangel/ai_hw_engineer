@@ -19,6 +19,7 @@ module p6_msr
     input logic [31:0] eax, ecx, edx,
     input logic [1:0] cpl,
     input logic tsd, pce,
+    input logic bsp,
     input decode_events_t decoded,
     input logic baclear, resource_stall, partial_stall, branch_miss, taken_miss,
     input logic branch_taken, masked, pending, received_irq, segment_load,
@@ -93,7 +94,7 @@ module p6_msr
                 case (ecx)
                     32'h10: rd = tsc;
                     32'h1b: begin
-                        rd = {28'b0, apic_page, apic_en, 2'b0, 1'b1, 8'b0};
+                        rd = {28'b0, apic_page, apic_en, 2'b0, bsp, 8'b0};
                         if (op == V_WRMSR && (|edx[31:4] || |eax[10:9] || |eax[7:0])) gp = 1;
                     end
                     32'h1d9: begin

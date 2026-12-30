@@ -76,6 +76,7 @@ module p6_sys
     // Registers, only written while nothing is in the engine
     /* verilator lint_off UNUSEDSIGNAL */
     input  logic [31:0]   eax, ecx, edx, esi, edi, ebx, ebp,
+    input logic bsp,
     input decode_events_t decoded,
     input logic baclear, resource_stall, partial_stall, branch_miss, taken_miss,
     input logic [1:0] insns, uops, branches,
@@ -224,7 +225,7 @@ module p6_sys
     p6_msr #(.POWER_ON(POWER_ON)) u_msr (.mtrr, .apic_en, .apic_page, .pmi, .mc_valid, .mc_uc, .mc_pcc, .mc_bank, .mc_addr, .mc_code, .clk, .mce(cr4[6]),
         .mc_pending, .mc_shutdown, .mc_take, .rst_n, .halted(st == HALT), .execute(st == START && !hw), .op(rcode),
         .eax, .ecx, .edx, .cpl, .tsd(cr4[2]), .pce(cr4[8]), .insns, .uops, .branches,
-        .decoded, .baclear, .resource_stall, .partial_stall, .branch_miss, .taken_miss, .branch_taken,
+        .bsp, .decoded, .baclear, .resource_stall, .partial_stall, .branch_miss, .taken_miss, .branch_taken,
         .masked(!ifl), .pending(intr), .received_irq,
         .segment_load(st == SEGC && !(sop == 0 && sf == SX_FSTSWM)),
         .btf, .transfer(branch_taken || delivered || far_transfer),

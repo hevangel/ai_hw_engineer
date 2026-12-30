@@ -18,6 +18,7 @@ module p6_core
     output logic [255:0] nc_wdata,
     input  logic nc_grant,
     input  logic [255:0] nc_rdata,
+    input  logic bsp, apic_rst_n,
     input  logic [3:0] apic_id,
     output logic tx_valid, rx_hit, rx_retry, rx_focus, apic_smi, apic_init,
     output apic_msg_t tx_msg,
@@ -339,7 +340,7 @@ module p6_core
     assign local_irq = apic_en && sw_enabled && apic_intr && !extint;
     assign apic_ack = cpu_ack && local_irq;
     assign inta = cpu_ack && !local_irq;
-    p6_apic lapic (.clk, .rst_n(rst_n && apic_en), .pmi, .sw_enabled, .init(1'b0), .id_pins(apic_id),
+    p6_apic lapic (.clk, .rst_n(apic_rst_n && apic_en), .pmi, .sw_enabled, .init(1'b0), .id_pins(apic_id),
         .req(apic_req), .we(apic_write), .dword(apic_dword), .addr(apic_addr),
         .wdata(apic_wdata), .rdata(apic_rdata), .ready(apic_ready), .lint0(intr), .lint1(nmi),
         .intr(apic_intr), .extint, .vector(apic_vec), .ack(apic_ack), .nmi(apic_nmi),
@@ -408,7 +409,7 @@ module p6_core
     logic kind_sy;                               // p6_sys takes it
     assign kind_sy = fault && (sys.pe || !sys.cs32 || (code[9:8] == 2'b01 && code[7:0] != 0));
     p6_sys #(.POWER_ON(POWER_ON)) u_sys (
-        .decoded, .baclear(dgo), .resource_stall, .partial_stall, .branch_miss, .taken_miss,
+        .bsp, .decoded, .baclear(dgo), .resource_stall, .partial_stall, .branch_miss, .taken_miss,
         .mtrr, .cache_disabled, .check_alignment, .mc_valid, .mc_uc, .mc_pcc, .mc_bank, .mc_addr, .mc_code, .clk, .rst_n, .cache_req, .cache_wb, .cache_done, .rst_sys, .sys, .apic_en, .apic_page, .pmi,
         .intr(apic_en && sw_enabled ? extint || apic_intr : intr), .intr_vec(local_irq ? apic_vec : intr_vec),
         .nmi(apic_en && sw_enabled ? apic_nmi : nmi), .inta(cpu_ack), .hold, .head_eip, .branch_taken, .branch_target, .dr, .data_ctrl, .data_enabled, .data_match, .io_v, .io_write, .io_port, .io_size, .io_wdata, .io_ready, .io_rdata, .port_imm(rt_u[0].imm[17:10]), .take(at_boundary), .retired, .rep_more, .shadow, .halted_if0, .fault, .code, .f_err(ferr), .f_cr2(fcr2), .eip(rt_u[0].eip), .next(rt_u[0].next), .dst(rt_u[0].d.r), .oseg(rt_u[0].seg), .osz(rt_u[0].d.sz), .t1(st1), .reg_w16(sw16),

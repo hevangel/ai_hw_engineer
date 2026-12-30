@@ -14,6 +14,7 @@ module p6_chip
     output logic [255:0] nc_wdata,
     input  logic nc_grant,
     input  logic [255:0] nc_rdata,
+    input  logic application_processor,          // result of external BSP election, sampled on RESET
     input  logic [3:0] apic_id,
     output logic tx_valid, rx_hit, rx_retry, rx_focus, apic_smi, apic_init,
     output apic_msg_t tx_msg,
@@ -54,12 +55,33 @@ module p6_chip
     output logic [63:0] data_out,
     input  logic data_ready
 );
+    // V3 7.5. After external election the BSP boots normally. An AP
+    // keeps its local APIC listening while the execution core is held
+    // in reset. Remember a SIPI even during the L2 tag sweep.
+    logic bsp, started, start_pending;
+    logic [7:0] start_page;
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            bsp <= !application_processor;
+            started <= !application_processor;
+            start_pending <= 0;
+            start_page <= 0;
+        end else begin
+            if (start_pending) started <= 1;
+            if (!started && !start_pending && rx_hit && !rx_retry &&
+                rx_msg.mode == 3'b110 && !rx_msg.trig) begin
+                start_page <= rx_msg.vector;
+                // Keep reset asserted another clock to load CS and its base.
+                start_pending <= 1;
+            end
+        end
+    end
     sys_t rst_sys;
     always_comb begin
         rst_sys = '0;
         rst_sys.efl = 2; rst_sys.fcw = 16'h037f;
-        rst_sys.sel[1] = 16'hf000;
-        rst_sys.base[1] = 32'hffff0000;
+        rst_sys.sel[1] = bsp ? 16'hf000 : {start_page, 8'b0};
+        rst_sys.base[1] = bsp ? 32'hffff0000 : {12'b0, start_page, 12'b0};
         for (int i = 0; i < 6; i++) begin
             rst_sys.limit[i] = 32'hffff;
             rst_sys.attr[i] = 4'b0011;
@@ -84,7 +106,8 @@ module p6_chip
     logic bsn_v, bsn_inv, bsn_ready, bsr_v, bsr_hit, bsr_hitm;
 
     /* verilator lint_off PINCONNECTEMPTY */
-    p6_core #(.POWER_ON(1)) core (.*, .rst_n(rst_n && ready), .rst_eip(32'hfff0), .sn_hit());
+    p6_core #(.POWER_ON(1)) core (.*, .apic_rst_n(rst_n),
+        .rst_n(rst_n && ready && started), .rst_eip(bsp ? 32'hfff0 : 32'd0), .sn_hit());
     /* verilator lint_on PINCONNECTEMPTY */
     p6_l2 #(.SETS(L2_KB * 8)) l2 (.*);
     p6_bus #(.IOQ(IOQ)) bus (.*);

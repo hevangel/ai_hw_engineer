@@ -440,14 +440,24 @@ repository Pentium controller as a starting point, with a fifth LVT
 entry for performance-counter overflow. The sender and receiver exchange
 decoded messages. The external agent handles arbitration and checksums.
 The APIC ID comes from the package input. APICBASE defaults to FEE00900h
-for the bootstrap processor. Clearing the global enable lasts until reset.
+for the bootstrap processor and FEE00800h for application processors.
+Clearing the global enable lasts until reset.
+
+At RESET the package samples `application_processor` as the result of
+external bootstrap election (V3 7.5). Tie it low on a single processor.
+A high value keeps the execution core in reset while the local APIC can
+receive INIT and startup IPIs. The first accepted edge-triggered SIPI
+selects CS = vector << 8, hidden base = vector << 12 and EIP = 0.
+Execution waits for both the startup vector and the L2 tag sweep.
+Later SIPIs have no effect on the running core.
 
 APIC data reads wait for the ROB head and older stores. Writes come from
 retired stores. Neither allocates cache lines. Program aligned dword
 register accesses. The timer prescaler counts core clocks. Until software
 enables the APIC through SVR, the external pins deliver INTR and NMI
-directly. INIT and SMI requests are exported to the package. Multiprocessor
-startup and system management mode remain unverified.
+directly. INIT and SMI requests are exported to the package. Dynamic
+BIPI/FIPI election, reinitializing an already running core on INIT and
+system management mode remain open.
 
 ### Memory types and physical access
 

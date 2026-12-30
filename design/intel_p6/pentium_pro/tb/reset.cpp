@@ -7,12 +7,17 @@
 #include <cstring>
 #include <deque>
 #include <fstream>
+#include <memory>
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     static std::array<char, 1 << 20> rom;
+    bool pair = argc > 1 && !std::strcmp(argv[1], "+pair");
+    bool early = argc > 1 && !std::strcmp(argv[1], "+ap-early");
+    bool ap = early || (argc > 1 && !std::strcmp(argv[1], "+ap"));
+    unsigned start = early ? 24 : 2200;
     bool atomic = argc > 1 && !std::strcmp(argv[1], "+atomic");
     bool dos = argc == 3 && !std::strcmp(argv[1], "+freedos");
-    const char *file = dos ? "work/dos_reset.bin" : atomic ? "work/reset_atomic.bin" : "work/reset.bin";
+    const char *file = pair ? "work/reset_pair.bin" : dos ? "work/dos_reset.bin" : atomic ? "work/reset_atomic.bin" : "work/reset.bin";
     if (!std::ifstream(file, std::ios::binary).read(rom.data(), rom.size())) return 1;
     const auto success = dos ? std::strtoul(argv[2], nullptr, 16) : 0;
     unsigned write_addr = 0, write_beat = 4, writes = 0;
@@ -20,11 +25,24 @@ int main(int argc, char **argv) {
     // to the processor. Check the entire dword at each release.
     unsigned age = 0, releases = 0, transfers = 0;
     Vp6_chip t;
+    std::unique_ptr<Vp6_chip> peer;
+    unsigned messages = 0;
+    bool signalled = false;
+    if (pair) {
+        peer = std::make_unique<Vp6_chip>("secondary");
+        peer->application_processor = 1;
+        peer->apic_id = 3;
+        peer->intr = peer->nmi = peer->snoop = peer->mc_valid = peer->rr_valid = 0;
+        peer->rsp = peer->grant = peer->lock_grant = 0;
+        peer->tx_ready = peer->nc_grant = peer->io_ready = peer->ignne_n = 1;
+    }
     struct Read { unsigned id, addr, due, beat; };
     std::deque<Read> reads;
     unsigned step = 0, requests = 0, direct = 0;
     t.intr = t.nmi = t.intr_vec = t.snoop = t.invalidate = t.snoop_pa = 0;
     t.apic_id = t.tx_status = t.rr_valid = t.rr_data = t.rx_valid = t.rx_msg = 0;
+    t.application_processor = ap;
+    if (ap) t.apic_id = 3;
     t.tx_ready = 1;
     t.mc_valid = t.mc_bank = t.mc_uc = t.mc_pcc = t.mc_addr = t.mc_code = 0;
     t.shared_line = t.response = 0;
@@ -51,7 +69,16 @@ int main(int argc, char **argv) {
         t.lock_grant = age >= 9;
         t.ignne_n = 1;
         t.rst_n = c >= 4;
-        t.io_ready = c % 3 == 0;
+        // INIT, wrong destination, level-triggered message, then a
+        // valid edge SIPI. Duplicate vectors must never change the PC.
+        if (ap) {
+            t.rx_valid = c == 10 || c == 14 || c == 18 || c == start ||
+                         c == start + 1 || c == start + 16;
+            t.rx_msg = ((c == 10 ? 5u : 6u) << 18) | ((c == 18 ? 3u : 1u) << 16) |
+                       ((c == 14 ? 2u : 3u) << 8) | (c == start ? 0x81 : 0x80);
+        }
+        t.io_ready = c % 3 == 0 && (!pair || step != 2 || signalled);
+        if (pair) t.tx_ready = c % 5 == 0;
         t.grant = c % 5 != 0;
         t.rsp = !reads.empty() && c >= reads.front().due;
         if (t.rsp) {
@@ -62,6 +89,40 @@ int main(int argc, char **argv) {
         }
         t.nc_grant = c % 3 != 0;
         t.eval();
+        if (pair) {
+            auto &p = *peer;
+            p.clk = 0;
+            p.rst_n = t.rst_n;
+            p.rx_valid = t.tx_valid && t.tx_ready;
+            p.rx_msg = t.tx_msg;
+            p.eval();
+            if (p.rst_n && p.rx_valid) {
+                unsigned expected = ((messages ? 6u : 5u) << 18) | (1u << 16) |
+                                    (3u << 8) | (messages ? 0x81 : 0);
+                if (messages >= 2 || p.rx_msg != expected || !p.rx_hit || p.rx_retry) {
+                    std::printf("FAIL: APIC message %u payload %x\n", messages, p.rx_msg);
+                    return 1;
+                }
+                ++messages;
+            }
+            if (p.rst_n && p.nc_v) {
+                if (messages != 2 || p.nc_write || p.nc_pa >> 7 != 0x81) return 1;
+                std::memcpy(&p.nc_rdata, &rom[p.nc_pa << 5], 32);
+                p.eval();
+            }
+            if (p.rst_n && p.io_v) {
+                if (!p.io_write || p.io_port != 0x80 || p.io_size || (p.io_wdata & 255) != 0xac || signalled)
+                    return 1;
+                signalled = true;
+            }
+            p.clk = 1;
+            p.eval();
+        }
+        if (ap && t.rst_n) {
+            if (t.rx_valid && (t.rx_hit != (c != 14) || t.rx_retry)) return 1;
+            if (t.apic_init != (c == 11)) return 1;
+            if (c <= start && (t.nc_v || t.req || t.io_v)) return 1;
+        }
         if (t.rst_n && t.nc_v && t.nc_grant) {
             if (t.nc_type != 0 || !t.nc_be) return 1;
             if (t.nc_pa == (0x6000 >> 5) || t.nc_pa == (0x6020 >> 5)) {
@@ -78,7 +139,11 @@ int main(int argc, char **argv) {
                 }
                 ++transfers;
             } else if (t.nc_write) return 1;
-            if (!direct && (t.nc_pa != (0xfffffff0u >> 5) || t.nc_be != 0xffff0000)) return 1;
+            if (!direct && (t.nc_pa != ((ap ? 0x81000u : 0xfffffff0u) >> 5) ||
+                            t.nc_be != (ap ? 0xffffu : 0xffff0000u))) {
+                std::printf("FAIL: first fetch %llx mask %08x\n", (unsigned long long)t.nc_pa << 5, t.nc_be);
+                return 1;
+            }
             if (!t.nc_write) ++direct;
             std::memcpy(&t.nc_rdata, &rom[(t.nc_pa << 5) & (rom.size()-1)], 32);
             t.eval();
@@ -102,7 +167,10 @@ int main(int argc, char **argv) {
             std::memcpy(&rom[write_addr + 8 * write_beat], &t.data_out, 8);
             if (++write_beat == 4) ++writes;
         }
-        if (dos && t.io_v && t.io_ready) {
+        if (ap && t.io_v && t.io_ready) {
+            if (step || !t.io_write || t.io_port != 0x80 || t.io_size || (t.io_wdata & 255) != 0xac) return 1;
+            ++step;
+        } else if (dos && t.io_v && t.io_ready) {
             if (t.io_write && t.io_port == 0xe9) {
                 unsigned ch = t.io_wdata & 255;
                 if (ch == 10 || (ch >= 32 && ch < 127)) { putchar(ch); fflush(stdout); }
@@ -116,6 +184,12 @@ int main(int argc, char **argv) {
             if (!ok) { std::printf("FAIL: I/O %u at port %x\n", step, t.io_port); return 1; }
             ++step;
         }
+        if (t.halted && ap) {
+            bool ok = direct && step == 1 && t.vector == 0x200;
+            std::printf("%s: AP startup vector 81h at clock %u, EIP %x, %u clocks\n",
+                        ok ? "PASS" : "FAIL", start, t.vector_eip, c);
+            return !ok;
+        }
         if (t.halted && dos) {
             bool ok = direct && requests && writes && t.vector == 0x200 && t.vector_eip == success;
             std::printf("\n%s: FreeDOS from reset, %u line reads, %u writebacks, vector %x EIP %x, %u clocks\n",
@@ -123,6 +197,10 @@ int main(int argc, char **argv) {
             return !ok;
         }
         if (t.halted) {
+            if (pair) {
+                if (!signalled || messages != 2 || !peer->halted || peer->vector != 0x200) return 1;
+                std::puts("PASS: BSP sent INIT and SIPI, AP 3 signalled and halted");
+            }
             bool ok = releases == (atomic ? 2u : 0u) && !age && direct && requests && step == 4 && t.vector == 0x200;
             std::printf("%s: reset through protected mode, %u locks, %u transfers, %u line reads, %u direct reads, vector %x EIP %x, %u clocks\n",
                         ok ? "PASS" : "FAIL", releases, step, requests, direct, t.vector, t.vector_eip, c);

@@ -23,7 +23,12 @@ Run `scripts/run_reset.sh` for the package tests. Each maps a one-MiB image
 at the reset vector and observes the external memory and I/O handshakes.
 The baseline and split-lock ROMs both enter protected mode and halt.
 The second checks real-mode XCHG and LOCK ADD under delayed bus grants.
-It requires GNU as and ld with i386 support and Verilator.
+Startup tests send a startup IPI before and after the L2 tag sweep.
+A two-package test lets the bootstrap processor send INIT and a startup
+IPI to AP 3 through the local APIC, then waits for its I/O signal.
+The bench supplies the election result on `application_processor` during
+reset. Tie this input low for a single processor. The tests require
+GNU as and ld with i386 support and Verilator.
 
 To exercise the original FreeDOS 1.3 boot sector, run these commands here
 with Python, Unicorn 2.1.4, GNU binutils and Verilator installed.

@@ -2,7 +2,7 @@
 
 **State: in progress.** The core runs 16- and 32-bit programs: fetch, decoders, microcode sequencer,
 out-of-order engine and data cache together, with paging, exceptions, interrupts, segments, the common x87
-instructions and the second-level cache. Pin-level bus timing and multiprocessor APIC startup remain open. An
+instructions and the second-level cache. Pin-level bus timing and dynamic bootstrap election remain open. An
 instruction that needs a missing part stops the core and reports it.
 
 | Block | Tests |
@@ -605,3 +605,29 @@ synthesis passed for the changed units and their integration. All ten
 BUS=1 C benchmarks reproduced the earlier clock, instruction, micro-op,
 branch and cache miss counts. These comparisons test simulated throughput.
 Physical clock frequency and event timing against silicon remain open.
+
+### Application processor startup
+
+The package now samples an externally selected bootstrap role at reset.
+The single-processor and atomic ROMs still completed in 2,430 and 2,514
+clocks. Application processor 3 waited through INIT, a message to another
+processor and a level-triggered message. A startup IPI selecting page 81h
+at clock 2,200 produced a halt at clock 2,253. Sending it at clock 24
+during L2 initialization produced a halt at clock 2,103. Each case
+checked for premature requests, the first fetch at 81000h, CS = 8100h,
+EDX = 617h, APICBASE = FEE00800h, a port write and a halt. A second
+startup vector sent immediately and again 16 clocks later had no effect.
+
+In the paired test, two instances of `p6_chip` share a ROM. The bootstrap
+processor writes the APIC interrupt command registers. The bench relays
+the resulting INIT and startup messages under delayed acknowledgement.
+The AP signals completion through port 80h, releasing the bootstrap
+processor's pending input operation. Both processors halted successfully
+by clock 2,460. This tests the startup handshake with externally assigned
+roles. Dynamic BIPI/FIPI arbitration, INIT of a running processor and
+multiprocessor shared-memory ordering require separate verification.
+
+On the startup build, all 201 BUS=1 directed system programs and ten
+C benchmark logs matched the preceding results. FreeDOS again ran VER
+and returned to the prompt in 5,876,881 clocks. Lint and generic synthesis
+of the package, core, APIC, MSR and system logic passed.

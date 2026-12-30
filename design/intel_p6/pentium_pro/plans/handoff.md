@@ -37,7 +37,7 @@ The package booted FreeDOS and returned to FreeCOM after VER in 5,876,881 clocks
 1. Test simultaneous selector faults and mixed memory types under snoops and page faults.
 2. Verify x87 rounding, unmasked responses and latency against hardware. FXCH takes a sequencer clock.
 3. External pin timing, error signaling and interrupt acknowledge.
-4. Multiprocessor APIC startup, hardware error sources for machine check and remaining PMU events.
+4. Dynamic BSP election and INIT of a running core, hardware error sources for machine check and remaining PMU events.
 5. Extend transition proofs to interactions across the engine. Repeat speed comparisons, exercise more DOS software and run final synthesis.
 
 Open points in what exists:
@@ -72,7 +72,7 @@ The manuals are linked in the specification; keep them out of the repository.
 |---|---|---|
 | `scripts/run_freedos.sh work/bus/lockstep` | Loader, kernel and FreeCOM VER command | varies |
 | `scripts/run_freedos.sh --package` | FreeCOM VER from hardware reset after building the package | varies |
-| `scripts/run_reset.sh` | ROM through protected-mode stack and I/O transfers | varies |
+| `scripts/run_reset.sh` | Protected-mode I/O, locked accesses and two-package AP startup | varies |
 | `scripts/run_lint.sh` | Lint with `-Wall` | seconds |
 | `scripts/build_core.sh core` | Lockstep bench in `work/core` | 30 s |
 | `tb/test_paging.sh work/core/lockstep 30` | Programs with paging | about 2 min |
