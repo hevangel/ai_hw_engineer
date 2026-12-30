@@ -1,0 +1,25 @@
+[tasks]
+mul prove
+div prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 2
+cover: mode cover
+cover: depth 4
+
+[engines]
+smtbmc --unroll z3
+
+[script]
+mul: read -formal -DMUL -sv intel_43202_alu.sv intel_43202_alu_long_props.sv
+div: read -formal -sv intel_43202_alu.sv intel_43202_alu_long_props.sv
+cover: read -formal -DCOVER -sv intel_43202_alu.sv intel_43202_alu_long_props.sv
+hierarchy -check -top intel_43202_alu_long_props
+proc -norom
+prep -top intel_43202_alu_long_props
+
+[files]
+../src/intel_43202_alu.sv
+intel_43202_alu_long_props.sv

@@ -88,7 +88,7 @@ port	DP	4	5	Head of Free Entry List	9-52
 port	DP	6	7	Head of Message Queue	9-52	
 port	DP	8	9	Tail of Message Queue	9-52	
 port	DP	10	11	Port Time	9-53	
-port	DP	16	-	Message Queue Entry Area	9-53	array of 6-byte entries: next entry (0-1), queuing value (2-5)
+port	DP	16	-	Message Queue Entry Area	9-53	array of 8-byte entries: next entry (0-1), queuing value (2-5), reserved (6-7); AD index = displacement / 8, see B9
 carrier	AP	0	0	Next Carrier	9-57	
 carrier	AP	1	1	Current Port	9-57	
 carrier	AP	2	2	Second Port	9-57	

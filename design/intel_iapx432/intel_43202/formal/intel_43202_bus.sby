@@ -1,0 +1,27 @@
+[tasks]
+prove
+data
+cover
+
+[options]
+prove: mode prove
+prove: depth 3
+data: mode prove
+data: depth 3
+cover: mode cover
+cover: depth 24
+
+[engines]
+smtbmc --unroll z3
+
+[script]
+data: read -formal -sv -DDATA intel_43202_bus.sv intel_43201_monitor.sv intel_43202_bus_props.sv
+~data: read -formal -sv intel_43202_bus.sv intel_43201_monitor.sv intel_43202_bus_props.sv
+hierarchy -check -top intel_43202_bus_props
+proc -norom
+prep -top intel_43202_bus_props
+
+[files]
+../src/intel_43202_bus.sv
+../../intel_43201/src/intel_43201_monitor.sv
+intel_43202_bus_props.sv

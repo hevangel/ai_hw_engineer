@@ -41,6 +41,8 @@ module tb_joint_array (
     end
 endmodule
 
+// With GDP_BUS the processors drive their pins through intel_43202_bus and
+// intel_43201_monitor (run by the 43202 scripts); otherwise they are plain models.
 module tb_intel_43204_joint;
     localparam int M = 3;                  // processor modules
     localparam int B = 4;                  // buses, and memory modules
@@ -385,6 +387,8 @@ module tb_intel_43204_joint;
     logic        cmd_err [M];
     int          n_acc [M], n_rmw [M], n_ipc_sent = 0, n_ipc_seen = 0, n_reg = 0, n_err = 0;
     int          added [16];
+    logic        gdp_message [M];          // a message is waiting, as the processor sees it
+    int          n_cancelled = 0, n_overlapped = 0;
     logic        wipe [M];                 // forget what has been written
     logic        save = 0, restore = 0;
     logic        due [M][2], sent [M][2];  // messages: local, global
@@ -397,6 +401,122 @@ module tb_intel_43204_joint;
             @(posedge clk);
             #1;
         endtask
+`ifdef GDP_BUS
+        // The bus master of the 43202 and the bus monitor of the 43201 drive the pins. One
+        // of their clocks goes from one falling edge of CLKA to the next. The cores without
+        // pads put everything on the rising edge.
+        logic g_clk;
+`ifdef PADS
+        assign g_clk = !clk;
+`else
+        assign g_clk = clk;
+`endif
+        localparam int MaxCode = 5;
+        logic         g_valid = 0, g_ready, g_rsp, g_error, g_cancelled, g_cancel = 0, g_taken = 0, g_clear = 0;
+        logic [15:0]  g_spec = 0;
+        logic [23:0]  g_addr = 0;
+        logic [79:0]  g_wdata = 0, g_rdata;
+        always @(posedge clk) begin        // CLRPUOUT goes to CLR/ of the processor
+            g_clear <= 0;
+            for (int b = 0; b < B; b++) if (c_clr[seen_by(p)][b][0]) g_clear <= 1;
+        end
+        /* verilator lint_off PINCONNECTEMPTY */
+        intel_43202_bus u_bus (
+            .clk(g_clk), .rst_n(!init), .clear_i(g_clear), .req_valid_i(g_valid), .req_ready_o(g_ready),
+            .req_other_i(g_spec[15]), .req_write_i(g_spec[14]), .req_rmw_i(g_spec[13]),
+            .req_length_i(g_spec[12:10]), .req_modifier_i(g_spec[9:8]), .req_addr_i(g_addr),
+            .req_data_i(g_wdata), .cancel_i(g_cancel), .rsp_valid_o(g_rsp), .rsp_error_o(g_error),
+            .rsp_cancelled_o(g_cancelled), .rsp_data_o(g_rdata), .locked_o(),
+            .acd_i(acd[seen_by(p)]), .acd_o(cpu_acd[p]), .acd_oe_o(cpu_drive[p]), .prq_o(cpu_prq[p]),
+            .ics_i(ics[seen_by(p)]), .bout_mid_o());
+        intel_43201_monitor u_monitor (
+            .clk(g_clk), .rst_n(!init), .clear_i(g_clear), .acd_i(acd[seen_by(p)]), .prq_i(cpu_prq[p]),
+            .ics_i(ics[seen_by(p)]), .ins_valid_o(), .ins_data_o(), .ins_bytes_o(), .ins_error_o(),
+            .message_o(gdp_message[p]), .taken_i(g_taken));
+        /* verilator lint_on PINCONNECTEMPTY */
+        // Up to five accesses, each presented as soon as the one before is accepted
+        logic [15:0]  l_spec [5];
+        logic [23:0]  l_addr [5];
+        logic [79:0]  l_data [5], l_got [5];
+        logic         l_error [5], l_cancelled [5];
+        task automatic run_list(input int n, input logic cancels);
+            int asked, answered;
+            longint t0;
+            t0 = cycle;
+            asked = 0; answered = 0;
+            while (answered < n) begin
+                logic took;
+                g_valid = asked < n;
+                g_cancel = cancels && $urandom_range(5) == 0;
+                if (g_valid) begin
+                    g_spec = l_spec[asked]; g_addr = l_addr[asked]; g_wdata = l_data[asked];
+                end
+                #33;
+                took = g_valid && g_ready;
+                if (g_rsp) begin
+                    l_got[answered] = g_rdata;
+                    l_error[answered] = g_error;
+                    l_cancelled[answered] = g_cancelled;
+                    if (g_cancelled) n_cancelled++;
+                    if (cpu_prq[p] && !g_cancelled) n_overlapped++;
+                    answered++;
+                end
+                if (took) asked++;
+                @(posedge g_clk);
+                #1;
+                if (cycle - t0 > 20000) begin
+                    $display("clock %0d: processor %0d never ends access %h to %h", cycle, p, l_spec[0], l_addr[0]);
+                    $fatal(1, "TEST FAILED");
+                end
+            end
+            g_valid = 0; g_cancel = 0;
+        endtask
+        task automatic access(input logic [15:0] spec, input logic [23:0] a, input int len,
+                              input logic [127:0] d, output logic [127:0] got, output logic err);
+            longint t0;
+            t0 = cycle;
+            check(len <= 10, "a length that a processor does not use");
+            @(posedge g_clk);
+            #1;
+            if (spec[15] && !spec[14] && a == 24'h2) begin
+                g_taken = 1; @(posedge g_clk); #1; g_taken = 0;
+            end
+            l_spec[0] = spec; l_addr[0] = a; l_data[0] = d[79:0];
+            run_list(1, 0);
+            got = 128'(l_got[0]);
+            err = l_error[0];
+            if (cycle - t0 > longest) longest = cycle - t0;
+            if (show) $display("%0d: cpu %0d %h %h len %0d data %h err %b (%0d clocks)", cycle, p, spec, a, len, spec[14] ? d : got, err, cycle - t0);
+            step();
+        endtask
+        // Private accesses without a pause, some of them cancelled
+        task automatic burst();
+            int n;
+            n = $urandom_range(2, 5);
+            for (int k = 0; k < n; k++) begin
+                l_spec[k] = {1'b0, 1'($urandom), 1'b0, 3'($urandom_range(5)), 2'($urandom), 8'h00};
+                l_addr[k] = {6'd0, 2'($urandom), 2'b00, 2'(p), 4'($urandom_range(3)), 8'($urandom)};
+                l_data[k] = {16'($urandom), $urandom, $urandom};
+            end
+            @(posedge g_clk);
+            #1;
+            run_list(n, 1);
+            for (int k = 0; k < n && !gone(p); k++) begin
+                check(!l_error[k], $sformatf("bus error of processor %0d in a burst", p));
+                n_acc[p]++;
+                for (int i = 0; i < lens[l_spec[k][12:10]] && !l_cancelled[k]; i++) begin
+                    int x;
+                    x = int'(l_addr[k]) + i;
+                    if (l_spec[k][14]) mine[x] = l_data[k][8*i +: 8];
+                    else check(l_got[k][8*i +: 8] == (mine.exists(x) != 0 ? mine[x] : 8'h00),
+                               $sformatf("processor %0d reads %h at %h in a burst", p, l_got[k][8*i +: 8], x));
+                end
+            end
+            step();
+        endtask
+`else
+        localparam int MaxCode = 6;
+        assign gdp_message[p] = !ics[seen_by(p)];
         task automatic access(input logic [15:0] spec, input logic [23:0] a, input int len,
                               input logic [127:0] d, output logic [127:0] got, output logic err);
             longint t0;
@@ -429,6 +549,7 @@ module tb_intel_43204_joint;
             if (show) $display("%0d: cpu %0d %h %h len %0d data %h err %b (%0d clocks)", cycle, p, spec, a, len, spec[14] ? d : got, err, cycle - t0);
             step();
         endtask
+`endif
         // Checked accesses to memory of this processor
         int lens [7] = '{1, 2, 4, 6, 8, 10, 16};
         task automatic private_access();
@@ -437,7 +558,7 @@ module tb_intel_43204_joint;
             logic [127:0] d, g;
             logic err, wr;
             int c;
-            c = $urandom_range(6);
+            c = $urandom_range(MaxCode);
             a = {6'd0, 2'($urandom), 2'b00, 2'(p), 4'($urandom_range(3)), 8'($urandom)};
             if ($urandom_range(1) == 0) a[5:0] = 6'd63 - 6'($urandom_range(15));
             wr = $urandom_range(1) == 0;
@@ -522,7 +643,10 @@ module tb_intel_43204_joint;
             n_reg++;
         endtask
         initial begin
-            cpu_prq[p] = 0; cpu_drive[p] = 0; busy[p] = 0;
+            busy[p] = 0;
+`ifndef GDP_BUS
+            cpu_prq[p] = 0; cpu_drive[p] = 0;
+`endif
             #1;
             forever begin
                 if (wipe[p]) begin mine.delete(); wipe[p] = 0; end
@@ -534,10 +658,13 @@ module tb_intel_43204_joint;
                     busy[p] = 1;
                     k = $urandom_range(99);
                     #24;
-                    if (ipcs && !ics[seen_by(p)]) begin step(); take_message(); end
+                    if (ipcs && gdp_message[p]) begin step(); take_message(); end
                     else begin
                         step();
                         if (chatty && $urandom_range(1) == 0) send_message();
+`ifdef GDP_BUS
+                        else if (k < 30) burst();
+`endif
                         else if (k < 60) private_access();
                         else if (k < 75 && locks) count_up();
                         else if (k < 82 && ipcs) send_message();
@@ -640,12 +767,14 @@ module tb_intel_43204_joint;
         // Unread messages
         if (ipcs) for (int m = 0; m < M; m++) if (!gone(m) && !(paired && m == 2)) begin
             for (int k = 0; k < 4; k++) if (!ics[seen_by(m)]) begin
+                #13 check(gdp_message[m], "a message on ICS that the processor has not noticed");
                 cpu_access(m, 16'h8700, 24'h2, 2, '0);
                 if (cmd_got[m][2]) ;
                 else if (cmd_got[m][1]) due[m][1] = 0;
                 else if (cmd_got[m][0]) due[m][0] = 0;
                 tick(5);
             end
+            #13 check(!gdp_message[m], "a message noticed but not there");
             check(ics[seen_by(m)] && !due[m][0] && !due[m][1], $sformatf("a message for processor %0d is lost", m));
         end
     endtask
@@ -1064,6 +1193,10 @@ module tb_intel_43204_joint;
         $display("");
         $display("Accesses %0d/%0d/%0d, RMW %0d/%0d/%0d, messages sent %0d and seen %0d, registers %0d, longest access %0d clocks",
             n_acc[0], n_acc[1], n_acc[2], n_rmw[0], n_rmw[1], n_rmw[2], n_ipc_sent, n_ipc_seen, n_reg, longest);
+`ifdef GDP_BUS
+        check(n_cancelled > 100 && n_overlapped > 500, "cancelled and overlapped accesses");
+        $display("Processor bus blocks of the 43201 and 43202: overlapped %0d, cancelled %0d", n_overlapped, n_cancelled);
+`endif
         $display("Checks: %0d  Failures: %0d", checks, failures);
         if (failures == 0) $display("TEST PASSED"); else $fatal(1, "TEST FAILED");
         $finish;
