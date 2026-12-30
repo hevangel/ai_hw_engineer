@@ -15,7 +15,7 @@ module tb_bist
         .s_data('0), .s_new(INV), .m_a(27'd0), .m_vic(1'b0), .m_idx(1'b0), .m_vl(1'b0), .m_ix('0), .m_state(), .m_sect(), .m_adr(),
         .m_line(), .m_set(1'b0), .m_put(1'b0), .m_new(INV), .m_data('0), .clear(1'b0), .t, .t_bad(bad[4:3]));
     k6_tlb #(.SETS(64), .WAYS(1), .SEL(5)) itlb (.clk, .rst_n, .use_v(1'b0), .la(20'd0), .hit(), .ent(), .fill_v(1'b0), .fill_la('0),
-        .fill_ent('0), .flush(1'b0), .inv_v(1'b0), .inv_la('0), .t, .t_bad(bad[5]));
+        .fill_ent('0), .fill_g(1'b0), .keep(1'b0), .flush(1'b0), .inv_v(1'b0), .inv_la('0), .t, .t_bad(bad[5]));
     k6_tlb #(.SETS(64), .WAYS(2), .SEL(6)) dtlb (.clk, .rst_n, .use_v(1'b0), .la(20'd0), .hit(), .ent(), .fill_v(1'b0), .fill_la('0),
-        .fill_ent('0), .flush(1'b0), .inv_v(1'b0), .inv_la('0), .t, .t_bad(bad[6]));
+        .fill_ent('0), .fill_g(1'b0), .keep(1'b0), .flush(1'b0), .inv_v(1'b0), .inv_la('0), .t, .t_bad(bad[6]));
 endmodule

@@ -2,7 +2,9 @@
 // and the board.
 module tb_biu
     import k6_pkg::*;
-(
+#(
+    parameter int GEN = 0           // 1 and 2: K6-2, Model 8/[7:0] and 8/[F:8]
+) (
     input  logic          clk, ce,
     // Pins
     input  logic          reset,
@@ -24,7 +26,7 @@ module tb_biu
     input  logic          brdy_n, brdyc_n, na_n, ken_n, wbwt, ewbe_n,
     input  logic          boff_n, ahold, hold, eads_n, inv,
     // Core
-    input  logic          p_v, p_wr, p_mio, p_dc, p_burst, p_lock, p_more, p_scyc, p_ack, p_pcd, p_pwt,
+    input  logic          p_v, p_wr, p_mio, p_dc, p_burst, p_lock, p_more, p_scyc, p_ack, p_pcd, p_pwt, p_loose,
     input  logic [28:0]   p_addr,
     input  logic [7:0]    p_be,
     input  logic [255:0]  p_data,
@@ -37,10 +39,12 @@ module tb_biu
     input  logic          sr_hit, sr_hitm,
     input  logic [255:0]  sr_line,
     input  logic          cd,
-    output logic          ordered, empty,
+    input  logic          ew_off,
+    output logic          ordered, ordered_s, empty,
     // Other pins, as the core sees them
     output logic          rst_n,
     output logic [3:0]    ratio,
+    output logic [2:0]    bf_q,
     output logic          drive_hi, float_all,
     output logic          nmi_q, init_q, flush_q, smi_q, intr_q, stpclk_q, ignne_q, a20m_q,
     input  logic          nmi_ack, init_ack, flush_ack, smi_ack,
@@ -50,12 +54,12 @@ module tb_biu
     prsp_t   r;
     snoop_t  sn;
     sreply_t sr;
-    assign p = '{wr: p_wr, mio: p_mio, dc: p_dc, burst: p_burst, lock: p_lock, more: p_more, scyc: p_scyc, ack: p_ack,
+    assign p = '{wr: p_wr, mio: p_mio, dc: p_dc, burst: p_burst, lock: p_lock, more: p_more, scyc: p_scyc, ack: p_ack, loose: p_loose,
                  pcd: p_pcd, pwt: p_pwt, addr: p_addr, be: p_be, data: p_data};
     assign {r_v, r_last, r_ken, r_wb, r_early, r_qw, r_data} = {r.v, r.last, r.ken, r.wb, r.early, r.qw, r.data};
     assign {sn_v, sn_inv, sn_a} = {sn.v, sn.inv, sn.a};
     assign sr = '{sr_hit, sr_hitm, sr_line};
     assign st = dut.st;
     k6_biu dut (.*);
-    k6_pins pins (.*);
+    k6_pins #(.SIX(GEN == 2)) pins (.*);
 endmodule

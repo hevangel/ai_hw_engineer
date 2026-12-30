@@ -2,7 +2,10 @@
 // for tests of the core; k6.sv ties them off.
 module k6_chip
     import k6_pkg::*;
-(
+#(
+    parameter int GEN = 0,          // 0: K6, 1 and 2: K6-2 (Model 8/[7:0] and 8/[F:8])
+    parameter logic [3:0] STEP = GEN == 2 ? 4'hc : 4'h0         // stepping of the K6-2
+) (
     input  logic          clk, ce,               // as in k6_biu
     // Bus
     output logic          ads_n,
@@ -48,7 +51,7 @@ module k6_chip
     prsp_t   prsp;
     snoop_t  sn;
     sreply_t sr;
-    logic    p_v, p_ready, ordered, a20m, ignne, ferr, smm;
+    logic    p_v, p_ready, ordered, ordered_s, ew_off, a20m, ignne, ferr, smm;
     logic    nmi_q, init_q, flush_q, smi_q, intr_q, stpclk_q, nmi_ack, init_ack, flush_ack, smi_ack;
 
     // ---- Self-test (DS 11.1): the core starts when it has ended ----
@@ -69,9 +72,10 @@ module k6_chip
     assign core_stopped = still_n[4] && resting && !wake && !sn.v && rst_n;
     k6_clkgate gate (.clk, .en(!core_stopped), .gclk);
 
-    k6_core core (.clk(gclk), .rst_n(core_rst_n), .tsc_clk(clk), .tsc_rst_n(rst_n), .bus_empty(empty), .*);
+    logic [2:0] bf_q;
+    k6_core #(.GEN(GEN), .STEP(STEP)) core (.bf(bf_q), .clk(gclk), .rst_n(core_rst_n), .tsc_clk(clk), .tsc_rst_n(rst_n), .bus_empty(empty), .*);
     k6_biu biu (.p(preq), .r(prsp), .cd(core.cd), .*);
-    k6_pins pins (.ignne_q(ignne), .a20m_q(a20m), .*);
+    k6_pins #(.SIX(GEN == 2)) pins (.bf, .bf_q, .ignne_q(ignne), .a20m_q(a20m), .*);
     // Everything has ended before `smm` changes, and nothing starts before it has
     always_ff @(posedge clk)
         if (!rst_n) {smiact_n, ferr_n} <= 2'b11;

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """x87 and MMX programs on the whole core, compared with the processor of this machine.
 
-usage: test_x87.py SIMULATOR SEED COUNT [--mmx] [--ops N] [-v]
+usage: test_x87.py SIMULATOR SEED COUNT [--mmx] [--now TRACER] [--ops N] [-v]
 
 With --mmx a large part of each program are MMX instructions and EMMS, between the x87 instructions that
-share their registers.
+share their registers. With --now (K6-2) there are 3DNow! instructions, FEMMS and PREFETCH, too; on the host TRACER
+(../../amd_k6_2/tb/host3d.cpp) does what they do.
 
 The same machine code runs as a 32-bit Linux program and on the K6 in protected mode with paging. It
 logs status words, stores, environments and complete states. Integer instructions, loops and branches
@@ -255,8 +256,8 @@ def bcd(rng):
 
 class Program:
     """code, data; recs: what each part of the log is"""
-    def __init__(self, seed, ops, mmx=False):
-        self.mmx = mmx
+    def __init__(self, seed, ops, mmx=False, now=False):
+        self.mmx, self.now = mmx or now, now
         rng = self.rng = random.Random(seed)
         self.code, self.recs, self.log, self.quiet = bytearray(), [], LOG + rng.randrange(8), 0
         self.data = bytearray(rng.randbytes(0x10100))
@@ -267,6 +268,11 @@ class Program:
                  ("b", 15, lambda: le(bcd(rng), 10)),
                  # Operands for which F2XM1 and FYL2XP1 are defined
                  ("r", 15, lambda: struct.pack("<QH", rng.getrandbits(63) | 1 << 63, rng.getrandbits(1) << 15 | 0x3FFF - rng.randrange(3, 70))))
+        if self.now:                                            # pairs of single-precision numbers, no infinities
+            def single():
+                e = rng.choice([127 + rng.randrange(-4, 5), 127 + rng.randrange(-30, 31), rng.randrange(255), 0, 1, 254])
+                return le(rng.getrandbits(1) << 31 | e << 23 | rng.choice([rng.getrandbits(23), 0, 0x7FFFFF, 1]), 4)
+            kinds += (("p", 40, lambda: single() + single()),)
         for kind, n, make in kinds:
             for _ in range(n):
                 v = make()
@@ -469,6 +475,9 @@ class Program:
         gpr = lambda: rng.choice([0, 1, 2, 3, 5, 6, 7])
         for _ in range(rng.randrange(1, 9)):
             k = rng.random()
+            if self.now and rng.random() < .35:
+                self.floats()
+                continue
             if k < .34:
                 self.emit(bytes([0x0F, rng.choice(self.BINARY), 0xC0 | reg() << 3 | reg()]))
             elif k < .46:
@@ -502,7 +511,7 @@ class Program:
                 self.mm(rng.choice([0x6F, 0x6E, 0xFC, 0xD5]), reg(), self.log + rng.choice([0, 0, 0, 1, 4]))
                 self.note("movq stored and loaded", 8, "mem")
             elif k < .94:
-                self.emit(b"\x0f\x77")
+                self.empty()
             elif k < .97:
                 self.integer()
             else:
@@ -511,7 +520,66 @@ class Program:
             self.mm(0x7F, reg(), self.log)
             self.note("movq", 8, "mem")
         if rng.random() < .25:
-            self.emit(b"\x0f\x77")
+            self.empty()
+
+    def empty(self):
+        self.emit(b"\x0f\x0e" if self.now and self.rng.random() < .5 else b"\x0f\x77")
+
+    def floats(self):
+        """3DNow! instructions on numbers that they support: loaded from memory, or their own results"""
+        rng = self.rng
+        good = []
+
+        def load(r):
+            self.mm(0x6F, r, rng.choice(self.pool["p"]))
+            if r not in good:
+                good.append(r)
+
+        def now(code, d, s=None):                               # s: a register; None: memory
+            self.emit(b"\x0f\x0f" + (bytes([0xC0 | d << 3 | s]) if s is not None else bytes([5 | d << 3]) + le(rng.choice(self.pool["p"]), 4)) + bytes([code]))
+
+        for r in rng.sample(range(8), rng.randrange(1, 4)):
+            load(r)
+        for _ in range(rng.randrange(1, 9)):
+            k, d, s = rng.random(), rng.choice(good), rng.choice(good + [None])
+            if k < .5:
+                now(rng.choice([0x9E, 0x9A, 0xAA, 0xAE, 0xB4, 0x94, 0xA4]), d, s)
+            elif k < .6:                                        # the result is not a number
+                now(rng.choice([0x90, 0xA0, 0xB0, 0x1D]), d, s)
+                self.mm(0x7F, d, self.log)
+                self.note("3DNow! compare", 8, "mem")
+                load(d)
+            elif k < .7:
+                r = rng.randrange(8)
+                now(rng.choice([0xBF, 0xB7]), r, rng.choice([None, rng.randrange(8)]))
+                if r in good:
+                    load(r)
+            elif k < .78:
+                now(0x0D, d, rng.randrange(8))
+            elif k < .9:                                        # the sequences of the manual
+                a, r, t = rng.sample(range(8), 3)
+                load(a)
+                root = rng.random() < .5
+                now(0x97 if root else 0x96, r, a)
+                if root:
+                    self.emit(bytes([0x0F, 0x6F, 0xC0 | t << 3 | r]))
+                    now(0xB4, r, r)
+                    self.emit(bytes([0x0F, 0x6F, 0xC0 | r << 3 | r]) * (rng.random() < .2))
+                    now(0xA7, r, a)
+                    now(0xB6, r, t)
+                else:
+                    self.emit(bytes([0x0F, 0x62, 0xC0 | a << 3 | a, 0x0F, 0x6F, 0xC0 | t << 3 | a]))
+                    now(0xA6, t, r)
+                    now(0xB6, t, r)
+                good[:] = [a]
+                self.mm(0x7F, r if root else t, self.log)
+                self.note("3DNow! root" if root else "3DNow! reciprocal", 8, "mem")
+            else:
+                a = rng.choice([self.address(), rng.getrandbits(32)])
+                self.emit(b"\x0f\x0d" + bytes([5 | rng.randrange(2) << 3]) + le(a, 4))
+        for r in rng.sample(good, rng.randrange(len(good) + 1)):
+            self.mm(0x7F, r, self.log)
+            self.note("3DNow!", 8, "mem")
 
     # ---- Instructions ----
     def fp(self, b):
@@ -681,16 +749,20 @@ def main():
     args = [a for a in sys.argv[2:] if a[0] != "-"]
     seed, count = int(args[0]), int(args[1])
     ops = int(args[2]) if "--ops" in sys.argv else 150
+    tracer = sys.argv[sys.argv.index("--now") + 1:][:1] if "--now" in sys.argv else []
+    if tracer:
+        args.remove(tracer[0])
+        ops = 150 if "--ops" not in sys.argv else int(args[2])
     with tempfile.TemporaryDirectory() as work, ThreadPoolExecutor(4) as pool:
         stub, board, smm = assemble(work, "host", HOST, STUB), assemble(work, "board", BOARD, 0x8000), assemble(work, "smm", SMM_CODE, 0)
-        programs = [Program(seed * 100000 + i, ops, "--mmx" in sys.argv) for i in range(count)]
+        programs = [Program(seed * 100000 + i, ops, "--mmx" in sys.argv, tracer) for i in range(count)]
 
         def on_host(i):
             path = os.path.join(work, "x%d" % i)
             with open(path, "wb") as f:
                 f.write(elf(programs[i].code, stub, bytes(programs[i].data)))
             os.chmod(path, 0o755)
-            run = subprocess.run([path], stdout=subprocess.PIPE, timeout=20)
+            run = subprocess.run(tracer + [path], stdout=subprocess.PIPE, timeout=20)
             os.unlink(path)
             assert len(run.stdout) == SPACE - LOG, "the program %d ended with %d on the host" % (i, run.returncode)
             return run.stdout
@@ -705,7 +777,7 @@ def main():
             wrong += 1
             if wrong <= (1000 if "-v" in sys.argv else 12):
                 print("program %d: %s" % (seed * 100000 + i, bad[:300]))
-    print(("mmx" if "--mmx" in sys.argv else "x87") + ": %d programs with %d stores, %d exceptions reported, %d other programs between, %d times exception 7, %d results one unit off, %d wrong" % (
+    print(("3dnow" if tracer else "mmx" if "--mmx" in sys.argv else "x87") + ": %d programs with %d stores, %d exceptions reported, %d other programs between, %d times exception 7, %d results one unit off, %d wrong" % (
         count, sum(len(p.recs) for p in programs), stats["errors"], stats["switches"], stats["lazy"], stats["near"], wrong))
     print("FAIL" if wrong else "PASS")
     return bool(wrong)

@@ -2,7 +2,9 @@
 // for CALL a LIMM in front. Used by the short decoders and the long decoder.
 module k6_opgen
     import k6_pkg::*;
-(
+#(
+    parameter bit M8 = 1'b0         // Model 8, the K6-2
+) (
     input  logic [10:0][7:0] bytes,  // the instruction without prefixes
     input  logic             mrm,    // it has a mod r/m byte
     input  env_t             env,
@@ -40,7 +42,7 @@ module k6_opgen
     assign mem = m[7:6] != 2'b11;
     // MOV to and from control, debug and test registers ignores the mod field
     assign ml  = !mrm ? 3'd0 : f && op[7:3] == 5'h04 ? 3'd1 : modrm_len(m, sib[2:0], env.a32);
-    assign il  = imm_len(f, op, m[5:3], env.a32, env.d32);
+    assign il  = imm_len(f, op, m[5:3], env.a32, env.d32, M8);
     assign at  = 4'd1 + 4'(f) + 4'(ml);
     assign len = at + 4'(il);
 
@@ -131,6 +133,15 @@ module k6_opgen
                 branch = 1'b1;
             end else if (op[7:3] == 5'b11001) begin                     // BSWAP
                 ops[0] = reg_op(R_BSWAP, 4'd0, 1'b0, B4, opr, T0, {3'd0, opr});
+            end else if (M8 && is_3dnow(f, op)) begin
+                // The suffix byte stands where MMX has its opcode
+                ops[0] = ea_op(M_LDM, F8, 5'd8);
+                ops[1] = mm_op(imm[7:0], rg, 5'd8);
+                v = 2'b11;
+                if (!mem) begin
+                    ops[0] = mm_op(imm[7:0], rg, rm);
+                    v = 2'b01;
+                end
             end else if (!is_mmx(f, op)) begin                          // MOVZX, MOVSX
                 ops[0] = ea_op(M_LD, wide ? B2 : B1, T8);
                 ops[1] = reg_op(op[3] ? R_SEXT : R_ZEXT, {3'd0, wide}, 1'b0, env.d32 ? B4 : B2,
@@ -142,7 +153,11 @@ module k6_opgen
                 end
             end else if (op == 8'h6e) begin                             // MOVD mm, r/m32
                 ops[0] = ea_op(M_LDM, F4, rg);
-                if (!mem) begin
+                if (M8 && !mem) begin
+                    // One operation of a multimedia unit: a MOVQ of 32 bits (bit 25) from an integer register (bit 22)
+                    ops[0] = mm_op(8'h6f, rg, rm, 1'b0, 3'd1);
+                    ops[0].op[25] = 1'b1;
+                end else if (!mem) begin
                     // Through emulation memory: AMD lists a store and an mload
                     ops[0] = mem_op(M_ST, 2'd0, EM, B4, B4, rm, 4'd15, 4'd15, 32'd0);
                     ops[1] = mem_op(M_LDM, 2'd0, EM, B4, F4, rg, 4'd15, 4'd15, 32'd0);

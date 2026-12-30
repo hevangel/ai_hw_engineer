@@ -4,12 +4,14 @@
 //
 // Pairing follows OPT table 10 and US 5,926,642: the length of the first
 // instruction comes from its predecode bits; a branch ends the clock; MMX, x87
-// and flag-reading instructions need the first decoder; a prefix is decoded
+// and flag-reading instructions need the first decoder (K6-2: only x87; ADC and SBB are vector decoded); a prefix is decoded
 // like an instruction and kept, except that a single prefix in front of a
 // short instruction that fits the second decoder costs no clock.
 module k6_decode
     import k6_pkg::*;
-(
+#(
+    parameter bit M8 = 1'b0         // Model 8, the K6-2
+) (
     input  logic             clk,
     input  logic             rst_n,
     // Instruction buffer: byte i holds an address of i modulo 16
@@ -24,6 +26,7 @@ module k6_decode
     input  logic             cs_d, ss_b, eflags_df,
     input  logic             single,     // decode one instruction per clock
     input  logic             fpu_na, wait_na, mmx_ud, fpu_err,
+    input  logic             fpu_quiet,  // Model 8: an MMX instruction need not wait for the x87 unit
     input  logic [31:0]      ras_top,    // predicted return address
     input  logic             ras_v,      // there is one
     input  logic             flush,      // a restart: forget prefixes
@@ -128,21 +131,21 @@ module k6_decode
     assign f0    = b0[0] == 8'h0f;
     assign op0   = f0 ? b0[1] : b0[0];
     assign m0    = f0 ? b0[2] : b0[1];
-    assign mrm0  = has_modrm(f0, op0);
-    assign cls0  = op_class(f0, op0, m0);
+    assign mrm0  = has_modrm(f0, op0, M8);
+    assign cls0  = op_class(f0, op0, m0, M8);
     assign env0  = environment(pfx);
     assign next0 = pc + 32'(len0);
-    k6_long dec0 (.b(b0), .mrm(mrm0), .env(env0), .next(next0), .ops(l_ops), .len(len0),
+    k6_long #(.M8(M8)) dec0 (.b(b0), .mrm(mrm0), .env(env0), .next(next0), .ops(l_ops), .len(len0),
         .branch(br0), .ccdep(cc0), .imm(imm0), .lea, .disp(disp0), .seg(v_seg));
 
     // Second short decoder
     assign pfx1  = lead ? add_prefix(pfx, b0[0]) : '0;
     assign env1  = environment(pfx1);
     assign next1 = pc + 32'(skip) + 32'(len1);
-    k6_opgen dec1 (.bytes({32'd0, b1}), .mrm(p1.modrm), .env(env1), .next(next1), .ops(s1), .v(v1),
+    k6_opgen #(.M8(M8)) dec1 (.bytes({32'd0, b1}), .mrm(p1.modrm), .env(env1), .next(next1), .ops(s1), .v(v1),
         .f(f1), .op(op1), .m(m1), .imm(imm1), .len(len1), .branch(br1), .ccdep(cc1),
         .isf(), .seg(), .base(), .index(), .disp());
-    assign cls1 = op_class(f1, op1, m1);
+    assign cls1 = op_class(f1, op1, m1, M8);
 
     // Validation
     logic first_only0, first_only1, short0, short1, long0, whole0, pair, is_ret, stringy, starts_pfx;
@@ -154,16 +157,21 @@ module k6_decode
     logic plain;
     // ASSUMPTION A96: an x87 instruction without predecode bits
     // Also MMX (OPT ch. 5: vector decoded without predecode bits)
-    assign plain = (is_esc(f0, op0) || is_mmx(f0, op0)) && cls0 == SHORT;
-    assign mm0 = is_mmx_insn(f0, op0, m0);     // ASSUMPTION A102: 66h, F2h and F3h do not change it
+    // Model 8: also ADC and SBB, unless LOCK sends them to the ROM (C201 of the K6-2)
+    assign plain = ((is_esc(f0, op0) || is_mmx(f0, op0)) && cls0 == SHORT) || (M8 && is_adc(f0, op0, m0) && !pfx.lock);
+    assign mm0 = is_mmx_insn(f0, op0, m0, M8);     // ASSUMPTION A102: 66h, F2h and F3h do not change it
     // Nor do FENI, FDISI and FSETPM, which do nothing
     assign nowait = op0 == 8'hdb && m0 inside {[8'he0:8'he4]} || op0 == 8'hdf && m0 == 8'he0 ||
         op0 == 8'hd9 && m0[7:6] != 2'b11 && m0[5:4] == 2'b11 ||
         op0 == 8'hdd && m0[7:6] != 2'b11 && m0[5:4] == 2'b11;
 
     always_comb begin
+        // Without predecode bits these are vector decoded, but 3DNow! instructions long (OPT ch. 5)
         first_only0 = is_mmx(f0, op0) || is_esc(f0, op0);
-        first_only1 = is_mmx(f1, op1) || is_esc(f1, op1);
+        // Model 8: an MMX instruction may be second. But the first decoder looks at its exceptions, and it
+        // does not decode with an x87 instruction (A202 of the K6-2)
+        first_only1 = is_esc(f1, op1) || (is_mmx(f1, op1, M8) && !(M8 && !mmx_ud && !fpu_na && fpu_quiet &&
+            (lead || !is_esc(f0, op0)) && !(is_3dnow(f1, op1) && !known_3dnow(imm1[7:0]))));
         whole0  = 5'(len0) <= have;
         // REP makes the string instructions vector decoded
         stringy = is_string(f0, op0);
@@ -181,7 +189,9 @@ module k6_decode
         if (cc1 && !lead) short1 = 1'b0;
         // Exceptions that the decoder finds. 15 bytes is the limit.
         x_too_long = 5'({1'b0, pfx.n}) + 5'(len0) > 5'd15 || pfx.n == 4'd15;
-        x_ud   = mm0 && mmx_ud;
+        x_ud   = (mm0 && mmx_ud) || (M8 && is_3dnow(f0, op0) && !known_3dnow(imm0[7:0])) ||
+            // The ROM knows PREFETCH and FEMMS
+            (!M8 && f0 && op0 inside {8'h0d, 8'h0e});
         x_na   = (mm0 || is_esc(f0, op0)) && fpu_na || !f0 && op0 == 8'h9b && wait_na;
         waits  = mm0 || is_esc(f0, op0) && !nowait || !f0 && op0 == 8'h9b;
         x_err  = fpu_err && waits;
@@ -229,8 +239,8 @@ module k6_decode
         pfx_next  = pfx;
         n0        = 3'd0;
         // Looked at before a restart or a fault is known to be wrong, they only delay
-        mmx_ins   = have != 5'd0 && !lead && mm0 && !(f0 && op0 == 8'h77);
-        x87_ins   = have != 5'd0 && !lead && (is_esc(f0, op0) || f0 && op0 == 8'h77 || !f0 && op0 == 8'h9b);
+        mmx_ins   = have != 5'd0 && !lead && mm0 && !(f0 && op0 inside {8'h77, 8'h0e});
+        x87_ins   = have != 5'd0 && !lead && (is_esc(f0, op0) || (f0 && mm0 && op0 inside {8'h77, 8'h0e}) || !f0 && op0 == 8'h9b);
         if (have == 5'd0) begin
             if (limited) exc = X_LIM;
             else if (fetch_fault) exc = X_FETCH;

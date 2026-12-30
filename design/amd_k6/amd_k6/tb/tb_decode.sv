@@ -1,7 +1,9 @@
 // Predecodes four cache lines and shows the decoder a window of them.
 module tb_decode
     import k6_pkg::*;
-(
+#(
+    parameter int GEN = 0           // 1 and 2: K6-2, Model 8/[7:0] and 8/[F:8]
+) (
     input  logic              clk, rst_n, flush, ready,
     input  logic [127:0][7:0] mem,
     input  logic [6:0]        at,       // offset of the next byte
@@ -29,7 +31,7 @@ module tb_decode
         logic [1:0][7:0] next;
         if (q % 4 == 3) assign next = 16'hffff;       // must not matter
         else assign next = mem[8*q+8 +: 2];
-        k6_predecode u (.b(mem[8*q +: 8]), .next, .last(q % 4 == 3), .pre(p[8*q +: 8]));
+        k6_predecode #(.M8(GEN != 0)) u (.b(mem[8*q +: 8]), .next, .last(q % 4 == 3), .pre(p[8*q +: 8]));
     end
 
     always_comb
@@ -41,7 +43,7 @@ module tb_decode
             ibp[a[3:0]] = 5'(i) < avail ? p[a] : 5'h1f;
         end
 
-    k6_decode dut (.clk, .rst_n, .ib, .ibp, .avail, .pc, .lpc(at[3:0]), .fetch_fault(fault), .cs_limit(limit), .cs_d,
+    k6_decode #(.M8(GEN != 0)) dut (.fpu_quiet(!err), .clk, .rst_n, .ib, .ibp, .avail, .pc, .lpc(at[3:0]), .fetch_fault(fault), .cs_limit(limit), .cs_d,
         .ss_b, .eflags_df(df), .single, .fpu_na(na), .wait_na(1'b0), .fp_ins(), .v_fop(), .mmx_ud(ud), .fpu_err(err),
         .ras_top(32'h12345678), .ras_v(1'b1), .ret(), .ret_pc(), .flush, .ready, .valid, .ops, .second, .count, .used, .ilen0, .ipc,
         .branch, .is_call, .br_seq, .br_target, .vector, .exc(x), .v_two(), .v_op(), .v_modrm(),

@@ -2,7 +2,9 @@
 // three-state drivers and the boundary scan, which tb/tb_k6.sv tests.
 module tb_pc
     import k6_pkg::*;
-(
+#(
+    parameter int GEN = 0           // 1 and 2: K6-2, Model 8/[7:0] and 8/[F:8]
+) (
     input  logic          clk, ce,
     output logic          ads_n,
     output logic [31:3]   a_o,
@@ -31,7 +33,7 @@ module tb_pc
 );
     logic       commit;
     logic [1:0] commit_n;
-    k6_chip chip (.clk, .ce, .ads_n, .a_o, .ap_o, .be_n, .cache_n, .dc, .mio, .wr, .lock_n, .pcd, .pwt, .scyc, .d_o, .dp_o,
+    k6_chip #(.GEN(GEN)) chip (.clk, .ce, .ads_n, .a_o, .ap_o, .be_n, .cache_n, .dc, .mio, .wr, .lock_n, .pcd, .pwt, .scyc, .d_o, .dp_o,
         .a_oe, .be_oe, .c_oe, .d_oe, .breq, .hlda, .hit_n, .hitm_n, .apchk_n, .pchk_n, .a_i, .ap_i, .d_i, .dp_i,
         .brdy_n, .brdyc_n, .na_n, .ken_n, .wbwt, .ewbe_n, .boff_n, .ahold, .hold, .eads_n, .inv, .reset, .bf, .flush_n,
         .smi_n, .nmi, .init, .intr, .stpclk_n, .ignne_n, .a20m_n, .smiact_n, .ferr_n, .ratio, .drive_hi(), .float_all(),

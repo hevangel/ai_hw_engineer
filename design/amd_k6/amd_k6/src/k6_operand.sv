@@ -16,15 +16,20 @@ module k6_operand
     output logic              ready, stay,
     output logic [31:0]       data
 );
+    // The three do not share a block: `near` depends on what `ready` lets go
+    logic [23:0] mine;
+    always_comb
+        for (int i = 0; i < 24; i++) mine[i] = older[i] && dst[i] == src && (dbm[i] & bm) != 3'd0;
     always_comb begin
         ready = 1'b1;
-        stay  = 1'b1;
-        data  = regval;
-        for (int i = 23; i >= 0; i--)
-            if (older[i] && dst[i] == src && (dbm[i] & bm) != 3'd0) begin
-                ready = have[i] && (bm & ~dbm[i]) == 3'd0;
-                stay  = near[i];
-                data  = val[i];
-            end
+        for (int i = 23; i >= 0; i--) if (mine[i]) ready = have[i] && (bm & ~dbm[i]) == 3'd0;
+    end
+    always_comb begin
+        stay = 1'b1;
+        for (int i = 23; i >= 0; i--) if (mine[i]) stay = near[i];
+    end
+    always_comb begin
+        data = regval;
+        for (int i = 23; i >= 0; i--) if (mine[i]) data = val[i];
     end
 endmodule

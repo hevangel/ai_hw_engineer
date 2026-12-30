@@ -25,6 +25,7 @@
 //                            Names: smi flush init nmi intr stpclk ignne. INTR ends with its acknowledge cycle. KIND start: after the start of the program
 //   Z HEX                    the program in SMM, instead of RSM alone
 //   V VECTOR                 of interrupt acknowledge cycles
+//   G EFER HIGH LOW          K6-2: EFER, and UWCCR
 //   F                        before the start: flush the TLBs
 //   Q ADDRESS INV            inquiry for this line at the end (after L, before the caches are written back)
 //   E                        run until a fault or HLT
@@ -72,7 +73,8 @@ int main(int, char** av) {
     FILE* f = fopen(av[1], "rb");
     if (!f || fread(image.data(), 1, SPACE, f) != SPACE) return 1;
     mem = image;
-    unsigned dbg[7] = {0, 0, 0, 0, 0, 0, 0x30000}, vector = 0;
+    unsigned dbg[7] = {0, 0, 0, 0, 0, 0, 0x30000}, vector = 0, more[3] = {};
+    bool given = false;
     std::vector<u8> smram(65536);               // at the base of SMM, if that is beyond SPACE
     std::set<unsigned> touched;                 // lines that differ from the image
     std::vector<Range> ken, wt;
@@ -151,7 +153,7 @@ int main(int, char** av) {
         switch (*line) {
             case 'P': for (auto& v : P) v = num(); ken.clear(); wt.clear(); looks.clear(); have = false; snoops.clear(); later.clear(); flush = false; handler = {0x0f, 0xaa}; other = {0, 0};
                 for (int i = 0; i < 6; i++) dbg[i] = 0;
-                dbg[6] = 0x30000; vector = 0; continue;
+                dbg[6] = 0x30000; vector = 0; given = false; continue;
             case 'R': for (auto& r : regs) r = num(); fl = num(); continue;
             case 'S': for (auto& s : seg) s = num(); continue;
             case 'K': ken.push_back(range()); continue;
@@ -161,6 +163,7 @@ int main(int, char** av) {
             case 'Z': handler.clear(); for (; p[0] > ' '; p += 2) handler.push_back(hex(p[0]) << 4 | hex(p[1])); continue;
             case 'D': for (auto& v : dbg) v = num(); continue;
             case 'V': vector = num(); continue;
+            case 'G': for (auto& v : more) v = num(); given = true; continue;
             case 'X': for (auto& s : sys) s = num(); have = true; continue;
             case 'Q': { unsigned a = num(); snoops.push_back({a, num()}); continue; }
             case 'J': case 'H': {
@@ -193,7 +196,7 @@ int main(int, char** av) {
         bool keep = flags & 0x100, leave = flags & 0x200;
         if (!keep) for (unsigned a : touched) memcpy(&old[a << 5], &mem[a << 5], 32);     // to print what changed
         t.pg = mode & 1; t.wp = mode >> 1 & 1; t.cd = mode >> 2 & 1; t.nw = mode >> 3 & 1; t.pse = mode >> 4 & 1;
-        t.ci = mode >> 5 & 1; t.user = mode >> 6 & 1; t.em = mode >> 7 & 1; t.whcr = P[5]; t.cr3 = P[6];
+        t.ci = mode >> 5 & 1; t.user = mode >> 6 & 1; t.em = mode >> 7 & 1; t.whcr = P[5]; t.whcr2 = (P[5] >> 1 & 127) << 22 | (P[5] & 1) << 16; t.efer = more[0]; t.uwccr = more[2] | uint64_t(more[1]) << 32; t.more = given; t.calm = ideal; t.cr3 = P[6];
         t.cs_d = flags & 1; t.ss_b = flags >> 1 & 1; t.single = flags >> 3 & 1;
         t.real_mode = flags >> 24 & 1; t.efl = have ? sys[0] : flags & 4 ? 0x400 : 0; t.idtb = have ? sys[1] : 0; t.idtl = have ? sys[2] : 0xffff;
         was[0] = t.efl; for (int i = 0; i < 6; i++) was[1 + i] = seg[6 + i] & 0xffff;

@@ -221,6 +221,12 @@ class Rom:
     def cda(self, *a, **k): self.mem(12, T0, *a, **k)
     def cia(self, base, asz=D, seg=CS): self.mem(13, T0, seg, base, asz=asz)
     def tia(self, *a, **k): self.mem(14, T0, *a, risk=True, **k)
+    def pre(self, seg, base):
+        """K6-2: fetch the line, if nothing speaks against it. It never faults"""
+        self.mem(5, T0, seg, base, sz=1, risk=True)
+    def xlt(self, dst, seg, base):
+        """K6-2: the physical page of an address, and in bit 0 whether there is one. It never faults"""
+        self.mem(7, dst, seg, base, sz=4, risk=True)
     def lea(self, dst, base=T0, disp=0, idx=T0, sc=0, sz=4, asz=A): self.mem(15, dst, 0, base, disp, idx, sc, sz, asz)
 
     # x87. An operation with `mem` takes the operand of the LDF right before it, in the same group

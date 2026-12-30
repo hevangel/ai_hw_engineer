@@ -6,7 +6,9 @@
 // each clock of it that ends with a rising edge of CLK.
 module k6
 #(
-    parameter int MODEL = 6                 // 6, or 7: EFER, STAR, SYSCALL, SYSRET and VCC2H/L#
+    parameter int MODEL = 6,                // 6, or 7: EFER, STAR, SYSCALL, SYSRET and VCC2H/L#
+    parameter int GEN = 0,                  // 1 and 2: K6-2, see ../../amd_k6_2/src/k6_2.sv
+    parameter logic [3:0] STEP = 4'h0       // stepping of the K6-2
 ) (
     input  wire         pll_clk, pll_ce,
     output wire  [3:0]  pll_ratio,
@@ -41,7 +43,7 @@ module k6
     logic        a_oe, be_oe, c_oe, d_oe, ap_o, ads_n, cache_n, dc, mio, wr, lock_n, pcd, pwt, scyc;
     logic        breq, hlda, hit_n, hitm_n, apchk_n, pchk_n, smiact_n, ferr_n, float_all, on, rst_n;
 
-    k6_chip chip (.clk(pll_clk), .ce(pll_ce), .ads_n, .a_o, .ap_o, .be_n, .cache_n, .dc, .mio, .wr, .lock_n, .pcd, .pwt, .scyc,
+    k6_chip #(.GEN(GEN), .STEP(STEP)) chip (.clk(pll_clk), .ce(pll_ce), .ads_n, .a_o, .ap_o, .be_n, .cache_n, .dc, .mio, .wr, .lock_n, .pcd, .pwt, .scyc,
         .d_o, .dp_o, .a_oe, .be_oe, .c_oe, .d_oe, .breq, .hlda, .hit_n, .hitm_n, .apchk_n, .pchk_n,
         .a_i(A_31_5), .ap_i(AP), .d_i(D), .dp_i(DP), .brdy_n(BRDY_n), .brdyc_n(BRDYC_n), .na_n(NA_n), .ken_n(KEN_n), .wbwt(WBWT),
         .ewbe_n(EWBE_n), .boff_n(BOFF_n), .ahold(AHOLD), .hold(HOLD), .eads_n(EADS_n), .inv(INV),
@@ -56,11 +58,17 @@ module k6
     logic [280:0] capture, update;
     logic [127:0] level, enable, value, drive, o, oe, x_v, x_oe;
     logic         extest, highz, tdo, tdo_oe;
-    k6_bsr bsr (.level, .enable, .capture, .update, .value, .drive,
-        .in({INV, EWBE_n, WBWT, NA_n, KEN_n, A20M_n, BRDYC_n, BRDY_n, CLK, EADS_n, SMI_n, NMI, INTR, FLUSH_n, BF[0], RESET,
-             BF[2], BF[1], IGNNE_n, INIT, STPCLK_n, AHOLD, BOFF_n, HOLD}));
+    logic [23:0]  in;
+    assign in = {INV, EWBE_n, WBWT, NA_n, KEN_n, A20M_n, BRDYC_n, BRDY_n, CLK, EADS_n, SMI_n, NMI, INTR, FLUSH_n, BF[0], RESET,
+             BF[2], BF[1], IGNNE_n, INIT, STPCLK_n, AHOLD, BOFF_n, HOLD};
+    // DS2 table 48: the order of Model 8/[F:8] is another one
+    if (GEN == 2) begin : order
+        k6_2_bsr bsr (.level, .enable, .capture, .update, .value, .drive, .in);
+    end else begin : order
+        k6_bsr bsr (.level, .enable, .capture, .update, .value, .drive, .in);
+    end
     // DS table 39. ASSUMPTION A116: the version is the stepping
-    k6_tap #(.IDCODE(MODEL == 7 ? 32'h0057_0003 : 32'h2056_0003)) tap (.tck(TCK), .tms(TMS), .tdi(TDI),
+    k6_tap #(.IDCODE(GEN != 0 ? {STEP, 28'h0580003} : MODEL == 7 ? 32'h0057_0003 : 32'h2056_0003)) tap (.tck(TCK), .tms(TMS), .tdi(TDI),
         .arst_n(TRST_n && rst_n), .tdo, .tdo_oe, .capture, .update, .extest, .highz);
     // ASSUMPTION A117
     assign TDO = tdo_oe ? tdo : 1'bz;
@@ -110,5 +118,5 @@ module k6
     assign SMIACT_n = x_oe[126] ? x_v[126] : 1'bz;
     assign FERR_n   = x_oe[127] ? x_v[127] : 1'bz;
     assign VCC2DET  = 1'b0;
-    assign VCC2HL_n = MODEL == 7 ? 1'b0 : 1'bz;
+    assign VCC2HL_n = MODEL == 7 || GEN != 0 ? 1'b0 : 1'bz;
 endmodule

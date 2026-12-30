@@ -3,7 +3,9 @@
 // cache per clock; the buffer is refilled by words and emptied at a jump (DS 2.4).
 module k6_fetch
     import k6_pkg::*;
-(
+#(
+    parameter int GEN = 0           // 0: K6, 1 and 2: K6-2 (Model 8/[7:0] and 8/[F:8])
+) (
     input  logic             clk, rst_n,
     input  bist_t            t_port,            // self-test of the code TLB
     output logic             t_bad,
@@ -56,6 +58,7 @@ module k6_fetch
     input  logic [2:0]       w_code,
     input  logic [19:0]      w_page,
     input  tlbe_t            w_ent,
+    input  logic             w_glob, tlb_keep,  // K6-2: a global page; the global pages stay
     // TLB
     input  logic             tlb_flush, tlb_inv,
     input  logic [19:0]      tlb_la
@@ -133,8 +136,8 @@ module k6_fetch
 
     // ---- Code TLB: the next address is looked up ahead ----
     assign fa_next = restart ? base + restart_pc : jump ? base + jump_pc + (take ? 32'(b_len) : 32'd0) : fa + 32'(load);
-    k6_tlb #(.SETS(64), .WAYS(1), .SEL(5)) itlb (.t(t_port), .t_bad, .clk, .rst_n, .use_v(1'b1), .la(fa_next[31:12]), .hit(t_hit), .ent(t_look),
-        .fill_v(w_done && !w_fault), .fill_la(w_page), .fill_ent(w_ent), .flush(tlb_flush), .inv_v(tlb_inv),
+    k6_tlb #(.SETS(64), .WAYS(1), .SEL(5), .GLOBAL(GEN == 2)) itlb (.t(t_port), .t_bad, .clk, .rst_n, .use_v(1'b1), .la(fa_next[31:12]), .hit(t_hit), .ent(t_look),
+        .fill_v(w_done && !w_fault), .fill_la(w_page), .fill_ent(w_ent), .fill_g(w_glob), .keep(tlb_keep), .flush(tlb_flush), .inv_v(tlb_inv),
         .inv_la(tlb_la));
     logic walked;                               // a walk has just ended; the look-up comes a clock later
     assign w_req = pg && !t_ok && !fault && !walked && quiet && !still;
@@ -144,7 +147,7 @@ module k6_fetch
     assign c_req = t_ok && !i_hit && !hh && !stale && !c_busy && room != 5'd0 && !still;
     assign {c_a, c_pcd, c_pwt} = {pa, pg && t.pcd, pg && t.pwt};
     pre_t [7:0] c_pre;
-    k6_predecode pd (.b(c_data), .next(16'd0), .last(1'b1), .pre(c_pre));
+    k6_predecode #(.M8(GEN != 0)) pd (.b(c_data), .next(16'd0), .last(1'b1), .pre(c_pre));
 
     // ---- Self-modifying code ----
     logic [2:0] w0;

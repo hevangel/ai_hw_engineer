@@ -10,7 +10,9 @@
 // read on the bus. Segment MS is not memory: see the specification, "Microcode".
 module k6_lsu
     import k6_pkg::*;
-(
+#(
+    parameter int GEN = 0           // 0: K6, 1 and 2: K6-2 (Model 8/[7:0] and 8/[F:8])
+) (
     input  logic               clk, rst_n, kill,
     input  bist_t              t_port,         // self-test of the data TLB
     output logic               t_bad,
@@ -71,6 +73,7 @@ module k6_lsu
     output logic               l_pcd, l_pwt, l_ms,
     output logic               l_lock, l_flush, // with LOCK#; the line only leaves the caches
     output logic               l_split, l_half, // operand in two parts; this is not the last
+    output logic               l_alone,         // a locked read is here: no prefetch may bring its line back
     input  logic               l_v,
     input  logic [63:0]        l_data,
     input  logic               fill_v,
@@ -80,6 +83,13 @@ module k6_lsu
     input  logic               w_done, w_fault,
     input  logic [2:0]         w_code,
     input  tlbe_t              w_ent,
+    input  logic               w_glob, tlb_keep,  // K6-2: a global page; the global pages stay
+    // K6-2: a line that PREFETCH asks for; a write to an exclusive or modified line may go on
+    output logic               pf_req,
+    output logic [28:0]        pf_a,
+    output logic               pf_pcd, pf_pwt,
+    input  logic               pf_ready,
+    input  logic               ordered_c,
     // TLB
     output logic               tia_v,
     output logic [19:0]        tia_la,
@@ -134,6 +144,7 @@ module k6_lsu
     logic [15:0] lbm, sbm;
     logic        lwr, sst, sput_v;             // checks for writing; translates; writes
     logic        lms, sms, lusr, susr, lread;  // segment MS; checked as user; second pass of a locked load
+    logic        lpre, lxlt;                   // PRE, XLT
     logic        llk, lcf, tia;                // LDSTL or CDAF; CDAF; TIA
     chk_t        lbad, sbad, lchk, schk;
     logic [31:0] lofs, sofs;
@@ -165,15 +176,15 @@ module k6_lsu
     function automatic acc_t watched(logic on, logic [3:0] n, logic [31:0] a, ofs, logic [1:0] sz);
         return n == MS ? '{on && ofs[31:28] == 4'd1, 1'b1, {16'd0, ofs[15:0]}, sz} : '{on && n <= HS, 1'b0, a, sz};
     endfunction
-    assign acc[0] = watched(lu1_go && lu1_op[35:32] != M_CDAF, lseg, ll, lofs, lu1_op[23:22]);
+    assign acc[0] = watched(lu1_go && !(lu1_op[35:32] inside {M_CDAF, M_PRE, M_XLT}), lseg, ll, lofs, lu1_op[23:22]);
     assign acc[1] = watched(su1_go && !(su1_op[35:32] inside {M_LEA, M_CDA, M_CIA, M_TIA}), sseg, sl, sofs, su1_op[23:22]);
 
     logic [1:0][19:0] tla;
     tlbe_t [1:0]      now;
     logic [1:0]       good;
     assign tla = {su1_go ? sl[31:12] : scur[31:12], lu1_go ? ll[31:12] : lcur[31:12]};
-    k6_tlb #(.SETS(64), .WAYS(2), .PORTS(2), .SEL(6)) dtlb (.t(t_port), .t_bad, .clk, .rst_n, .use_v({su1_go || s_new_a, lu1_go || l_new} & good),
-        .la(tla), .hit(thit), .ent(tent), .fill_v(w_done && !w_fault), .fill_la(w_la), .fill_ent(w_ent),
+    k6_tlb #(.SETS(64), .WAYS(2), .PORTS(2), .SEL(6), .GLOBAL(GEN == 2)) dtlb (.t(t_port), .t_bad, .clk, .rst_n, .use_v({su1_go || s_new_a, lu1_go || l_new} & good),
+        .la(tla), .hit(thit), .ent(tent), .fill_v(w_done && !w_fault), .fill_la(w_la), .fill_ent(w_ent), .fill_g(w_glob), .keep(tlb_keep),
         .flush(tlb_flush), .inv_v(tlb_inv), .inv_la(tlb_la));
     always_comb begin
         logic [1:0] plain;                       // not translated
@@ -198,6 +209,8 @@ module k6_lsu
             lusr <= user && lseg < HS;
             llk <= lu1_op[35:32] inside {M_LDSTL, M_CDAF};
             lcf <= lu1_op[35:32] == M_CDAF;
+            lpre <= GEN != 0 && lu1_op[35:32] == M_PRE;
+            lxlt <= GEN != 0 && lu1_op[35:32] == M_XLT;
             lbad <= lchk;
         end
         if (su1_go) begin
@@ -296,17 +309,26 @@ module k6_lsu
             lgot = l_v;
         end else begin
             lq   = any ? qdata : d_data;
-            lgot = lu2_v && !lhold && !lbus && (any || (d_hit && !d_rd));
+            lgot = lu2_v && !lhold && !lbus && !lpre && !lxlt && (any || (d_hit && !d_rd));
         end
-        lmiss = lu2_v && !lhold && (lbus || (!any && !d_hit && !(fill_v && fill_a == d_la[28:2]))) && !mv;
+        lmiss = lu2_v && !lhold && (lbus || (!any && !d_hit && !(fill_v && fill_a == d_la[28:2]))) && !mv && !lpre && !lxlt;
         l_next    = lgot && lcross && !lpart;
         l_again   = lgot && llk && !lread && !lcf && (lpart || !lcross);
         lu2_done  = (lgot && (lpart || !lcross) && !l_again) || lflt || (lu2_v && lbad.bad);
         lu2_fault = lflt || (lu2_v && lbad.bad);
+        // K6-2: PREFETCH and the translation for PFIR. They never fault.
+        // ASSUMPTION A217 of the K6-2: a line that is not here is asked for when nothing older can call the instruction back
+        pf_req = lu2_v && lpre && l_ok && !d_hit && !d_rd && lu2_safe;
+        if (lpre || lxlt) begin
+            lu2_fault = 1'b0;
+            if (lu2_v && l_ok && (lxlt || (d_hit && !d_rd) || (pf_req && pf_ready))) lu2_done = 1'b1;
+        end
         lu2_park  = lmiss && !lcross && !lbus;
         lu2_data  = lpart ? low | (lq << {4'd8 - {1'b0, lla[2:0]}, 3'b000}) : lq >> {lla[2:0], 3'b000};
         if (lflt) lu2_data = {32'd0, lcur};
+        if (lxlt) lu2_data = {32'd0, lt.pfn, 11'd0, l_ok};
     end
+    assign {pf_a, pf_pcd, pf_pwt} = {d_la, pg && lt.pcd, pg && lt.pwt};
     assign lm_done = mv && mpark && l_v;
     assign lm_data = l_data >> {moff, 3'b000};
     // ASSUMPTION: a read goes to the bus only when nothing older can call it back or
@@ -318,6 +340,7 @@ module k6_lsu
     assign l_ms    = lms && !mpark;
     assign l_lock  = llk && !mpark;
     assign l_flush = l_lock && !lread;
+    assign l_alone = llk && lu2_v;
     assign l_split = lcross;
     assign l_half  = lcross && !lpart;
     always_ff @(posedge clk) begin
@@ -349,7 +372,7 @@ module k6_lsu
                 s_req   = 1'b1;
                 c2_done = s_done;
             end else if (s_state == EXC || s_state == MOD || (s_state == SHR && cd && nw)) begin
-                s_we    = !d_lock && ordered;
+                s_we    = !d_lock && ordered_c;
                 c2_done = s_we;
                 if (s_state == SHR) s_new = SHR;
             end else begin

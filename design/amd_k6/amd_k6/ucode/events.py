@@ -7,7 +7,9 @@ HALTED, SMM, TF_ON, IO_ON = 9, 8, 11, 12        # bits of SR_EVT; 0 to 7: events
 KINDS = ("trap", "flush", "smi", "init", "nmi", "intr", "stpclk", "code_bp")
 # Numbers for IDX
 WHCR, TR12, MCAR, MCTR, SMBASE, IOT, IO_EIP, FOR_DR6 = 0x10, 0x11, 0x12, 0x14, 0x15, 0x16, 0x17, 0x18
-MODEL7, EFER, STAR_LO, STAR_HI = 0x19, 0x1A, 0x1B, 0x1C
+MODEL, EFER, STAR_LO, STAR_HI = 0x19, 0x1A, 0x1B, 0x1C
+# MODEL: bit 0 Model 7 or later, bit 2 Model 8/[F:8]. SIGNATURE: EAX of function 1; FEATURES: EDX of function 80000001h
+SIGNATURE, FEATURES, NAME, UWCCR, PSOR, PFIR, PAGE, CR4_BAD = 0x1E, 0x1F, 0xA0, 0xB0, 0xB2, 0xB3, 0xB4, 0xB5
 NEW_TASK = 0x30000                              # T14: no error code, RF not set. No software interrupt
 
 
@@ -181,11 +183,10 @@ def build(r, privileged):
     r.routine(0xA2, 1)
     r.mov(T8, AX, 4)
     r.wrsr(SYNC, T0)
-    name = b"AMD-K6tm w/ multimedia extensions".ljust(48, b"\0")
-    part = lambda i: [int.from_bytes(name[16 * i + 4 * k:16 * i + 4 * k + 4], "little") for k in range(4)]
-    table = {0: (1, 0x68747541, 0x444D4163, 0x69746E65), 1: (0x562, 0, 0, 0x008001BF),
-             0x80000000: (0x80000005, 0, 0, 0), 0x80000001: (0x662, 0, 0, 0x008005BF),
-             0x80000002: part(0), 0x80000003: part(1), 0x80000004: part(2),
+    # What depends on the model comes from k6_sys
+    table = {0: (1, 0x68747541, 0x444D4163, 0x69746E65), 1: (0, 0, 0, 0),
+             0x80000000: (0x80000005, 0, 0, 0), 0x80000001: (0, 0, 0, 0),
+             0x80000002: NAME, 0x80000003: NAME + 4, 0x80000004: NAME + 8,
              0x80000005: (0, 0x02800140, 0x20020220, 0x20020220)}
     for n in table:
         r.li(T3, n)
@@ -193,14 +194,20 @@ def build(r, privileged):
     r.jmp("cpuid_0none")
     for n, values in [("0none", (0, 0, 0, 0))] + list(table.items()):   # ASSUMPTION A77
         r.label("cpuid_%s" % (n if isinstance(n, str) else "%x" % n))
-        for reg, v in zip((AX, BX, CX, DX), values):
-            r.li(reg, v)
-        if n in (1, 0x80000001):                                    # Model 7: the signature
-            indexed(T8, MODEL7)
-            r.k(T9, values[0])
-            r.k(T10, 0x570 if n == 1 else 0x670)
-            r.sub(T0, T8, const(0), 4, E)
-            r.movcc(ZERO, AX, T10, T9, 4)
+        for i, reg in enumerate((AX, BX, CX, DX)):
+            if isinstance(values, int):
+                indexed(reg, values + i)
+            else:
+                r.li(reg, values[i])
+        if n in (1, 0x80000001):
+            indexed(AX, SIGNATURE)
+            indexed(DX, FEATURES)
+            if n == 1:                                              # without the bits of the extended function
+                r.li(T3, ~0x80000C00)
+                r.and_(DX, DX, T3, 4)
+            else:
+                r.k(T3, 0x100)
+                r.add(AX, AX, T3, 4)
         r.wrip(T7, 4)
         r.end()
     r.routine(0x31, 1)
@@ -218,7 +225,7 @@ def build(r, privileged):
     r.mov(DX, T10, 4)
     r.end()
     numbers = {0x00: "mcar", 0x01: "mctr", 0x0E: "tr12", 0x10: "tsc", 0xC0000080: "efer", 0xC0000081: "star",
-               0xC0000082: "whcr"}
+               0xC0000082: "whcr", 0xC0000085: "uwccr", 0xC0000087: "psor", 0xC0000088: "pfir"}
     for op, name in ((0x32, "rd"), (0x30, "wr")):
         r.routine(op, 1)
         privileged()
@@ -236,10 +243,15 @@ def build(r, privileged):
         write(n, AX)
         r.wrip(T7, 4)
         r.end()
-    # EFER and STAR: Model 7 only
+    # EFER and STAR: Model 7 and later
     def model7():
-        indexed(T8, MODEL7)
+        indexed(T8, MODEL)
         bit(T8, 0, "gp", on=False)
+
+    # Model 8/[F:8] of the K6-2
+    def model8f():
+        indexed(T8, MODEL)
+        bit(T8, 2, "gp", on=False)
 
     r.label("rdefer")
     model7()
@@ -247,6 +259,12 @@ def build(r, privileged):
     r.jmp("edx_eax")
     r.label("wrefer")
     model7()
+    bit(T8, 2, "wrefer_any", on=False)
+    # Reserved bits must be 0 (DS2 table 13)
+    r.reg(SRL, T3, AX, const(4), 4)
+    r.or_(T3, T3, DX, 4)
+    nonzero(T3, "gp")
+    r.label("wrefer_any")
     r.wrsr(SYNC, T0)
     write(EFER, AX)
     r.wrip(T7, 4)
@@ -261,6 +279,51 @@ def build(r, privileged):
     r.wrsr(SYNC, T0)
     write(STAR_LO, AX)
     write(STAR_HI, DX)
+    r.wrip(T7, 4)
+    r.end()
+
+    r.label("rduwccr")
+    model8f()
+    indexed(T9, UWCCR)
+    indexed(T10, UWCCR + 1)
+    r.jmp("edx_eax")
+    r.label("wruwccr")
+    model8f()
+    r.wrsr(SYNC, T0)                                                # the write merge buffer is empty then
+    write(UWCCR, AX)
+    write(UWCCR + 1, DX)
+    r.wrip(T7, 4)
+    r.end()
+    r.label("rdpsor")
+    model8f()
+    indexed(T9, PSOR)
+    r.jmp("edx_eax")
+    r.label("wrpsor")                                               # ASSUMPTION A214 of the K6-2
+    r.jmp("gp")
+    r.label("rdpfir")
+    model8f()
+    indexed(T9, PFIR)
+    r.jmp("edx_eax")
+    r.label("wrpfir")
+    model8f()
+    r.wrsr(SYNC, T0)
+    r.li(T3, 0xFFFFF000)
+    r.and_(T4, AX, T3, 4)
+    r.xlt(T9, LS, T4)
+    r.li(T3, 0xFFFFF001)
+    r.and_(T8, AX, T3, 4)
+    bit(T9, 0, "pfir_page")
+    r.k(T3, 0x100)                                                  # PF: not present
+    r.or_(T8, T8, T3, 4)
+    r.jmp("pfir_end")
+    r.label("pfir_page")
+    r.and_(T9, T9, const(-2), 4)
+    r.and_(T3, AX, const(1), 4)
+    r.or_(T9, T9, T3, 4)
+    write(PAGE, T9)                                                 # the caches lose the page
+    r.wrsr(SYNC, T0)
+    r.label("pfir_end")
+    write(PFIR, T8)
     r.wrip(T7, 4)
     r.end()
 
@@ -443,8 +506,8 @@ def build(r, privileged):
     r.and_(T0, T6, T5, 4, E)
     r.br(ZERO ^ 1, "shutdown")
     load(T9, 0x10)
-    r.k(T5, ~0x5F)
-    r.and_(T0, T9, T5, 4, E)
+    indexed(T8, CR4_BAD)
+    r.and_(T0, T9, T8, 4, E)
     r.br(ZERO ^ 1, "shutdown")
     load(T13, 0xFC)
     r.call("cr0_bad")

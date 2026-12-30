@@ -3,7 +3,9 @@
 // short decoder cannot: no predecode information, or more than seven bytes.
 module k6_long
     import k6_pkg::*;
-(
+#(
+    parameter bit M8 = 1'b0         // Model 8, the K6-2
+) (
     input  logic [10:0][7:0] b,
     input  logic             mrm,
     input  env_t             env,
@@ -29,7 +31,7 @@ module k6_long
     logic [31:0] below;
     logic        scc;
 
-    k6_opgen gen (.bytes(b), .mrm, .env, .next, .ops(s), .v(sv), .f, .op, .m, .imm, .len, .isf,
+    k6_opgen #(.M8(M8)) gen (.bytes(b), .mrm, .env, .next, .ops(s), .v(sv), .f, .op, .m, .imm, .len, .isf,
         .seg, .base, .index, .disp, .branch, .ccdep(scc));
 
     assign mem  = m[7:6] != 2'b11;
@@ -103,6 +105,7 @@ module k6_long
             8'haa, 8'hab: begin                                         // STOS
                 ops[0] = mem_op(M_ST, 2'd0, ES, asz, dsz, 5'd0, 4'd7, 4'd15, 32'd0);
                 ops[1] = bump(5'd7);
+                if (M8) ops[1].op[25] = 1'b1;                           // DS2 table 14: alux
             end
             8'hac, 8'had: begin                                         // LODS
                 ops[0] = mem_op(M_LD, 2'd0, env.seg_v ? {1'b0, env.seg} : DS, asz, dsz, 5'd0, 4'd6, 4'd15, 32'd0);

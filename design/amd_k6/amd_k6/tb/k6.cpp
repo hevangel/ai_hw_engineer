@@ -3,9 +3,14 @@
 // program that starts at FFFFFFF0h, fills the caches, is interrupted by SMI# and ends in Halt, the clock
 // that stands then (DS ch. 12), and the boundary scan (DS 11.3).
 //
-// usage: Vtb_k6 [MODEL] [BSR-TABLE]
+// usage: Vtb_k6 [MODEL] [BSR-TABLE]          MODEL: 6, 7, or model and stepping of the K6-2 (hexadecimal): 80, 8c
 #include "Vtb_k6.h"
 #include "Vtb_k6___024root.h"
+#ifdef K6_2                                      // one level more
+#define TAG(i) t.rootp->tb_k6__DOT__k__BRA__##i##__KET____DOT__chip__DOT__chip__DOT__chip__DOT__core__DOT__lsu__DOT__dtlb__DOT__tag
+#else
+#define TAG(i) t.rootp->tb_k6__DOT__k__BRA__##i##__KET____DOT__chip__DOT__chip__DOT__core__DOT__lsu__DOT__dtlb__DOT__tag
+#endif
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -75,7 +80,7 @@ static unsigned word(const std::vector<int>& v) { unsigned r = 0; for (size_t i 
 static void boundary_scan(Vtb_k6& t, int model, const std::vector<std::string>& bsr, unsigned seed) {
     std::mt19937_64 rng(seed);
     Tap tap{t};
-    unsigned id = model == 7 ? 0x00570003 : 0x20560003;
+    unsigned id = model >= 0x80 ? 0x00580003 | (model & 15) << 28 : model == 7 ? 0x00570003 : 0x20560003;
     t.board = 0;
     t.trst_n = 0; t.eval(); t.trst_n = 1;
     tap.clock(0, 0);
@@ -173,7 +178,7 @@ static void boundary_scan(Vtb_k6& t, int model, const std::vector<std::string>& 
     }
     bool floating;
     check(!level(t, "VCC2DET", floating) && !floating, "VCC2DET in HIGHZ");
-    check(model == 7 ? t.vcc2hl_low : t.vcc2hl_float, "VCC2H/L#");
+    check(model >= 7 ? t.vcc2hl_low : t.vcc2hl_float, "VCC2H/L#");
     t.trst_n = 0; t.eval(); t.trst_n = 1; t.eval();
     t.hold = t.ahold = t.stpclk_n = t.ignne_n = t.a20m_n = t.smi_n = t.flush_n = t.eads_n = t.brdy_n = t.brdyc_n = 1;
     t.hold = t.ahold = 0; t.boff_n = 1; t.init = t.intr = t.nmi = t.inv = 0;
@@ -181,7 +186,7 @@ static void boundary_scan(Vtb_k6& t, int model, const std::vector<std::string>& 
 
 int main(int argc, char** argv) {
     Vtb_k6 t;
-    int model = argc > 1 ? atoi(argv[1]) : 6;
+    int model = argc > 1 ? strtol(argv[1], 0, 16) : 6;
     std::vector<std::string> bsr(281);
     {
         std::ifstream f(argc > 2 ? argv[2] : "spec/bsr.txt");
@@ -228,8 +233,8 @@ int main(int argc, char** argv) {
         t.clk = 1; t.eval();
         // One start with a bit of the data TLB stuck, while the self-test runs: EAX has to name the array
         if (broken && !t.reset && clocks < 294000) {
-            t.rootp->tb_k6__DOT__k__BRA__0__KET____DOT__chip__DOT__chip__DOT__core__DOT__lsu__DOT__dtlb__DOT__tag[0] |= 1;
-            t.rootp->tb_k6__DOT__k__BRA__1__KET____DOT__chip__DOT__chip__DOT__core__DOT__lsu__DOT__dtlb__DOT__tag[0] |= 1;
+            TAG(0)[0] |= 1;
+            TAG(1)[0] |= 1;
         }
         if (!ce) return;
         bus.drive();
@@ -237,7 +242,7 @@ int main(int argc, char** argv) {
         t.smi_n = !(smi > 0 && smi < 4);
         low |= !t.smiact_n;
     };
-    static const int ratio[8] = {9, 10, 8, 11, 5, 6, 4, 7};
+    const int ratio[8] = {9, 10, 8, 11, 5, 6, model >= 0x88 ? 12 : 4, 7};
     t.trst_n = 1; t.tck = 0; t.tms = 1; t.tdi = 1; t.bus_clk = 0;
     t.flush_n = t.smi_n = t.stpclk_n = t.ignne_n = t.a20m_n = 1;
     t.nmi = t.init = t.intr = 0;
@@ -274,7 +279,7 @@ int main(int argc, char** argv) {
         bus.masters = 0;
         for (int i = 0; i < 1000; i++) clock();  // the other master ends
         char want[80];
-        snprintf(want, sizeof want, "8c=%x 8c=%x 80=13bb 88=77* 84=13bb z4 ", broken ? 0x40 : 0, model == 7 ? 0x570 : 0x562);
+        snprintf(want, sizeof want, "8c=%x 8c=%x 80=13bb 88=77* 84=13bb z4 ", broken ? 0x40 : 0, model >= 0x80 ? 0x500 + model : model == 7 ? 0x570 : 0x562);
         if (log != want || !low) { printf("wrong: program: %s\n", log.c_str()); wrong++; }
         check(first >= 295000 && first < 295100, "clocks of the self-test", first);
         // INIT starts the program again: EAX is 0 then, also after a self-test that failed
@@ -288,6 +293,6 @@ int main(int argc, char** argv) {
         boundary_scan(t, model, bsr, run);
     }
     wrong += bus.mon.errors;
-    printf("top, model %d: 12 starts, %ld cycles, %d wrong\n%s\n", model, bus.mon.cycles, wrong, wrong ? "FAIL" : "PASS");
+    printf("top, model %x: 12 starts, %ld cycles, %d wrong\n%s\n", model, bus.mon.cycles, wrong, wrong ? "FAIL" : "PASS");
     return wrong != 0;
 }

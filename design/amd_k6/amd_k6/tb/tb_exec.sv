@@ -3,7 +3,9 @@
 // can also be fed directly.
 module tb_exec
     import k6_pkg::*;
-(
+#(
+    parameter int GEN = 0           // 1 and 2: K6-2, Model 8/[7:0] and 8/[F:8]
+) (
     input  logic              clk, rst_n,
     // x86 code: a 128-byte window and the offset of the next byte
     input  logic              x86,
@@ -77,7 +79,7 @@ module tb_exec
         logic [1:0][7:0] next;
         if (q % 4 == 3) assign next = 16'hffff;
         else assign next = mem[8*q+8 +: 2];
-        k6_predecode u (.b(mem[8*q +: 8]), .next, .last(q % 4 == 3), .pre(p[8*q +: 8]));
+        k6_predecode #(.M8(GEN != 0)) u (.b(mem[8*q +: 8]), .next, .last(q % 4 == 3), .pre(p[8*q +: 8]));
     end
     always_comb
         for (int i = 0; i < 16; i++) begin
@@ -86,7 +88,7 @@ module tb_exec
             ib[a[3:0]]  = 5'(i) < avail ? mem[a] : 8'hf0 ^ 8'(i * 7);
             ibp[a[3:0]] = 5'(i) < avail ? p[a] : 5'h1f;
         end
-    k6_decode dec (.clk, .rst_n, .ib, .ibp, .avail(x86 ? avail : 5'd0), .pc, .lpc(at[3:0]), .fetch_fault(1'b0), .cs_limit('1), .cs_d,
+    k6_decode #(.M8(GEN != 0)) dec (.fpu_quiet(1'b1), .clk, .rst_n, .ib, .ibp, .avail(x86 ? avail : 5'd0), .pc, .lpc(at[3:0]), .fetch_fault(1'b0), .cs_limit('1), .cs_d,
         .ss_b, .eflags_df(df), .single, .fpu_na(1'b0), .wait_na(1'b0), .fp_ins(), .v_fop(), .mmx_ud(1'b0), .fpu_err(1'b0),
         .ras_top(32'd0), .ras_v(1'b0), .ret(), .ret_pc(), .flush(restart || set), .ready(ready && !vector), .valid(d_valid), .ops(d_ops), .second, .count,
         .used(d_used), .ilen0, .ipc, .branch, .is_call(), .br_seq, .br_target, .vector, .exc(x), .v_two(),
@@ -140,7 +142,7 @@ module tb_exec
         if (set) mm_rf <= '0;
         for (int i = 0; i < 4; i++) if (mm_we[i]) mm_rf[mm_wa[i]] <= mm_wd[i];
     end
-    k6_exec dut (.br_done(), .br_wrong(), .br_from(), .kl2, .klm, .ks2, .sq_drop, .sq_open(), .sq_n, .mm_rf, .mm_we, .mm_wa, .mm_wd, .mm_touch(), .mm_busy(),
+    k6_exec #(.GEN(GEN)) dut (.br_done(), .br_wrong(), .br_from(), .kl2, .klm, .ks2, .sq_drop, .sq_open(), .sq_n, .mm_rf, .mm_we, .mm_wa, .mm_wd, .mm_touch(), .mm_busy(),
         .fp_v(), .fp_wait(), .sd_pop(), .fp_what(), .fp_data(), .fp_ip(), .fp_fop(), .fp_n(), .fp_ready(1'b1), .fp_busy(1'b0),
         .sd_v(1'b1), .sd_none(1'b0), .sd(64'd0), .clk, .rst_n, .in_v, .in_ops(ops), .in_quad(quad),
         .in_alt(x86 ? (go_taken ? br_seq : br_target) : raw_alt), .in_untaken(x86 && branch && !go_taken), .ready, .quiet(1'b1),
