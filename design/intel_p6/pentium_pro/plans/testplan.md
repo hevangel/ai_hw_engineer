@@ -58,3 +58,16 @@ the sequence and widths of all four port transfers, and final HLT. A failure in
 the ROM halts before all four transfers. The directed core tests also check
 partial-register inputs, TSS bitmap boundaries, access denial, I/O breakpoints,
 control-flow single stepping and the last branch and exception register pairs.
+
+## Physical memory behavior
+
+Run `python tb/test_protection.py work/bus/lockstep` after building the
+BUS=1 variant. The WC, WT, WP, uncached alignment and cross-page tests
+check the direct transaction sequence in addition to architectural state.
+The self-modifying cases replace a prefetched instruction, span a cache
+line and use a second mapping of the physical code page.
+
+The C program comparison in `scripts/run_core.sh` includes BUS=1. Each
+program ends with WBINVD and HLT. The compiled-program watchdog allows
+30,000 clocks without retirement for the L2 scan and dirty writebacks.
+The ordinary lockstep watchdog stays at 3,000 clocks.

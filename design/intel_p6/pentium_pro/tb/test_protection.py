@@ -48,6 +48,13 @@ def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000, transfe
     if name.startswith("ac_"):
         access = "mov dword ptr ss:[0x6001],eax" if name == "ac_store" else "mov eax,dword ptr ss:[0x6001]"
         put(0x5100, access + "; int 0x30; ud2")
+    if name == "smc_alias":
+        # Store through a second virtual mapping of the executing line.
+        struct.pack_into("<I", mem, 0xa000, 0xb003)
+        for i in range(16):
+            frame = 4 if i == 14 else i
+            struct.pack_into("<I", mem, 0xb000 + 4*i, (frame << 12) | 3)
+        put(0x4080, "mov byte ptr [0xe087],0x43; nop; cmp ebx,1; jne bad; hlt; bad: ud2")
     if name.startswith("mt_split_"):
         struct.pack_into("<I", mem, 0xa000, 0xb003)
         for i in range(16):
@@ -226,6 +233,9 @@ image("smc", "mov byte ptr [0x4007],0x43; nop; cmp ebx,1; jne bad; hlt; bad: ud2
       0x30, "ud2")
 image("smc_split", "mov word ptr [0x401f],0x4343; nop; nop; cmp ebx,2; jne bad; hlt; bad: ud2",
       0x30, "ud2", at=0x4016)
+
+image("smc_alias", "mov eax,0xa000; mov cr3,eax; mov eax,cr0; or eax,0x80000000; "
+      "mov cr0,eax; jmp 0x4080", 0x30, "ud2")
 
 image("cpuid", "xor eax,eax; cpuid; cmp eax,2; jne bad; cmp ebx,0x756e6547; jne bad; "
       "cmp ecx,0x6c65746e; jne bad; cmp edx,0x49656e69; jne bad; mov eax,1; cpuid; "

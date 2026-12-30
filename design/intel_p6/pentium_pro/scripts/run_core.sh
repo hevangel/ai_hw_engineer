@@ -47,12 +47,14 @@ wait $fpp || { cat work/fpp.log; exit 1; }
 grep "PASS" work/fpp.log
 wait $front || { grep "FAIL" work/front.log; exit 1; }
 grep "clocks\|PASS\|mispred" work/front.log
+# Each compiled program ends in WBINVD. Allow the 2048-set scan and
+# writeback of the 64 KiB WALK working set before the final HLT.
 names=$(python tb/bench/images.py work/bench)
-for v in core nobp dec1 inorder nofwd block nol2; do for b in $names; do echo "$v $b"; done; done |
-    xargs -P "${JOBS:-4}" -L1 sh -c 'timeout 300 work/$0/lockstep -l 20 work/bench/$1.bin > work/bench/$1.$0.log || { cat work/bench/$1.$0.log; exit 1; }'
+for v in core nobp dec1 inorder nofwd block nol2 bus; do for b in $names; do echo "$v $b"; done; done |
+    xargs -P "${JOBS:-4}" -L1 sh -c 'timeout 300 work/$0/lockstep -l 20 -stall 30000 work/bench/$1.bin > work/bench/$1.$0.log || { cat work/bench/$1.$0.log; exit 1; }'
 echo "Clocks of the C programs, memory answers after 20 clocks:"
 {
     echo "variant $names"
-    for v in core nobp dec1 inorder nofwd block nol2; do echo "$v $(for b in $names; do grep -o '[0-9]* clocks' work/bench/$b.$v.log | cut -d' ' -f1; done | tr '\n' ' ')"; done
+    for v in core nobp dec1 inorder nofwd block nol2 bus; do echo "$v $(for b in $names; do grep -o '[0-9]* clocks' work/bench/$b.$v.log | cut -d' ' -f1; done | tr '\n' ' ')"; done
 } | awk '{ for (i = 1; i <= NF; i++) printf "%-9s", $i; print "" }'
 echo "PASS: core"

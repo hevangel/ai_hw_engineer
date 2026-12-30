@@ -363,3 +363,40 @@ buffer. Native Yosys reported peak memory of 198, 6,877 and 4,162 MB
 respectively for the transition proofs. The full regression runs these
 sequentially. The tests cover one transition from an arbitrary state.
 Recovery across multiple units remains open.
+
+### Filtering stores to fetched code
+
+The first implementation recorded a bit per physical page index. Writing
+a list node beside code could therefore flush the pipeline on every
+iteration. The revised filter requires a match on both a page index
+and a line index. A trial using only the line index split the WC test's
+single transaction into two because 4000h and 6000h collided. The two
+bitmaps preserve write combining in that test.
+
+The table compares the page filter at a69e3df2 with the combined filter.
+Both runs used the same ten images from GCC 14.2.0, BUS=1, 256 KiB L2,
+and `lockstep -l 20 -stall 30000`. All ten matched Unicorn in both runs.
+Each pair retired the same number of instructions and micro-ops. The
+clocks include the final WBINVD with the full L2 scan and dirty writes.
+The 3,000-clock default watchdog fired during that scan in the first
+run. Only the compiled benchmark commands use the longer timeout.
+These ratios measure simulated clocks. They do not account for changes
+in maximum clock frequency.
+
+| Program | Page filter clocks | Page and line clocks | Speedup |
+| --- | ---: | ---: | ---: |
+| SORT | 274,935 | 183,313 | 1.50 |
+| CRC | 170,020 | 128,052 | 1.33 |
+| LIST | 278,149 | 64,074 | 4.34 |
+| MATRIX | 96,463 | 74,216 | 1.30 |
+| LZ | 179,602 | 109,195 | 1.64 |
+| VM | 270,085 | 165,277 | 1.63 |
+| CALLS | 37,632 | 37,632 | 1.00 |
+| STRING | 208,402 | 177,245 | 1.18 |
+| BITS | 31,030 | 31,030 | 1.00 |
+| WALK | 79,614 | 74,151 | 1.07 |
+| Geometric mean | | | 1.44 |
+
+The combined filter also passed 154 directed programs, including
+self-modification through a virtual alias and across a line boundary.
+Lint and generic synthesis passed for the changed MOB.

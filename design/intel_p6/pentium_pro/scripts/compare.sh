@@ -11,7 +11,7 @@ p5=../../intel_pentium/p5/work/arch_obj/Vtb_arch
 d=work/bench
 names=$(python tb/bench/images.py $d); names=${names% WALK}
 for n in $names; do
-    echo "work/core/lockstep $d/$n.bin > $d/$n.p6log"
+    echo "work/core/lockstep -stall 30000 $d/$n.bin > $d/$n.p6log"
     echo "$k5 $d/$n.bin > $d/$n.k5log"
     echo "$p5 +dir=$d/$n.p5 > $d/$n.p5log 2>&1 || ! grep '^checksum\|timeout' $d/$n.p5log"   # it reports the clocks as a difference
 done | tr '\n' '\0' | xargs -0 -P "${JOBS:-4}" -I{} sh -c 'timeout 300 sh -c "$1"' _ {}

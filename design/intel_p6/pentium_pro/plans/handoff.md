@@ -21,7 +21,7 @@ in the [implementation plan](implementation_plan.md), all measurements are in th
 | 4 Memory order buffer, data cache | Done, inside `p6_mob`; snoop port tested at block level |
 | 5 Fetch, decoders, microcode, core | Done for integer instructions, in twelve stages |
 | 6 `p6_mmu`, `p6_sys` | Paging, and delivery of exceptions, software and hardware interrupts in 32-bit protected mode with IRETD, MOV CR, LGDT, LIDT, LTR, INVLPG, CLI, STI; segment register loads, far transfers, data limit and access checks. CS and system access checks, LDT, call gates, 16-bit gates, virtual-8086 entry and interrupt exit, VME and PVI, TF single stepping, execution breakpoints and data watchpoints |
-| 7 Cache | MTRRs, page cache controls, L2, code write replay and a split-transaction bus in the optional BUS=1 bench |
+| 7 Cache | MTRRs, page cache controls, L2, page and line filtering for code write replay and a split-transaction bus in the optional BUS=1 bench |
 | 8 Monitoring | CPUID, TSC, last branch and exception recording, branch stepping and two programmable counters with four events |
 
 The core runs 16- and 32-bit integer programs in lockstep with Unicorn, also with paging. Last full run: lint, block tests,

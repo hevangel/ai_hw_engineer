@@ -455,3 +455,14 @@ For an ordinary unaligned load subject to #AC, the MOB checks the page
 translations and suppresses the data access. This preserves #PF priority.
 For a load crossing a page boundary with a non-WB or APIC first page,
 the MOB checks the second translation before issuing either device read.
+
+### Self-modifying code
+
+The MOB records fetched physical lines in two 256-bit bitmaps indexed by
+bits 12 through 5 and 19 through 12. A store matching both requests replay
+at the next instruction boundary. Both lines of a split store count.
+A matching fetch in the same clock also counts, and a fetch racing a
+retired store waits for the store to drain. Collisions can still cause
+extra replays when a store matches the page of one fetch and the line
+index of another. Different linear mappings of the same physical line
+always set the same pair of bits.

@@ -169,14 +169,21 @@ module p6_mob
     assign wc_valid = |wc_mask;
     assign sb_empty = sn == 0 && !wc_valid;
 
-    // Conservative record of code pages seen since the last pipeline flush.
-    // Physical page numbers catch aliases. Collisions only cause a replay.
-    // A fetch racing an already retired store must also wait for ownership
+    // Conservative record of fetched physical lines. Require both a page
+    // and a line match: same-page data and equal offsets on other pages
+    // otherwise cause unnecessary replay. Aliases still match both maps.
+    // A fetch racing an already retired store must wait for ownership
     // and the corresponding I-cache invalidation, even on a new page.
-    logic [255:0] fetched;
+    logic [255:0] fetched, fetched_pages;
+    function automatic logic seen_code(input logic [19:5] addr);
+        return fetched_pages[addr[19:12]] && fetched[addr[12:5]];
+    endfunction
     always_ff @(posedge clk) begin
-        if (fetch_v) fetched[fetch_line[19:12]] <= 1;
-        if (!rst_n || fetch_reset) fetched <= 0;
+        if (fetch_v) begin
+            fetched[fetch_line[12:5]] <= 1;
+            fetched_pages[fetch_line[19:12]] <= 1;
+        end
+        if (!rst_n || fetch_reset) begin fetched <= 0; fetched_pages <= 0; end
     end
     always_comb begin
         fetch_wait = wc_valid && wc_pa == fetch_line; code_store = 0;
@@ -185,8 +192,8 @@ module p6_mob
             same_line = sb[e].pa0 == fetch_line || (sb[e].split && sb[e].pa1 == fetch_line);
             if (!(sb[e].v && sb[e].av && sb[e].dtv)) continue;
             if (sb[e].senior) fetch_wait |= same_line;
-            else if ((fetch_v && same_line) || fetched[sb[e].pa0[19:12]] ||
-                     (sb[e].split && fetched[sb[e].pa1[19:12]]))
+            else if ((fetch_v && same_line) || seen_code(sb[e].pa0[19:5]) ||
+                     (sb[e].split && seen_code(sb[e].pa1[19:5])))
                 code_store[sb[e].dtag] = 1;
         end
     end
