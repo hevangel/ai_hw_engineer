@@ -136,7 +136,7 @@ module k7_l1
     try_t                  un;
     logic [63:0]           uh_d;
     pline_t                fl_line, wt_line, wb_last;
-    logic                  wb_v, wb_io, wb_ok, wb_fits, wb_strict, wb_room, wb_open, x_hold, x_v, x_idle, x_go;
+    logic                  wb_v, wb_io, wb_ok, wb_fits, wb_strict, wb_room, wb_open, x_v, x_go;
     comb_t                 wb_kind;
     logic [35:3]           wb_a;
     logic [7:0]            wb_be, x_be;
@@ -177,9 +177,9 @@ module k7_l1
     k7_unc u_unc (.clk, .rst_n, .ls_v(un_v), .ls_i(un_i), .ls_a(un), .ls_strict(un_strict), .keep(un_keep), .took(un_took),
         .h_v(uh_v), .h_st(uh_st), .h_i(uh_i), .h_d(uh_d), .wk_v(u_v), .wk_set(u_set), .wk_mem(u_mem), .wk_a(m_a), .wk_or(m_or),
         .wk_be(u_be), .wk_go(u_go), .wk_done(u_done), .wk_d(u_d), .fl_v, .fl_line, .fl_done, .wb_v(hb_v), .wb_line(hb_line),
-        .wb_empty(wc_empty), .close, .x_hold, .x_v, .x, .x_n, .x_be, .x_d, .x_idle, .x_go, .ur_v, .ur, .ur_ready, .ua_v, .ua_d);
+        .wb_empty(wc_empty), .close, .x_v, .x, .x_n, .x_be, .x_d, .x_go, .ur_v, .ur, .ur_ready, .ua_v, .ua_d);
     k7_wcb u_wcb (.clk, .rst_n, .w_v(wb_v), .w_kind(wb_kind), .w_io(wb_io), .w_a(wb_a), .w_be(wb_be), .w_d(wb_d), .w_ok(wb_ok),
         .w_fits(wb_fits), .close(close || wb_close || wc_close || setting), .h_v(hb_v), .h_line(hb_line), .open(wb_open),
-        .open_line(wb_last), .strict(wb_strict), .empty(wc_empty), .room(wb_room), .mg_v, .mg_a, .mg_be, .mg_d, .mg_done, .x_hold,
-        .x_v, .x, .x_n, .x_be, .x_d, .x_idle, .x_go, .pw_v, .pw, .pw_n, .pw_be, .pw_d, .pw_last, .pw_ready);
+        .open_line(wb_last), .strict(wb_strict), .empty(wc_empty), .room(wb_room), .mg_v, .mg_a, .mg_be, .mg_d, .mg_done,
+        .x_v, .x, .x_n, .x_be, .x_d, .x_go, .pw_v, .pw, .pw_n, .pw_be, .pw_d, .pw_last, .pw_ready);
 endmodule

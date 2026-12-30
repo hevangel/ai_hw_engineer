@@ -224,6 +224,8 @@ module k7_tlb
     logic [SMALL-1:0] f_s;
     logic [7:0]       f_b;
     logic [3:0]       f_f;
+    logic [SMALL-1:0] f_ps;
+    logic [7:0]       f_pb;
     trans_t           f_t;
     far_t             f_e;
     always_comb begin
@@ -247,6 +249,7 @@ module k7_tlb
     end
     // Four parts. The last one uses what the others show
     always_comb if (past) begin
+        f_ps = '0; f_pb = '0;
         if (`F_PART == 0) begin
             assert ((f_s & (f_s - SMALL'(1))) == '0);
             if (f_none) assert (f_s == '0);
@@ -266,10 +269,11 @@ module k7_tlb
             if (f_flush && f_f != '0) assert (f_t.g);
         end
         if (`F_PART == 3) begin                 // what the ports see
-            assume (!f_none || (f_s == '0 && f_b == '0));
-            for (int p = 0; p < P; p++) if (lin[p] == f_a) begin
-                if (f_none) assert (!ok[p]);
-                if (ok[p]) assert ((f_s != '0 || f_b != '0) && (!mode.user || t[p].u));
+            // For the address of the port, as they hold for any: no entry, no translation
+            for (int p = 0; p < P; p++) begin
+                for (int i = 0; i < SMALL; i++) f_ps[i] = s_v[i] && small_hit(s[i], lin[p]);
+                for (int i = 0; i < 8; i++) f_pb[i] = b_v[i] && 3'(i / WAYS) == big_set(lin[p]) && big_hit(b[i], lin[p]);
+                if (ok[p]) assert ((f_ps != '0 || f_pb != '0) && (!mode.user || t[p].u));
             end
         end
     end

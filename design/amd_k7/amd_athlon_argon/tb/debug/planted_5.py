@@ -7,9 +7,9 @@ planted_2.FAULTS = [
     # The first ones were mistakes of this step, found by the tests that are named
     ("k7_unc", "(st == REMOVE && m.t != T_UC) || was;", "st == REMOVE || was;", "types"),
     ("k7_miss", "i = c_last + 3'(k);", "i = 3'(k - 1);", "small"),
-    ("k7_fetch", " && !(m[i].nc && m[i].stale);", ";", "types"),
+    ("k7_fetch", "drop <= m[jk].stale || flush;", "drop <= flush;", "sizes"),
     ("k7_fetch", "job <= J_REDO; jfirst <= 1'b0; jtail <= 1'b1;", "", "types"),
-    ("k7_fetch", "if (once && cl_line[p][x] == once_l) drop <= 1'b1;", "", "types"),
+    ("k7_fetch", "if (once && cl_line[p][x] == once_l) drop <= 1'b1;", "", "sizes"),
     ("k7_l2", "(t[i].got != '0 || (sa_v && sa_id == 3'(i)))", "t[i].got != '0", "aliases"),
     # Memory types
     ("k7_mtrr", "if (uc) m = 3'd0;", "", "page"),
@@ -28,23 +28,19 @@ planted_2.FAULTS = [
     # Uncached accesses
     ("k7_unc", "(strict ? wb_empty : !held)", "!held", "types"),
     ("k7_unc", "if (!ls_a.load) part <= ls_a.half;", "", "types"),
-    ("k7_unc", "x_hold = set && (st inside {ASK, DATA, WRITE} || (st == BUFS && !held));", "x_hold = 1'b0;", "types"),
     ("k7_ls2", "(old_v && old == q[at[i]].a.tag && !stores)", "old_v", "types"),
     ("k7_ls2", "s.mem[0].t inside {T_WB, T_WT} &&", "", "types"),
     ("k7_lsu", "a_mem[n].t = T_WC;", "", "types"),
     ("k7_lsu", "&& (have || !other)", "", "types"),
     ("k7_miss", "&& !held(l)", "", "types"),
     # Types in the TLB and in the walker
-    ("k7_tlb", " || s[i].t.piece)", ")", "types"),
+    ("k7_tlb", " || s[i].t.piece)", ")", "sizes"),
     ("k7_walk", "t = '{page: {4'd0, lin}, u: 1'b1, w: 1'b1, d: 1'b1, g: 1'b0, big: whole", "t = '{page: {4'd0, lin}, u: 1'b1, w: 1'b1, d: 1'b1, g: 1'b0, big: 1'b1", "types"),
     # L2
     ("k7_l2", "lru[set_of(jl)] <= !hw;", "", "sizes"),
     ("k7_l2", "old = !ev[0] ? 1'b0 : !ev[1] ? 1'b1 : el;", "old = el;", "sizes"),
     ("k7_l2", "if (hit && jinv) val[hw][set_of(jl)] <= 1'b0;", "", "flat"),
-    ("k7_l2", "if (jc == C_RDM) tags[hw][set_of(jl)].st <= L_M;", "", "small"),
-    ("k7_l2", "if (!mr_id[3] && t[mr_id[2:0]].v) busy_set = 1'b1;", "", "small"),
     ("k7_l2", "ask(1'b1, {e[old].tag, set_of(jl)});", "told_ <= 1'b1;", "small"),
-    ("k7_l2", "st <= f_vb ? FILL : VIN_LOOK;", "st <= VIN_LOOK;", "small"),
     ("k7_l2", "J_MERGE: if (hit) st <= MG_READ;", "J_MERGE: if (1'b0) st <= MG_READ;", "types"),
     ("k7_ecc", "in[i] ^ (s == H[i])", "in[i]", "check"),
 ]

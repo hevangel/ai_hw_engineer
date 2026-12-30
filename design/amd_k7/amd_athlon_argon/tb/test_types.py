@@ -40,6 +40,15 @@ def test_registers(rng, count):
         write(a, 0)
     for a in (0xFE, 0x1FF, 0x210, 0x251, 0x25A, 0x267, 0x270, 0x276, 0x278, 0xC0010011, 0xC001001B, 0x40000200):
         write(a, 0)
+    for a in FIXED:                                     # RdMem and WrMem can be seen only if SYSCFG says so, and are kept
+        for on in (1, 0, 1):
+            write(0xC0010010, on << 19)
+            write(a, 0x1E161E061E0E061E if on else 0x0604050600010406)
+            write(a, (1 << 64) - 1)                     # refused; shows what is there
+        write(0xC0010010, 0)
+        write(a, (1 << 64) - 1)
+        write(0xC0010010, 1 << 19)
+        write(a, (1 << 64) - 1)
     for _ in range(count):
         a = rng.choice(known)
         write(a, rng.getrandbits(64) & rng.choice((0x0707070707070707, 0x1F1F1F1F1F1F1F1F, 0xFFFFFFFFF, -1 & (1 << 64) - 1, 7 << 18, 0xFFF800)) &
@@ -165,17 +174,20 @@ def check(lines, stores, model, what):
     want = []
     for a, be, d, io in model.out:
         for name, x, mask in commands(a, be):
+            first = len(want)
             for q in range(8):
                 b = {"QWs": 255 if mask >> q & 1 else 0, "Bytes": mask if x >> 3 & 7 == q else 0,
                      "LWs": (15 * (mask >> 2 * (q & 3) & 1) | 240 * (mask >> 2 * (q & 3) + 1 & 1)) if x >> 5 & 1 == q >> 2 else 0}[name]
                 if b:
-                    want.append((name, x, mask, q, b, sum(d[8 * q + i] << 8 * i for i in range(8) if b >> i & 1), io))
+                    want.append((name, x, mask, q, b, sum(d[8 * q + i] << 8 * i for i in range(8) if b >> i & 1), io, 0))
+            want[-1] = want[-1][:7] + (1,)                              # its last quadword
+            assert len(want) > first
     got = []
     for x in out:
         if x[0] == "P":
             b = int(x[6], 16)
             data = int(x[7], 16) & sum(255 << 8 * i for i in range(8) if b >> i & 1)
-            got.append((("Bytes", "LWs", "QWs")[int(x[2])], int(x[3], 16), int(x[4], 16), int(x[5]), b, data, int(x[9])))
+            got.append((("Bytes", "LWs", "QWs")[int(x[2])], int(x[3], 16), int(x[4], 16), int(x[5]), b, data, int(x[9]), int(x[8])))
     for i, (g, w) in enumerate(zip(got + [None], want + [None])):
         assert g == w, "%s: transfer %d: %s, expected %s\n%s" % (what, i, g, w, "\n".join(lines))
     return len(got)
@@ -245,7 +257,15 @@ def test_combine(rng, count):
                 lines.append("C")
                 s.append(None)
         n += check(lines, s, Model(), "random")
-    print("PASS: combine, %d cases of table 9, %d quadwords of random stores" % (len(cases) + 17, n))
+    # What closes a buffer by itself does so at once, not only when the next store comes
+    for name, stores, soon in (("last byte of a WT quadword", ["S 2 0 1000 80 0"], True), ("another byte of it", ["S 2 0 1000 40 0"], False),
+                               ("a full WC line", ["S 1 0 %x ff 0" % (0x1000 + 8 * i) for i in range(8)], True), ("UC", ["S 0 0 1000 1 0"], True)):
+        out = simulate(["R"] + stores + ["N 40"])
+        wait = next(int(x[1]) for x in out if x[0] == "P") - max(int(x[1]) for x in out if x[0] == "S")
+        assert (wait <= 4) == soon, "%s: closed after %d clocks" % (name, wait)
+    out = simulate(["R"] + ["S 1 0 %x ff 0" % (0x1000 + 8 * i) for i in range(7)] + ["N 200"])
+    assert not any(x[0] == "P" for x in out), "WC waits for more"
+    print("PASS: combine, %d cases of table 9, %d quadwords of random stores" % (len(cases) + 17 + 5, n))
 
 
 def test_commands(rng, count):

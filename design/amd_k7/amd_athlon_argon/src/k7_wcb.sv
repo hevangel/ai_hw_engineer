@@ -26,13 +26,13 @@ module k7_wcb
     output logic [7:0]        mg_be,
     output logic [63:0]       mg_d,
     input  logic              mg_done,
-    // Writes of the unit for uncached accesses. `x_hold`: nothing else begins; `x_idle`: nothing is on its way
-    input  logic              x_hold, x_v,
+    // Writes of the unit for uncached accesses, between two commands
+    input  logic              x_v,
     input  part_t             x,
     input  logic [2:0]        x_n,
     input  logic [7:0]        x_be,
     input  logic [63:0]       x_d,
-    output logic              x_idle, x_go,
+    output logic              x_go,
     // To the system: a command stays until its last quadword is taken
     output logic              pw_v,
     output part_t             pw,
@@ -106,8 +106,7 @@ module k7_wcb
         pw_be   = h.be[8 * q +: 8];
         pw_d    = hd[64 * q +: 64];
         pw_last = (left & own & ~(8'd1 << q)) == '0;
-        go      = n != 3'd0 && h.closed && (h.k != B_WT || merged) && (mid || !x_hold);
-        x_idle  = !mid;
+        go      = n != 3'd0 && h.closed && (h.k != B_WT || merged);
         x_go    = x_v && !mid && pw_ready;
         pw_v    = go;
         if (x_v && !mid) begin pw_v = 1'b1; pw = x; pw_n = x_n; pw_be = x_be; pw_d = x_d; pw_last = 1'b1; end
@@ -138,11 +137,16 @@ module k7_wcb
     end
 
 `ifdef FORMAL
-    // One arbitrary byte, and the last store to it: it leaves once for each buffer that has it, and the last time with its value
+`ifndef F_PART
+`define F_PART 0
+`endif
+    // One arbitrary byte of quadword F_PART, and the last store to it: it leaves once for each buffer that has it, and the last time with its value
     logic past;
     initial past = 1'b0;
     always_ff @(posedge clk) past <= 1'b1;
     logic [35:0] f_a;
+    logic [32:0] f_r;
+    assign f_a = {f_r[32:3], 3'(`F_PART), f_r[2:0]};
     logic [7:0]  f_d;                           // what memory gets
     logic        f_wait;                        // written, and memory does not have it yet
     logic        f_out;                         // the byte leaves in this clock
@@ -160,7 +164,7 @@ module k7_wcb
         f_val = pw_d[8 * f_a[2:0] +: 8];
     end
     always_ff @(posedge clk) begin
-        if (!rst_n) begin f_a <= {w_a, x_n}; f_wait <= 1'b0; end
+        if (!rst_n) begin f_r <= {w_a[35:6], x_n}; f_wait <= 1'b0; end
         else if (f_in) begin f_wait <= 1'b1; f_d <= w_d[8 * f_a[2:0] +: 8]; end
         else if (f_out && f_last) f_wait <= 1'b0;
     end

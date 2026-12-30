@@ -31,12 +31,12 @@ module k7_unc
     input  pline_t [3:0]      wb_line,
     input  logic              wb_empty,
     output logic              close,
-    output logic              x_hold, x_v,
+    output logic              x_v,
     output part_t             x,
     output logic [2:0]        x_n,
     output logic [7:0]        x_be,
     output logic [63:0]       x_d,
-    input  logic              x_idle, x_go,
+    input  logic              x_go,
     // System: one read at a time
     output logic              ur_v,
     output part_t             ur,
@@ -72,7 +72,6 @@ module k7_unc
         ur_v = st == ASK;
         ur   = part_of(at, b, !m.rd);
         close = st == BUFS && (strict || held);
-        x_hold = set && (st inside {ASK, DATA, WRITE} || (st == BUFS && !held));
         x_v  = st == WRITE;
         x    = part_of(at, b, !m.wr);
         x_n  = at[5:3]; x_be = b; x_d = low | a.sd;
@@ -99,7 +98,7 @@ module k7_unc
             // UC of an MTRR: nobody has the line. OPT table 15
             REMOVE: if (m.t == T_UC) st <= BUFS;
                     else begin was <= 1'b1; if (fl_done) st <= store ? HOLD : BUFS; end
-            BUFS: if ((strict ? wb_empty : !held) && (!set || x_idle)) st <= ASK;
+            BUFS: if (strict ? wb_empty : !held) st <= ASK;
             ASK: if (ur_ready) st <= DATA;
             DATA: if (ua_v) begin
                 low <= ua_d;

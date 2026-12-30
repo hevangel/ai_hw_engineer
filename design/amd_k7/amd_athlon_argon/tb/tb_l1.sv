@@ -88,7 +88,7 @@ module tb_l1
     input  logic [29:0]       sp_line,
     output logic              sp_done, sp_hit, sp_data,
     output logic [SEEN-1:0]   seen,
-    output logic [9:0]        bad                   // rules of the specification that are broken
+    output logic [10:0]       bad                   // rules of the specification that are broken
 );
     cmd_t        cmd;
     pmode_t      mode;
@@ -123,7 +123,7 @@ module tb_l1
     assign {ur_cmd, ur_a, ur_mask, ur_io} = ur;
     assign {pw_cmd, pw_a, pw_mask, pw_io} = pw;
     assign ur_strict = u_mem.u_l1.u_unc.strict;
-    assign pw_walk = u_mem.u_l1.u_wcb.x_v && u_mem.u_l1.u_wcb.x_idle;
+    assign pw_walk = u_mem.u_l1.u_wcb.x_v && !u_mem.u_l1.u_wcb.mid;
     assign pw_one  = !pw_walk && u_mem.u_l1.u_wcb.h.k == B_ONE;
 
     // Static RAMs with a clock of their own. A wrong bit is wrong only in this read
@@ -190,6 +190,17 @@ module tb_l1
 `define WB u_mem.u_l1.u_wcb
 `define TG u_mem.u_l1.u_lsu.u_dc.u_tags
 `define DC u_mem.u_l1.u_lsu.u_dc
+    // The requests to the L2 take turns: how many of others went while this one could have gone, too
+    logic [7:0]      could;
+    logic [7:0][3:0] passed;
+    always_comb for (int i = 0; i < 8; i++) begin
+        pline_t l;
+        l = i > 5 ? `MU.im_line[i[0]] : `MU.m[i[2:0]].line;
+        could[i] = (i > 5 ? `MU.im_v[i[0]] && `MU.is[i[0]] == `MU.G_ASK : `MU.m[i[2:0]].v && `MU.m[i[2:0]].s == `MU.M_ASK) && !`MU.waits(l) && !`MU.held(l);
+    end
+    always_ff @(posedge clk) for (int i = 0; i < 8; i++)
+        if (!rst_n || !could[i] || (`MU.mr_v && `MU.mr_ready && `MU.mr_id == 4'(i))) passed[i] <= '0;
+        else if (`MU.mr_v && `MU.mr_ready && !`MU.mr_id[3]) passed[i] <= passed[i] + 4'd1;
     logic [5:0] hold;
     logic [7:0] late, slow;                     // clocks that the oldest access has waited for a port; slow: also a store without urgency
     logic       waits, needed;
@@ -284,8 +295,16 @@ module tb_l1
         bad[9] = late > 8'd24 || slow > 8'd128;       // a store without urgency goes last (A31): 35 clocks seen; the rest waits 12 at most
         bad[4] = `FE.cl_n > 5'd16;
         bad[5] = `L2.count > 6'd32;
+        bad[10] = 1'b0;
+        // A miss buffer of L1 asks again only when the L2 has finished with it
+        if (`LL.mr_v && `LL.mr_ready && !`LL.mr_id[3] && `LL.t[`LL.mr_id[2:0]].v) bad[10] = 1'b1;
+        // Strong order: no store gets into the D-cache while one that is not write-combining is on its way to memory
+        for (int n = 0; n < 2; n++) for (int i = 0; i < 4; i++)
+            if (`LS.w_here[n] && `LS.wrote[n] && `LS.c_mem[n].t == T_WB && `WB.h_v[i] && `WB.b[i].k != B_WC) bad[10] = 1'b1;
+        for (int i = 0; i < 8; i++) if (passed[i] > 4'd8) bad[10] = 1'b1;
         // What the proofs assume: one line alone uses the D-cache, and it is not there before it comes
         bad[6] = `DC.line.v && (`DC.in[0].v || `DC.in[1].v);
+        bad[6] = bad[6] || (`DC.in[1].v && `DC.in[1].wr && `DC.in[1].thru);                               // write-through: port 0 only
         if (`DC.line.v && `DC.line.op == L_FILL) begin
             bad[6] = bad[6] || !(`DC.line.st inside {L_S, L_E, L_O, L_M});
             for (int w = 0; w < 2; w++) for (int c = 0; c < 8; c++)

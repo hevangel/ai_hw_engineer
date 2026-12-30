@@ -104,6 +104,7 @@ module k7_dcache
         assume (rst_n == past);                 // tb_l1.sv checks the rest
         assume (set[0][5:1] == '0 && set[1][5:1] == '0);                // see k7_tags.sv
         assume (!lv || (!in[0].v && !in[1].v));
+        assume (!(in[1].v && in[1].wr && in[1].thru));                  // write-through: port 0 only
         assume (!(lv && line.op == L_FILL) || (line.st != L_I && line.st <= L_M && !hit[0]));
     end
     always_ff @(posedge clk) begin

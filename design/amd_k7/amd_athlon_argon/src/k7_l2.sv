@@ -158,7 +158,6 @@ module k7_l2
             if (t[i].fill && !t[i].up && t[i].got == '1) begin fv = 1'b1; ft = 3'(i); end
         end
         if (!on) busy_set = 1'b0;
-        if (!mr_id[3] && t[mr_id[2:0]].v) busy_set = 1'b1;              // its line is not written here yet
         // L1 can give back a line as soon as it has it. Here it must be written first
         for (int i = 0; i < 8; i++) if (t[i].v && t[i].fill && t[i].line == vb_line) begin f_vb = 1'b1; if (v_ok) ft = 3'(i); end
         if (st inside {FILL, FILL_END}) ft = ji[2:0];

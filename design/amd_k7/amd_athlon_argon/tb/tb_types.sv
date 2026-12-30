@@ -38,6 +38,6 @@ module tb_types
     assign {pw_cmd, pw_a, pw_mask, pw_io} = pw;
     k7_mtrr #(.N(1)) u_mtrr (.clk, .rst_n, .cd, .we, .a, .d, .q, .known, .bad, .changed(), .page, .pat, .flat, .four, .mem, .whole);
     k7_wcb u_wcb (.clk, .rst_n, .w_v, .w_kind(comb_t'(w_kind)), .w_io, .w_a, .w_be, .w_d, .w_ok, .w_fits(), .close, .h_v(), .h_line(),
-        .open, .open_line(), .strict, .empty, .room(), .mg_v, .mg_a(), .mg_be(), .mg_d(), .mg_done, .x_hold(1'b0), .x_v(1'b0),
-        .x('0), .x_n('0), .x_be('0), .x_d('0), .x_idle(), .x_go(), .pw_v, .pw, .pw_n, .pw_be, .pw_d, .pw_last, .pw_ready);
+        .open, .open_line(), .strict, .empty, .room(), .mg_v, .mg_a(), .mg_be(), .mg_d(), .mg_done, .x_v(1'b0),
+        .x('0), .x_n('0), .x_be('0), .x_d('0), .x_go(), .pw_v, .pw, .pw_n, .pw_be, .pw_d, .pw_last, .pw_ready);
 endmodule

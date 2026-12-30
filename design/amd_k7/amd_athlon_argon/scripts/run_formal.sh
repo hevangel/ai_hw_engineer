@@ -27,7 +27,7 @@ I="-verify -tempinduct -prove-asserts -seq 1 -maxsteps 1"
     echo "dcache-cover|k7_dcache -D F_SMALL|$L src/k7_dcache.sv|cover|-seq 5 -prove cov 0 -falsify"
     echo "ecc|k7_ecc|src/k7_ecc.sv|prove|-verify -prove-asserts"
     echo "ecc-cover|k7_ecc|src/k7_ecc.sv|cover|-prove cov 0 -falsify"
-    echo "wcb|k7_wcb|src/k7_wcb.sv|prove|$I"
+    for i in {0..7}; do echo "wcb-$i|k7_wcb -D F_PART=$i|src/k7_wcb.sv|prove|$I"; done
     echo "wcb-cover|k7_wcb|src/k7_wcb.sv|cover|-seq 9 -prove cov 0 -falsify"
     for m in k7_ffile k7_icu k7_isched; do echo "$m-cover|$m -D F_SMALL|src/$m.sv|cover|-seq 9 -prove cov 0 -falsify"; done
 } | grep -E "${PART:-.}" | xargs -P "$JOBS" -d '\n' -I{} bash -c 'IFS="|" read -r -a a <<< "{}"; prove "${a[@]}"'

@@ -482,7 +482,11 @@ class Builder(tc.Builder):
             return (b"" if self.d else b"\x67") + bytes([0x0F, op, m]) + rng.randbytes(1)
         if rng.random() < 0.12:                             # MOVD and MOVQ, the only ones that tb_fpu.sv knows
             m = 0x40 | rng.randrange(3) << 3 | rng.choice([0, 1, 2, 3, 5, 6, 7])
-            return (b"" if self.d else b"\x67") + bytes([0x0F, rng.choice([0x6E, 0x6F, 0x6F, 0x7E, 0x7F, 0x7F, 0xE7, 0xE7]), m]) + rng.randbytes(1)
+            at = b"" if self.d else b"\x67"
+            d = rng.randbytes(1)
+            if rng.random() < 0.15:                         # a store, and at once a load of the same bytes
+                return at + bytes([0x0F, 0x7F, m]) + d + at + bytes([0x0F, rng.choice([0x6E, 0x6F, 0x6F]), m]) + d
+            return at + bytes([0x0F, rng.choice([0x6E, 0x6F, 0x6F, 0x7E, 0x7F, 0x7F, 0xE7, 0xE7]), m]) + d
         return super().unit()
 
     def late(self, token, what):
@@ -558,7 +562,7 @@ class Tables:
 def paged(rng, modes, extra, typed=False):
     """A program with page tables: code, data around one address with synonyms, and perhaps large pages everywhere else."""
     high = 24 if modes & PAE and rng.random() < 0.5 else 20
-    frames = rng.sample(range(16, 1 << high), 64)
+    frames = rng.sample(range(16, (1 << high) - 0x800), 64)             # TOP_MEM can not include the last 8 MB
     frames[:2] = [f & 0xFFFFF | 16 for f in frames[:2]]
     if typed:                                               # some below 1 MB, where the fixed ranges are
         frames[2:] = [rng.randrange(16, 256) if rng.random() < 0.2 else f for f in frames[2:]]
@@ -586,7 +590,7 @@ def paged(rng, modes, extra, typed=False):
         if background:
             for lin in range(0, 1 << 32, 1 << t.big):
                 if rng.random() < 0.8:
-                    f = rng.randrange(1 << high - (t.big - 12)) << t.big
+                    f = rng.randrange((1 << high) - 0x800 >> t.big - 12) << t.big
                     if rng.random() < 0.01:
                         f |= 1 << rng.randrange(13, t.big - 1)
                     t.mem[t.pde(top, lin)] = f | PS | bits() | rng.choice([P | W | U] * 6 + [P | U, P | W]) | t.bits(True)
@@ -1101,19 +1105,21 @@ def test_sizes(rng, count):
     many = jumps([a, b, c], 3)[0]
     assert many == [a, b, c] * 3, "I-cache, three lines in two ways: %s" % many
     # L2: 512 KB, two ways of 256 KB, the line used least recently goes. What it does not have comes from the system
-    def second_level(ranges, rounds, flags=0):
+    def second_level(ranges, rounds, flags=0, gone=None, then=()):
         """Loops through (first address, lines). Returns the lines that the system was asked for in each round."""
         code = b"\x31\xc0"
-        for x, n in ranges * rounds:                    # MOV EBX, x; ADD EBX, EAX, which is zero; MOV ECX, n; L: MOV EAX, [EBX]; ADD EBX, 64; DEC ECX; JNZ L
+        for i, (x, n) in enumerate(ranges * rounds + list(then)):                    # MOV EBX, x; ADD EBX, EAX, which is zero; MOV ECX, n; L: MOV EAX, [EBX]; ADD EBX, 64; DEC ECX; JNZ L
+            if gone and i == len(ranges) * rounds:          # MOV EBX, gone; ADD EBX, EAX; MOVNTQ [EBX], MM0
+                code += b"\xbb" + gone.to_bytes(4, "little") + b"\x01\xc3\x0f\xe7\x03"
             code += b"\xbb" + x.to_bytes(4, "little") + b"\x01\xc3\xb9" + n.to_bytes(4, "little") + bytes.fromhex("8b0383c3404975f8")
         nonlocal cases
         cases += 1
         p = Program(M32 | TRACE | CALM | flags, 0x40000, 1)
         p.memory = [(0x40000, code + UD)]
-        p.zero = sorted({i for x, n in ranges for i in range(x >> 12, x + 64 * n + 4095 >> 12)})
+        p.zero = sorted({i for x, n in ranges + list(then) for i in range(x >> 12, x + 64 * n + 4095 >> 12)})
         out = simulate([p])[0]
         assert out.error is None and out.traps[-1][0] == 1, (out.error, out.traps)
-        return [e[4] for e in out.events if e[0] == "Y" and e[2] < 6 and any(x <= e[4] < x + 64 * n for x, n in ranges)]        # not wrong paths
+        return [e[4] for e in out.events if e[0] == "Y" and e[2] < 6 and any(x <= e[4] < x + 64 * n for x, n in ranges + list(then))]        # not wrong paths
     line = lambda x, n: [x + 64 * i for i in range(n)]
     a, b, c = 0x201000, 0x241000, 0x281000                  # the code is in sets 0 to 7, these begin in set 64
     x, y = a + 0x8000, a + 0x10000                          # the same place in L1, another one here
@@ -1121,6 +1127,8 @@ def test_sizes(rng, count):
     assert second_level(each(a, b, x, y, a, c, a, b), 1) == [a, b, x, y, c, b], "L2, replacement"
     assert second_level(each(a, b, a, c, a), 1) == [a, b, c, a], "L2: it does not see what L1 has, and takes it away"
     some = lambda *x: [y for z in x for y in line(z, 600)]
+    # MOVNTQ removes a line. The next one goes to its place, although the other way was used longer ago
+    assert second_level(each(a, b), 1, gone=b, then=each(c, x, y, a)) == [a, b, c, x, y], "L2, an empty way"
     assert second_level([(a, 600), (b, 600)], 3) == some(a, b), "L2, two ways"
     assert second_level([(a, 600), (b, 600), (c, 600)], 2) == some(a, b, c) * 2, "L2, three lines in two ways"
     assert second_level([(a, 1536)], 2, L2_OFF) == line(a, 1536) * 2, "L2 off"
@@ -1176,6 +1184,32 @@ def test_sizes(rng, count):
             code += insn + (0x400000).to_bytes(4, "little")
             r = run(code + UD, modes, zero=[0x400], change=clean, end=6)[2]
             assert r.traps == [(6, 0x40000 + len(code) - 6, 0x400000, 2)], "an entry that has gone: %s" % r.traps
+
+    # A large page of two memory types has entries for 4 KB. INVLPG for one of its addresses has to remove them all
+    def mixed(p):
+        p.types.update({0x200: 0x1010000 | 4, 0x201: 0xFFFFFF000 | 0x800})
+    two = [0x1000000, 0x1001000]
+    for modes in (PG | PSE, PG | PAE):
+        code = loads(two * 2) + b"\x0f\x01\x3d" + two[0].to_bytes(4, "little") + loads(two) + UD
+        t = [x[2] for x in run(code, modes, True, zero=[0x1000, 0x1001], change=mixed)[1] if x[0] == 0]
+        assert t == two * 2, "INVLPG in a large page of two types, modes %d: %s" % (modes, [hex(x) for x in t])
+
+    # Code that is not cacheable, and a store to it whose address becomes known at any clock around the read of the line
+    programs = []
+    for kind in (0, 1):
+        for coarse in range(24):                            # so many times five clocks, and one
+            for fine in range(5):
+                p = Program(M32 | CALM, 0x40000, 1 + fine)
+                p.types.update({0x200: 0x210000 | kind, 0x201: 0xFFFFFF000 | 0x800})
+                code = b"\x31\xc0\x31\xc9\xbb" + (0x210000 - fine).to_bytes(4, "little") + b"\x6b\xdb\x01" * coarse + b"\x43" * fine
+                code += b"\xc6\x03\x41\xe9"                  # MOV BYTE [EBX], 41h: INC EAX becomes INC ECX
+                code += (0x210000 - 0x40000 - len(code) - 4).to_bytes(4, "little")
+                p.memory = [(0x40000, code), (0x210000, b"\x40" + UD)]
+                programs.append(p)
+    for i, r in enumerate(simulate(programs)):
+        assert r.error is None and r.traps[-1][0] == 1, (i, r.error, r.traps)
+        assert r.states[-1][2:4] == (0, 1), "old code from a line that is not cacheable, delay %d: %s" % (i, r.states[-1])
+    cases += len(programs)
     print("PASS: sizes, %d cases" % cases)
 
 
