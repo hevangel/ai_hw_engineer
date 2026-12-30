@@ -268,6 +268,7 @@ EV6 tables 4-19 to 4-24. **Probe**, four transfers; **data command**, two transf
 - A probe looks in the victim buffers, too. If WrVictimBlk has been sent, VS says so and the system resolves the race (EV6 table 4-33). If not, the buffer behaves like a cache line,
   and the victim is dropped if the probe leaves it clean or invalid (A52).
 - No request is sent for a line in a victim buffer (EV6 table 4-34).
+- A request for the right to write is not taken back if a probe makes the line E before it is sent. The answer changes nothing then.
 - An answer precedes a probe if its second quadword comes no later than the last transfer of the probe; the probe then waits for the line. In all other cases the probe goes first, and the
   system sends an answer that depends on it only after the response (EV6 table 4-34).
 - Masked writes are sent in order. An uncached read, and every WB store behind a write that is not WC, waits until the system has fetched the data (A58).

@@ -224,8 +224,11 @@ module tb_l1
     always_comb for (int i = 0; i < 8; i++) arch[i] = file[i];
     assign temp = file[8];
 
-    // Now and then all TLBs are emptied. With the small L2 one instruction can need more than 1024 clocks for its walks
-`ifdef L2_SMALL
+    // Now and then all TLBs are emptied. With the small L2 or tables behind a slow bus one instruction can need more than 1024 clocks
+    // for its walks
+`ifdef BUS
+    localparam int EMPTY = 16383;
+`elsif L2_SMALL
     localparam int EMPTY = 8191;
 `else
     localparam int EMPTY = 1023;

@@ -175,7 +175,8 @@ struct Sys {
         }
         if (op >= 16) {
             int k = K(c.line);
-            if (op == 29 && (k == M || k == E)) fail("asks for the right to write %llx, which it has", c.line);
+            // E: a probe with next state E came after the store had asked
+            if (op == 29 && k == M) fail("asks for the right to write %llx, which it has", c.line);
             if (op != 29 && (k == M || k == O)) fail("asks for line %llx, which it has", c.line);
             if (c.pa >> 34) fail("block command with PA[34]");
         }
