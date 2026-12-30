@@ -52,6 +52,20 @@ def check(panel):
             panel.control(dict(action="MULTIPLIER", card=index)) + ["RUN 11"]
         )
         assert s["cycles"] == 11 and product(s) == a * b, (index, a, b, s)
+    deck = panel.control(dict(action="MULTIPLIER_DECK"))
+    s = panel.runner.act(deck + ["RUN 94"])
+    assert not s["products"] and not s["fault"]
+    s = panel.runner.act("RUN 1")
+    assert s["products"] == ["0"] and s["reader"]["done"] == 1
+    for _ in range(8):
+        s = panel.runner.act("RUN 1024")
+    assert s["halted"] and not s["fault"] and s["cycles"] == 85 * 95
+    assert s["products"] == [str(a * b) for a, b in cards]
+    assert product(s) == minus**2
+    assert not panel.runner.act(["RESET"])["products"]
+    for cmd in ("PUT 24 10600000000", "PUT 24 8208100001", "PUT 12 10000000000"):
+        assert panel.runner.act(patch("PUNCH") + [cmd, "RUN 2"])["fault"]
+    print("ENIAC §2.3 continuous deck matched all 85 paired output cards")
     # After the first nine of card 82, each 9 × 9 yields 8 tens and 1 unit.
     s = panel.runner.act(panel.control(dict(action="MULTIPLIER", card=82)) + ["RUN 1"])
     assert s["memory"][11:15] == ["8", "8888888880", "0", "1111111111"]
@@ -235,3 +249,101 @@ def check(panel):
     )
     assert s["halted"] and signed(s, 20) == 125000000
     print("ENIAC §2.5 division, roots, residuals, rounding, faults and chaining passed")
+
+    def reader(deck, stages="READ\nUNLOAD", passes=1):
+        return panel.control(
+            dict(
+                action="PATCH",
+                stages=stages,
+                hopper=deck,
+                passes=passes,
+                card21=-17,
+                card22=25,
+            )
+        )
+
+    cards = []
+    for n in range(8):
+        fields = ["-"] * 8
+        fields[2 * (n % 4) : 2 * (n % 4) + 2] = [
+            "-9999999999" if n >= 4 else "9999999999"
+        ] * 2
+        cards.append(" ".join(fields))
+    panel.runner.act(reader("\n".join(cards), passes=8))
+    for n in range(8):
+        expected = ["0"] * 8
+        k = 2 * (n % 4)
+        expected[k : k + 2] = ["10000000001" if n >= 4 else "9999999999"] * 2
+        s = panel.runner.act("RUN 80")
+        assert s["reader"]["groups"] == expected and s["reader"]["done"] == n + 1
+        s = panel.runner.act("RUN 8")
+        assert s["memory"][1:9] == expected and not s["fault"]
+    assert s["cycles"] == 704 and s["halted"]
+    card = "1234567890 -1 0 3 4 5 6 -9876543210"
+    s = panel.runner.act(
+        reader(card, "READ\nA A 2,3 1\nB S 2 1\nH A 20 1\nJ A 1 1\nK A 1 1")
+        + ["RUN 100"]
+    )
+    assert (
+        s["memory"][1:4] == ["8", "1234567891", "1234567890"]
+        and s["memory"][20] == "10123456790"
+    )
+    for bad in ["PUT 672 3", "PUT 673 401", "PUT 672 800", "PUT 7472 0", "PUT 663 56"]:
+        assert panel.runner.act(reader(card) + [bad, "RUN 90"])["fault"]
+    for stages in ("READ\nREAD", "UNLOAD", "A A 1 1"):
+        assert panel.runner.act(reader(card, stages) + ["RUN 180"])["fault"]
+    for invalid in ("", "1 2", "0 " * 7 + "10000000000", (card + "\n") * 9):
+        try:
+            reader(invalid)
+        except ValueError:
+            continue
+        raise AssertionError(invalid)
+    print("ENIAC §2.6 eight cards, signed groups, J/K and reader faults passed")
+
+    def printer(mask=65535, links=0x552A, passes=1):
+        return panel.control(
+            dict(
+                action="PATCH",
+                stages="PRINT",
+                passes=passes,
+                card21=0,
+                card22=0,
+                printMask=mask,
+                coupling=links,
+            )
+        )
+
+    def punched_field(n, width):
+        holes = [1 << int(d) for d in str(abs(n)).zfill(width)]
+        if n < 0:
+            holes[0] |= 1024
+        return holes
+
+    fields = [-1234500000, 987654321, -1, 54321, 9999999999, -987654321, 0, -9999999999]
+    presets = [f"PUT {i} {int(v<0)}{v%10**10:010d}" for i, v in enumerate(fields, 13)]
+    expected = sum(
+        (punched_field(v, 5 if i == 16 else 10) for i, v in enumerate(fields, 13)), []
+    )
+    s = panel.runner.act(printer(passes=12) + presets + ["RUN 79"])
+    assert (
+        not s["printed"]
+        and s["partialCard"] == [0] + punched_field(1, 5)[1:] + expected
+    )
+    s = panel.runner.act("RUN 881")
+    assert s["halted"] and not s["fault"] and s["cycles"] == 960
+    assert s["printed"] == [punched_field(i, 5) + expected for i in range(1, 13)]
+    s = panel.runner.act(printer(mask=2) + presets + ["RUN 80"])
+    assert s["printed"] == [[0] * 5 + punched_field(-12345, 5) + [0] * 70]
+    s = panel.runner.act(printer(mask=6, links=0) + ["PUT 13 19999999999", "RUN 80"])
+    assert s["printed"] == [[0] * 5 + punched_field(-1, 5) * 2 + [0] * 65]
+    # Coupling three groups carries the correction through ten trailing zeroes.
+    s = panel.runner.act(
+        printer(mask=14, links=6) + ["PUT 13 19999900000", "PUT 14 0", "RUN 80"]
+    )
+    assert s["printed"] == [[0] * 5 + punched_field(-(10**10), 15) + [0] * 60]
+    assert not panel.runner.act("RESET")["printed"]
+    for cmd in ("PUT 24 10380000000", "PUT 24 10700000000"):
+        assert panel.runner.act(printer() + [cmd, "RUN 1"])["fault"]
+    print(
+        "ENIAC PX-12 printer groups, coupling, minus punches and 12 consecutive cards passed"
+    )

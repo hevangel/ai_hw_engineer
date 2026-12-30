@@ -87,10 +87,58 @@ Open **Divider and square rooter** and press **Load problem**. This clears the b
 
 The editor accepts `DIV 10 RO` and `ROOT 10 NRO` as stages. Accumulator 3 supplies the numerator or radicand, and 5 supplies the divisor. Enter fractions in billionths. The magnitude of the numerator must be less than the divisor magnitude, which must be less than one. The quotient goes to 2, twice the root to 5 and the unsigned residual before rounding to 3.
 
+## Compare a full deck of products
+
+![ENIAC after the 85-card multiplier run, showing the signed output tray and paired product accumulators](assets/multiplier-deck.jpg)
+
+Choose **Load 85 multiplier cards**, then **Run**. The second method in [§2.3, printed page 9](https://bitsavers.trailing-edge.com/pdf/univOfPennsylvania/eniac/ENIAC_Operating_Manual_Jun46.pdf#page=12) calls for recording each product and comparing it with a reference deck. The tray shows the newest card first. Scroll down to inspect earlier results. Cards 83 and 84 should agree because only the order of the two factors changes. Card 85 uses two negative factors and gives 79,012,345,680,987,654,321.
+
+The fixed wiring for all 85 passes is
+
+```text
+READ
+A R 9 1
+B R 10 1
+MUL
+PUNCH
+```
+
+For a small example put `12 -3 - - - - - -` in the hopper, enter this wiring under **Wire the program**, set Passes to 1 and select **Connect and clear**. Each R replaces a factor. After **Run**, the output tray should show −36. PUNCH sends the signed high word first and then the ten low digits. The browser keeps all twenty digits exact.
+
+## Read an 80-column card
+
+![Eighth diagnostic card with minus punches over the leading nines of groups G and H](assets/reader.jpg)
+
+Open **Card reader and constant transmitter**, choose **Load §2.6 test** and press **Step** ten times. The first lamp lights as group A fills. Each card holds eight numbers. The 1946 operators punched nines in two groups at a time to exercise all four weighted channels without weakening an entire row of paper.
+
+Press **Run**. After four positive cards and four with minus punches, groups G and H hold M 00000 00001. Select accumulator 7 or 8 to verify −9,999,999,999. A minus hole on the card marks a negative magnitude. The transmitter converts that magnitude to the counter representation.
+
+For a smaller calculation, replace the hopper with `12 -3 - - - - - -`. Under **Wire the program** choose one pass and enter
+
+```text
+READ
+A A 2 1
+B A 2 1
+```
+
+Choose **Connect and clear**, select accumulator 2 and run. A and B supply 12 and −3, giving 9. **Feed deck** instead connects READ and UNLOAD, a shortcut that clears and fills counters 1–8 in turn for visual inspection. Each line holds eight signed integers or dashes for blank fields. The editor accepts up to eight custom cards. The built-in multiplier test uses all 85 slots.
+
+## Print an 80-column result
+
+![ENIAC printer exercise with the original group wiring and an 80-column result card](assets/printer.jpg)
+
+The printer controlled an IBM gang punch. Operators could take a result card to a separate machine to list or check the numbers. The [printer drawings](https://bitsavers.trailing-edge.com/pdf/univOfPennsylvania/eniac/ENIAC_Operating_Manual_Jun46.pdf#page=43) show sixteen groups of five digits and switches to couple neighboring groups.
+
+1. Open **Printer and IBM gang punch** and press **Load printer exercise**. Step twice to place two teaching values in accumulators 13–20, then **Run**.
+2. Read the second and third groups together. The first minus hole sits above the digit 1. Accumulator 13 holds M 87655 00000, so the punched magnitude is 12345 00000. Coupling lets the carry cross the five trailing zeroes.
+3. Clear **Print** on group 3, press **Connect and clear** in the printer panel, then **Run**. The third group now has five blank columns. It still passes the carry to group 2.
+
+Add `PRINT` to custom wiring to capture the original group connections. H and L select high and low halves. Group 1 uses the current pass in place of the master programmer decades. The tray shows newest cards first. Each dot marks an unpunched column. The simulation uses straight-through column wiring and puts a minus indication on the first column of a field. `PUNCH` remains a separate shortcut for the multiplier pair.
+
 ## Verification and boundaries
 
 Run `system/eniac/scripts/run_all.sh --capture` with Chromium and Python Playwright to reproduce the checks and screenshot. [The independent test](tb/accumulators.py) checks all twenty readings after every transmission.
 
-The [SystemVerilog](src/system_top.sv) implements a restricted stepper, a signed decimal accumulator bank, a full-precision multiplier, a fractional divider and square rooter, and three two-bank function tables. A broadcast takes one step. Multiplication takes ten digit steps and one combination step. The two constants stand in for card input. The physical reader, independent concurrent chains, product rounding, simultaneous table transfers and pulse timing remain open. The panel is an interpretation of the accumulator front view.
+The [SystemVerilog](src/system_top.sv) implements a restricted stepper, a signed decimal accumulator bank, a full-precision multiplier, a fractional divider and square rooter, and three two-bank function tables. A broadcast takes one step. Multiplication takes ten digit steps and one combination step. The original counter test uses two presets. The reader uses fixed ten-column groups with the minus punch in the first column. Mechanical feed, split reader groups, arbitrary printer plugboard routing, independent concurrent chains, product rounding, simultaneous table transfers and pulse timing remain open. The panel is an interpretation of the accumulator front view.
 
 [Specification](spec/spec.md) · [Implementation plan](plans/implementation_plan.md) · [Test plan](plans/testplan.md) · [Results](report/final_report.md) · [Shared host](../_shared/early/README.md)

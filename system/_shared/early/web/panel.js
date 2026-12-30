@@ -179,8 +179,54 @@ function productDigits(location) {
     memory[location + 1].padStart(10, "0")
   );
 }
+function printing(s) {
+  const word = number(memory[24 + s.pc]);
+  return Boolean(word & (1n << 40n)) && Boolean(word & (1n << 32n));
+}
+function punching(s) {
+  return !printing(s) && Boolean(number(memory[24 + s.pc]) & (1n << 40n));
+}
+function referenceProduct(i) {
+  const unit = 1111111111n,
+    minus = unit - 10000000000n;
+  if (i === 0) return 0n;
+  if (i >= 82) return minus * (i === 84 ? minus : unit);
+  return (
+    BigInt(1 + Math.floor((i - 1) / 9)) *
+    BigInt(1 + ((i - 1) % 9)) *
+    unit *
+    unit
+  );
+}
+function showProducts(s) {
+  const test = Number((number(s.acc) >> 78n) & 127n) === 85;
+  const tray = $("productList");
+  $("productTray").hidden = !test && !s.products.length;
+  let matches = 0;
+  const lines = s.products.map((v, i) => {
+    const ok = test && BigInt(v) === referenceProduct(i);
+    if (ok) matches++;
+    return (
+      String(i + 1).padStart(2, "0") +
+      "  " +
+      v.padStart(21) +
+      (test ? (ok ? "  OK" : "  ERR") : "")
+    );
+  });
+  put(
+    "comparison",
+    test
+      ? matches + " of 85 products verified"
+      : "Output cards · " + lines.length,
+  );
+  const content = lines.reverse().join("\n");
+  if (tray.textContent !== content) {
+    tray.textContent = content;
+    tray.scrollTop = 0;
+  }
+}
 function drawMultiplier(s) {
-  const step = Number(number(s.acc) >> 41n) & 127;
+  const step = punching(s) ? 11 : Number(number(s.acc) >> 41n) & 127;
   const done = step === 11;
   for (let i = 0; i < 2; i++) {
     const x = 28 + i * 300;
@@ -358,9 +404,129 @@ function showSetting() {
   $("bankA").value = a;
   $("bankB").value = b;
 }
+function drawReader({ index, size, column, holes, groups }) {
+  label(
+    "CONSTANT TRANSMITTER    /    CARD " + (index + 1) + " OF " + size,
+    320,
+    25,
+    15,
+  );
+  box(24, 38, 592, 144, "#e8d5a3");
+  for (let i = 0; i < 8; i++) {
+    const x = 40 + i * 70;
+    label("ABCDEFGH"[i], x + 35, 53, 12, "#523f2a");
+    if (i) box(x, 40, 1, 140, "#bda67d");
+    const cx = 110 + (i % 4) * 140,
+      y = 217 + Math.floor(i / 4) * 45;
+    const digits = groups[i].padStart(11, "0");
+    box(cx - 65, y - 16, 130, 32, "#131b19");
+    lamp(cx - 48, y, column >= 10 * (i + 1), 5);
+    label(
+      "ABCDEFGH"[i] +
+        "  " +
+        (digits[0] === "1" ? "M" : "P") +
+        " " +
+        digits.slice(1),
+      cx + 10,
+      y + 4,
+      11,
+      "#ffc467",
+    );
+  }
+  drawHoles(holes, column);
+}
+function drawHoles(holes, column) {
+  for (let r = 0; r < 12; r++) {
+    const row = r < 2 ? 12 - r : r - 2,
+      y = 62 + 10 * r;
+    label(row, 32, y + 3, 9, "#634e31");
+    holes.forEach((mask, i) => {
+      const x = 43.5 + i * 7;
+      if (row !== 12 && mask & (1 << (row === 11 ? 10 : row)))
+        box(x - 2, y - 4, 4, 8, "#15201e");
+      else if (r >= 2) label(row, x, y + 3, 8, "#957e57");
+    });
+  }
+  if (column < 80) box(40 + column * 7, 38, 6, 144, "#ab3f2877");
+}
+const printerSources = [
+  "MP",
+  "13H",
+  "13L",
+  "14H",
+  "14L",
+  "15H",
+  "15L",
+  "16L",
+  "17H",
+  "17L",
+  "18H",
+  "18L",
+  "19H",
+  "19L",
+  "20H",
+  "20L",
+];
+function printedGroup(card, i) {
+  return card
+    .slice(i * 5, i * 5 + 5)
+    .map((mask) =>
+      mask ? (mask & 1024 ? "−" : "") + Math.log2(mask & 1023) : "·",
+    )
+    .join("");
+}
+function drawPrinter(s) {
+  const sent = Number((number(s.acc) >> 41n) & 127n);
+  const card = s.halted && s.printed.length ? s.printed.at(-1) : s.partialCard;
+  const setting = number(memory[24 + s.pc]);
+  label("IBM GANG PUNCH    /    " + sent + " OF 80 COLUMNS", 320, 25, 15);
+  box(24, 38, 592, 144, "#e8d5a3");
+  for (let i = 0; i < 16; i++) {
+    const x = 40 + i * 35;
+    if (i) box(x, 40, 1, 140, "#bda67d");
+    label(i + 1, x + 17, 52, 11, "#523f2a");
+    label(printerSources[i], x + 17, 204, 12);
+    lamp(x + 17, 224, Boolean(setting & (1n << BigInt(i))), 6);
+    if (setting & (1n << BigInt(i + 16))) box(x + 27, 222, 15, 4, "#c69a52");
+    label(printedGroup(card, i), x + 17, 253, 10, "#ffc467");
+  }
+  label("PRINT LAMPS    /    GOLD BARS JOIN GROUPS", 320, 280, 12);
+  drawHoles(card, sent < 80 ? 79 - sent : 80);
+}
+function printerMask(name, count) {
+  let mask = 0;
+  for (let i = 0; i < count; i++) if ($(name + i).checked) mask |= 1 << i;
+  return mask;
+}
 let patchState;
 if (c.fmt === "patch") {
   $("address").max = 31;
+  printerSources.forEach((source, i) => {
+    const cell = document.createElement("div");
+    cell.innerHTML = "<strong>" + (i + 1) + " · " + source + "</strong>";
+    for (const name of ["Print", "Couple"]) {
+      if (i === 15 && name === "Couple") continue;
+      const key = document.createElement("input");
+      key.type = "checkbox";
+      key.id = name + i;
+      key.defaultChecked = name === "Print" || Boolean(0x552a & (1 << i));
+      const label = document.createElement("label");
+      label.append(key, name);
+      cell.append(label);
+    }
+    $("printerSwitches").append(cell);
+  });
+  $("printerExample").onclick = () => {
+    for (const key of $("printerSwitches").querySelectorAll("input"))
+      key.checked = key.defaultChecked;
+    $("stages").value = "J R 13,15,17,19 1\nK R 14,16,18,20 1\nPRINT";
+    $("passes").value = 1;
+    $("card21").value = -1234500000;
+    $("card22").value = 987654321;
+    $("inspectAcc").value = "13";
+    $("wireForm").requestSubmit();
+  };
+  $("applyPrinter").onclick = () => $("wireForm").requestSubmit();
   for (let x = -2; x <= 101; x++) {
     tableRows[0].push([x * x, (x * (x + 1)) / 2]);
     tableRows[1].push([2 * x + 1, x + 1]);
@@ -401,6 +567,7 @@ if (c.fmt === "patch") {
   $("inspectAcc").onchange = () => {
     if (patchState) updatePatch(patchState);
   };
+  $("fullDeck").onclick = () => request("MULTIPLIER_DECK");
   $("multiplierForm").onsubmit = (e) => {
     e.preventDefault();
     request("MULTIPLIER", { card: $("multiplierCard").valueAsNumber });
@@ -421,6 +588,24 @@ if (c.fmt === "patch") {
       rounding: $("divRound").value,
     });
   };
+  $("testDeck").onclick = () => {
+    $("eniacHopper").value = Array.from({ length: 8 }, (_, i) =>
+      Array.from({ length: 8 }, (_, j) =>
+        Math.floor(j / 2) === i % 4
+          ? i < 4
+            ? "9999999999"
+            : "-9999999999"
+          : "-",
+      ).join(" "),
+    ).join("\n");
+    $("feedDeck").click();
+  };
+  $("feedDeck").onclick = () => {
+    $("stages").value = "READ\nUNLOAD";
+    $("passes").value = $("eniacHopper").value.trim().split(/\r?\n/).length;
+    $("inspectAcc").value = "7";
+    $("wireForm").requestSubmit();
+  };
   $("firstCard").onclick = () => request("CHECKPOINT");
   $("wireForm").onsubmit = (e) => {
     e.preventDefault();
@@ -433,6 +618,11 @@ if (c.fmt === "patch") {
       );
     request("PATCH", {
       stages: $("stages").value,
+      printMask: printerMask("Print", 16),
+      coupling: printerMask("Couple", 15),
+      hopper: /^\s*READ\s*$/im.test($("stages").value)
+        ? $("eniacHopper").value
+        : undefined,
       switchImage: image,
       passes: $("passes").valueAsNumber,
       card21: $("card21").valueAsNumber,
@@ -446,7 +636,22 @@ function updatePatch(s) {
   const value = Number(memory[index]);
   $("watch").firstChild.data = "Acc. " + index;
   put("answer", value >= 1e10 ? value - 2e10 : value);
-  const mul = multiplierActive(s);
+  showProducts(s);
+  $("cardTray").hidden = !s.printed.length;
+  put("trayCount", "Output cards · " + s.printed.length);
+  put(
+    "cardRows",
+    s.printed
+      .map(
+        (card, i) =>
+          String(i + 1).padStart(3, "0") +
+          "   " +
+          printerSources.map((_, j) => printedGroup(card, j)).join(" "),
+      )
+      .reverse()
+      .join("\n"),
+  );
+  const mul = multiplierActive(s) || punching(s);
   $("productPanel").hidden = !mul;
   $("tableDeck").hidden = !s.cards.length;
   put(
@@ -465,6 +670,31 @@ function updatePatch(s) {
       .join("\n"),
   );
   put("divResult", "");
+  if (printing(s)) {
+    put("kind", "Printer · PX-12");
+    put("task", "Read the punched result");
+    put(
+      "lesson",
+      "Each lamp enables five columns. A gold bar couples neighbors. A hole above the digits marks minus. Step works from the units end so carries travel left.",
+    );
+    draw(s);
+    return;
+  }
+  if (s.reader) {
+    put(
+      "kind",
+      "Reader · " + s.reader.done + " of " + s.reader.size + " cards read",
+    );
+    put("task", "Inspect the transmitter");
+    put(
+      "lesson",
+      "Step reads one column. Each lamp marks a complete group. UNLOAD copies A–H to counters 1–8. Select a counter below to see its signed value.",
+    );
+    if (s.fault)
+      put("error", "Check the deck length, punches and order of READ stages.");
+    draw(s);
+    return;
+  }
   if (dividerActive(s)) {
     const { root, result } = dividerState(s);
     put("kind", "Operating manual · §2.5");
@@ -505,6 +735,14 @@ function updatePatch(s) {
       "lesson",
       "Step advances one multiplier digit. The upper pair collects tens and the lower pair collects units. After ten digits, one more step combines both pairs. Run finishes the calculation.",
     );
+    if (punching(s)) {
+      put("kind", "Output tray · " + s.products.length + " cards");
+      put("task", "Inspect the product cards");
+      put(
+        "lesson",
+        "Read the signed product across 11 and 12. Newest card first. Scroll down to compare earlier cards. The last two transfers send ten digits each.",
+      );
+    }
     const high = BigInt(memory[11]);
     const signed = high >= 10000000000n ? high - 20000000000n : high;
     const value = signed * 10000000000n + BigInt(memory[12]);
@@ -512,7 +750,7 @@ function updatePatch(s) {
       "product",
       s.fault
         ? "Fault"
-        : ((number(s.acc) >> 41n) & 127n) === 11n
+        : punching(s) || ((number(s.acc) >> 41n) & 127n) === 11n
           ? value.toString()
           : "In progress",
     );
@@ -665,7 +903,7 @@ async function request(action, fields = {}) {
       $("inspectAcc").value = fields.operation === "ROOT" ? "5" : "2";
       $("address").value = 3;
     }
-    if (action === "MULTIPLIER") {
+    if (action === "MULTIPLIER" || action === "MULTIPLIER_DECK") {
       $("inspectAcc").value = "11";
       $("address").value = 9;
     }
@@ -1033,6 +1271,14 @@ function draw(s) {
       label("FRAMES READ    " + format(s.acc), 320, 256, 21);
       break;
     case "patch": {
+      if (printing(s)) {
+        drawPrinter(s);
+        break;
+      }
+      if (s.reader) {
+        drawReader(s.reader);
+        break;
+      }
       if (dividerActive(s)) {
         drawDivider(s);
         break;
@@ -1041,7 +1287,7 @@ function draw(s) {
         drawTable(s);
         break;
       }
-      if (multiplierActive(s)) {
+      if (multiplierActive(s) || punching(s)) {
         drawMultiplier(s);
         break;
       }
@@ -1049,9 +1295,14 @@ function draw(s) {
       const digits = memory[index].padStart(11, "0");
       const stage = Number(number(memory[24 + s.pc]));
       const source = (stage >> 20) & 31;
-      const sender = source > 20 ? "CARD " + (source - 20) : "ACC. " + source;
+      const sender =
+        source >= 23
+          ? "GROUP " + "ABCDEFGH"[source - 23]
+          : source > 20
+            ? "CARD " + (source - 20)
+            : "ACC. " + source;
       const sent = Number(number(s.acc) >> 41n) & 127;
-      const pass = Number(number(s.acc) >> 48n) + 1;
+      const pass = Number((number(s.acc) >> 48n) & 127n) + 1;
       box(28, 16, 356, 262, "#38423e");
       label("ACCUMULATOR   " + String(index).padStart(2, "0"), 206, 42, 16);
       box(43, 54, 326, 169, "#1b2422");
@@ -1080,7 +1331,13 @@ function draw(s) {
       label("PROGRAM   /   " + s.pc, 505, 42, 15);
       box(409, 55, 190, 39, "#202821");
       label(
-        sender + "   " + (stage & (1 << 25) ? "S" : "A"),
+        sender +
+          "   " +
+          (number(memory[24 + s.pc]) & (1n << 39n)
+            ? "R"
+            : stage & (1 << 25)
+              ? "S"
+              : "A"),
         504,
         81,
         19,

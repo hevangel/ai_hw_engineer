@@ -300,6 +300,25 @@ def capture(root, browser):
             page.screenshot(
                 path=root / "assets/multiplier.jpg", quality=92, full_page=True
             )
+            page.click("#fullDeck")
+            wait("#kind", "Reader · 0 of 85 cards read")
+            page.click("#run")
+            wait("#comparison", "85 of 85 products verified")
+            wait("#status", "Stopped")
+            wait("#count", "8,075")
+            wait("#product", str(8888888889**2))
+            assert len(page.inner_text("#productList").splitlines()) == 85
+            page.wait_for_function(
+                "() => { const t = document.querySelector('#productList'); return t.scrollTop === 0 && t.textContent.startsWith('85  ') }",
+                timeout=3000,
+            )
+            page.mouse.move(0, 0)
+            page.screenshot(
+                path=root / "assets/multiplier-deck.jpg", quality=92, full_page=True
+            )
+            page.click("#reset")
+            wait("#count", "0")
+            assert not page.locator("#productTray").is_visible()
             page.click("#switchPanel summary")
             page.click("#scanForm button:first-of-type")
             wait("#kind", "Operating manual · §2.4")
@@ -337,6 +356,42 @@ def capture(root, browser):
                 path=root / "assets/divider.jpg", quality=92, full_page=True
             )
             page.click("#dividePanel summary")
+            page.click("#readerPanel summary")
+            page.click("#testDeck")
+            assert not page.locator("#hopper").is_visible()
+            wait("#kind", "Reader · 0 of 8 cards read")
+            page.click("#step")
+            wait("#count", "1")
+            page.click("#run")
+            wait("#status", "Stopped")
+            wait("#count", "704")
+            wait("#answer", "-9999999999")
+            page.mouse.move(0, 0)
+            page.screenshot(path=root / "assets/reader.jpg", quality=92, full_page=True)
+            page.click("#readerPanel summary")
+            page.click("#printerPanel summary")
+            page.click("#printerExample")
+            wait("#count", "0")
+            page.click("#step")
+            wait("#count", "1")
+            page.click("#step")
+            wait("#task", "Read the punched result")
+            page.click("#run")
+            wait("#status", "Stopped")
+            wait("#count", "82")
+            wait("#answer", "-1234500000")
+            assert page.inner_text("#cardRows").split()[1:6] == [
+                "00001",
+                "−12345",
+                "00000",
+                "09876",
+                "54321",
+            ]
+            page.mouse.move(0, 0)
+            page.screenshot(
+                path=root / "assets/printer.jpg", quality=92, full_page=True
+            )
+            page.click("#printerPanel summary")
         if c["id"] == "ibm_650":
             page.click("#deck")
             wait("#task", "Punch a table")
@@ -368,7 +423,46 @@ def capture(root, browser):
             page.click("#reset")
             wait("#frames", "0 / 348")
         if c["id"] == "eniac":
+            page.click("#printerPanel summary")
+            page.click("#printerExample")
+            wait("#answer", "0")
+            page.uncheck("#Print2")
+            page.click("#applyPrinter")
+            wait("#count", "0")
+            page.click("#run")
+            wait("#status", "Stopped")
+            assert page.inner_text("#cardRows").split()[2:4] == ["−12345", "·····"]
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            page.click("#printerPanel summary")
+            page.click("#reset")
+            wait("#count", "0")
+            assert not page.locator("#cardTray").is_visible()
             page.click("#dividePanel summary")
+            page.click("#readerPanel summary")
+            page.fill("#eniacHopper", "12 -3 - - - - - -")
+            page.click("#feedDeck")
+            wait("#kind", "Reader · 0 of 1 cards read")
+            page.click("#run")
+            wait("#status", "Stopped")
+            page.select_option("#inspectAcc", "2")
+            wait("#answer", "-3")
+            page.click("#wiring summary")
+            page.fill("#stages", "READ\nA A 2 1\nB A 2 1")
+            page.click("#wireForm button")
+            wait("#count", "0")
+            page.click("#run")
+            wait("#status", "Stopped")
+            wait("#answer", "9")
+            page.fill("#stages", "READ\nA R 9 1\nB R 10 1\nMUL\nPUNCH")
+            page.click("#wireForm button")
+            wait("#count", "0")
+            page.click("#run")
+            wait("#status", "Stopped")
+            wait("#product", "-36")
+            assert page.inner_text("#productList").split() == ["01", "-36"]
+            page.click("#wiring summary")
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            page.click("#readerPanel summary")
             page.select_option("#divideOp", "ROOT")
             page.fill("#divN", "0.5")
             page.click("#divideForm button")
