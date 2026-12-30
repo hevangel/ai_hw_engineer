@@ -19,6 +19,11 @@ start:
     mov word ptr [0x4e], cs
     mov word ptr [0x64], offset fail
     mov word ptr [0x66], cs
+.ifdef KERNEL
+    mov word ptr [0x413], 640
+    mov word ptr [0x48], offset memory
+    mov word ptr [0x4a], cs
+.endif
     mov eax, 0x600
     mov dr0, eax
     mov eax, 0x401
@@ -27,9 +32,37 @@ start:
     cld
     ljmp 0, 0x7c00
 
+.ifdef KERNEL
+memory:
+    mov ax, 640
+    iret
+/* Ignore loader progress dots until the full kernel has been checked. */
+cursor: .word 0xffff
+banner: .ascii "FreeDOS kernel 2043"
+end_banner:
+.endif
 video:
     cmp ah, 0x0e
     jne fail
+.ifdef KERNEL
+    cmp word ptr cs:[cursor], 0xffff
+    je video_done
+    push bx
+    mov bx, cs:[cursor]
+    cmp al, cs:[bx+banner]
+    je match
+    test bx, bx
+    jnz fail
+    pop bx
+    iret
+match:
+    inc bx
+    mov cs:[cursor], bx
+    pop bx
+    cmp word ptr cs:[cursor], end_banner - banner
+    je success
+video_done:
+.endif
     iret
 
 /* Read one CHS sector from the mapped prefix of the pinned image.
@@ -70,7 +103,16 @@ disk:
 /* Stop before the first kernel instruction via an execution breakpoint.
    Compare the whole file against a separate FAT12 extraction. */
 check:
+.ifdef KERNEL
+    push bp
+.endif
     mov bp, sp
+.ifdef KERNEL
+    add bp, 2
+    pushad
+    push ds
+    push es
+.endif
     cmp word ptr [bp], 0
     jne fail
     cmp word ptr [bp+2], 0x60
@@ -85,6 +127,16 @@ check:
     cld
     repe cmpsb
     jne fail
+.ifdef KERNEL
+    mov word ptr cs:[cursor], 0
+    xor eax, eax
+    mov dr7, eax
+    pop es
+    pop ds
+    popad
+    pop bp
+    iret
+.endif
 success:
     hlt
 fail:

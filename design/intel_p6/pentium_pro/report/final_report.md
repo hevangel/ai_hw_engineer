@@ -488,8 +488,15 @@ The run took 429,042 clocks, including the check, or 452,723 clocks
 with random delays at seed 13. Both retired 131,253 instructions and
 906,506 micro-ops. Flipping one bit in the first sector of the guest's
 kernel copy produced the failure HLT at BEh instead of BCh, which the
-runner rejected. This test ends before kernel execution. It does not
-cover BIOS POST, a physical floppy controller or a DOS prompt.
+runner rejected. This first test ends before kernel execution.
+
+The second test restores the guest registers and disarms the execution
+breakpoint after the byte comparison. The BIOS reports 640 KiB via INT 12h
+and the BIOS data area. The CPU then runs the original kernel until its
+INT 10h teletype output matches `FreeDOS kernel 2043`. Each run retired
+1,287,167 instructions and 3,552,455 micro-ops. Fixed latency took
+3,025,803 clocks and randomized grants at seed 13 took 3,060,864 clocks.
+Neither test covers BIOS POST, a physical floppy controller or a DOS prompt.
 
 ### Package lock arbitration
 
@@ -505,3 +512,9 @@ an external memory agent.
 On the revised RTL all ten BUS=1 C benchmarks reproduced the previous
 clock counts. The exception suite passed 200 programs including 1,794
 maskable interrupts and 852 NMIs.
+
+As a negative control, changing only the expected final version digit to
+4 reached the failure halt at 132h and the runner rejected it. All six
+control proofs passed on the updated micro-op layout, comprising the
+single-state and transition checks for the register alias table,
+reservation station and reorder buffer.

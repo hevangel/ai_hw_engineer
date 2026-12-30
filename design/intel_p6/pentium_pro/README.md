@@ -21,7 +21,8 @@ bus timing and a complete PC boot remain unverified.
 
 Run `scripts/run_reset.sh` for the package test. It maps a one-MiB test ROM
 at the reset vector and observes the external memory and I/O handshakes.
-The test covers the startup sequence through protected mode and HLT.
+The baseline and split-lock ROMs both enter protected mode and halt.
+The second checks real-mode XCHG and LOCK ADD under delayed bus grants.
 It requires GNU as and ld with i386 support and Verilator.
 
 To exercise the original FreeDOS 1.3 boot sector, run these commands here
@@ -34,9 +35,11 @@ scripts/run_freedos.sh work/bus/lockstep
 
 The script downloads the pinned Floppy Edition archive from ibiblio with
 curl. Pass an existing archive as the second argument for an offline run.
-This CPU test starts in real mode with a minimal BIOS fixture. It stops
-at the kernel entry breakpoint and checks all 46,485 loaded bytes.
-The kernel and command interpreter have yet to run in this fixture.
+The first CPU test starts in real mode with a minimal BIOS fixture and
+checks all 46,485 loaded bytes at the kernel entry breakpoint. The second
+resumes the kernel and checks its startup banner through INT 10h. The
+fixture stops before DOS initialization completes. Set `FREEDOS_ZIP` to
+an absolute archive path to include both tests in `scripts/run_all.sh`.
 
 [Specification](spec/spec.md) · [Implementation plan](plans/implementation_plan.md) ·
 [Test plan](plans/testplan.md) · [Handoff](plans/handoff.md) · [Report](report/final_report.md) · [Tracker #422](https://github.com/hevangel/ai_hw_engineer/issues/422)
