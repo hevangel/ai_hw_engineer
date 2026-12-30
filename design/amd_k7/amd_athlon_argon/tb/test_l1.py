@@ -324,6 +324,7 @@ class Oracle:
         eip, undef, handlers, self.error = p.eip, 0, list(p.handlers), None
         states, writes, traps, self.bits = [(eip, [0] * 8, 0, ALL)], [], [], {}
         self.states, self.globals = states, {}
+        tables = set(p.zero) if p.modes & PG else set()
         if p.modes & PG and p.modes & PGE:                  # the fetch may be there before the program
             self.globals = {v: self.entry(v << 12) for v in range(eip >> 12, (eip >> 12) + 4)}
         while len(states) <= limit:
@@ -381,6 +382,9 @@ class Oracle:
                     eip = uc.reg_read(ux.UC_X86_REG_EIP)
                     undef = tc.Oracle.undefined(i, cl, undef)
             except Fault as f:
+                if name == "?" and any(w[0] == len(states) - 1 and w[1] >> 12 in tables for w in writes[-4:]):
+                    limit = len(states) - 1                 # the INVLPG behind a changed entry did not run: the TLB may have the old one
+                    break
                 self.order += [(len(states), True) + x for x in self.note()]        # it may do that, also twice
                 traps.append((5 if name == "?" else 6, eip, f.addr, f.code))
                 # The first page of an access whose second page faults does not become dirty, and need not be marked as accessed

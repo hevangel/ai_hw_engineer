@@ -139,7 +139,13 @@ module tb_l1
     always_comb for (int i = 0; i < 8; i++) arch[i] = file[i];
     assign temp = file[8];
 
-    k7_mem u_mem (.clk, .rst_n, .mode, .d32, .cs_base(seg_base[1]), .tlb_flush, .tlb_flush_all(!calm && clock[9:0] == 10'd77), .tlb_inv, .tlb_lin, .go, .go_eip,
+    // Now and then all TLBs are emptied. With the small L2 one instruction can need more than 1024 clocks for its walks
+`ifdef L2_SMALL
+    localparam int EMPTY = 8191;
+`else
+    localparam int EMPTY = 1023;
+`endif
+    k7_mem u_mem (.clk, .rst_n, .mode, .d32, .cs_base(seg_base[1]), .tlb_flush, .tlb_flush_all(!calm && (clock & EMPTY) == 77), .tlb_inv, .tlb_lin, .go, .go_eip,
         .flush, .win_v, .win, .win_ready(win_ready && !stop), .bp_eip, .bp_taken, .bp_last, .bp_target, .redo, .redo_eip,
         .redo_cl(info.redo_cl), .redirect, .redirect_eip, .kill_cl, .ret_cl, .trap, .ret(ret != 3'd0), .trap_exc, .trap_eip, .exc_v,
         .exc(exc_), .exc_pf(pf), .ls_free, .lsd, .lsa, .lss, .lsf, .ldr, .ldq, .ld_miss, .ld_exc, .st_v, .st_sync, .st_tag,
