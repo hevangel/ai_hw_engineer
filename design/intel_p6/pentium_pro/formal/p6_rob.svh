@@ -17,6 +17,10 @@ always_comb begin
             assert (rob[rt_tag[i]].done && !rob[rt_tag[i]].fault);
             if (rt_u[i].fp_wait && |(fsw[10:5] & ~fp_mask))
                 assert (!fp_ne && !ignne_n);
+            if (rt_u[i].br && rob[rt_tag[i]].bad) begin
+                assert (branch_miss && clear);
+                assert (taken_miss == rob[rt_tag[i]].taken);
+            end
             if (i != 0) assert (!rob[rt_tag[i]].taken);
             if (rt_u[i].check_br != 0) begin
                 assert (7'(i) + 7'(rt_u[i].check_br) < cnt);

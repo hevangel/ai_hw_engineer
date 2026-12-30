@@ -19,6 +19,9 @@ module p6_msr
     input logic [31:0] eax, ecx, edx,
     input logic [1:0] cpl,
     input logic tsd, pce,
+    input decode_events_t decoded,
+    input logic baclear, resource_stall, partial_stall, branch_miss, taken_miss,
+    input logic branch_taken, masked, pending, received_irq, segment_load,
     input logic [1:0] insns, uops, branches,
     output logic gp,
     output logic [3:0][31:0] result             // EBX EDX ECX EAX
@@ -120,10 +123,24 @@ module p6_msr
     for (genvar i = 0; i < 2; i++) begin : g_pmc
         always_comb begin
             case (sel[i][7:0])
+                8'h06: events[i] = 2'(segment_load);
                 8'h79: events[i] = {1'b0, !halted};             // CPU_CLK_UNHALTED
                 8'hc0: events[i] = insns;
                 8'hc2: events[i] = uops;
                 8'hc4: events[i] = branches;
+                8'hc5: events[i] = 2'(branch_miss);
+                8'hc6: events[i] = 2'(masked);
+                8'hc7: events[i] = 2'(masked && pending);
+                8'hc8: events[i] = 2'(received_irq);
+                8'hc9: events[i] = 2'(branch_taken);
+                8'hca: events[i] = 2'(taken_miss);
+                8'hd0: events[i] = decoded.instructions;
+                8'hd2: events[i] = 2'(partial_stall);
+                8'he0: events[i] = decoded.branches;
+                8'he2: events[i] = decoded.misses;
+                8'he4: events[i] = decoded.bogus;
+                8'he6: events[i] = 2'(baclear);
+                8'ha2: events[i] = 2'(resource_stall);
                 default: events[i] = 0;
             endcase
             qualified[i] = sel[i][31:24] == 0 ? events[i] != 0 :

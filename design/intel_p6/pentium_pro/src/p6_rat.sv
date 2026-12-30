@@ -12,6 +12,7 @@ module p6_rat
     // From the micro-op queue
     input  uop_t [2:0]    q,
     input  logic [1:0]    q_n,
+    output logic          resource_stall, partial_stall,
     output logic [1:0]    q_pop,
     // Allocation in the reorder buffer
     input  tag_t          tail,
@@ -92,6 +93,10 @@ module p6_rat
             if (ctn == rt_tag[k]) cinn = 0;
             if (otn == rt_tag[k]) oinn = 0;
         end
+        // Attribute each blocked rename cycle to the first micro-op
+        // that cannot advance. Recovery and serialization are excluded.
+        resource_stall = !adv && q_n != 0 && !wait_clear && !restart && !clear;
+        partial_stall = 0;
         q_pop = 0; stop = !adv || wait_clear || restart || clear;
         ra = '0; rb = '0; rf = '0; nl = 0; ns = 0;
         for (int i = 0; i < 3; i++) begin
@@ -111,6 +116,10 @@ module p6_rat
                 default: ;
             endcase
             nl = nl + 5'(q[i].port == P_LD); ns = ns + 5'(q[i].port == P_STA);
+            if (!stop && 2'(i) < q_n) begin
+                if (room <= 7'(i) || nl > lb_room || ns > sb_room) resource_stall = 1;
+                else if (!ra[i].ok || !rb[i].ok || !rf[i].ok) partial_stall = 1;
+            end
             if (nl > lb_room || ns > sb_room) stop = 1;
             if (2'(i) >= q_n || room <= 7'(i) || !ra[i].ok || !rb[i].ok || !rf[i].ok) stop = 1;
             if (!stop) begin

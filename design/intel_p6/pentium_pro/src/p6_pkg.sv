@@ -16,6 +16,12 @@ package p6_pkg;
     typedef logic [4:0] lreg_t;
     typedef logic [5:0] tag_t;                   // reorder buffer entry
 
+    // V3 table B-1. Count each decoder slot once, independently of
+    // how many lines of microcode its instruction occupies.
+    typedef struct packed {
+        logic [1:0] instructions, branches, misses, bogus;
+    } decode_events_t;
+
     // Reservation station ports (OPT table 2-1). P_01 is bound at allocation.
     typedef enum logic [2:0] {P_0 = 0, P_1 = 1, P_LD = 2, P_STA = 3, P_STD = 4, P_01 = 5, P_NONE = 7} port_t;
 

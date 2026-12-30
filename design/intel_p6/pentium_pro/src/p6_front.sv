@@ -9,6 +9,7 @@ module p6_front
     // Instructions
     input  insn_t [2:0]   x,
     input  logic [1:0]    x_n,
+    output decode_events_t decoded,
     output logic [1:0]    x_room,
     // Restart by the core
     input  logic          go,
@@ -112,6 +113,15 @@ module p6_front
         inn = rd ? {2'b0, hold} : dgo ? stay : stay + 3'(x_n);
         for (int i = 0; i < 3; i++) q[i] = uq[i];
         q_n = un > 3 ? 2'd3 : un[1:0];
+    end
+    always_comb begin
+        decoded = '0;
+        for (int i = 0; i < 3; i++) if (!go && ok[i] && !(i == 0 && ms_v)) begin
+            decoded.instructions += 1;
+            decoded.branches += 2'(br[i]);
+            decoded.misses += 2'(br[i] && !iq[i].known);
+            decoded.bogus += 2'(!br[i] && iq[i].hit);
+        end
     end
     assign empty = in_ == 0 && un == 0 && !dgo;
     // Room for what the length decoder finds in this clock, without the places that become free

@@ -7,6 +7,7 @@ module p6_ooo
     input  logic [ROB_N-1:0] code_store,        // store data tags that may modify fetched code
     input  uop_t [2:0]    q,
     input  logic [1:0]    q_n,
+    output logic          resource_stall, partial_stall,
     output logic [1:0]    q_pop,
     input  logic [4:0]    lb_room, sb_room,
     output tag_t          tail,
@@ -19,7 +20,7 @@ module p6_ooo
     input  logic          hold,
     input  logic          shadow,
     output logic [31:0]   head_eip, branch_target,
-    output logic          branch_taken, rep_exit,
+    output logic          branch_taken, branch_miss, taken_miss, rep_exit,
     output logic          at_boundary,
     input  logic          int_take,
     output logic [2:0]    rt_v,

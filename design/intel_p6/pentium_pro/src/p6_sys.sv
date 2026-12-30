@@ -76,7 +76,9 @@ module p6_sys
     // Registers, only written while nothing is in the engine
     /* verilator lint_off UNUSEDSIGNAL */
     input  logic [31:0]   eax, ecx, edx, esi, edi, ebx, ebp,
-    input  logic [1:0]    insns, uops, branches,
+    input decode_events_t decoded,
+    input logic baclear, resource_stall, partial_stall, branch_miss, taken_miss,
+    input logic [1:0] insns, uops, branches,
     input  logic [31:0]   esp, t0, t1,           // t1 holds a selector
     /* verilator lint_on UNUSEDSIGNAL */
     input  logic [5:0]    af,
@@ -217,11 +219,14 @@ module p6_sys
     assign delivered = st == DONE && ev[1];
     assign far_transfer = st == DONE && ev == 1 && rcode[9:7] == 3'b010 &&
                           sop inside {SY_JMPF, SY_CALLF, SY_RETF, SY_IRET};
-    logic mc_pending, mc_shutdown, mc_take;
+    logic mc_pending, mc_shutdown, mc_take, received_irq;
     assign cache_disabled = cr0[30];
     p6_msr #(.POWER_ON(POWER_ON)) u_msr (.mtrr, .apic_en, .apic_page, .pmi, .mc_valid, .mc_uc, .mc_pcc, .mc_bank, .mc_addr, .mc_code, .clk, .mce(cr4[6]),
         .mc_pending, .mc_shutdown, .mc_take, .rst_n, .halted(st == HALT), .execute(st == START && !hw), .op(rcode),
         .eax, .ecx, .edx, .cpl, .tsd(cr4[2]), .pce(cr4[8]), .insns, .uops, .branches,
+        .decoded, .baclear, .resource_stall, .partial_stall, .branch_miss, .taken_miss, .branch_taken,
+        .masked(!ifl), .pending(intr), .received_irq,
+        .segment_load(st == SEGC && !(sop == 0 && sf == SX_FSTSWM)),
         .btf, .transfer(branch_taken || delivered || far_transfer),
         .exception(delivered), .debug_trap(delivered && ev_vec == 1),
         .source_ip(branch_taken ? head_eip : ev_eip),
@@ -281,6 +286,10 @@ module p6_sys
     logic accept;                                // the interrupt is taken in this clock
     assign accept = (st == IDLE && take) || (st == HALT && (intr_req || nmi_req || mc_pending));
     assign mc_take = accept && mc_pending;
+    // Count accepted external interrupts once, even for a level held
+    // across many masked clocks. Exclude internal traps and #MC.
+    assign received_irq = accept && !mc_pending && !task_trap && !step_pending &&
+                          !(|data_pending) && (intr_req || nmi_req);
     assign inta = accept && !mc_pending && !nmi_req && !task_trap && !step_pending && !(|data_pending) && (st == HALT || intr_req);
     assign halted_if0 = st == HALT && !ifl;
 

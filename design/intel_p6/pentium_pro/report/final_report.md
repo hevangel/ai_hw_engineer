@@ -565,3 +565,21 @@ The compact RAM disk and scripted BIOS remain part of the test bench.
 This verifies the transaction interface and the boot path through VER.
 Pin timing, a complete chipset and general PC hardware compatibility
 remain open.
+
+### Performance monitoring
+
+The two 40-bit counters now select 18 events from V3 table B-1.
+The BUS=1 build passed 201 directed protection and system programs.
+The 25 counter programs also passed with memory delay seeds 1, 5, 13
+and 77. They include a stale BTB entry after a code write, taken and
+fall-through mispredictions, partial-register and resource stalls,
+a masked self-IPI, software INT exclusion, dual counters, edge and
+threshold operation, and CPL3 RDPMC with and without CR4.PCE.
+
+The rename and retirement combinational proofs passed, including
+exclusion of double attribution for stalls and matching the taken and
+mispredicted properties to the same retiring branch. Lint and generic
+synthesis passed for the changed units and their integration. All ten
+BUS=1 C benchmarks reproduced the earlier clock, instruction, micro-op,
+branch and cache miss counts. These comparisons test simulated throughput.
+Physical clock frequency and event timing against silicon remain open.

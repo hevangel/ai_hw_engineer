@@ -30,7 +30,7 @@ module tb_mob;
     logic fetch_v = 0, fetch_reset = 0, fetch_wait;
     logic [35:5] fetch_line = 0;
     logic [31:0] head_eip, branch_target;
-    logic branch_taken, rep_exit;
+    logic branch_taken, branch_miss, taken_miss, rep_exit, resource_stall, partial_stall;
     p6_ooo dut (.*);
     logic ld_ready, sta_ready, ld_v, sta_v, std_v; tag_t ld_tag, sta_tag, std_tag; logic [31:0] ld_la, sta_la; logic [63:0] std_d;
     logic t_rmw;

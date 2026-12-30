@@ -2,6 +2,8 @@
 // two or three memory operations of the same kind.
 always_comb begin
     logic [2:0] loads, stores;
+    assert (!(partial_stall && resource_stall));
+    if (partial_stall || resource_stall) assert (q_pop < q_n && !clear && !restart);
     loads = 0; stores = 0;
     assert (q_pop <= q_n && 7'(q_pop) <= room);
     if (clear || restart || wait_clear || !adv) assert (q_pop == 0);

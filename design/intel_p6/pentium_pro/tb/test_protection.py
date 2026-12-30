@@ -45,6 +45,8 @@ def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000, transfe
                 "mov eax,0x4100; xor ebx,ebx; .byte 0xea; .long %d; .short 0x18" % at)
     put(at, body + "; ud2")
     put(0x5000, handler)
+    if name in ("pmc_user", "pmc_denied"):
+        put(0x5100, "xor ecx,ecx; nop; rdpmc; cmp eax,2; jne bad; int 0x30; bad: ud2")
     if name.startswith("ac_"):
         access = "mov dword ptr ss:[0x6001],eax" if name == "ac_store" else "mov eax,dword ptr ss:[0x6001]"
         put(0x5100, access + "; int 0x30; ud2")
@@ -266,6 +268,62 @@ image("pmc", "mov ecx,0xc2; mov eax,-1; xor edx,edx; wrmsr; mov ecx,1; rdpmc; "
       "cmp eax,-1; jne bad; cmp edx,255; jne bad; mov ecx,0x186; xor edx,edx; "
       "mov eax,0x4200c0; wrmsr; nop; nop; xor ecx,ecx; rdpmc; "
       "cmp eax,3; jne bad; hlt; bad: ud2", 0x30, "ud2")
+
+
+def monitor(event):
+    # Keep the measured branches beyond the speculative decode window
+    # of WRMSR so they cannot warm the BTB before the counter starts.
+    return f"mov ecx,0x186; xor edx,edx; mov eax,{0x420000 | event}; wrmsr; " + "nop; " * 48
+
+
+# One correctly predicted forward fall-through and one cold taken miss.
+# Speculative decode may see additional instructions before the redirect.
+pair = "xor eax,eax; jnz bad; jz taken; ud2; taken: "
+for event, body, check in [
+        (0xc4, pair, "cmp eax,2; jne bad"),
+        (0xc5, pair, "cmp eax,1; jne bad"),
+        (0xc9, pair, "cmp eax,1; jne bad"),
+        (0xca, pair, "cmp eax,1; jne bad"),
+        (0xe0, pair, "cmp eax,2; jb bad"),
+        (0xe2, pair, "cmp eax,2; jb bad"),
+        (0xe4, pair, "test eax,eax; jnz bad"),
+        (0xe6, "jmp forward; ud2; forward: ", "test eax,eax; jz bad"),
+        (0xd0, pair, "cmp eax,3; jb bad"),
+        # Put both instructions on the same fetch line so a miss cannot hide the stall.
+        (0xd2, "nop; nop; mov al,1; mov ebx,eax; ", "test eax,eax; jz bad"),
+        (0xa2, "mov ebx,3; div ebx; " + "inc edi; " * 64, "test eax,eax; jz bad"),
+        (0x06, "mov eax,16; mov ds,ax; mov es,ax; ", "cmp eax,2; jne bad"),
+        (0xc6, "nop; ", "test eax,eax; jz bad"),
+        (0x400c6, "nop; nop; ", "cmp eax,1; jne bad"),  # one rising edge
+        (0x20000c6, "nop; ", "test eax,eax; jnz bad")]:  # CMASK=2
+    image(f"pmc_{event:x}", monitor(event) + body + "xor ecx,ecx; rdpmc; " +
+          check + "; hlt; bad: ud2", 0x30, "ud2")
+
+# A backward conditional branch is predicted taken on a BTB miss.
+# When it falls through, count the miss only in C5h.
+for event, count in [(0xc5, 1), (0xca, 0)]:
+    image(f"pmc_fall_{event:x}", monitor(event) + "xor eax,eax; jnz 0x4000; xor ecx,ecx; "
+          f"rdpmc; cmp eax,{count}; jne bad; hlt; bad: ud2", 0x30, "ud2")
+
+# Train a short jump, then replace it with two NOPs. The stale BTB
+# entry predicts a branch ending on the second NOP.
+image("pmc_bogus", "jmp patch; xor ecx,ecx; rdpmc; test eax,eax; jz bad; hlt; bad: ud2; "
+      "patch: mov word ptr [0x4000],0x9090; " + monitor(0xe4) + "jmp 0x4000", 0x30, "ud2")
+image("pmc_sw", monitor(0xc8) + "int 0x30", 0x30,
+      "xor ecx,ecx; rdpmc; test eax,eax; jnz bad; hlt; bad: ud2")
+# Counter 1 uses the shared enable from selector 0 and a separate event.
+image("pmc_dual", "mov ecx,0x187; mov eax,0x200c9; xor edx,edx; wrmsr; " +
+      monitor(0xc4) + pair + "xor ecx,ecx; rdpmc; cmp eax,2; jne bad; "
+      "inc ecx; rdpmc; cmp eax,1; jne bad; hlt; bad: ud2", 0x30, "ud2")
+
+# CPL3 needs CR4.PCE. Count user instructions only, excluding the
+# privileged setup and the sequenced RDPMC itself.
+pmc_ring3 = ("mov eax,0x50; ltr ax; mov ecx,0x186; mov eax,0x4100c0; xor edx,edx; wrmsr; "
+             "push 0x23; push 0xa000; push 2; push 0x43; push 0x5100; iretd")
+image("pmc_user", "mov eax,0x100; mov cr4,eax; " + pmc_ring3, 0x30, "hlt", gate=0xee)
+image("pmc_denied", pmc_ring3, 13,
+      "cmp dword ptr [esp],0; jne bad; cmp dword ptr [esp+4],0x5103; jne bad; hlt; bad: ud2")
+
 for name, code in [("bad_pmc", "mov ecx,2; rdpmc"), ("bad_msr", "mov ecx,-1; rdmsr")]:
     image(name, code, 13, "cmp dword ptr [esp+4],0x4005; jne bad; hlt; bad: ud2")
 
@@ -645,6 +703,10 @@ image("ac_uc", "mov ecx,0x200; mov eax,0x6000; xor edx,edx; wrmsr; "
 
 # A single BSP with the local APIC at its default address.
 lapic = "mov edi,0xfee00000; mov dword ptr [edi+0xf0],0x1ff; "
+for event, check in [(0xc7, "test eax,eax; jz bad"), (0xc8, "cmp eax,1; jne bad")]:
+    image(f"pmc_{event:x}", lapic + monitor(event) +
+          "mov dword ptr [edi+0x300],0x40030; nop; nop; sti; nop; again: jmp again", 0x30,
+          "xor ecx,ecx; rdpmc; " + check + "; hlt; bad: ud2")
 image("apic_base", "mov ecx,0x1b; rdmsr; cmp eax,0xfee00900; jne bad; test edx,edx; jnz bad; "
       "mov eax,0xfed00900; wrmsr; mov edi,0xfed00000; cmp dword ptr [edi+0x30],0x40011; jne bad; "
       "mov dword ptr [edi+0x80],0x32; cmp dword ptr [edi+0x80],0x32; jne bad; "

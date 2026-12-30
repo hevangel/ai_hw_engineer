@@ -29,7 +29,7 @@ module p6_rob
     input  logic          hold,                  // an interrupt waits for this instruction boundary
     input  logic          shadow,                // only one instruction retires (after STI)
     output logic [31:0]   head_eip, branch_target,
-    output logic          branch_taken, rep_exit,
+    output logic          branch_taken, branch_miss, taken_miss, rep_exit,
     output logic          at_boundary,           // held, and the oldest micro-op starts an instruction
     input  logic          int_take,              // the interrupt is taken: cancel everything
     output logic [2:0]    rt_v,
@@ -140,6 +140,9 @@ module p6_rob
     logic bnd;
     logic replay, replay_next;
     // Taken branches only retire in slot zero.
+    // A correctly taken head can retire beside a younger fall-through
+    // misprediction. CAh requires both properties on the same branch.
+    assign taken_miss = branch_taken && rob[head].bad;
     assign branch_taken = rt_v[0] && rou[head].br && rob[head].taken;
     // EXZ and EXF redirect fetch but are internal string exits, so
     // they do not count as taken branches in the last-branch MSRs.
@@ -151,6 +154,7 @@ module p6_rob
         logic stop;
         tag_t t;
         fp_abort = 0;
+        branch_miss = 0;
         replay_next = replay;
         rt_v = 0; rn = 0; stop = 0; fault = 0; flush = 0; clear = 0; refetch = 0;
         for (int i = 0; i < 3; i++) begin
@@ -205,7 +209,7 @@ module p6_rob
                 if (code_store[t]) replay_next = 1;
                 if (replay_next && rou[t].last) stop = 1;
                 if (rou[t].flush) begin flush = 1; clear = 1; stop = 1; end
-                if (rob[t].bad) begin clear = 1; stop = 1; end
+                if (rob[t].bad) begin branch_miss = rou[t].br; clear = 1; stop = 1; end
             end
         end
         if (int_take) clear = 1;

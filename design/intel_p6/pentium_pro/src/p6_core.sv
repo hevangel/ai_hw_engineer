@@ -96,6 +96,8 @@ module p6_core
     logic cw_v, cw_wr, cw_ack; logic [35:3] cw_pa; logic [6:5] cw_set;
 
     logic [31:0] head_eip, branch_target;
+    decode_events_t decoded;
+    logic resource_stall, partial_stall, branch_miss, taken_miss;
     logic branch_taken, rep_exit;
     logic hold, shadow, at_boundary, retired, halted_if0;
     logic stopped; logic [31:0] stop_vec, stop_eip;
@@ -186,7 +188,7 @@ module p6_core
         .rs_v(irs_v), .rs_chunk(irs_chunk), .rs_d(irs_d), .inv((sn_v && sn_inv) || iinv_v), .inv_pa(iinv_v ? iinv_pa : sn_pa));
 
     uop_t [2:0] q; logic [1:0] q_n, q_pop;
-    p6_front #(.DECODERS(DECODERS)) u_front (.clk, .rst_n, .sys, .x, .x_n, .x_room, .go(go || fault || at_boundary || stopped || sbusy), .go_df, .go_fps, .dgo, .dgo_la, .dgo_rsp,
+    p6_front #(.DECODERS(DECODERS)) u_front (.decoded, .clk, .rst_n, .sys, .x, .x_n, .x_room, .go(go || fault || at_boundary || stopped || sbusy), .go_df, .go_fps, .dgo, .dgo_la, .dgo_rsp,
         .q, .q_n, .q_pop, .empty(front_empty));
 
     // Engine
@@ -222,7 +224,7 @@ module p6_core
     logic [4:0] ready, lb_room, sb_room; iss_t [4:0] iss; tag_t tail, head, restart_tag, nuke_tag;
     logic [1:0] fin_v, fin_fault; tag_t [1:0] fin_tag;
     logic [2:0] rt_v; tag_t [2:0] rt_tag; uop_t [2:0] rt_u;
-    p6_ooo #(.ROB_N(ROB_N), .RS_N(RS_N), .INORDER(INORDER), .POWER_ON(POWER_ON)) u_ooo (.clk, .rst_n, .code_store, .q, .q_n(admit), .q_pop, .lb_room, .sb_room, .tail, .ready, .iss, .wb,
+    p6_ooo #(.ROB_N(ROB_N), .RS_N(RS_N), .INORDER(INORDER), .POWER_ON(POWER_ON)) u_ooo (.resource_stall, .partial_stall, .branch_miss, .taken_miss, .clk, .rst_n, .code_store, .q, .q_n(admit), .q_pop, .lb_room, .sb_room, .tail, .ready, .iss, .wb,
         .fin_v, .fin_tag, .fin_fault, .hold, .shadow, .head_eip, .branch_taken, .rep_exit, .branch_target, .at_boundary, .int_take(at_boundary), .rt_v, .rt_tag, .rt_u, .nuke, .nuke_tag, .refetch, .boundary(), .restart, .clear, .fault, .flush, .restart_tag, .head, .empty,
         .fp_abort, .ignne_n, .fp_ne(sys.ne), .fp_mask(sys.fcw[5:0]), .fsw_clex, .fsw_init, .fsw, .sy_fsel(fsel), .sy_fpwe(fpwe), .sy_fpd(fpd), .sy_frd(frd), .fsw_we, .fsw_d, .sy_we(swe), .sy_w16(sw16), .sy_t1(st1), .sy_r(sreg_r), .sy_d(sreg_d), .sy_fwe(sfl), .sy_f(sfl_d), .sy_eax, .sy_ecx, .sy_edx, .sy_esi, .sy_edi, .sy_ebx, .sy_ebp, .sy_esp(sesp), .sy_t0(st0), .sy_af(saf));
     p6_port0 #(.ROB_N(ROB_N)) u_p0 (.clk, .rst_n, .ready(ready[0]), .iss(iss[0]), .wb(wb[0]), .head, .restart, .clear, .restart_tag, .fcw(sys.fcw));
@@ -405,7 +407,9 @@ module p6_core
     end
     logic kind_sy;                               // p6_sys takes it
     assign kind_sy = fault && (sys.pe || !sys.cs32 || (code[9:8] == 2'b01 && code[7:0] != 0));
-    p6_sys #(.POWER_ON(POWER_ON)) u_sys (.mtrr, .cache_disabled, .check_alignment, .mc_valid, .mc_uc, .mc_pcc, .mc_bank, .mc_addr, .mc_code, .clk, .rst_n, .cache_req, .cache_wb, .cache_done, .rst_sys, .sys, .apic_en, .apic_page, .pmi,
+    p6_sys #(.POWER_ON(POWER_ON)) u_sys (
+        .decoded, .baclear(dgo), .resource_stall, .partial_stall, .branch_miss, .taken_miss,
+        .mtrr, .cache_disabled, .check_alignment, .mc_valid, .mc_uc, .mc_pcc, .mc_bank, .mc_addr, .mc_code, .clk, .rst_n, .cache_req, .cache_wb, .cache_done, .rst_sys, .sys, .apic_en, .apic_page, .pmi,
         .intr(apic_en && sw_enabled ? extint || apic_intr : intr), .intr_vec(local_irq ? apic_vec : intr_vec),
         .nmi(apic_en && sw_enabled ? apic_nmi : nmi), .inta(cpu_ack), .hold, .head_eip, .branch_taken, .branch_target, .dr, .data_ctrl, .data_enabled, .data_match, .io_v, .io_write, .io_port, .io_size, .io_wdata, .io_ready, .io_rdata, .port_imm(rt_u[0].imm[17:10]), .take(at_boundary), .retired, .rep_more, .shadow, .halted_if0, .fault, .code, .f_err(ferr), .f_cr2(fcr2), .eip(rt_u[0].eip), .next(rt_u[0].next), .dst(rt_u[0].d.r), .oseg(rt_u[0].seg), .osz(rt_u[0].d.sz), .t1(st1), .reg_w16(sw16),
         .sb_empty, .fp_ip_we, .fp_dp_we, .fp_ip, .fp_dp, .fp_op, .fp_seg, .fsw, .fps, .a16(rt_u[0].a16), .fsel, .fpwe, .fpd, .frd, .fsw_we, .fsw_d, .fps_we, .fps_top, .fps_empty, .fsw_clex, .fsw_init, .df, .eax(sy_eax), .ecx(sy_ecx), .edx(sy_edx), .esi(sy_esi), .edi(sy_edi), .ebx(sy_ebx), .ebp(sy_ebp), .insns, .uops, .branches, .esp(sesp), .t0(st0), .af(saf), .reg_we(swe), .reg_r(sreg_r), .reg_d(sreg_d), .fl_we(sfl), .fl(sfl_d), .df_d(sdf),

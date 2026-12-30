@@ -186,8 +186,28 @@ block conflicting fetches. The integrated test uses L2 ownership invalidation.
 The no-L2 timing harness does not provide the same coherence guarantee.
 
 CPUID identifies family 6 model 1 stepping 7. RDTSC and RDMSR/WRMSR access the timestamp
-counter. Two 40-bit counters support RDPMC and events 79h, C0h, C2h and C4h.
-Retirement events use ROB signals and may omit sequenced system operations.
+counter. Two 40-bit counters support RDPMC and the following events from V3 table B-1.
+PerfEvtSel0.EN enables both counters. Each selector has its own OS and USR filters,
+edge detection, counter mask, inversion and local APIC overflow interrupt enable.
+
+| Event (hex) | Source in this implementation |
+|---|---|
+| 06 | Explicit segment loads at segment commit |
+| 79 | Clocks outside the halt state |
+| A2, D2 | Rename blocked by resource pressure or a partial register dependency, respectively |
+| C0, C2 | Instructions and micro-ops retired by the ROB |
+| C4, C5 | Retired branches and mispredicted retired branches |
+| C6, C7 | Clocks with IF clear, and the subset with a pending maskable interrupt |
+| C8 | Accepted hardware interrupts including NMI |
+| C9, CA | Taken branches retired and the subset that were mispredicted |
+| D0 | Instructions accepted by the decoders, once per instruction even for multi-line microcode |
+| E0, E2 | Decoded branches and the subset with no known BTB entry |
+| E4, E6 | Taken predictions on non-branches and decode redirects |
+
+Decode events include speculative work. Stall events use the first blocked micro-op
+in the rename group. Retirement events may omit sequenced system operations.
+These counts reflect this pipeline. Exact timing against Pentium Pro silicon is unverified.
+Unimplemented event numbers count zero occurrences.
 
 ## x87
 
