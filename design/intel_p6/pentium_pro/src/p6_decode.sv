@@ -112,6 +112,7 @@ module p6_decode
             u[i].fp_record = esc && !control_fp;
             if (esc) u[i].fp_opcode = {x.op[2:0], x.mod_bits, x.rg, x.rm};
             u[i].last = 3'(i + 1) == n && (seq == S_END || seq == S_LOOP);
+            u[i].rep_end = u[i].last && seq == S_LOOP;
         end
     end
 endmodule

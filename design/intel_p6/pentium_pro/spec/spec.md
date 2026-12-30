@@ -466,3 +466,10 @@ retired store waits for the store to drain. Collisions can still cause
 extra replays when a store matches the page of one fetch and the line
 index of another. Different linear mappings of the same physical line
 always set the same pair of bits.
+
+### Resume flag at string boundaries
+
+An interrupt between iterations of a repeated string instruction saves
+RF in the return frame (V3 5.5.3). The microcode's internal count and
+condition exits complete the instruction without reporting a taken
+architectural branch. IRET restores RF for the resumed instruction.

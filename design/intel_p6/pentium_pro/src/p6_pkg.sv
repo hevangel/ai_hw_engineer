@@ -74,6 +74,7 @@ package p6_pkg;
         logic        br;                         // branch: may be mispredicted
         logic [1:0]  check_br;                   // distance to branch before committing side effects
         logic        first, last;                // of an instruction
+        logic        rep_end;                    // interruptible REP iteration boundary
         logic        flush;                      // restart fetching after retirement
         logic        fault;                      // exception found by the front end
         logic [1:0]  sc;                         // memory: a + (b << sc) + imm in segment seg

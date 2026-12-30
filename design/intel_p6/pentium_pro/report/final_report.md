@@ -50,7 +50,7 @@ in the test, which has the same author as the RTL, and not against a third party
 
 Unicorn 2.1.4 quirks that the bench works around: an invalid opcode is returned as an error without the hook;
 with paging it touches the `until` address, which turns the next fault into a double fault, and overwrites CR2;
-a fetch from a missing page comes back as a double fault, so the bench checks those in the page table; it keeps RF
+a fetch from a missing page comes back as a double fault, so the bench checks those in the page table; it exposes RF in PUSHFD
 after IRET; it does not set the accessed bit on IRET.
 
 Not covered by a test: double fault from page faults, shutdown, the checks of IRET and of the TSS stack on bad
@@ -400,3 +400,13 @@ in maximum clock frequency.
 The combined filter also passed 154 directed programs, including
 self-modification through a virtual alias and across a line boundary.
 Lint and generic synthesis passed for the changed MOB.
+
+### Restarting REP after an interrupt
+
+The BUS=1 run passed 156 directed programs and 200 exception programs,
+including 1,863 maskable interrupts and 932 NMIs. The single-step case
+checks TF and RF after one of two MOVSD iterations. An INT after the
+completed copy checks that RF clears on the internal exit branch. The
+reference bench retains IRET's restored RF separately until the next
+instruction completes, because Unicorn otherwise exposes it in PUSHFD.
+The decoder comparison passed 643,840 instructions and 1,175,809 micro-ops.

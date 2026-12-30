@@ -52,6 +52,7 @@ module p6_sys
     output logic [15:0]   data_ctrl,
     output logic [3:0]    data_enabled,
     input  logic          take,                  // ... it has; `eip` is the instruction not started
+    input  logic          rep_more,              // between REP iterations
     input  logic          retired,               // an instruction has retired
     output logic          shadow,                // one instruction runs before interrupts count again
     output logic          halted_if0,            // HLT with interrupts off: NMI or #MC can wake it
@@ -668,12 +669,16 @@ module p6_sys
         if (dlv || (st == IDLE && fault && code[9:8] != 2'b01)) data_partial <= 0;
         // The trap belongs to the instruction which started with TF set.
         // Take it at the actual successor, even across a misprediction.
-        if (retired) begin eflh[2] <= 0; sti_shadow <= 0; step_pending <= tf && (!btf || branch_taken); end
+        // Preserve restart suppression across REP iterations. An interrupt
+        // here must save RF in its frame. A taken string exit completes
+        // the instruction even when EXZ precedes the last micro-op.
+        if (retired) begin eflh[2] <= rep_more; sti_shadow <= 0; step_pending <= tf && (!btf || branch_taken); end
         if (st == DONE) switching <= 0;
         if (st == DONE && ev == 1 && !sti_shadow && !switching) step_pending <= step_before && (!btf || far_transfer);
         if (delivered && ev_vec != 1 && btf && step_before) step_pending <= 1;
         if (st == IDLE && (take || fault)) step_before <= tf;
-        if (st == DONE && ev == 1 && !switching && rcode != (V_SYS | 10'(SY_IRET))) eflh[2] <= 0;
+        if (st == DONE && ev == 1 && !switching && rcode != (V_SYS | 10'(SY_IRET)))
+            eflh[2] <= io_string && io_rep && go_la == base[1] + reip;
         ev <= 0; forget <= 0; tlb_flush <= 0; tlb_flush_all <= 0; tlb_inv <= 0;
         case (st)
             IDLE: if (take) begin

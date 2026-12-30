@@ -171,6 +171,7 @@ int main(int argc, char **argv) {
     struct Ev { uint32_t raised, delivered, err, addr; }; std::vector<Ev> expected; size_t events = 0;
     const bool irq_image = ctl & 64, real_image = mode == 16;
     if (real_image) { uint32_t cnt = 0; memcpy(&cnt, &mem[0x300000], 4); if (cnt < 100000) { expected.resize(cnt); memcpy(expected.data(), &mem[0x300004], 16 * cnt); } }
+    uint32_t resume_flag = 0;
     bool irq_on = false, intr = false, nmi = false, in_nmi = false, sti_shadow = false; int vec = 0, acked = -1, waited = 0, waited_nmi = 0; size_t ints = 0, nmis = 0;
     std::mt19937 irng(seed + 7);
     auto if_set = [&] { uint32_t f = 0; uc_reg_read(uc, UC_X86_REG_EFLAGS, &f); return (f & 0x200) != 0; };
@@ -286,11 +287,13 @@ int main(int argc, char **argv) {
                     }
                     // A far transfer moves the code segment
                     if (mode == 16) { uint32_t cs = 0; uc_reg_read(uc, UC_X86_REG_CS, &cs); base = cs << 4; }
-                    // Unicorn keeps RF after IRET
-                    { uint32_t f = 0; uc_reg_read(uc, UC_X86_REG_EFLAGS, &f); f &= ~0x10000u; uc_reg_write(uc, UC_X86_REG_EFLAGS, &f); }
-                    // Unicorn keeps RF after IRET and PUSHF then shows it; the processor
-                    // clears it after an instruction (V3 2.3)
-                    uc_reg_read(uc, UC_X86_REG_EFLAGS, &uf); uf &= ~0x10000u; uc_reg_write(uc, UC_X86_REG_EFLAGS, &uf);
+                    // V3 5.5.3: IRET restores RF until the next instruction
+                    // completes. An immediate event saves it in the frame.
+                    // Keep it separately because Unicorn exposes RF in PUSHFD.
+                    uc_reg_read(uc, UC_X86_REG_EFLAGS, &uf);
+                    resume_flag = at[0] == 0xcf ? uf & 0x10000u : 0;
+                    uf &= ~0x10000u;
+                    uc_reg_write(uc, UC_X86_REG_EFLAGS, &uf);
                 }
             } else if (t->s_ev == 2 && events >= expected.size()) { printf("unexpected exception %d at %08x\n", t->s_vec, t->s_eip); bad = true; }
             else {
@@ -358,7 +361,8 @@ int main(int argc, char **argv) {
                         accessed(lo >> 16);
                         if (cs & 3) { uint32_t ss0 = rd(tr.base + 8) & 0xffff; nsp = rd(tr.base + 4); accessed(ss0); push(ss); push(esp); }
                         bool software = hard || (intn && x.delivered == x.raised);   // neither sets RF
-                        push(uf | (!software && x.delivered != 8 ? 0x10000 : 0)); push(cs); push(x.addr); if (has_err(x.delivered)) push(x.err);
+                        push(uf | resume_flag | (!software && x.delivered != 8 ? 0x10000 : 0)); push(cs); push(x.addr); if (has_err(x.delivered)) push(x.err);
+                        resume_flag = 0;
                         uc_close(uc); uc = open_emulator(); setup_segments(uc);
                         uc_x86_mmr mm;
                         for (int r : {UC_X86_REG_GDTR, UC_X86_REG_IDTR, UC_X86_REG_TR}) { uc_reg_read(w, r, &mm); uc_reg_write(uc, r, &mm); }
@@ -412,7 +416,8 @@ int main(int argc, char **argv) {
             uint8_t p[16]; code(base + upc, p);
             int i = 0; bool rep = false; while (i < 14 && prefix(p[i])) { rep |= p[i] == 0xf2 || p[i] == 0xf3; i++; }
             uint8_t o = p[i]; rep &= (o >= 0xa4 && o <= 0xa7) || (o >= 0xaa && o <= 0xaf);
-            if (rep && !(t->t_bad >> k & 1)) { newins = false; continue; }      // one iteration
+            if (rep && !(t->t_bad >> k & 1)) { resume_flag = 0x10000u; newins = false; continue; }      // one iteration
+            resume_flag = 0;
             uint32_t ecx, v, uf; uc_reg_read(uc, UC_X86_REG_ECX, &ecx);
             uint32_t un = undefined_flags(p, ecx, mode == 32), pc0 = upc;
             char s[100]; snprintf(s, sizeof s, "%08x: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x", upc, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9]);

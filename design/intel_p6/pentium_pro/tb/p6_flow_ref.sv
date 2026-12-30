@@ -488,6 +488,7 @@ module p6_flow_ref
             u[i].df = !x.tb && x.op[7:1] == 7'h7e ? x.op[0] : df;
             u[i].first = skip + 5'(i) == 0 && it == 0;
             u[i].last = skip + 5'(i + 1) == k && !(more && !x.tb && x.op == 8'hc8);
+            u[i].rep_end = u[i].last && more;
             u[i].bt = bt; u[i].br = u[i].br && br;
         end
     end

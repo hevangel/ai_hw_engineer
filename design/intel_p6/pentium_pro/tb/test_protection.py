@@ -272,6 +272,17 @@ image("single_step", "push 0x102; popfd; inc ebx; inc ebx; cmp ebx,2; jne bad; "
       "cmp edx,1; jne bad; hlt; bad: ud2", 1,
       "cmp ebx,1; jne bad; test dword ptr [esp+8],0x100; jz bad; "
       "and dword ptr [esp+8],0xfffffeff; mov edx,1; iretd; bad: ud2")
+# A completed REP must clear RF before an immediately following INT.
+image("rep_exit", "mov esi,0x6000; mov edi,0x6200; mov ecx,2; .byte 0xf3,0xa5; int 0x30", 0x30,
+      "test ecx,ecx; jne bad; test dword ptr [esp+8],0x10000; jnz bad; hlt; bad: ud2")
+# A single-step trap between REP iterations restarts at the prefix.
+# The handler must see RF and TF together, then let the copy finish.
+image("step_rep", "mov esi,0x6000; mov edi,0x6200; mov ecx,2; push 0x102; popfd; "
+      ".byte 0xf3,0xa5; cmp ebx,1; jne bad; test ecx,ecx; jne bad; "
+      "cmp edi,0x6208; jne bad; cmp dword ptr [0x6200],0x12345678; jne bad; hlt; bad: ud2", 1,
+      "cmp dword ptr [esp],0x4015; jne bad; cmp ecx,1; jne bad; "
+      "mov eax,[esp+8]; and eax,0x10100; cmp eax,0x10100; jne bad; "
+      "and dword ptr [esp+8],0xfffffeff; inc ebx; iretd; bad: ud2")
 for privileged in (False, True):
     # IRETD enters 500:100 with its own stack and four data segments.
     # INT 30h either enters the ring-zero gate or faults at low IOPL.

@@ -19,7 +19,7 @@ module p6_ooo
     input  logic          hold,
     input  logic          shadow,
     output logic [31:0]   head_eip, branch_target,
-    output logic          branch_taken,
+    output logic          branch_taken, rep_exit,
     output logic          at_boundary,
     input  logic          int_take,
     output logic [2:0]    rt_v,
