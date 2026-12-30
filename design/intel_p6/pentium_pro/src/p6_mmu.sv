@@ -212,7 +212,7 @@ module p6_mmu
     logic done;
     assign done = st == W_END;
     assign wake = done;
-    assign fill = done && !fails && !stale && (!wr || curold);
+    assign fill = done && !inv && !flush && !flush_all && !forget && !fails && !stale && (!wr || curold);
     assign fill_i = cur == 2;
     assign fill_large = big;
     assign fill_la = la[31:12];
@@ -282,7 +282,7 @@ module p6_mmu
         // New misses. A request of the oldest is not replaced by a younger one
         for (int k = 0; k < 3; k++) if (miss[k] && !(p[k].v && p[k].old && !in[k].old)) p[k] <= in[k];
         if (flush || flush_all) begin pdv <= 0; if (st != W_IDLE) stale <= 1; ifv <= 0; dfv <= 0; end
-        if (inv && st != W_IDLE) stale <= 1;
+        if (inv) begin ifv <= 0; dfv <= 0; if (st != W_IDLE) stale <= 1; end
         if (forget) begin
             for (int k = 0; k < 3; k++) p[k].v <= 0;
             ifv <= 0; dfv <= 0; if (st != W_IDLE) stale <= 1;

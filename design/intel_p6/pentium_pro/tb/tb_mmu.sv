@@ -108,7 +108,11 @@ module tb_mmu
             da = sys.pae ? pd[la[31:30]] + 8 * la[29:21] : 64'h1000 + 4 * la[31:22];
             if (!entries.exists(da)) begin
                 big_ = (sys.pae || sys.pse) && $urandom_range(3) == 0;
-                e = entry(24'h100 + 24'(np), big_); np++;
+                e = entry(24'h100 + 24'(np), big_);
+                // Bits 20:13 are address bits on a non-PAE table pointer.
+                // Keep tables distinct so changing one PTE needs one INVLPG.
+                if (!sys.pae && !big_) e[31:12] = 20'h100 + 20'(np);
+                np++;
                 if (big_) begin
                     // the address bits below the page size are reserved
                     if (sys.pae) e[20:13] = $urandom_range(20) == 0 ? 8'($urandom) : 8'b0; else e[21:12] = $urandom_range(20) == 0 ? 10'($urandom) : 10'b0;
@@ -266,6 +270,16 @@ module tb_mmu
         d_v = 2'b01; d_la[0] = 32'h2000; #1;
         if (!d_hit[0]) fail("directed: the oldest request was displaced");
         d_v = 0;
+        // Invalidate on the very clock when the old translation would
+        // enter an empty way. Checking only the existing tags misses this.
+        plain_tables(64'h8027);
+        @(negedge clk); d_v = 1; d_la[0] = 32'h1000; d_old = 1;
+        @(negedge clk); d_v = 0;
+        until_wake();
+        put(64'h2004, 64'hb027);
+        inv_la = 32'h1000; inv = 1;
+        @(negedge clk); inv = 0;
+        load_oldest(32'h1000, 0, 24'hb);
         latency = 0;
     endtask
 

@@ -20,4 +20,11 @@ for s in $(seq 1 "$n"); do
     python tb/gen_pte.py $s $f.bin && timeout 300 $bin -r $s $f.bin > $f.log 2>&1 && rm $f.bin || { echo "FAIL $f"; tail -15 $f.log; exit 1; }
 done
 echo "PASS: $n programs that write their own page tables"
-echo "PASS: $((n * 6)) programs with paging, $(cat work/page/*-fault-*.log | grep -c '^page fault') of $((n * 2)) ended in a page fault"
+# Count only this invocation. A previous, longer run may have left logs.
+faults=0
+for s in $(seq 1 "$n"); do
+    for log in work/page/4k-fault-$((s + 100)).log work/page/pae-fault-$((s + 200)).log; do
+        if grep -q '^page fault' "$log"; then faults=$((faults + 1)); fi
+    done
+done
+echo "PASS: $((n * 6)) programs with paging, $faults of $((n * 2)) ended in a page fault"

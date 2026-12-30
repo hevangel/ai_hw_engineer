@@ -329,3 +329,12 @@ memory-type cases. Those 15 also passed with randomized grants. The
 register bench covered all 88 fixed ranges, eight variable pairs and
 page cache controls. The reset ROM verified that MTRRs start disabled
 and configured write-back memory before entering protected mode.
+
+### Translation invalidation
+
+Nine randomized MMU seeds passed with 1,116,791 translations and
+296,580 faults. A directed case invalidates a page in the clock when
+the old walk would fill an empty slot. The test generator keeps
+non-PAE page tables distinct so that a PTE update followed by one
+INVLPG invalidates every affected mapping. The core also passed 12
+paged programs against Unicorn and two that edit their own tables.
