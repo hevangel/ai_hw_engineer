@@ -31,7 +31,7 @@ repository; these historical measurements predate the latest system changes.
 
 ## Remaining work
 
-1. Test recovery from faults during outgoing TSS writes. Verify mixed memory types under snoops and page faults.
+1. Test simultaneous selector faults and mixed memory types under snoops and page faults.
 2. Verify x87 rounding, unmasked responses and latency against hardware. FXCH takes a sequencer clock.
 3. External pin timing, error signaling and interrupt acknowledge.
 4. Multiprocessor APIC startup, hardware error sources for machine check and remaining PMU events.

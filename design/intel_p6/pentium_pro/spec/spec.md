@@ -266,9 +266,14 @@ The new task owns faults during segment reload. A switch sets CR0.TS,
 clears local breakpoint enables, and reloads CR3 for a paged 32-bit task.
 The TSS trap bit requests #DB before the first instruction.
 
-A fault partway through the outgoing TSS or busy-bit writes can leave
-partial writes. Recovery across page faults during a switch and the
-ordering of simultaneous selector faults need further testing.
+With paging enabled the sequencer translates the outgoing TSS, backlink
+and busy-bit writes under the old CR3 before issuing any of them. The
+probe uses the same order and byte boundaries as the save pass. A page
+fault leaves TR, the save area, backlink and descriptors unchanged so
+the handler can repair the mapping and retry. Page-table accessed and
+dirty bits can change during this check. This assumes stable mappings
+and distinct task and page-table storage. Simultaneous selector faults
+need further testing.
 
 ## Real mode and POPF
 

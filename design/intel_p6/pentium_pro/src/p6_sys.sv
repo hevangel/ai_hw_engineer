@@ -399,7 +399,7 @@ module p6_sys
     logic [31:0] new_base, new_limit, saved_value, task_ip, task_flags;
     logic [7:0] tr_access, new_access;
     logic [15:0] task_sel;
-    logic new32, task_nested, task_error;
+    logic new32, task_nested, task_error, task_probe;
     function automatic logic [31:0] task_offset(input logic format32, input logic [4:0] i);
         if (format32) return 32'd28 + (32'(i) << 2);
         return i == 17 ? 32'd42 : 32'd12 + (32'(i) << 1);
@@ -940,8 +940,13 @@ module p6_sys
             // Memory
             MT: if (m_hit) begin
                 if (m_fault) begin
-                    cr2 <= m_cr2; pf_err <= m_err; forget <= 1;
+                    task_probe <= 0; cr2 <= m_cr2; pf_err <= m_err; forget <= 1;
                     `RAISE(8'd14, {28'b0, m_err})
+                end else if (task_probe) begin
+                    // Translate the same pieces as the write pass. Discard
+                    // the physical address and never assert c_v here.
+                    mdone <= mdone + piece;
+                    if (mdone + piece == mlen) st <= ret;
                 end else begin mpa <= m_pa; st <= MA; end
             end
             MA: if (c_ack) begin
@@ -1297,7 +1302,12 @@ module p6_sys
             T_READ: `ACCESS(new_base + task_offset(new32, ti), new32 && ti < 11 ? 4'd4 : 4'd2, 1'b0, 64'd0, 1'b1, T_NEXT)
             T_NEXT: begin
                 incoming[ti] <= !new32 && ti >= 3 && ti <= 10 ? {16'hffff, mrd[15:0]} : mrd[31:0];
-                if (ti == (new32 ? 18 : 17)) begin ti <= 1; st <= T_SAVE; end
+                // Check every outgoing write under the old CR3 before
+                // changing either TSS or its descriptor. The descriptor
+                // lock prevents other agents from changing the mappings.
+                if (ti == (new32 ? 18 : 17)) begin
+                    task_probe <= cr0[31]; ti <= 1; st <= T_SAVE;
+                end
                 else begin ti <= !new32 && ti == 14 ? 17 : ti + 1; st <= T_READ; end
             end
             T_SAVE: begin
@@ -1310,7 +1320,9 @@ module p6_sys
                     else `ACCESS(descriptor(tr_sel) + 5, 4'd1, 1'b1, {56'd0, tr_access & 8'hfd}, 1'b1, T_BUSY)
             T_BUSY: if (task_kind == TK_RETURN) st <= T_INSTALL;
                     else `ACCESS(gsel + 5, 4'd1, 1'b1, {56'd0, new_access}, 1'b1, T_INSTALL)
-            T_INSTALL: begin
+            T_INSTALL: if (task_probe) begin
+                task_probe <= 0; ti <= 1; st <= T_SAVE;
+            end else begin
                 // Later selector faults belong to the new task. The
                 // descriptor accesses run under its page tables.
                 old_ip <= reip; reip <= incoming[1];
@@ -1418,7 +1430,7 @@ module p6_sys
             cpl <= rst_sys.user ? 2'd3 : 2'd0;
             sel <= rst_sys.sel; sconf <= '0; slim <= rst_sys.limit; sattr <= rst_sys.attr;
             for (int s = 0; s < 6; s++) sdpl[s] <= rst_sys.sel[s][1:0];
-            task_trap <= 0; switching <= 0; tr_access <= 0;
+            task_probe <= 0; task_trap <= 0; switching <= 0; tr_access <= 0;
             tr_sel <= 0; ldt_sel <= 0; tss32 <= 0; io_port <= 0;
             ldt_base <= 0; ldt_limit <= 0; gdt_base <= 0; idt_base <= 0; tr_base <= 0; gdt_limit <= POWER_ON ? 16'hffff : 0;
             idt_limit <= POWER_ON ? 16'hffff : rst_sys.cs32 ? 16'h0 : 16'h3ff;

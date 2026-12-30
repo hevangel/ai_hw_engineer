@@ -101,7 +101,7 @@ def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000, transfe
         elif name not in ("task_busy", "task_short", "task_absent"):
             struct.pack_into("<19I", mem, 0x271c, 0, 0x5200, 2, 0x9988, 3, 4, 5, 0x8800,
                              7, 8, 9, 0x10, 8, 0x10, 0x10, 0, 0, 0, int(name == "task_trap"))
-            if name in ("task_paged", "task_page_fault"):
+            if name in ("task_paged", "task_page_fault", "task_save_fault", "task_busy_fault"):
                 # The tasks share the GDT, stacks and code, but not page 6.
                 for pd in (0xa000, 0xc000):
                     struct.pack_into("<I", mem, pd, (pd + 0x1000) | 3)
@@ -111,6 +111,16 @@ def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000, transfe
                 struct.pack_into("<I", mem, 0x261c, 0xa000)
                 struct.pack_into("<I", mem, 0x271c, 0xc000)
                 struct.pack_into("<I", mem, 0xe000, 0xabcdef01)
+                if name == "task_save_fault":
+                    # The first 16 bytes of the save area are writable.
+                    # The next register would land on an absent page.
+                    struct.pack_into("<Q", mem, 0x1050, 0x8900efd00067)
+                    struct.pack_into("<I", mem, 0xefec, 0xa000)
+                    struct.pack_into("<I", mem, 0xb03c, 0)
+                if name == "task_busy_fault":
+                    # LTR runs before paging. The subsequent nested switch
+                    # must set the target busy bit through a read-only GDT.
+                    struct.pack_into("<I", mem, 0xb004, 0x1001)
                 if name == "task_page_fault":
                     # Incoming TSS crosses into an absent page before
                     # changing TR. No old-task state should be saved yet.
@@ -564,6 +574,20 @@ image("task_page_fault", paged_task + "bad: ud2", 14,
       "cmp dword ptr [esp],0; jne bad; mov eax,cr2; cmp eax,0xa000; jne bad; "
       "cmp byte ptr [0x1065],0x89; jne bad; cmp dword ptr [0x2620],0; jne bad; hlt; bad: ud2")
 
+# Keep the old task restartable on faults anywhere in the save sequence.
+# Repair the mapping and retry the same far call through IRETD.
+for name, address, error, saved_ip, pte, value in [
+    ("task_save_fault", 0xf000, 2, 0xeff0, 0xb03c, 0xf003),
+    ("task_busy_fault", 0x1065, 3, 0x2620, 0xb004, 0x1003),
+]:
+    image(name, paged_task.replace("0x80000000", "0x80010000") +
+          "cmp ebx,0x1234; jne bad; cmp dword ptr [0x6100],1; jne bad; hlt; bad: ud2", 14,
+          f"cmp dword ptr [esp],{error}; jne bad; mov eax,cr2; cmp eax,{address}; jne bad; "
+          f"cmp dword ptr [{saved_ip}],0; jne bad; cmp word ptr [0x2700],0; jne bad; "
+          "str ax; cmp ax,0x50; jne bad; cmp byte ptr [0x1055],0x8b; jne bad; "
+          "cmp byte ptr [0x1065],0x89; jne bad; inc dword ptr [0x6100]; "
+          f"mov dword ptr [{pte}],{value}; invlpg [{address}]; add esp,4; iretd; bad: ud2")
+
 # The test device at port 501h reports errors from bank 2. The error IP
 # is asynchronous. The return point must still be restartable.
 mc_enable = ("mov eax,0x40; mov cr4,eax; mov ecx,0x17b; mov eax,-1; mov edx,-1; wrmsr; "
@@ -729,7 +753,8 @@ for op, body, trace in [("xchg", "xchg [0x6ffe],eax", locked),
                         ("shift", "shl dword ptr [0x6ffe],1", [])]:
     image("mt_split_" + op + "_ro",
           split.replace("0x80000000", "0x80010000").replace("mov eax,[0x6ffe]", body), 14,
-          "cmp dword ptr [esp],3; jne bad; mov eax,cr2; cmp eax,0x7000; jne bad; hlt; bad: ud2",
+          "cmp dword ptr [esp],3; jne bad; mov eax,cr2; cmp eax,0x7000; jne bad; "
+          "mov eax,[0xb01c]; and eax,0x60; cmp eax,0x20; jne bad; hlt; bad: ud2",
           transfers=trace)
 
 # Uncached LDT. Only the first load needs to update the accessed bit.

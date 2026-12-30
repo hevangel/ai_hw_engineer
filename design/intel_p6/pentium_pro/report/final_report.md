@@ -446,3 +446,28 @@ but does not simulate two contending CPUs.
 The decoder matched 1,175,809 micro-ops from 643,840 instructions. Lint
 and generic synthesis checks passed for the front end, MOB, MMU, system
 sequencer, core wiring and package.
+
+### Restarting a paged task switch
+
+At 3df3c530 both injected faults reached the handler with partially
+saved task state. With write translations checked first, the outgoing TSS
+crossing into an absent page and the busy-bit write to a read-only GDT
+raised #PF with the expected CR2 and error codes 2 and 3 respectively.
+The handlers verified the original TR, saved EIP, backlink and both busy
+bits, repaired the PTE, invalidated the translation and retried via IRETD.
+The nested tasks returned successfully in 1,637 and 1,633 clocks. The
+fault-free paged round trip grew from 1,137 to 1,202 clocks. The incoming
+TSS fault still took 592 clocks.
+
+### Accessed bits on a write fault
+
+The PAE program generated with seed 203 exposed a difference at physical
+address 202380h. A read-modify-write to a readable but protected page now
+sets A and leaves D clear. The same image matched Unicorn and reported
+#PF(3) at EIP 10e33h with CR2 7000ch. Directed MMU tests check both 4 KB
+and 4 MB leaves. Nine seeds passed 1,116,791 translations. The MOB passed
+400,001 micro-ops across two runs of seed 7, including 49,633 snoops.
+
+The BUS=1 run passed 177 directed images, 210 paging programs, 50 real-mode
+programs, 50 x87 programs and 60 random integer programs. Lint and generic
+synthesis checks passed for the changed MMU and system sequencer.

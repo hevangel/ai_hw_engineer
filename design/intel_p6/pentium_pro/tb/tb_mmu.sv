@@ -15,7 +15,8 @@ module tb_mmu
     logic wake; logic [31:0] i_cr2, d_cr2; logic [3:0] i_err, d_err;
     logic w_v, w_hi, w_ack = 0; logic [35:3] w_pa; logic [6:5] w_set; logic [31:0] w_exp; logic [63:0] w_d = 0;
     logic [4:3] i_attr, w_attr; logic [1:0][4:3] d_attr;
-    p6_mmu dut (.d_rmw(1'b0), .*);
+    logic d_rmw = 0;
+    p6_mmu dut (.*);
 
     // ------------------------------------------------------------------
     // Memory: quadwords by address
@@ -246,6 +247,19 @@ module tb_mmu
     endtask
     task automatic directed();
         latency = 8;
+        // The load port needs write permission for a read-modify-write.
+        // A protection fault marks the readable leaf accessed but clean.
+        plain_tables(64'h8005);
+        sys.wp = 1; d_rmw = 1;
+        load_oldest(32'h1234, 1, 0);
+        if (d_err != 3 || d_cr2 != 32'h1234 || rd4(64'h2004)[6:5] != 1)
+            fail("RMW protection fault on 4 KB page");
+        plain_tables(64'h0);
+        sys.wp = 1; sys.pse = 1; put(64'h1000, 64'h400085);
+        load_oldest(32'h1234, 1, 0);
+        if (d_err != 3 || d_cr2 != 32'h1234 || rd4(64'h1000)[6:5] != 1)
+            fail("RMW protection fault on 4 MB page");
+        d_rmw = 0;
         // A speculative walk finds no page. A store makes it present, without a
         // flush. The oldest then must not get the old answer
         plain_tables(64'h0);

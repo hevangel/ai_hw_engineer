@@ -131,7 +131,7 @@ module p6_mmu
     typedef enum logic [2:0] {W_IDLE, W_PDPT, W_PDE, W_PTE, W_MARKD, W_MARK, W_END} st_t;
     st_t st;
     logic [1:0]  cur, last;                      // request being walked, the one walked before
-    logic        curold;
+    logic        curold, wr;
     logic [31:0] la;
     logic [63:0] pde, pte;
     logic [3:0]  pdv;                            // PDPTE registers that are loaded
@@ -147,6 +147,14 @@ module p6_mmu
             if (p[c].v) begin any = 1; pick = c; end
         end
     end
+
+    // A readable but write-protected RMW operand still counts as
+    // accessed. Neither its dirty bit nor its device may be touched.
+    function automatic logic mark_leaf(input logic [6:5] ad, input logic u, r);
+        return (!wr || curold) &&
+               ((allowed(u, r, wr) && (!ad[5] || (wr && !ad[6]))) ||
+                (cur == 0 && allowed(u, r, 0) && !ad[5]));
+    endfunction
 
     // The entries as they are read
     logic [31:0] wpde, wpte;
@@ -172,7 +180,7 @@ module p6_mmu
     /* verilator lint_on UNUSEDSIGNAL */
         return pae && e[63:36] != 0;
     endfunction
-    logic us, rw, wr, rs, present, fails;
+    logic us, rw, rs, present, fails;
     /* verilator lint_off UNUSEDSIGNAL */
     logic [63:0] leaf;                           // dirty and global bits
     /* verilator lint_on UNUSEDSIGNAL */
@@ -191,8 +199,8 @@ module p6_mmu
             W_PDPT: begin w_v = 1; w_pa = {4'b0, sys.cr3[31:5], la[31:30]}; end
             W_PDE:  begin w_v = 1; w_pa = pde_a[35:3]; end
             W_PTE:  begin w_v = 1; w_pa = pte_a[35:3]; end
-            W_MARKD: begin w_v = 1; w_pa = pde_a[35:3]; w_hi = pde_a[2]; w_exp = pde[31:0]; w_set = {big && wr, 1'b1}; end
-            W_MARK: begin w_v = 1; w_pa = pte_a[35:3]; w_hi = pte_a[2]; w_exp = pte[31:0]; w_set = {wr, 1'b1}; end
+            W_MARKD: begin w_v = 1; w_pa = pde_a[35:3]; w_hi = pde_a[2]; w_exp = pde[31:0]; w_set = {big && wr && !fails, 1'b1}; end
+            W_MARK: begin w_v = 1; w_pa = pte_a[35:3]; w_hi = pte_a[2]; w_exp = pte[31:0]; w_set = {wr && !fails, 1'b1}; end
             default: ;
         endcase
     end
@@ -250,14 +258,13 @@ module p6_mmu
                 // The entry of a table is used, whatever the table says
                 else if (!big_new) st <= wpde[5] ? W_PTE : W_MARKD;
                 // A large page is marked if the access may use it
-                else if (allowed(wpde[2], wpde[1], wr) && (!wr || curold) && (!wpde[5] || (wr && !wpde[6]))) st <= W_MARKD;
+                else if (mark_leaf(wpde[6:5], wpde[2], wpde[1])) st <= W_MARKD;
                 else st <= W_END;
             end
             W_PTE: if (w_ack) begin
                 pte <= pt_new;
                 st <= W_END;
-                if (wpte[0] && !rsvd64(pt_new) && allowed(pde[2] && wpte[2], pde[1] && wpte[1], wr) && (!wr || curold) &&
-                    (!wpte[5] || (wr && !wpte[6]))) st <= W_MARK;
+                if (wpte[0] && !rsvd64(pt_new) && mark_leaf(wpte[6:5], pde[2] && wpte[2], pde[1] && wpte[1])) st <= W_MARK;
             end
             // Set the accessed and dirty bits. An entry that has changed is read
             // again. A walk for a speculative store dirties nothing
