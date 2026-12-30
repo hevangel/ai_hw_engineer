@@ -13,24 +13,33 @@ import unicorn
 from unicorn import x86_const as ux
 
 import test_core as tc
+from memtypes import CODES, FIXED, RESET_PAT, Registers, commands
 from test_core import ALL, REGS, SEGS, UD, flags_of, page_bytes
 
 SIM = sys.argv[1]
-M32, SLOW, PROBES, TRACE, SHARED, CALM = 1, 2, 4, 8, 16, 64 # flags of l1.cpp
+M32, SLOW, PROBES, TRACE, SHARED, CALM = 1, 2, 4, 8, 16, 64
+L2_OFF, NO_CACHE, FLIPS, CLOSE = 128, 1024, 2048, 4096      # bits 9:8: clock of the L2; # flags of l1.cpp
 PG, WP, PSE, PAE, PGE, USER = 32, 16, 8, 4, 2, 1            # modes
 P, W, U, A, D, PS, G = 1, 2, 4, 0x20, 0x40, 0x80, 0x100
 FULL = 0xFFFFFFFF
 MODIFY = "add or adc sbb and sub xor inc dec not neg rol ror rcl rcr shl sal shr sar".split()     # also read what they write
 
 
+# Registers of memory types: everything is write-back memory
+MEMORY = {0xC0010010: 7 << 18, 0xC001001A: 0xFFF800000, 0x2FF: 0xC06}
+MEMORY.update({a: 0x1E1E1E1E1E1E1E1E for a in (0x250, 0x258, 0x259, *range(0x268, 0x270))})
+
+
 class Program:
     def __init__(self, flags, eip, seed, modes=0, cr3=0, bases=(0,) * 6):
         self.flags, self.eip, self.seed, self.modes, self.cr3, self.bases = flags, eip, seed, modes, cr3, bases
+        self.types, self.devs, self.typed = dict(MEMORY), [], False
         self.count, self.pred, self.handlers, self.zero, self.memory, self.sels = 1 << 30, {}, [], [], [], [0] * 6
 
     def text(self):
         out = ["P %d %x %d %d %d %x %s" % (self.flags, self.eip, self.seed, self.count, self.modes, self.cr3, " ".join(map(str, self.bases)))]
         out += ["B %x %x" % x for x in self.pred.items()] + ["H %x" % x for x in self.handlers] + ["Z %x" % x for x in self.zero]
+        out += ["T %x %x" % x for x in self.types.items()] + ["D %x %x %d" % x for x in self.devs]
         return "\n".join(out + ["M %x %s" % (a, b.hex()) for a, b in self.memory] + ["X", ""])
 
 
@@ -49,7 +58,7 @@ def simulate(programs):
             continue
         if kind == "B":
             continue
-        w = tuple(map(int, w))
+        w = tuple(int(x) if x.isdigit() else x for x in w)
         if kind == ".":
             r.clocks, r.seen = w
             result.append(r)
@@ -61,6 +70,10 @@ def simulate(programs):
 
 
 # ---------------------------------------------------------------- the oracle
+
+class Clash(Exception):
+    """The program does with WP memory what has no defined result, or it is not clear which type an access has."""
+
 
 class Fault(Exception):
     def __init__(self, addr, code):
@@ -89,7 +102,7 @@ def shapes(d32):
         known |= {((0x70 + cc,), False, False, False), ((0x0F, 0x80 + cc), False, False, False)}
     known |= {((0x0F, op), False, False, x) for op, n in ((0x0D, 2), (0x18, 4)) for x in range(n)}       # prefetches
     known |= {shape(next(md.disasm(p + bytes([0x0F, op, 0x40 | r << 3, 1]), 0)))
-              for op in (0x6E, 0x6F, 0x7E, 0x7F) for r in range(8) for p in (b"", b"\x67")}
+              for op in (0x6E, 0x6F, 0x7E, 0x7F, 0xE7) for r in range(8) for p in (b"", b"\x67")}
     return known | {((x,), False, False, False) for x in (0xE9, 0xEB)} | {((0xFF,), False, True, 4)}
 
 
@@ -109,7 +122,8 @@ class Oracle:
         uc.mem_map(0, self.SLOTS << 12)
         uc.hook_add(unicorn.UC_HOOK_TLB_FILL, self.fill)
         uc.hook_add(unicorn.UC_HOOK_MEM_WRITE, self.write)
-        self.slot = {}
+        uc.hook_add(unicorn.UC_HOOK_MEM_READ, self.read)
+        self.slot, self.back = {}, {}
 
     # Physical memory: page frames get places in Unicorn's memory when they are used
     def place(self, a):
@@ -117,16 +131,21 @@ class Oracle:
         if s is None:
             s = self.slot[a >> 12] = len(self.slot)
             assert s < self.SLOTS - 3
+            self.back[s] = a >> 12
             self.uc.mem_write(s << 12, page_bytes(a >> 12))
         return s << 12 | a & 4095
 
     def load(self, a, n):
+        if self.regs:
+            self.touch(a >> 12, "read")
         return int.from_bytes(self.uc.mem_read(self.place(a), n), "little")
 
     def set_bits(self, a, n, old, bits):
         new = old | bits
         if new != old:
             self.undo.append((a, n, old))
+            if self.regs:
+                self.touch(a >> 12, "write")
             self.uc.mem_write(self.place(a), new.to_bytes(n, "little"))
             for i in range(8):
                 if (new & ~old) >> i & 1:
@@ -135,6 +154,7 @@ class Oracle:
     def translate(self, lin, wr, effect=True):
         """Physical address, or Fault. effect: sets accessed and dirty bits."""
         m = self.p.modes
+        self.index = 0
         if not m & PG:
             return lin
         code = (2 if wr else 0) | (4 if m & USER else 0)
@@ -169,6 +189,7 @@ class Oracle:
                 if lin >> 12 not in self.globals:           # what the TLB may keep, whatever happens to the tables
                     self.globals[lin >> 12] = self.entry(lin)
         size = 12 if not big else 21 if m & PAE else 22
+        self.index = last >> 3 & 3 | (0 if m & PAE else (last >> (12 if big else 7) & 1) << 2)
         return (last & 0xFFFFFFFFF & -(1 << size)) | lin & (1 << size) - 1
 
     def entry(self, lin):
@@ -176,7 +197,7 @@ class Oracle:
         out = []
         for wr in (False, True):
             try:
-                out.append(self.translate(lin, wr, False))
+                out.append((self.translate(lin, wr, False), self.index))
             except Fault:
                 out.append(None)
         return out
@@ -189,11 +210,20 @@ class Oracle:
                 entry.perms = unicorn.UC_PROT_EXEC
                 return True
             wr = access == 17 or self.modify
-            entry.paddr = self.place(self.translate(va, wr)) & ~4095
+            a = self.translate(va, wr)
+            entry.paddr = self.place(a) & ~4095
+            if self.regs:                                   # the type of the page for this access
+                kind = self.regs.page(a, self.index, bool(self.p.flags & NO_CACHE), not self.p.modes & PG)[0]
+                self.kinds[va >> 12] = (a >> 12, kind)
+                if access != 17:
+                    self.reads.setdefault(entry.paddr >> 12, va >> 12)
             entry.perms = unicorn.UC_PROT_WRITE if access == 17 else unicorn.UC_PROT_READ
             if access == 17:
                 self.lins.setdefault(entry.paddr >> 12, va >> 12)
             return True
+        except Clash as e:
+            self.error = e
+            return False
         except Fault as f:                                  # `va` is the beginning of the page
             if self.first >> 12 == va >> 12:
                 f.addr = self.first
@@ -206,18 +236,59 @@ class Oracle:
     def write(self, uc, kind, addr, n, value, x):
         value &= (1 << 8 * n) - 1
         addr = self.lins[addr >> 12] << 12 | addr & 4095    # the hook has the address after translation
+        self.reach.append((addr, n, value))
         while n:
             addr &= FULL
             k = min(n, 8 - (addr & 7))
             self.writes.append((addr, k, value & (1 << 8 * k) - 1))
             addr, n, value = addr + k, n - k, value >> 8 * k
 
+    def read(self, uc, kind, addr, n, value, x):
+        if self.regs:
+            self.reach.append((self.reads[addr >> 12] << 12 | addr & 4095, n, None))
+
+    def note(self):
+        """Uncached accesses of the instruction that have to be in order, by quadwords. Only what has a translation."""
+        out = []
+        for addr, n, value in self.reach:
+            parts = []
+            while n:
+                addr &= FULL
+                k = min(n, 8 - (addr & 7))
+                if addr >> 12 in self.kinds:
+                    page, kind = self.kinds[addr >> 12]
+                    self.touch(page, "read" if value is None else "wp" if kind == "WP" else "write")
+                    parts.append((kind, page << 12 | addr & 4095, k, value))
+                if value is not None:
+                    value >>= 8 * k
+                addr, n = addr + k, n - k
+            types = {x[0] for x in parts}
+            for t, a, k, v in parts:
+                be = (1 << k) - 1 << (a & 7)
+                name = commands(a & ~63, be << 8 * (a >> 3 & 7))[0][0]
+                if value is None and types & {"UC", "CD"}:
+                    out.append(("U", a & ~7, be, name))
+                if value is not None and t in ("UC", "CD", "WP"):
+                    out.append(("u", a & ~7, be, (v & (1 << 8 * k) - 1) << 8 * (a & 7), name))
+        return out
+
+    def touch(self, page, how):
+        """A page written as WP memory can have old contents in the caches (OPT table 12): nobody may look, or write in another way."""
+        old = self.used.get(page, "")
+        if (old == "wp" and how != "wp") or (how == "wp" and old == "write"):
+            raise Clash("WP")
+        if how != "read":
+            self.used[page] = how
+
     def fetch(self, lin):
         """The instruction there, or Fault."""
         code = b""
         for a, n in ((lin, min(15, 4096 - (lin & 4095))), (lin + 4095 & FULL & ~4095, 15 - min(15, 4096 - (lin & 4095)))):
             if n:
-                code += bytes(self.uc.mem_read(self.place(self.translate(a, False)), n))
+                at = self.translate(a, False)
+                if self.regs:
+                    self.touch(at >> 12, "read")
+                code += bytes(self.uc.mem_read(self.place(at), n))
                 key = code[:15]
                 i = self.cache.get(key)
                 if i is None:
@@ -231,6 +302,11 @@ class Oracle:
         """states, writes, traps. A state: EIP, registers, flags, mask of the defined flags."""
         self.reset()
         uc, self.p, self.cr3 = self.uc, p, p.cr3
+        self.used, self.order, self.regs = {}, [], None
+        if p.typed:
+            self.regs = Registers()
+            for a, d in p.types.items():
+                assert self.regs.write(a, d), hex(a)
         for page in p.zero:
             uc.mem_write(self.place(page << 12), bytes(4096))
         for a, b in p.memory:
@@ -253,6 +329,7 @@ class Oracle:
         while len(states) <= limit:
             lin = eip + p.bases[1] & FULL
             self.fault, self.writes, self.lins, self.undo, name = None, [], {}, [], "?"
+            self.kinds, self.reads, self.reach = {}, {}, []
             try:
                 code, i = self.fetch(lin)
                 if i is None and re.match(rb"[\x26\x2e\x36\x3e\x64-\x67]*\x0f[\x0d\x18]", code):
@@ -304,6 +381,7 @@ class Oracle:
                     eip = uc.reg_read(ux.UC_X86_REG_EIP)
                     undef = tc.Oracle.undefined(i, cl, undef)
             except Fault as f:
+                self.order += [(len(states), True) + x for x in self.note()]        # it may do that, also twice
                 traps.append((5 if name == "?" else 6, eip, f.addr, f.code))
                 # The first page of an access whose second page faults does not become dirty, and need not be marked as accessed
                 for a, n, old in reversed(self.undo):
@@ -314,6 +392,7 @@ class Oracle:
                 eip = handlers.pop(0)
                 uc.reg_write(ux.UC_X86_REG_EIP, eip)
                 continue
+            self.order += [(len(states), False) + x for x in self.note()]
             states.append((eip, [uc.reg_read(r) for r in REGS], uc.reg_read(ux.UC_X86_REG_EFLAGS) & ALL, ALL & ~undef))
             writes += [(len(states) - 1, self.translate(a, True, False), n, v) for a, n, v in self.writes]
         else:
@@ -394,7 +473,7 @@ class Builder(tc.Builder):
             return (b"" if self.d else b"\x67") + bytes([0x0F, op, m]) + rng.randbytes(1)
         if rng.random() < 0.12:                             # MOVD and MOVQ, the only ones that tb_fpu.sv knows
             m = 0x40 | rng.randrange(3) << 3 | rng.choice([0, 1, 2, 3, 5, 6, 7])
-            return (b"" if self.d else b"\x67") + bytes([0x0F, rng.choice([0x6E, 0x6F, 0x6F, 0x7E, 0x7F, 0x7F]), m]) + rng.randbytes(1)
+            return (b"" if self.d else b"\x67") + bytes([0x0F, rng.choice([0x6E, 0x6F, 0x6F, 0x7E, 0x7F, 0x7F, 0xE7, 0xE7]), m]) + rng.randbytes(1)
         return super().unit()
 
     def late(self, token, what):
@@ -421,7 +500,8 @@ class Builder(tc.Builder):
 
 class Tables:
     """Page tables of one or two directories in physical memory."""
-    def __init__(self, rng, modes, frames):
+    def __init__(self, rng, modes, frames, typed=False):
+        self.typed = typed
         self.rng, self.m, self.frames, self.mem, self.big = rng, modes, frames, {}, 21 if modes & PAE else 22
         self.n = 8 if modes & PAE else 4
         self.tables, self.zero, self.tops = {}, [], []
@@ -438,7 +518,7 @@ class Tables:
         if self.m & PAE:
             a += 32 * self.rng.randrange(128)
             for i in range(4):
-                self.mem[a + 8 * i] = self.frame() << 12 | P
+                self.mem[a + 8 * i] = self.frame() << 12 | P | self.bits() & 0x18
         self.tops.append(a)
         return a
 
@@ -451,21 +531,31 @@ class Tables:
         """Returns the address of the entry of the page."""
         a = self.pde(top, lin)
         if a not in self.mem or self.mem[a] & PS:
-            self.mem[a] = self.frame() << 12 | P | W | U | self.rng.choice([0, A])
+            self.mem[a] = self.frame() << 12 | P | W | U | self.rng.choice([0, A]) | self.bits() & 0x18
         a = (self.mem[a] & 0xFFFFFF000) + ((lin >> 12 & 511) * 8 if self.m & PAE else (lin >> 12 & 1023) * 4)
-        self.mem[a] = entry
+        self.mem[a] = entry | self.bits()
         return a
+
+    def bits(self, big=False):
+        """PCD, PWT and PAT of an entry."""
+        if not self.typed or self.rng.random() < 0.4:
+            return 0
+        return self.rng.randrange(4) << 3 | self.rng.randrange(2) << (12 if big else 7)
 
     def memory(self):
         return [(a, v.to_bytes(self.n, "little")) for a, v in self.mem.items()]
 
 
-def paged(rng, modes, extra):
+def paged(rng, modes, extra, typed=False):
     """A program with page tables: code, data around one address with synonyms, and perhaps large pages everywhere else."""
     high = 24 if modes & PAE and rng.random() < 0.5 else 20
     frames = rng.sample(range(16, 1 << high), 64)
     frames[:2] = [f & 0xFFFFF | 16 for f in frames[:2]]
-    t = Tables(rng, modes, frames)
+    if typed:                                               # some below 1 MB, where the fixed ranges are
+        frames[2:] = [rng.randrange(16, 256) if rng.random() < 0.2 else f for f in frames[2:]]
+        if len(set(frames)) < len(frames):
+            return None
+    t = Tables(rng, modes, frames, typed)
     code_at, near = rng.randrange(0x08000000, 0xF0000000), rng.getrandbits(32)
     if rng.random() < 0.3:                                  # a page ends in the middle of the program
         code_at = code_at & ~4095 | rng.randrange(0xE00, 0x1000)
@@ -482,7 +572,7 @@ def paged(rng, modes, extra):
         e = rng.choice(data_f) << 12 | bits() | rng.choice([P | W | U] * 10 + [P | U, P | U, P | W, P, 0, W | U])
         if modes & PAE and rng.random() < 0.02:
             e |= 1 << rng.randrange(36, 63)
-        return e
+        return e | t.bits()
     for top in tops:
         if background:
             for lin in range(0, 1 << 32, 1 << t.big):
@@ -490,7 +580,7 @@ def paged(rng, modes, extra):
                     f = rng.randrange(1 << high - (t.big - 12)) << t.big
                     if rng.random() < 0.01:
                         f |= 1 << rng.randrange(13, t.big - 1)
-                    t.mem[t.pde(top, lin)] = f | PS | bits() | rng.choice([P | W | U] * 6 + [P | U, P | W])
+                    t.mem[t.pde(top, lin)] = f | PS | bits() | rng.choice([P | W | U] * 6 + [P | U, P | W]) | t.bits(True)
     # The code is the same in both directories
     for i, f in enumerate(code_f):
         e = f << 12 | P | U | rng.choice([0, W]) | bits() | rng.choice([0, glob])
@@ -600,10 +690,49 @@ def aliases(rng):
     return p
 
 
+def types(rng, frames, low):
+    """Random contents of the type registers; `frames`: pages that matter; `low`: ranges below 1 MB, too."""
+    wp = 5 if rng.random() < 0.3 else 4
+    kind = lambda: rng.choice([0, 1, 4, wp, 6, 6, 6])
+    out = {0xC0010010: 7 << 18, 0xC001001A: rng.choice([0xFFF800000] * 3 + [0x800000, 0x10000000, 0x800000000]),
+           0x2FF: rng.choice([0xC06] * 6 + [0xC04, 0xC01, 0xC00, 0x806, 0x006]),
+           0x277: rng.choice([RESET_PAT, sum(rng.choice([0, 1, 4, wp, 6, 7]) << 8 * i for i in range(8))])}
+    for a in FIXED:
+        out[a] = sum((kind() | rng.choice([3, 3, 3, 0, 1, 2]) << 3) << 8 * i for i in range(8)) if low and rng.random() < 0.5 else 0x1E1E1E1E1E1E1E1E
+    for i in range(rng.choice([0, 1, 3, 8])):
+        size = 1 << rng.choice([12, 12, 14, 16, 21, 24, 26])
+        out[0x200 + 2 * i] = rng.choice(frames) << 12 & -size | kind()
+        out[0x201 + 2 * i] = 0x1000000000 - size | 0x800
+    return out
+
+
 def one(rng, part):
     """A random program."""
     if part == "aliases":
         return aliases(rng)
+    if part == "types":
+        p = one_(rng, rng.choice(["flat", "paging", "paging", "pae", "code", "real"]), True)
+        if p:
+            frames = {a >> 12 for a, b in p.memory if len(b) > 8} | set(p.zero) | {(p.near + i & FULL) >> 12 for i in (-4096, 0, 4096)}
+            if p.modes & PG:
+                frames |= {int.from_bytes(b, "little") >> 12 & 0xFFFFFF for a, b in p.memory if len(b) <= 8}
+            frames = sorted(frames)
+            p.types, p.typed = types(rng, frames, min(frames) < 256), True
+            regs = Registers()
+            for a, d in p.types.items():
+                assert regs.write(a, d)
+            top = p.types[0xC001001A] >> 6
+            for x in range(256):
+                _, rd, wr = regs.mtrr(x << 12)
+                if not rd & wr:
+                    p.devs.append((x << 6, x + 1 << 6, 1 - rd | (1 - wr) << 1))
+            p.devs.append((max(top, 1 << 14), 1 << 30, 3))
+            p.flags |= NO_CACHE * (rng.random() < 0.08)
+        return p
+    return one_(rng, part)
+
+
+def one_(rng, part, typed=False):
     flags = M32 if part != "real" else 0
     flags |= SLOW * (rng.random() < 0.7) | PROBES * (rng.random() < 0.5) | SHARED * (rng.random() < 0.5)
     modes, cr3, bases, sels, alias, extra, t = 0, 0, [0] * 6, [0] * 6, None, [], None
@@ -611,7 +740,7 @@ def one(rng, part):
         modes = PG | rng.choice([0, WP]) | rng.choice([0, USER]) | rng.choice([0, PSE]) | rng.choice([0, PGE])
         if part == "pae" or (part == "code" and rng.random() < 0.3):
             modes |= PAE
-        made = paged(rng, modes, [part])
+        made = paged(rng, modes, [part], typed)
         if made is None:
             return None
         eip, near, alias, extra, cr3, t, memory = made
@@ -631,7 +760,7 @@ def one(rng, part):
     if part == "code":
         code = b.finish(code, eip, alias)
     p = Program(flags, eip, rng.randrange(1 << 30), modes, cr3, bases)
-    p.sels, p.code = sels, code
+    p.sels, p.code, p.near = sels, code, near + bases[3]
     p.pred = {a + len(start) + eip + bases[1] & FULL: x + len(start) + eip & FULL for a, x in pred.items()}
     places = [eip + code.index(r) for r in b.reloads if r in code] or [eip]
     p.handlers = [rng.choice(places) for _ in range(rng.choice([0, 3, 12]))]
@@ -642,21 +771,73 @@ def one(rng, part):
     return p
 
 
+def variants(p):
+    """The L2 off, its clocks, wrong bits in its RAMs, buffers that close without a reason."""
+    rng = random.Random(p.seed)
+    p.flags |= L2_OFF * (rng.random() < 0.15) | rng.randrange(4) << 8 | FLIPS * (rng.random() < 0.3) | CLOSE * (rng.random() < 0.2)
+
+
+def in_order(r, order, last, ended, what, near):
+    """Uncached accesses: each once, with the right command, in program order. An instruction that faults may do its loads before
+    that, and again when it runs alone. What follows the end of a program that did not end by itself is not compared."""
+    got, at, i, block = [e for e in r.events if e[0] in "Uu"], {0}, 0, {}
+    n = 0
+    while n < len(order):                                   # the loads of a faulting instruction: from, to
+        m = n
+        while m < len(order) and order[m][1] and order[m][0] == order[n][0]:
+            m += 1
+        for k in range(n, m):
+            block[k] = (n, m)
+        n = max(m, n + 1)
+
+    def closure(s):
+        todo, out = list(s), set()
+        while todo:
+            k = todo.pop()
+            if k not in out:
+                out.add(k)
+                if k in block:
+                    todo.append(k + 1)                      # not done
+                if k - 1 in block:
+                    todo.append(block[k - 1][0])            # again
+        return out
+    at = closure(at)
+    for i, e in enumerate(got):
+        if len(order) in at and not ended:
+            return i
+        new = {k + 1 for k in at if k < len(order) and order[k][2:] == e}
+        near_ = min(max(at), len(order) - 1)
+        assert new, "uncached access %d: %s, expected %s, %s" % (i, e, order[near_:near_ + 2], what + near(order[near_][0] if order else 0))
+        at = closure(new)
+    assert any(k == len(order) or order[k][0] > last for k in at), "uncached access is missing after %d: %s, %s" % (
+        len(got), order[max(at)], what + near(order[max(at)][0]))
+    return len(got)
+
+
 def random_part(rng, count, name):
-    oracle, programs, info = Oracle(name != "real"), [], []
+    oracle, programs, info, clashes = Oracle(name != "real"), [], [], 0
+    others = {oracle.d: oracle}
     while len(programs) < count:
         p = one(rng, name)
         if p is None:
             continue
-        states, writes, traps = oracle.run(p, 250)
+        if oracle.d != bool(p.flags & M32):
+            oracle = others.setdefault(bool(p.flags & M32), None) or Oracle(bool(p.flags & M32))
+            others[oracle.d] = oracle
+        variants(p)
+        try:
+            states, writes, traps = oracle.run(p, 250)
+        except Clash:
+            clashes += 1
+            continue
         n = len(states) - 1
         if n < 25:
             continue
         p.count = n + 200 if oracle.ended else n - 12
         programs.append(p)
-        info.append((states, writes, traps, oracle.bits, oracle.ended))
-    total = clocks = seen = faults = 0
-    for p, (states, writes, traps, bits, ended), r in zip(programs, info, simulate(programs)):
+        info.append((states, writes, traps, oracle.bits, oracle.ended, oracle.order))
+    total = clocks = seen = faults = uncached = 0
+    for p, (states, writes, traps, bits, ended, order), r in zip(programs, info, simulate(programs)):
         what = "%s, seed %d, flags %d, modes %d, cr3 %x, %d programs before" % (name, p.seed, p.flags, p.modes, p.cr3, programs.index(p))
 
         def near(n):
@@ -682,7 +863,7 @@ def random_part(rng, count, name):
             have, want, last, what + near(last), r.error)
         assert last >= min(p.count, len(states) - 1), "only %d of %d instructions, %s, %s" % (last, len(states) - 1, r.error, what + near(last))
         mine = []
-        for a, be, d in r.writes:
+        for a, be, d, _ in r.writes:
             k = (be & -be).bit_length() - 1
             size = be.bit_count()
             mine.append((a + k, size, d >> 8 * k & (1 << 8 * size) - 1))
@@ -693,6 +874,8 @@ def random_part(rng, count, name):
             assert mine[i] == w[1:], "store %d of instruction %d: %s, expected %s, %s" % (
                 i, w[0], ["%x" % x for x in mine[i]], ["%x" % x for x in w[1:]], what + near(w[0]))
         assert r.error is None, "%s, %s" % (r.error, what + near(last))
+        if p.typed:
+            uncached += in_order(r, order, last, ended, what, near)
         dirty = {(a + i // 8, 1 << i % 8) for a, d in r.bits for i in range(64) if d >> i & 1}
         wrong = {x for x in dirty if x[1] == D} - set(bits)
         assert not wrong, "dirty bits that nobody wrote: %s, %s" % ([("%x" % a, d) for a, d in wrong], what)
@@ -700,6 +883,9 @@ def random_part(rng, count, name):
             wrong = set(bits) - dirty
             assert not wrong, "bits that were not set: %s, %s" % ([("%x" % a, d, bits[a, d]) for a, d in wrong], what + near(min(bits[x] for x in wrong)))
         total, clocks, seen, faults = total + last, clocks + r.clocks, seen | r.seen, faults + len(r.traps)
+    if uncached:
+        name_ = ", %d uncached accesses in order, %d programs left out" % (uncached, clashes)
+        print("PASS: %s%s" % (name, name_))
     missing = [s[0] for i, s in SEEN.items() if not seen >> i & 1 and name in s[1].split()]
     rare = [s[0] for i, s in SEEN.items() if not s[1] and seen >> i & 1]
     print("PASS: %s, %d programs, %d instructions, %d exceptions, %d of %d situations, rare ones: %s%s" % (
@@ -968,6 +1154,11 @@ def test_aliases(rng, count):
     random_part(rng, count, "aliases")
 
 
+def test_types(rng, count):
+    """Pages and ranges of all memory types."""
+    random_part(rng, count, "types")
+
+
 def test_real(rng, count):
     """16-bit code with segment bases."""
     random_part(rng, count, "real")
@@ -976,14 +1167,21 @@ def test_real(rng, count):
 def show(seed, part, number):
     """For debugging: one program of a part with all events."""
     rng, programs = random.Random("%d %s" % (seed, part)), []
-    oracle = Oracle(part != "real")
+    oracles = {}
     while len(programs) <= number:
         p = one(rng, part)
-        if p is not None:
+        if p is None:
+            continue
+        variants(p)
+        d = bool(p.flags & M32)
+        oracle = oracles.get(d) or oracles.setdefault(d, Oracle(d))
+        try:
             n = len(oracle.run(p, 250)[0]) - 1
-            if n >= 25:
-                p.count = n + 200 if oracle.ended else n - 12
-                programs.append(p)
+        except Clash:
+            continue
+        if n >= 25:
+            p.count = n + 200 if oracle.ended else n - 12
+            programs.append(p)
     p = programs[number]
     p.flags |= TRACE
     print(subprocess.run([SIM], input=p.text(), capture_output=True, text=True).stdout)

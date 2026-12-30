@@ -111,11 +111,11 @@ quadword store is covered by this. Any other overlap waits until the store has r
 (OPT p. 86 to 90).
 
 **Memory types.** UC, WC, WT, WP, WB come from 11 fixed and 8 variable MTRRs, combined with the PAT by OPT tables 15 and
-16. MTRRcap reads 508h. All memory is UC after reset. Overlap: UC wins, WT wins over WB (OPT app. E).
+16. MTRRcap reads 508h. All memory is UC after reset. Overlap: UC wins, WT wins over WB (OPT app. E). Details in 9.6.
 
 **Write combining.** One 64-byte buffer is open at a time. OPT table 9 lists twelve events that close it; table 10
 turns its content into WrQWs, WrLWs or WrBytes. WT data combine only within a quadword in ascending order, with a
-timeout of 16 clocks. Both tables are test cases as they stand.
+timeout of 16 clocks. Both tables are test cases as they stand. Details in 9.7.
 
 **Paging.** 4 KB, 4 MB and, with PAE, 2 MB pages; global pages. No PSE-36 (ID).
 
@@ -473,7 +473,7 @@ All LRU (SP). An L1 miss looks into L2, then the page walker reads the tables th
   faults again the fault counts. So a store to a page table entry that makes a page present needs nothing behind it (A35).
 - **Flush**: all but global entries; all; the entries of one linear address, of any size. Two of them in one clock both count. A change
   of CR0.PG, CR4.PAE or CR4.PSE comes with a flush of all entries.
-- With CR0.PG = 0 linear is physical.
+- With CR0.PG = 0 linear is physical; the walker makes the entry without reading (9.6).
 
 ### 9.5 I-cache and code that changes
 
@@ -489,11 +489,81 @@ All LRU (SP). An L1 miss looks into L2, then the page walker reads the tables th
   for which LS2 still has a store is not fetched. Together with the exclusion no instruction behind a store executes old
   bytes, whatever the linear address (LSP "SMC check"; A37).
 
-### 9.6 Memory side
+### 9.6 Memory types
 
-One request per clock: read, read to write, right to write, read of code, write of a line. Eight bytes per clock each way, answers in any order. L2 and
-bus come behind this in steps 5 and 6. Until then all memory is cached as WB, and LOCK, machine checks for parity and the order of loads against
-probes are open (steps 5, 6, 7c).
+Every access has one of the types UC, CD, WC, WT, WP, WB. CD is "cache disabled": uncached, but the caches may have the line (OPT tables 15 and 16).
+
+- **MTRRs** (OPT p. 246 to 259): 88 fixed ranges below 1 MB, if FE and E are set; else eight variable ones; else the default type. With E = 0 all
+  is UC. Of several variable ranges UC wins, then WT over WB; all other mixtures are undefined, here UC (A41).
+- **PAT**: index from bits PAT, PCD and PWT of the entry that maps the page. A PDE of a table has no PAT bit, as bit 7 is its size bit; PDPTE
+  and CR3 neither. With CR4.PAE only PCD and PWT count (OPT p. 252). Tables lie in memory of the type that CR3, or the PDE, and the MTRRs give them.
+- **Both together** by OPT table 15; what it does not list is CD. UC from a page and CD probe the caches, UC from an MTRR does not.
+- **Memory or device.** RdMem and WrMem say where reads and writes go. OPT table 16 changes the type by them. Of its four groups the first and the last are printed alike;
+  note 4 ("cached IO lines") shows that the last one is for devices (A41):
+
+| Type before | Both memory | Reads from memory, writes to devices | Reads from devices, writes to memory | Both devices |
+| --- | --- | --- | --- | --- |
+| UC, CD, WC | same | same | same | same |
+| WT | WT | CD | CD | WT |
+| WP | WP | WP | CD | WP |
+| WB | WB | CD | CD | WT |
+| any, with CR0.CD = 1 | CD | CD | CD | CD |
+
+- **Where they come from** (A40): bits 4 and 3 of the types of the fixed MTRRs, if SYSCFG allows it; else memory below A0000h and devices from there to 1 MB. Above that
+  TOP_MEM divides them, if SYSCFG allows it; else all are devices.
+- **The type is found when a TLB is loaded, and kept there** (OPT p. 250: the K7 "only caches the mapping for just that 4-Kbyte piece"). A page of 2 or 4 MB
+  into which the border of a range falls gets an entry for 4 KB, any other one entry. With CR0.PG = 0 the TLBs hold entries, too, with linear = physical (A39).
+- A write to an MTRR, to the PAT or to SYSCFG flushes the TLBs (A39). Reserved bits and undefined types give #GP (OPT p. 251, 257).
+
+| Type | Load, code | Store |
+| --- | --- | --- |
+| WB | Through the caches | In the D-cache, state M |
+| WT | Through the caches, state S only | Changes the line where it is, and goes to memory. No new line (OPT table 12) |
+| WP | As WT | To memory only; a cached line keeps its old contents (OPT table 12) |
+| WC | Only the bytes asked for; also speculatively | To memory, combined |
+| UC, CD | Only the bytes asked for, once, when it is the oldest MacroOp and all older stores are in memory | To memory, each by itself |
+
+- For WC and CD, and for MOVNTQ, a line that the caches have is first removed from all of them, to memory if changed (A42).
+- **Table entries** that are not WB are read like that, too. Accessed and dirty bits are set by one read and one write that nothing comes between.
+- **Code** that is not cacheable is fetched by lines. The line is used until the fetch leaves it, and read again the next time (A48).
+- Prefetches of uncached memory do nothing. Loads take data from older stores in LS2 only in WB and WT memory; else they wait until these have left (A49).
+
+### 9.7 Write buffers
+
+Four of 64 bytes (SP), sent in order. Each store that is not WB enters one, eight bytes per clock. OPT p. 233 to 235 are the rules:
+
+- **WC** stores combine in any order within one line. **WT** stores combine upwards without gaps within one quadword. **UC, CD and WP** do not combine.
+- Only the last buffer is open. It is **closed** by a store that is not WB and does not fit (other line, other type, WT not next), by all 64 bytes valid (WC), by
+  byte 7 of a quadword (WT), 16 clocks after the last WT store, by a UC or CD read, by a WC read of the same line, by a page walk that sets a bit,
+  and by a signal from the core for I/O, locks, serializing and flushing instructions and SFENCE (steps 7 and 9).
+- **Commands** for a closed buffer, by OPT table 10: one WrQWs if every quadword is full or empty; else one WrLWs for each half that is not empty, if every doubleword is
+  full or empty; else for each quadword that is not empty one WrQWs, WrLWs (exactly one doubleword) or WrBytes.
+- **Reads** choose the command in the same way: RdQWs for eight bytes, RdLWs for an aligned doubleword, else RdBytes with a mask (A44).
+- **Order** (A43): a read of a line, or a WC read, waits for the buffers that hold part of its line. A UC or CD read waits until all are empty. A WB store waits until no
+  buffer holds a UC, CD, WT or WP store, so other processors see these stores in program order; WC stores may be seen late (EXT, SFENCE).
+- A WT store also changes the line in the L2, and removes it from the I-cache.
+- MOVNTQ is a WC store in WB, WT and WC memory; in UC, CD and WP memory the type wins (A45).
+
+### 9.8 L2
+
+512 KB, two ways, 4096 sets by physical address bits 17:6, 64-byte lines, LRU. Tags and states on the die, data in RAMs outside (OPT p. 215, MPR p. 4).
+
+- **Inclusive** (OPT p. 215): each line of the L1 caches also has a place in the L2, and leaves L1 if it loses that. So a probe that misses here is answered without
+  L1. The L2 can be switched off (A4); then all requests pass by.
+- **States** M, O, E, S, I are those that the system knows. The L1 may change a line in E or M without telling. If L1 has a line in M or O, the L2's data are old;
+  otherwise both are equal. L1 gets S from S and O, else E, or M if it wants to write.
+- **A miss** asks the system at once and hands the data to L1 as they come. Meanwhile the old line is removed: from L1, then from the RAMs if its newest
+  data are there, to one buffer and from there to memory. Then the new line is written. Only one miss per set at a time (A46).
+- **Port to the RAMs** (A5): one quadword with eight check bits per RAM clock, which is 1/2, 2/5, 1/3 or 2/3 of the core clock. Reads take two RAM clocks from address to data;
+  one clock lies between a read and a write. Quadwords go in ascending order.
+- **Check bits** correct one wrong bit of 72 and detect two (OPT rev. D, counter 74h: "single bit error" of the L2). The code is ours (A47); reports go to the machine check of step 7c.
+- The kinds of traffic are those of OPT rev. D, counter 79h: tag reads and writes; reads for loads, stores and code; writes from the system and the D-cache.
+
+### 9.9 Memory side
+
+What the bus of step 6 will get, one request per clock, answers in any order, eight bytes per clock each way:
+read of a line (to read, to write, of code), right to write, read of up to eight bytes, write of parts of a line, write of a line; and probes from the other side.
+Each says if it goes to memory or to devices; a line from devices is read with RdQWs. Open until later: LOCK (7c), order of loads against probes (6), APIC space, which is CD (11).
 
 ## 10. Assumptions
 
@@ -505,7 +575,7 @@ Each gets an `ASSUMPTION:` comment where it is built.
 | A2 | The start packet has 27 bits after a start bit; its value has no effect on the model | NB p. 149 shows SIP[27:1] without meanings |
 | A3 | Two-bit counters are indexed by the branch address alone | MPR p. 2. OPT calls the table a "global history bimodal counter" but defines no history |
 | A4 | L2 enable, size and speed are reset values of parameters, not MSRs | ID says the L2 must be configured first; the registers are in 21656 |
-| A5 | L2 port signals are ours: address, 72-bit data, controls, clock ratio | The chip's pins to the RAMs are not in DS |
+| A5 | L2 port signals and their clocks are ours: address, 72-bit data, controls, clock ratio (9.8) | The chip's pins to the RAMs are not in DS |
 | A6 | SMM state map as on the K6, with identifier for MSR differences | 21656. Checked against an emulator's K7 or P6 map if one is found |
 | A7 | Machine check: 4 banks, registers as on the P6 | [Linux `k7.c`](https://elixir.bootlin.com/linux/v2.6.21-rc1/source/arch/i386/kernel/cpu/mcheck/k7.c) calls them "Intel like" and reads the count from MCG_CAP; the count itself is not sourced |
 | A8 | SYSENTER and its MSRs 174h to 176h as on the Pentium II | ID lists the feature only |
@@ -540,6 +610,18 @@ Each gets an `ASSUMPTION:` comment where it is built.
 | A37 | Sixteen lines of code in flight | Number not published. More make the fetch wait |
 | A38 | The oldest access has a right of way: only it, or the page walker, moves a line inside the D-cache, and nothing keeps it from buffers and ports | Not published. Something must end the dispute of accesses through different linear addresses; without it programs stop forever |
 
+| A39 | Memory types are kept in the TLB in all modes; a write to a type register flushes it | OPT p. 250 describes it for large pages. Without paging something must hold the type; a TLB entry costs nothing new |
+| A40 | SYSCFG is C001_0010h with bits 18 (RdMem and WrMem of fixed ranges), 19 (they can be seen and written) and 20 (TOP_MEM); TOP_MEM is C001_001Ah | Published for later chips only ([coreboot](https://doxygen.coreboot.org/d2/d52/amd_2mtrr_8h_source.html)). OPT table 16 shows that the K7 has the function. 21656 would tell |
+| A41 | The last group of OPT table 16 is for devices; undefined mixtures of MTRRs are UC; the PAT starts as 0007_0406_0007_0406h | Note 4 of the table; the safest type; the value that P6 and later AMD chips have |
+| A42 | A CD or WC access removes the line from the caches | OPT table 15 only says that they must be probed. This keeps one valid copy |
+| A43 | Stores other than WC are seen in program order | The x86 rule for processors. OPT is silent about the write buffers' part in it |
+| A44 | Uncached reads ask only for the bytes of the load | Devices may react to reads. OPT table 10 is about writes |
+| A45 | MOVNTQ in UC, CD and WP memory follows the memory type | EXT says only "no write allocate" |
+| A46 | L2: one buffer for lines that leave, one miss per set, LRU | Not published. Timing only |
+| A47 | Check bits of the L2 are a Hsiao code of our own | Neither the code nor the pins are published. Only the RAMs see it |
+| A48 | Uncached code is read by whole lines | P6 behaves alike for prefetched code; OPT is silent. A device never holds code that reacts to reads |
+| A49 | No forwarding in UC, CD, WC and WP memory | There the memory, not the store, decides what a load gets |
+
 A11 and A26 are the only ones that can change a computed result.
 
 ## 11. Differences that make a new core necessary
@@ -558,8 +640,7 @@ None of the K6's core files can therefore be used. Test programs and reference m
 
 ## 12. Open questions
 
-1. Addresses and fields of the L2, SYSCFG, IORR and TOP_MEM registers (21656). Until then, OPT table 16 with RdMem and
-   WrMem in the fixed MTRRs has no published encoding, and DRAM and devices are told apart by parameter.
+1. Addresses and fields of the L2, SYSCFG, IORR and TOP_MEM registers (21656). Until then A40 holds, and IORRs are missing.
 2. SCHECK's code. EV6's ECC table is to be compared; NB has the matching checker.
 3. Errata of steppings C1 and C2 (22557).
 

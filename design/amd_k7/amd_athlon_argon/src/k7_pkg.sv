@@ -252,6 +252,7 @@ package k7_pkg;
     // To the load/store unit: a place in LS1, in program order
     typedef struct packed {
         logic       v, ld, st, pref, lock, own;
+        logic       nt;                         // MOVNTQ
         logic       hb;                         // store data from AH, BH, CH or DH
         tag_t       tag;
         reg_t       d;
@@ -270,12 +271,39 @@ package k7_pkg;
     typedef enum logic [2:0] {L_I, L_S, L_E, L_O, L_M} moesi_t;
     typedef enum logic [1:0] {L_FILL, L_CAST, L_SHARE, L_UP} lop_t;         // what is done with a whole line
     typedef enum logic [1:0] {K_LOAD, K_PROBE, K_WRITE, K_WALK} acc_t;      // an access through a port
-    typedef enum logic [2:0] {C_RD, C_RDM, C_UP, C_RDI} cmd_t;              // read, to write, right to write, code
+    // Read; read to write; right to write; read of code; read that shares; read past the caches; remove from the L2
+    typedef enum logic [2:0] {C_RD, C_RDM, C_UP, C_RDI, C_RDS, C_RDN, C_FLUSH} cmd_t;
+
+    // Memory types (specification 9.6). CD: uncached, but the caches may have it. rd, wr: memory, not a device
+    typedef enum logic [2:0] {T_UC, T_WC, T_CD, T_WT = 3'd4, T_WP, T_WB} mtype_t;
+    typedef struct packed {mtype_t t; logic rd, wr;} mem_t;
+    function automatic logic cached(mem_t m);
+        return m.t inside {T_WT, T_WP, T_WB};
+    endfunction
+
+    // Parts of a line on their way to or from the system: eight, four or single bytes (OPT table 10)
+    typedef enum logic [1:0] {P_BYTES, P_LWS, P_QWS} pcmd_t;
+    typedef struct packed {
+        pcmd_t       cmd;
+        logic [35:3] a;                         // quadword of P_BYTES; bits 4:3 count for it only, bit 5 not for P_QWS
+        logic [7:0]  mask;                      // of bytes, doublewords of half a line, quadwords
+        logic        io;                        // for a device
+    } part_t;
+    // Some bytes of one quadword
+    function automatic part_t part_of(logic [35:3] a, logic [7:0] be, logic io);
+        part_t p;
+        p = '{cmd: P_BYTES, a: a, mask: be, io: io};
+        if (be == 8'hff) p = '{cmd: P_QWS, a: {a[35:6], 3'd0}, mask: 8'd1 << a[5:3], io: io};
+        else if (be inside {8'h0f, 8'hf0}) p = '{cmd: P_LWS, a: {a[35:5], 2'd0}, mask: 8'd1 << {a[4:3], be[7]}, io: io};
+        return p;
+    endfunction
+    // Stores in the write buffers: each by itself, combined in any order, combined upwards within a quadword
+    typedef enum logic [1:0] {B_ONE, B_WC, B_WT} comb_t;
 
     // What waits in LS1, on its way to LS2
     typedef struct packed {
         tag_t        tag;
-        logic        ld, st, pref, own, hb;
+        logic        ld, st, pref, own, hb, nt;
         logic        pw;                        // PREFETCHW
         reg_t        d;
         logic [2:0]  msz;
@@ -284,8 +312,9 @@ package k7_pkg;
         logic [63:0] sd;
     } lsq_t;
 
-    // Why an access tries again: line missing, no miss buffer, data of a store, a store to be written, translation
-    typedef enum logic [2:0] {W_NONE, W_MAB, W_ANY, W_DATA, W_WRITE, W_TLB} wait_t;
+    // Why an access tries again: line missing, no miss buffer, data of a store, a store to be written, translation, the unit
+    // for uncached accesses, write buffers
+    typedef enum logic [2:0] {W_NONE, W_MAB, W_ANY, W_DATA, W_WRITE, W_TLB, W_UNC, W_BUF} wait_t;
 
     // An entry of LS2 as it goes to a port, and what comes out
     typedef struct packed {
@@ -297,6 +326,8 @@ package k7_pkg;
         logic        load, st, pref, pw, senior;
         logic        pv;                        // `page` is valid, for both parts
         page_t [1:0] page;
+        mem_t [1:0]  mem;                       // their types; of MOVNTQ: WC
+        logic        nt;
         logic        bad;                       // page fault
         logic        half;                      // the first part is written already
         logic [63:0] sd;
@@ -313,6 +344,7 @@ package k7_pkg;
     typedef struct packed {
         logic        v, rd, wr, or_;            // or_: write the old value with the bits of `d` set
         logic        after;                     // writes only if port 0 does
+        logic        thru;                      // WT: changes a line in any state, and leaves the state
         logic [8:0]  set;
         page_t       page;
         logic [2:0]  bank;
@@ -334,10 +366,14 @@ package k7_pkg;
         logic [31:5]      cr3;
         logic [3:0][35:12] pdpte;
         logic [3:0]       pdpte_v;
+        logic [1:0]       cr3_t;                // PCD, PWT
+        logic [3:0][1:0]  pdpte_t;
     } pmode_t;
     typedef struct packed {
         page_t page;                            // of the 4 KB that were asked for
         logic  u, w, d, g, big;
+        logic  piece;                           // 4 KB of a large page
+        mem_t  mem;
     } trans_t;
     typedef struct packed {logic [31:0] cr2; logic [3:0] code;} pf_t;       // RSVD, U, W, P
 

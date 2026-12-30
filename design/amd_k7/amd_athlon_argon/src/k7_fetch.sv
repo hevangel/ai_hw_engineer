@@ -41,6 +41,7 @@ module k7_fetch
     input  logic               ls_empty,
     // Stores and the lines in flight
     input  logic [1:0][1:0][35:6] cl_line,
+    input  logic [1:0][1:0]    cl_v,            // stores whose address has just become known
     output logic [1:0][1:0]    cl_hit,
     output pline_t             cs_line,
     input  logic               cs_busy,
@@ -54,6 +55,7 @@ module k7_fetch
     // Miss unit
     output logic [1:0]         im_v,
     output pline_t [1:0]       im_line,
+    output logic [1:0]         im_nc, im_io,    // past the caches; from a device
     input  logic               im_dv, im_did,
     input  logic [2:0]         im_dn,
     input  logic [63:0]        im_d,
@@ -80,6 +82,7 @@ module k7_fetch
     // ---- Look up: the window at `pc`, or a quadword that is predecoded again ----
     typedef struct packed {
         logic         v, demand, begun;
+        logic         nc, io, stale;            // uncached; from a device; asked for before the last flush
         pline_t       line;
         logic [31:6]  lin;
         logic [5:0]   pos;                      // instructions are known from here on
@@ -98,6 +101,7 @@ module k7_fetch
     logic [31:0]  lin;
     logic [1:0][14:4] at;
     page_t        page;
+    mem_t         mem;
     logic         ok, way, old_way, idle;
     logic [1:0]   hit;
     logic [15:0][7:0] ib;
@@ -114,7 +118,7 @@ module k7_fetch
     logic [31:12] iq_lin;
     logic [3:0]   t_code;
     k7_tlb #(.P(1), .SMALL(16), .SETS(1)) u_tlb (.clk, .rst_n, .mode, .flush(tlb_flush), .flush_all(tlb_flush_all), .inv(tlb_inv),
-        .inv_lin(tlb_lin), .v(st == RUN && !pick_v), .lin(lin[31:12]), .wr(1'b0), .ok(t_ok), .clean(), .page,
+        .inv_lin(tlb_lin), .v(st == RUN && !pick_v), .lin(lin[31:12]), .wr(1'b0), .ok(t_ok), .clean(), .page, .mem,
         .mq_v(iq_v), .mq_lin(iq_lin), .mq_wr(1'b0), .mq_dirty(1'b0), .done(t_done), .fault(t_fault), .code(t_code),
         .wk_v(tw_v), .wk_lin(tw_lin), .wk_wr(), .wk_dirty(), .wk_done(tw_done), .wk_fault(tw_fault), .wk_code(tw_code), .wk_t(tw_t));
     assign ok = t_ok && !pick_v;
@@ -136,8 +140,13 @@ module k7_fetch
 
     // ---- The window ----
     logic there;                                // the line is in the cache and may be fetched
+    // A line that is not cacheable stays only until the fetch leaves it (ASSUMPTION A48)
+    logic   nc, once, drop, here;               // once: such a line is in the cache; drop: it has to go; here: `hit`, or this line
+    pline_t once_l;
     always_comb begin
-        there  = st == RUN && idle && ok && hit[0];
+        nc     = !cached(mem);
+        here   = hit[0] && (!nc || (once && once_l == cs_line));
+        there  = st == RUN && idle && ok && here && !drop;
         give   = there && (same || (!cs_busy && !cl_n[4]));
         bp_eip = pc;
         out    = '{exc: X_NONE, cl: cl_new, eip: pc - 32'(lin[3:0]), first: lin[3:0], last: 4'd15, taken: 1'b0, target: bp_target,
@@ -151,17 +160,19 @@ module k7_fetch
     logic       want, ahead;
     logic [1:0] have, have_n, other;            // other: the same line with another linear address
     pline_t     next;
+    always_comb for (int i = 0; i < 2; i++) begin
+        im_v[i] = m[i].v; im_line[i] = m[i].line; im_nc[i] = m[i].nc; im_io[i] = m[i].io;
+    end
     always_comb begin
         next = {page, line_n[11:6]};
         for (int i = 0; i < 2; i++) begin
             have[i]   = m[i].v && m[i].line == cs_line && m[i].lin == lin[31:6];
             other[i]  = m[i].v && m[i].line == cs_line && m[i].lin != lin[31:6];
             have_n[i] = m[i].v && m[i].line == next;
-            im_v[i]    = m[i].v;
-            im_line[i] = m[i].line;
         end
-        want  = st == RUN && idle && ok && !hit[0] && other == '0 && !flush;
-        ahead = want && have != '0 && !hit[1] && have_n == '0 && line_n[11:6] != '0;
+        // Nobody invalidates a line that is not cacheable: it is read when no store to it is left (A48)
+        want  = st == RUN && idle && ok && !here && !drop && other == '0 && !flush && !(nc && cs_busy);
+        ahead = want && have != '0 && !hit[1] && have_n == '0 && line_n[11:6] != '0 && !nc;
     end
 
     // ---- Predecoding ----
@@ -173,9 +184,11 @@ module k7_fetch
     logic [1:0][511:0] md;
     logic [7:0]   ps, pe, pf_;
     logic         known, last_q;
+    logic [1:0]   come;                         // a line that may go into the cache
     always_comb begin
-        pick = !(m[0].v && m[0].got[0] && (m[0].demand || !(m[1].v && m[1].got[0] && m[1].demand)));
-        pick_v = job == J_IDLE && m[pick].v && m[pick].got[0] && !ic_inv;
+        for (int i = 0; i < 2; i++) come[i] = m[i].v && m[i].got[0] && !(m[i].nc && m[i].stale);
+        pick = !(come[0] && (m[0].demand || !(come[1] && m[1].demand)));
+        pick_v = job == J_IDLE && come[pick] && !ic_inv;
         pre_k = pre_v && pre_n == m[jk].lin;
         p_en = 1'b0; p_start = 1'b0; p_pos = '0; w_v = 1'b0; w_b = 1'b0; j_ok = 1'b0; known = 1'b0;
         last_q = ja[5:3] == 3'd7;
@@ -200,7 +213,7 @@ module k7_fetch
         .we(w_v), .we_b(w_b), .wa(ja[14:3]), .ww(job == J_REDO ? way : jway), .wd(p_b), .ws(p_en ? ps : 8'd0), .we_(p_en ? pe : 8'd0),
         .wf(p_en ? pf_ : 8'd0),
         .fill(pick_v || (job == J_FILL && j_ok && last_q)), .fill_v(!pick_v), .fill_at(pick_v ? m[pick].lin[14:6] : ja[14:6]),
-        .fill_way(pick_v ? old_way : jway), .fill_page(m[jk].line[35:12]), .inv(ic_inv || pick_v), .inv_line(pick_v ? m[pick].line : ic_line));
+        .fill_way(pick_v ? old_way : jway), .fill_page(m[jk].line[35:12]), .inv(ic_inv || pick_v || drop), .inv_line(pick_v ? m[pick].line : ic_inv ? ic_line : once_l));
 
     // A retired MacroOp frees the lines before its own. A wrong branch may reach into the line behind the one where it begins
     cl_t        ch;
@@ -216,13 +229,13 @@ module k7_fetch
     always_ff @(posedge clk) begin
         // Misses
         if (want && have == '0 && !(m[0].v && m[1].v)) begin
-            m[m[0].v] <= '{v: 1'b1, demand: 1'b1, begun: 1'b0, line: cs_line, lin: lin[31:6], pos: lin[5:0], got: '0};
+            m[m[0].v] <= '{v: 1'b1, demand: 1'b1, begun: 1'b0, nc: nc, io: !mem.rd, stale: 1'b0, line: cs_line, lin: lin[31:6], pos: lin[5:0], got: '0};
         end
         for (int i = 0; i < 2; i++) if (want && have[i] && !m[i].demand && !m[i].begun) begin
             m[i].demand <= 1'b1; m[i].pos <= lin[5:0];
         end
         if (ahead && !(m[0].v && m[1].v))
-            m[m[0].v] <= '{v: 1'b1, demand: 1'b0, begun: 1'b0, line: next, lin: line_n, pos: '0, got: '0};
+            m[m[0].v] <= '{v: 1'b1, demand: 1'b0, begun: 1'b0, nc: 1'b0, io: !mem.rd, stale: 1'b0, line: next, lin: line_n, pos: '0, got: '0};
         if (im_dv) begin md[im_did][64 * im_dn +: 64] <= im_d; m[im_did].got[im_dn] <= 1'b1; end
 
         // Predecoding
@@ -254,13 +267,34 @@ module k7_fetch
                 if (last_q) jtail <= 1'b1;
             end
         end else jtail <= 1'b0;
+        // An instruction goes on from a line that will not stay into one that may be in the cache with other marks: now or never
+        if (job == J_FILL && j_ok && last_q && m[jk].nc && !m[jk].stale && known && p_mid && !flush) begin
+            job <= J_REDO; jfirst <= 1'b0; jtail <= 1'b1;
+        end
 
         // Translation
         if (!iq_v) begin iq_v <= st == RUN && idle && !t_ok && !pick_v && !flush; iq_lin <= lin[31:12]; end
         else if (t_done || t_fault || flush || st != RUN) iq_v <= 1'b0;
 
+        // Lines that are not cacheable
+        if (drop && !ic_inv && !pick_v) begin drop <= 1'b0; once <= 1'b0; end
+        if (once && (flush || (out_v && out_ready && st == RUN && cs_line != once_l))) drop <= 1'b1;
+        if (job == J_FILL && j_ok && last_q && m[jk].nc) begin
+            once <= 1'b1; once_l <= m[jk].line; drop <= m[jk].stale || flush;
+            for (int p = 0; p < 2; p++) for (int x = 0; x < 2; x++) if (cl_v[p][x] && cl_line[p][x] == m[jk].line) drop <= 1'b1;
+        end
+        for (int i = 0; i < 2; i++) begin
+            // Not into the cache: it would also take the predecoder's state away from the line that is needed
+            if (m[i].v && m[i].nc && m[i].stale && !m[i].begun && m[i].got == '1) m[i].v <= 1'b0;
+            if (flush) m[i].stale <= 1'b1;
+            for (int p = 0; p < 2; p++) for (int x = 0; x < 2; x++) if (cl_v[p][x]) begin
+                if (cl_line[p][x] == m[i].line) m[i].stale <= 1'b1;
+                if (once && cl_line[p][x] == once_l) drop <= 1'b1;
+            end
+        end
+
         // The window leaves
-        cs_wait <= there && !same && cs_busy;
+        cs_wait <= cs_busy && ((there && !same) || (st == RUN && idle && ok && !here && nc));
         if (out_v && out_ready) begin
             if (st == FAULT) st <= WAIT_;
             else begin
@@ -282,7 +316,7 @@ module k7_fetch
         cl_head <= ch; cl_n <= cn;
         if (!rst_n) begin
             st <= STOP; m[0].v <= 1'b0; m[1].v <= 1'b0; job <= J_IDLE; redo_q <= 1'b0; pre_v <= 1'b0; iq_v <= 1'b0; cur_v <= 1'b0;
-            confirm <= 1'b0; cs_wait <= 1'b0; cl_n <= '0; cl_head <= '0; jtail <= 1'b0;
+            confirm <= 1'b0; cs_wait <= 1'b0; cl_n <= '0; cl_head <= '0; jtail <= 1'b0; once <= 1'b0; drop <= 1'b0;
         end
     end
 endmodule

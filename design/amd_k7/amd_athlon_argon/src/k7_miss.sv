@@ -10,6 +10,7 @@ module k7_miss
     input  logic [1:0]         rq_v, rq_mod,    // the line will be written
     input  logic [1:0]         rq_up,           // the line is there, but must not be written
     input  logic [1:0]         rq_move,         // the line may be taken from another place in the D-cache
+    input  logic [1:0]         rq_sh, rq_io,    // only to share: WT and WP; from a device
     input  pline_t [1:0]       rq_line,
     input  logic [1:0][14:12]  rq_col,          // of the linear address
     output logic [1:0]         rq_got,          // buffer `rq_id` has it or will have it
@@ -31,6 +32,7 @@ module k7_miss
     // I-cache: its two misses
     input  logic [1:0]         im_v,            // until the line is in the cache
     input  pline_t [1:0]       im_line,
+    input  logic [1:0]         im_nc, im_io,    // past the caches; from a device
     output pline_t             im_ask,          // do accesses to this line wait in LS2?
     input  logic               im_busy,
     output logic               im_dv,           // eight bytes of the line
@@ -39,14 +41,30 @@ module k7_miss
     output logic [63:0]        im_d,
     output logic               ic_inv,          // remove this line
     output pline_t             ic_line,
+    // Uncached accesses: remove a line everywhere and keep it out until `fl_v` falls
+    input  logic               fl_v,
+    input  pline_t             fl_line,
+    output logic               fl_done,
+    // A WT store enters the write buffers if `wt_ok`, and its line leaves the I-cache. `look` is for it then
+    input  logic               wt_v,
+    input  pline_t             wt_line,
+    output logic               wt_ok,
+    // Lines in the write buffers; the open one that somebody waits for
+    input  logic [3:0]         wb_v,
+    input  pline_t [3:0]       wb_line,
+    input  logic               wb_open,
+    input  pline_t             wb_last,
+    output logic               wb_close,
     // Memory side: requests, answers, written lines, probes
     output logic               mr_v,
     output cmd_t               mr_cmd,
-    output logic [2:0]         mr_id,           // 0 to 5: data, 6 and 7: code
+    output logic [3:0]         mr_id,           // 0 to 5: data, 6 and 7: code, 8: C_FLUSH
     output pline_t             mr_line,
+    output logic               mr_io,
     input  logic               mr_ready,
     input  logic               ma_v,
-    input  logic [2:0]         ma_id, ma_n,
+    input  logic [3:0]         ma_id,
+    input  logic [2:0]         ma_n,
     input  logic [63:0]        ma_d,
     input  moesi_t             ma_st,           // C_UP: M if the right was given
     output logic               mw_v, mw_probe,  // mw_probe: the answer to a probe, not for memory
@@ -62,7 +80,7 @@ module k7_miss
     typedef struct packed {
         logic        v;
         mst_t        s;
-        logic        mod, up, move;
+        logic        mod, up, move, sh, io;
         pline_t      line;
         logic [14:12] col;
         logic [7:0]  got;
@@ -92,7 +110,7 @@ module k7_miss
                 same[p][i] = m[i].v && m[i].line == rq_line[p];
                 if (same[p][i]) rq_id[p] = 3'(i);
             end
-            code = 1'b0;
+            code = fl_v && fl_line == rq_line[p];
             for (int i = 0; i < 2; i++) code = code || (im_go[i] && im_line[i] == rq_line[p]);
             if (rq_v[p]) begin
                 if (same[p] != '0) rq_got[p] = 1'b1;
@@ -108,7 +126,7 @@ module k7_miss
 
     // ---- Look for a line, one at a time ----
     typedef enum logic [1:0] {N_IDLE, N_LOOK, N_REMOVE, N_DONE} nst_t;
-    typedef enum logic [1:0] {F_DATA, F_CODE, F_PROBE} for_t;
+    typedef enum logic [1:0] {F_DATA, F_CODE, F_PROBE, F_FLUSH} for_t;
     nst_t        ns;
     for_t        nf;
     logic [2:0]  ni;
@@ -128,16 +146,28 @@ module k7_miss
         waits = 1'b0;
         for (int i = 0; i < 8; i++) if (4'(3'(3'(i) - vh)) < vc && vq[i].line == l) waits = 1'b1;
     endfunction
-    assign im_ask = im_line[ic];
+    function automatic logic held(pline_t l);   // the write buffers have a part of it
+        held = 1'b0;
+        for (int i = 0; i < 4; i++) if (wb_v[i] && wb_line[i] == l) held = 1'b1;
+    endfunction
+    // Removal for an uncached access: L1, victims, then the L2
+    typedef enum logic [2:0] {R_IDLE, R_LOOK, R_WRITE, R_ASK, R_WAIT, R_DONE} rst_t;
+    rst_t rs;
+    logic fl_ok;                                // no miss of the line is under way
+    assign im_ask  = im_line[ic];
+    assign fl_done = rs == R_DONE;
     logic code_ok, probe_ok;
     always_comb begin
-        code_ok = im_v[ic] && is[ic] == G_LOOK && !im_busy;
+        code_ok = im_v[ic] && is[ic] == G_LOOK && !im_busy && !(fl_v && fl_line == im_line[ic]);
+        fl_ok   = fl_v && rs == R_IDLE;
         probe_ok = pb_v && !waits(pb_line);
         for (int i = 0; i < 6; i++) begin
             if (m[i].v && m[i].line == im_line[ic]) code_ok = 1'b0;
+            if (m[i].v && m[i].line == fl_line) fl_ok = 1'b0;
             if (m[i].v && m[i].line == pb_line && (m[i].s == M_FILL || m[i].got != '0)) probe_ok = 1'b0;
         end
         for (int i = 0; i < 2; i++) if (im_v[i] && im_line[i] == pb_line && is[i] == G_DATA) probe_ok = 1'b0;
+        for (int i = 0; i < 2; i++) if (im_on[i] && im_line[i] == fl_line) fl_ok = 1'b0;
     end
 
     // The buffers take turns: accesses that give up and come again must not keep the others from being looked for
@@ -160,9 +190,17 @@ module k7_miss
     end
 
     // Before that, the I-cache waits for the D-cache
+    logic [1:0] im_on;
+    always_comb for (int i = 0; i < 2; i++) im_on[i] = im_v[i] && (is[i] != G_LOOK || (ns != N_IDLE && nf == F_CODE && ni[0] == 1'(i)));
     always_comb for (int i = 0; i < 2; i++)
-        im_go[i] = im_v[i] && (is[i] != G_LOOK || (ns != N_IDLE && nf == F_CODE && ni[0] == 1'(i)) ||
-                               (ns == N_IDLE && code_ok && ic == 1'(i)));
+        im_go[i] = im_on[i] || (im_v[i] && (ns == N_IDLE && code_ok && !fl_ok && ic == 1'(i)));
+
+    // A WT store: nobody reads the line, and the victims do not have it
+    always_comb begin
+        wt_ok = !waits(wt_line) && ns != N_LOOK;
+        for (int i = 0; i < 6; i++) if (m[i].v && m[i].line == wt_line) wt_ok = 1'b0;
+        for (int i = 0; i < 2; i++) if (im_on[i] && im_line[i] == wt_line) wt_ok = 1'b0;
+    end
 
     // ---- Whole lines: a fill, or the removal ----
     logic [2:0] l_id;
@@ -175,28 +213,39 @@ module k7_miss
         if (!l_fill) ln = '{v: 1'b1, op: nf == F_PROBE && !n_inv ? L_SHARE : L_CAST, set: nset, page: nl[35:12], st: L_I, d: '0};
         for (int i = 0; i < 6; i++) ready[i] = !m[i].v || (l_fly && l_fill && l_id == 3'(i));
     end
-    assign look    = nl;
-    assign ic_line = nl;
-    assign ic_inv  = ns == N_LOOK && (nf == F_DATA || (nf == F_PROBE && n_inv));
+    assign look    = ns == N_LOOK ? nl : wt_line;
+    logic ln_inv;
+    assign ln_inv  = ns == N_LOOK && (nf inside {F_DATA, F_FLUSH} || (nf == F_PROBE && n_inv));
+    assign ic_line = ln_inv ? nl : wt_line;
+    assign ic_inv  = ln_inv || wt_v;
 
     // ---- Requests ----
     logic       c_v, c_hold;
-    logic [2:0] c_id, c_q;
+    logic [3:0] c_id, c_q;
     always_comb begin
-        c_v = 1'b0; c_id = '0;
-        for (int i = 1; i >= 0; i--) if (im_v[i] && is[i] == G_ASK && !waits(im_line[i])) begin c_v = 1'b1; c_id = 3'(6 + i); end
-        for (int i = 5; i >= 0; i--) if (m[i].v && m[i].s == M_ASK && !waits(m[i].line)) begin c_v = 1'b1; c_id = 3'(i); end
+        c_v = 1'b0; c_id = '0; wb_close = 1'b0;
+        for (int i = 1; i >= 0; i--) if (im_v[i] && is[i] == G_ASK) begin
+            if (wb_open && wb_last == im_line[i]) wb_close = 1'b1;
+            if (!waits(im_line[i]) && !held(im_line[i])) begin c_v = 1'b1; c_id = 4'(6 + i); end
+        end
+        for (int i = 5; i >= 0; i--) if (m[i].v && m[i].s == M_ASK) begin
+            if (wb_open && wb_last == m[i].line) wb_close = 1'b1;
+            if (!waits(m[i].line) && !held(m[i].line)) begin c_v = 1'b1; c_id = 4'(i); end
+        end
+        if (rs == R_ASK) begin c_v = 1'b1; c_id = 4'd8; end
         if (c_hold) begin c_v = 1'b1; c_id = c_q; end      // a request does not change until it is taken
         mr_v = c_v; mr_id = c_id;
-        mr_line = c_id[2:1] == 2'b11 ? im_line[c_id[0]] : m[c_id].line;
-        mr_cmd  = c_id[2:1] == 2'b11 ? C_RDI : m[c_id].up ? C_UP : m[c_id].mod ? C_RDM : C_RD;
+        mr_line = m[c_id[2:0]].line; mr_io = m[c_id[2:0]].io;
+        mr_cmd  = m[c_id[2:0]].up ? C_UP : m[c_id[2:0]].mod ? C_RDM : m[c_id[2:0]].sh ? C_RDS : C_RD;
+        if (c_id[2:1] == 2'b11) begin mr_line = im_line[c_id[0]]; mr_io = im_io[c_id[0]]; mr_cmd = im_nc[c_id[0]] ? C_RDN : C_RDI; end
+        if (c_id[3]) begin mr_line = fl_line; mr_io = 1'b0; mr_cmd = C_FLUSH; end
     end
     assign mw_v = vc != 4'd0;
     assign {mw_probe, mw_line} = vq[vh];
     assign mw_n = vn;
     assign mw_d = vd[vh][64 * vn +: 64];
 
-    assign im_dv  = ma_v && ma_id[2:1] == 2'b11;
+    assign im_dv  = ma_v && ma_id[3:1] == 3'b011;
     assign im_did = ma_id[0];
     assign im_dn  = ma_n;
     assign im_d   = ma_d;
@@ -204,11 +253,11 @@ module k7_miss
     always_ff @(posedge clk) begin
         // Misses
         for (int p = 0; p < 2; p++) if (rq_v[p]) begin
-            if (alloc[p]) m[rq_id[p]] <= '{v: 1'b1, s: rq_up[p] ? M_ASK : M_LOOK, mod: rq_mod[p], up: rq_up[p], move: rq_move[p], line: rq_line[p],
+            if (alloc[p]) m[rq_id[p]] <= '{v: 1'b1, s: rq_up[p] ? M_ASK : M_LOOK, mod: rq_mod[p], up: rq_up[p], move: rq_move[p], sh: rq_sh[p], io: rq_io[p], line: rq_line[p],
                                            col: rq_col[p], got: '0, st: L_I};
             else if (rq_got[p] && rq_mod[p]) begin
                 // Not yet asked for: ask for more. Not if this is the request in this clock
-                if (m[rq_id[p]].v && m[rq_id[p]].s inside {M_LOOK, M_ASK} && !(mr_v && mr_id == rq_id[p])) m[rq_id[p]].mod <= 1'b1;
+                if (m[rq_id[p]].v && m[rq_id[p]].s inside {M_LOOK, M_ASK} && !(mr_v && mr_id == 4'(rq_id[p]))) m[rq_id[p]].mod <= 1'b1;
                 if (!m[rq_id[p]].v) m[rq_id[p]].mod <= 1'b1;            // port 0 takes the buffer in this clock
             end
         end
@@ -219,19 +268,21 @@ module k7_miss
         end
         c_hold <= mr_v && !mr_ready; c_q <= mr_id;
         if (mr_v && mr_ready) begin
-            if (mr_id[2:1] == 2'b11) is[mr_id[0]] <= G_WAIT;
-            else m[mr_id].s <= M_WAIT;
+            if (mr_id[3]) rs <= R_WAIT;
+            else if (mr_id[2:1] == 2'b11) is[mr_id[0]] <= G_WAIT;
+            else m[mr_id[2:0]].s <= M_WAIT;
         end
         if (ma_v) begin
-            if (ma_id[2:1] == 2'b11) is[ma_id[0]] <= G_DATA;
+            if (ma_id[3]) rs <= R_DONE;
+            else if (ma_id[2:1] == 2'b11) is[ma_id[0]] <= G_DATA;
             else begin
-                md[ma_id][64 * ma_n +: 64] <= ma_d;
-                m[ma_id].got[ma_n] <= 1'b1;
-                m[ma_id].st <= ma_st;
-                if (m[ma_id].up) begin
-                    if (ma_st == L_M) m[ma_id].s <= M_FILL;
-                    else m[ma_id].v <= 1'b0;                            // not given: what waits asks for the line
-                end else if ((m[ma_id].got | 8'd1 << ma_n) == 8'hff) m[ma_id].s <= M_FILL;
+                md[ma_id[2:0]][64 * ma_n +: 64] <= ma_d;
+                m[ma_id[2:0]].got[ma_n] <= 1'b1;
+                m[ma_id[2:0]].st <= ma_st;
+                if (m[ma_id[2:0]].up) begin
+                    if (ma_st == L_M) m[ma_id[2:0]].s <= M_FILL;
+                    else m[ma_id[2:0]].v <= 1'b0;                            // not given: what waits asks for the line
+                end else if ((m[ma_id[2:0]].got | 8'd1 << ma_n) == 8'hff) m[ma_id[2:0]].s <= M_FILL;
             end
         end
         for (int i = 0; i < 2; i++) if (!im_v[i]) is[i] <= G_LOOK;
@@ -264,6 +315,10 @@ module k7_miss
         end
         vc <= vc + 4'(l_fly && ln_r && ln_m && !(l_fill && m[l_id].up)) - 4'(mw_v && mw_ready && vn == 3'd7);
 
+        // A line that is removed: until memory has it
+        if (rs == R_WRITE && !waits(fl_line)) rs <= R_ASK;
+        if (rs == R_DONE && !fl_v) rs <= R_IDLE;
+
         // Look for lines
         ic <= !ic;
         pb_done <= 1'b0;
@@ -271,8 +326,9 @@ module k7_miss
             N_IDLE: begin
                 n_hit <= 1'b0; n_data <= 1'b0;
                 if (turn_v) begin ns <= N_LOOK; nf <= F_DATA; ni <= turn; nl <= m[turn].line; last <= turn; end
-                if (code_ok) begin ns <= N_LOOK; nf <= F_CODE; ni <= 3'(ic); nl <= im_line[ic]; end
-                if (probe_ok && !pb_done) begin ns <= N_LOOK; nf <= F_PROBE; nl <= pb_line; n_inv <= pb_inv; end
+                if (fl_ok) begin ns <= N_LOOK; nf <= F_FLUSH; nl <= fl_line; rs <= R_LOOK; end
+                if (code_ok && !fl_ok) begin ns <= N_LOOK; nf <= F_CODE; ni <= 3'(ic); nl <= im_line[ic]; end
+                if (probe_ok && !pb_done) begin ns <= N_LOOK; nf <= F_PROBE; nl <= pb_line; n_inv <= pb_inv; if (fl_ok) rs <= R_IDLE; end
             end
             N_LOOK: if (!(l_act && l_fill)) begin                       // no line comes in just now
                 nset <= found_set;
@@ -285,6 +341,7 @@ module k7_miss
                 ns <= N_IDLE;
                 if (nf == F_DATA) m[ni].s <= M_ASK;
                 if (nf == F_CODE) is[ni[0]] <= G_ASK;
+                if (nf == F_FLUSH) rs <= R_WRITE;
                 // If the line has just left, the probe is answered when memory has it
                 if (nf == F_PROBE && (n_hit || !waits(nl))) begin pb_done <= 1'b1; pb_hit <= n_hit; pb_data <= n_data; end
             end
@@ -292,7 +349,7 @@ module k7_miss
         if (!rst_n) begin
             for (int i = 0; i < 6; i++) m[i].v <= 1'b0;
             is <= {G_LOOK, G_LOOK}; ns <= N_IDLE; vh <= '0; vc <= '0; vn <= '0; l_act <= 1'b0; l_fly <= 1'b0; c_hold <= 1'b0; ic <= 1'b0;
-            pb_done <= 1'b0; last <= '0;
+            pb_done <= 1'b0; last <= '0; rs <= R_IDLE;
         end
     end
 endmodule

@@ -40,6 +40,7 @@ module k7_lsu
     output logic [2:0]         m_rid,
     // Miss unit
     output logic [1:0]         rq_v, rq_mod, rq_up,
+    output logic [1:0]         rq_sh, rq_io,    // WT and WP; from a device
     output logic [1:0]         rq_move,         // it may take the line from another place in the cache
     output pline_t [1:0]       rq_line,
     output logic [1:0][14:12]  rq_col,
@@ -55,8 +56,27 @@ module k7_lsu
     input  pline_t             look,
     output logic               found,
     output logic [8:0]         found_set,
+    // Uncached accesses: what to do; done, for entry `uh_i`; it has entered a write buffer
+    output logic               un_v, un_strict,
+    output logic [4:0]         un_i,
+    output try_t               un,
+    output logic               un_keep, un_took,
+    input  logic               uh_v, uh_st,
+    input  logic [4:0]         uh_i,
+    input  logic [63:0]        uh_d,
+    // Write buffers
+    output logic               wb_v, wb_io,
+    output comb_t              wb_kind,
+    output logic [35:3]        wb_a,
+    output logic [7:0]         wb_be,
+    output logic [63:0]        wb_d,
+    input  logic               wb_ok, wb_fits, wb_strict, wb_room,
+    output logic               wt_v,            // a WT store leaves
+    output pline_t             wt_line,
+    input  logic               wt_ok,
     // Fetch: its lines in flight; stores to a line, accesses to a line
     output logic [1:0][1:0][35:6] cl_line,
+    output logic [1:0][1:0]    cl_v,
     input  logic [1:0][1:0]    cl_hit,
     input  pline_t             cs_line, cb_line,
     output logic               cs_busy, cb_busy,
@@ -88,6 +108,10 @@ module k7_lsu
         if (writes(x) && writes(y) && (a[5:3] == b[5:3] || x.t.msz > 3'd2 || y.t.msz > 3'd2 || x.split || y.split)) return 1'b1;
         return a[5:3] == b[5:3] && a[14:6] != b[14:6];
     endfunction
+    // A store that also goes to the write buffers, or only there: through port 0, and no other store with it
+    function automatic logic beyond(op_t o);
+        return o.v && o.k == K_WRITE && (o.t.mem[0].t != T_WB || (o.split && o.t.mem[1].t != T_WB));
+    endfunction
     function automatic op_t make(acc_t k, logic [4:0] i, try_t t);
         op_t o;
         o = '{v: 1'b1, k: k, i: i, t: t, split: bytes_of(t.lin[2:0], t.msz) >> 8 != '0, part: 1'b0, after: 1'b0};
@@ -96,7 +120,7 @@ module k7_lsu
     endfunction
     function automatic try_t fresh(lsq_t a);
         return '{tag: a.tag, own: a.own, d: a.d, msz: a.msz, lin: a.lin, load: a.ld, st: a.st, pref: a.pref, pw: a.pw, senior: 1'b0,
-                 pv: 1'b0, page: '0, bad: 1'b0, half: 1'b0, sd: a.sd};
+                 pv: 1'b0, page: '0, mem: '0, nt: a.nt, bad: 1'b0, half: 1'b0, sd: a.sd};
     endfunction
 
     // ---- S: who gets the ports ----
@@ -127,7 +151,7 @@ module k7_lsu
         if (ln_go) used = 2'b11;
         // Walker, stores if they are urgent, second tries, LS1, stores
         w = '0;
-        w[0] = make(K_WALK, 5'd0, '{lin: {m_a[31:3], 3'd0}, pv: 1'b1, page: {2{m_a[35:12]}}, sd: m_or, senior: 1'b1, default: '0});
+        w[0] = make(K_WALK, 5'd0, '{lin: {m_a[31:3], 3'd0}, pv: 1'b1, page: {2{m_a[35:12]}}, mem: {2{mem_t'{t: T_WB, rd: 1'b1, wr: 1'b1}}}, sd: m_or, senior: 1'b1, default: '0});
         w[0].v = m_v;
         for (int n = 0; n < 2; n++) begin
             w[1 + n] = p[n];
@@ -147,7 +171,7 @@ module k7_lsu
                 // Port 0 writes before port 1
                 if (ok && !clash(w[n], x[1]) && !(writes(w[n]) && writes(x[1]))) begin x[0] = w[n]; used[0] = 1'b1; go[n] = 1'b1; end
             end else if (!used[1]) begin
-                if (ok && !clash(w[n], x[0])) begin
+                if (ok && !clash(w[n], x[0]) && !beyond(w[n]) && !(beyond(x[0]) && w[n].k == K_WRITE)) begin
                     x[1] = w[n]; used[1] = 1'b1; go[n] = 1'b1;
                     x[1].after = w[n].k == K_WRITE && x[0].v && x[0].k == K_WRITE;
                 end
@@ -182,6 +206,7 @@ module k7_lsu
     logic [1:0]        t_v, t_wr, t_ok, t_clean, a_ok, a_clean;
     logic [1:0][31:12] t_lin;
     page_t [1:0]       t_page, a_page;
+    mem_t [1:0]        t_mem, a_mem, c_mem;
     logic [1:0]        tr_v, tr_ok, c_ok, c_clean;
     page_t [1:0]       c_page;
     logic [1:0][4:0]   a_i, c_i;
@@ -191,6 +216,9 @@ module k7_lsu
             t_v[n]   = a[n].v && a[n].k inside {K_LOAD, K_PROBE};
             t_wr[n]  = a[n].t.st;
             a_page[n]  = a[n].t.pv ? a[n].t.page[a[n].part] : t_page[n];
+            a_mem[n]   = a[n].t.pv ? a[n].t.mem[a[n].part] : t_mem[n];
+            // ASSUMPTION A45: MOVNTQ
+            if (!a[n].t.pv && a[n].t.nt && t_mem[n].t inside {T_WB, T_WT}) a_mem[n].t = T_WC;
             a_ok[n]    = a[n].t.pv || t_ok[n];
             a_clean[n] = t_clean[n] || !t_ok[n];   // saved pages do not tell if the dirty bit is set
             tr_v[n]  = t_v[n] && a_ok[n];
@@ -201,7 +229,7 @@ module k7_lsu
 
     // ---- $ ----
     dport_t [1:0]      dp;
-    logic [1:0]        hit, wrote, cv, last, s_take, s_wait, s_data, w_here;
+    logic [1:0]        hit, wrote, stored, cv, last, s_take, s_wait, s_data, w_here, u_take, past;
     moesi_t [1:0]      st;
     logic [1:0][63:0]  q64, low, s_d;
     logic [1:0][4:0]   s_on;
@@ -210,36 +238,71 @@ module k7_lsu
         op_t        o;
         logic       ok, clean, hit, able;       // able: it may be written
         logic       take, wait_, data, sync;
+        logic       mine, past, order;          // `uh_d` is for it; uncached; a WB store waits for the others, or the line may be there
         logic [4:0] on;
         page_t      page;
+        mem_t       mem;
         logic       done;                       // written, or read for the walker
     } res3_t;
     res3_t [1:0] d;
     dline_t      dl;
-    always_comb begin
-        dl = ln; dl.v = ln_c_v;
+    logic [1:0][7:0]  c_be;
+    logic [1:0][63:0] c_d;
+    always_comb
         for (int n = 0; n < 2; n++) begin
             logic [15:0]  be;
             logic [127:0] sd;
+            be = bytes_of(c[n].t.lin[2:0], c[n].t.msz);
+            sd = 128'(c[n].t.sd) << {c[n].t.lin[2:0], 3'd0};
+            c_be[n] = c[n].part ? be[15:8] : be[7:0];
+            c_d[n]  = c[n].k == K_WALK ? c[n].t.sd : c[n].part ? sd[127:64] : sd[63:0];
+        end
+    always_comb begin
+        dl = ln; dl.v = ln_c_v;
+        for (int n = 0; n < 2; n++) begin
             logic [31:0]  at;
             at      = where(c[n]);
             cv[n]   = c[n].v && !(c[n].k inside {K_LOAD, K_PROBE} && !c[n].t.senior && killed(c[n].t.tag, kill));
             last[n] = !c[n].split || c[n].part;
-            be = bytes_of(c[n].t.lin[2:0], c[n].t.msz);
-            sd = 128'(c[n].t.sd) << {c[n].t.lin[2:0], 3'd0};
-            dp[n] = '{v: cv[n] && c_ok[n] && !c[n].t.bad, rd: c[n].k inside {K_LOAD, K_WALK}, wr: writes(c[n]), or_: c[n].k == K_WALK,
-                      after: c[n].after, set: at[14:6], page: c_page[n], bank: at[5:3], be: c[n].part ? be[15:8] : be[7:0],
-                      d: c[n].k == K_WALK ? c[n].t.sd : c[n].part ? sd[127:64] : sd[63:0]};
+            past[n]   = !cached(c_mem[n]);
+            u_take[n] = c[n].k == K_LOAD && uh_v && !uh_st && uh_i == c[n].i;
+            dp[n] = '{v: cv[n] && c_ok[n] && !c[n].t.bad && !past[n] && !(writes(c[n]) && c_mem[n].t == T_WP), rd: c[n].k inside {K_LOAD, K_WALK}, wr: writes(c[n]), or_: c[n].k == K_WALK,
+                      thru: c_mem[n].t == T_WT, after: c[n].after, set: at[14:6], page: c_page[n], bank: at[5:3], be: c_be[n], d: c_d[n]};
             w_here[n] = c[n].v && c[n].k == K_WRITE;
+            cl_v[n]   = {2{c[n].v && c[n].k != K_WRITE && c[n].k != K_WALK && c[n].t.st && last[n]}} & {c[n].split, 1'b1};
         end
     end
-    assign w_fail = (w_here & ~wrote) != '0;
+    // Stores that are not write-back enter a write buffer, if they may
+    assign wb_a    = {c_page[0], 9'(where(c[0]) >> 3)};
+    assign wt_line = wb_a[35:6];
+    logic nc, have, may, other;                 // other: the line lies in another place of the cache
+    always_comb begin
+        other = found && !hit[0];
+        nc   = c[0].v && c[0].k == K_WRITE && c_mem[0].t != T_WB;
+        have = uh_v && uh_st && uh_i == c[0].i;
+        wb_kind = c_mem[0].t == T_WC ? B_WC : c_mem[0].t == T_WT ? B_WT : B_ONE;
+        wb_io   = !c_mem[0].wr;
+        wb_be   = c_be[0]; wb_d = c_d[0];
+        unique case (c_mem[0].t)
+            T_WC:    may = have || wb_fits;
+            T_CD:    may = have;
+            T_WT:    may = wt_ok && (have || !other);
+            default: may = 1'b1;
+        endcase
+        wb_v = nc && may && wb_ok;
+        un_took = wb_v && have;
+        wt_v    = wb_v && c_mem[0].t == T_WT;
+        // OPT table 12: a WT store does not need the line
+        stored = {wrote[1], c[0].k == K_WRITE && c_mem[0].t != T_WB ? wb_v : wrote[0]};
+    end
+    assign w_fail = (w_here & ~stored) != '0;
     always_comb
         for (int n = 0; n < 2; n++) begin
             logic [63:0] v;
             // Loaded data
             v = 64'((c[n].split ? {q64[n], low[n]} : {64'd0, q64[n]}) >> {c[n].t.lin[2:0], 3'd0});
             if (s_take[n]) v = s_d[n];
+            if (u_take[n]) v = uh_d;
             unique case (c[n].t.msz)
                 3'd0:    v = {56'd0, v[7:0]};
                 3'd1:    v = {48'd0, v[15:0]};
@@ -251,18 +314,19 @@ module k7_lsu
                        data: v[31:0], default: '0};
         end
     logic [1:0] w_v, w_part;
-    assign w_v    = w_here & wrote;
+    assign w_v    = w_here & stored;
     assign w_part = ~last;
 
     always_ff @(posedge clk) begin
         for (int n = 0; n < 2; n++) begin
             a[n] <= x[n];
             c[n] <= a[n]; c[n].v <= a[n].v && !gone(a[n]);
-            c_ok[n] <= a_ok[n]; c_clean[n] <= a_clean[n]; c_page[n] <= a_page[n];
+            c_ok[n] <= a_ok[n]; c_clean[n] <= a_clean[n]; c_page[n] <= a_page[n]; c_mem[n] <= a_mem[n];
             low[n] <= q64[n];
             d[n] <= '{v: cv[n], last: last[n], o: c[n], ok: c_ok[n], clean: c_clean[n], hit: hit[n], able: hit[n] && st[n] inside {L_M, L_E},
                       take: s_take[n], wait_: s_wait[n], data: s_data[n], sync: cl_hit[n][0] || (c[n].split && cl_hit[n][1]), on: s_on[n],
-                      page: c_page[n], done: c[n].k == K_WALK && !writes(c[n]) ? hit[n] : wrote[n]};
+                      mine: u_take[n], past: past[n], order: c_mem[n].t == T_WB ? wb_strict : c_mem[n].t == T_WT ? have || !wt_ok || !other : have || wb_fits || !(c_mem[n].t inside {T_WC, T_CD}),
+                      page: c_page[n], mem: c_mem[n], done: c[n].k == K_WALK && !writes(c[n]) ? hit[n] : stored[n]};
             d[n].o.t.sd <= q64[n];              // the walker takes it from here
         end
         ln_a_v <= ln_go; ln_c_v <= ln_a_v;
@@ -275,23 +339,26 @@ module k7_lsu
 
     // ---- RESP ----
     // What the first part found out
-    typedef struct packed {logic ok, clean, miss, got, wait_, data; logic [2:0] id; logic [4:0] on;} half_t;
+    typedef struct packed {logic ok, clean, past, miss, got, wait_, data; logic [2:0] id; logic [4:0] on;} half_t;
     half_t [1:0]   h, h_q;
     logic [1:0]    r_v;
     result_t [1:0] r;
-    logic [1:0]    alive, miss;
+    logic [1:0]    alive, miss, wb;
     logic [1:0] writes_q;
     always_comb
         for (int n = 0; n < 2; n++) begin
             alive[n] = d[n].v && !(d[n].o.k inside {K_LOAD, K_PROBE} && !d[n].o.t.senior && killed(d[n].o.t.tag, kill));
+            wb[n] = d[n].mem.t == T_WB;
             unique case (d[n].o.k)
-                K_LOAD:  miss[n] = !d[n].hit && !(d[n].last && d[n].take);
-                K_PROBE: miss[n] = d[n].o.t.st || d[n].o.t.pw ? !d[n].able : !d[n].hit;
-                K_WRITE: miss[n] = !d[n].able;
+                K_LOAD:  miss[n] = !d[n].hit && !(d[n].last && d[n].take) && !d[n].mine && !d[n].past;
+                K_PROBE: miss[n] = !d[n].past && (d[n].o.t.st ? wb[n] && !d[n].able : d[n].o.t.pw && wb[n] ? !d[n].able : !d[n].hit);
+                K_WRITE: miss[n] = wb[n] && !d[n].able;
                 default: miss[n] = !d[n].done;
             endcase
             rq_v[n]    = alive[n] && d[n].ok && !d[n].o.t.bad && miss[n];
-            rq_mod[n]  = d[n].o.k == K_WRITE || d[n].o.t.st || d[n].o.t.pw || (d[n].o.k == K_WALK && writes_q[n]);
+            rq_mod[n]  = wb[n] && (d[n].o.k == K_WRITE || d[n].o.t.st || d[n].o.t.pw || (d[n].o.k == K_WALK && writes_q[n]));
+            rq_sh[n]   = !wb[n];
+            rq_io[n]   = !d[n].mem.rd;
             rq_up[n]   = d[n].hit;
             rq_line[n] = {d[n].page, 6'(where(d[n].o) >> 6)};
             rq_move[n] = d[n].o.k == K_WALK ? !(first_hold && (rq_line[n] == first_line[0] || rq_line[n] == first_line[1]))
@@ -301,10 +368,10 @@ module k7_lsu
     always_comb
         for (int n = 0; n < 2; n++) begin
             half_t f;                           // both parts together
-            h[n] = '{ok: d[n].ok, clean: d[n].clean, miss: miss[n], got: rq_got[n], wait_: d[n].wait_, data: d[n].data, id: rq_id[n], on: d[n].on};
+            h[n] = '{ok: d[n].ok, clean: d[n].clean, past: d[n].past, miss: miss[n], got: rq_got[n], wait_: d[n].wait_, data: d[n].data, id: rq_id[n], on: d[n].on};
             f = h[n];
             if (d[n].o.split && d[n].o.k != K_WRITE) begin
-                f.ok = f.ok && h_q[n].ok; f.clean = f.clean || h_q[n].clean; f.miss = f.miss || h_q[n].miss;
+                f.ok = f.ok && h_q[n].ok; f.clean = f.clean || h_q[n].clean; f.past = f.past || h_q[n].past; f.miss = f.miss || h_q[n].miss;
                 if (h_q[n].miss) begin f.got = h_q[n].got; f.id = h_q[n].id; end
                 // The store may have written between the parts
                 if (h_q[n].wait_ || h_q[n].data) begin f.wait_ = h_q[n].wait_; f.data = h_q[n].data; f.on = h_q[n].on; end
@@ -319,6 +386,8 @@ module k7_lsu
                     if (!f.ok) r[n].w = W_TLB;
                     else if (f.wait_) r[n].w = W_WRITE;
                     else if (f.data) r[n].w = W_DATA;
+                    // The dirty bit first: the bytes are read only once
+                    else if (f.past && !d[n].mine) r[n].w = d[n].o.t.st && f.clean ? W_TLB : W_UNC;
                     else if (f.miss) begin r[n].w = f.got ? W_MAB : W_ANY; r[n].on = 5'(f.id); end
                     else r[n].loaded = 1'b1;
                     ld_miss[n] = r_v[n] && !r[n].loaded;
@@ -337,7 +406,9 @@ module k7_lsu
             end
             if (d[n].o.k == K_WRITE) begin      // not written
                 r_v[n] = d[n].v && !d[n].done;
-                r[n] = '{i: d[n].o.i, w: d[n].able ? W_NONE : rq_got[n] ? W_MAB : W_ANY, on: 5'(rq_id[n]), default: '0};
+                r[n] = '{i: d[n].o.i, w: W_NONE, on: 5'(rq_id[n]), default: '0};
+                if (wb[n]) r[n].w = d[n].order ? W_BUF : d[n].able ? W_NONE : rq_got[n] ? W_MAB : W_ANY;
+                else r[n].w = !d[n].order ? W_UNC : !wb_room ? W_BUF : W_NONE;
             end
         end
     always_ff @(posedge clk) begin h_q <= h; for (int n = 0; n < 2; n++) writes_q[n] <= writes(c[n]); end
@@ -363,7 +434,7 @@ module k7_lsu
         if (!rst_n) begin tq.v <= 1'b0; pf_v <= 1'b0; end
     end
     k7_tlb #(.P(2), .SMALL(24), .SETS(2)) u_tlb (.clk, .rst_n, .mode, .flush(tlb_flush), .flush_all(tlb_flush_all), .inv(tlb_inv),
-        .inv_lin(tlb_lin), .v(t_v), .lin(t_lin), .wr(t_wr), .ok(t_ok), .clean(t_clean), .page(t_page),
+        .inv_lin(tlb_lin), .v(t_v), .lin(t_lin), .wr(t_wr), .ok(t_ok), .clean(t_clean), .page(t_page), .mem(t_mem),
         .mq_v(tq.v), .mq_lin(tq.lin[31:12]), .mq_wr(tq.wr), .mq_dirty(tq.dirty), .done(td), .fault(tf), .code(t_code),
         .wk_v(tw_v), .wk_lin(tw_lin), .wk_wr(tw_wr), .wk_dirty(tw_dirty), .wk_done(tw_done), .wk_fault(tw_fault), .wk_code(tw_code),
         .wk_t(tw_t));
@@ -376,13 +447,14 @@ module k7_lsu
     k7_ls1 u_ls1 (.clk, .rst_n, .free(ls_free), .in(lsd), .lsa, .lss, .lsf, .kill, .v(q_v), .out(q), .go(q_go));
     k7_ls2 u_ls2 (.clk, .rst_n, .kill, .line(kill.head), .safe, .old_v, .old, .room, .next, .in_v, .in, .lss, .lsf,
                   .try_v, .try_i, .try_(tries), .try_go, .wr_v, .wr_i, .wr(wrs), .wr_go, .urgent,
-                  .tr_v, .tr_part({a[1].part, a[0].part}), .tr_i(a_i), .tr_page(a_page), .tr_ok,
+                  .tr_v, .tr_part({a[1].part, a[0].part}), .tr_i(a_i), .tr_page(a_page), .tr_mem(a_mem), .tr_ok,
+                  .un_v, .un_strict, .un_i, .un, .uh_v, .uh_st, .uh_i, .un_keep, .wb_strict, .wb_room,
                   .s_i(c_i), .s_take, .s_wait, .s_data, .s_on, .s_d, .s_line(cl_line),
                   .w_v, .w_part, .w_i(c_i), .w_here, .w_fail, .r_v, .r, .ready(mab_ready), .free(mab_free), .gave_up,
                   .tm_v(tn.v), .tm_lin(tn.lin), .tm_wr(tn.wr), .tm_dirty(tn.dirty), .tm_pref(tn.pref), .tm_tag(tn.tag),
                   .td_done(td), .td_fault(tf), .td_lin(tq.lin), .td_wr(tq.wr), .td_tag(tq.tag),
                   .st_v, .st_fault, .st_sync, .st_tag, .cs_line, .cb_line, .cs_busy, .cb_busy, .cs_wait, .empty(empty2),
                   .first_v, .first_i, .first_hold, .first_line);
-    k7_dcache u_dc (.clk, .rst_n, .in(dp), .hit, .wrote, .st, .q(q64), .line(dl), .line_hit(ln_hit), .line_m(ln_m), .line_a(ln_a),
+    k7_dcache u_dc (.clk, .rst_n, .in(dp), .stop(w_here & {wb_strict, c_mem[0].t == T_WB ? wb_strict : !wb_v}), .hit, .wrote, .st, .q(q64), .line(dl), .line_hit(ln_hit), .line_m(ln_m), .line_a(ln_a),
                     .line_d(ln_d), .snoop(look), .found, .found_set);
 endmodule

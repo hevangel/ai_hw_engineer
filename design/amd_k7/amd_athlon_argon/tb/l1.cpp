@@ -2,12 +2,15 @@
 //   P flags eip seed count modes cr3 six-bases   a new program; FLAGS below; modes as in tb_l1.sv
 //   B at target          a predicted branch: linear address of its last byte, target
 //   H eip                where the next exception goes; without one the program ends
+//   T register value      a memory type register
+//   D from to kind       these lines (physical) are devices for 1: reads, 2: writes, 3: both
 //   Z page               a page of zeros (physical page number, hex)
 //   M address bytes      contents of memory (physical, hex)
 //   X                    run
 // Prints
 //   R n eip r0..r7 flags   n instructions have retired; state after them
-//   W address size data    a store writes; O address size data: the walker sets bits
+//   W address bytes data kind   a store writes; O address size data: the walker sets bits
+//   U address bytes       an uncached read by a load that has to be in order; u address bytes data: such a write
 //   E exception eip cr2 code
 //   V cr3 | I linear       MOV CR3, INVLPG
 //   . clocks situations    the end
@@ -28,7 +31,7 @@
 #include <vector>
 typedef unsigned u32;
 typedef unsigned long long u64;
-enum { M32 = 1, SLOW = 2, PROBES = 4, TRACE = 8, SHARED = 16, WARM = 32, CALM = 64 };
+enum { M32 = 1, SLOW = 2, PROBES = 4, TRACE = 8, SHARED = 16, WARM = 32, CALM = 64, L2_OFF = 128, NO_CACHE = 1024, FLIPS = 2048, CLOSE = 4096 };   // bits 9:8: clock of the L2
 
 static Vtb_l1 t;
 static unsigned char blob[65536];
@@ -48,6 +51,10 @@ int main() {
     char cmd[8];
     Mem mem, ref;
     std::map<u32, u32> pred;
+    std::vector<std::pair<u32, u64>> types;
+    struct Dev { u64 from, to; int kind; };
+    std::vector<Dev> devs;
+    auto device = [&](u64 line, int kind) { for (auto &d : devs) if (line >= d.from && line < d.to && d.kind & kind) return 1; return 0; };
     std::deque<u32> handlers;
     unsigned flags = 0, eip = 0, seed = 0, count = 0, modes = 0, cr3 = 0;
     static char hex[70000];
@@ -57,9 +64,11 @@ int main() {
             if (scanf("%u %x %u %u %u %x", &flags, &eip, &seed, &count, &modes, &cr3) != 6) return 1;
             for (int i = 0; i < 6; i++) { u32 b; if (scanf("%u", &b) != 1) return 1; t.seg_base[i] = b; }
             t.seg_base[6] = t.seg_base[7] = 0;
-            mem.pages.clear(); pred.clear(); handlers.clear();
+            mem.pages.clear(); pred.clear(); handlers.clear(); types.clear(); devs.clear();
         } else if (*cmd == 'B') { u32 a, b; if (scanf("%x %x", &a, &b) != 2) return 1; pred[a] = b; }
         else if (*cmd == 'H') { u32 a; if (scanf("%x", &a) != 1) return 1; handlers.push_back(a); }
+        else if (*cmd == 'T') { u32 a; u64 b; if (scanf("%x %llx", &a, &b) != 2) return 1; types.push_back({a, b}); }
+        else if (*cmd == 'D') { Dev d; if (scanf("%llx %llx %d", &d.from, &d.to, &d.kind) != 3) return 1; devs.push_back(d); }
         else if (*cmd == 'Z') { u64 a; if (scanf("%llx", &a) != 1) return 1; memset(mem.at(a << 12), 0, 4096); }
         else if (*cmd == 'M') {
             u64 a; if (scanf("%llx %69999s", &a, hex) != 2) return 1;
@@ -74,19 +83,32 @@ int main() {
         std::vector<u64> recent;
         std::unordered_set<u64> owned;                  // lines that it may have changed
         t.d32 = flags & 1; t.modes = modes; t.tell = 0; t.stop = 0; t.rst_n = 0; t.go = 0; t.go_eip = eip; t.bp_taken = 0;
-        t.mr_ready = 1; t.ma_v = 0; t.mw_ready = 1; t.pb_v = 0; t.tlb_flush = t.tlb_inv = 0;
+        t.sr_ready = 1; t.sa_v = 0; t.sw_ready = 1; t.sp_v = 0; t.tlb_flush = t.tlb_inv = 0;
+        t.ur_ready = 1; t.ua_v = 0; t.pw_ready = 1; t.wc_close = 0; t.ty_we = 0; t.flip = 0;
+        t.l2_on = !(flags & L2_OFF); t.l2_ratio = flags >> 8 & 3; t.cd = flags & NO_CACHE ? 1 : 0;
         auto load_cr3 = [&](u32 v) {
-            cr3 = v; t.cr3 = v >> 5; t.pdpte_v = 0;
+            cr3 = v; t.cr3 = v; t.pdpte_v = 0; t.pdpte_t = 0;
             for (int i = 0; i < 3; i++) t.pdpte[i] = 0;
             if (modes >> 2 & 1) for (int i = 0; i < 4; i++) {
                 u64 e; memcpy(&e, ref.at((v & ~31u) + 8 * i), 8);
-                t.pdpte_v |= (e & 1) << i;
+                t.pdpte_v |= (e & 1) << i; t.pdpte_t |= (e >> 3 & 3) << 2 * i;
                 for (int b = 0; b < 24; b++) if (e >> (12 + b) & 1) t.pdpte[(24 * i + b) / 32] |= 1u << (24 * i + b) % 32;
             }
         };
         load_cr3(cr3);
         for (int i = 0; i < 3; i++) { t.clk = 0; t.eval(); t.clk = 1; t.eval(); }
         t.rst_n = 1;
+        for (auto &x : types) {
+            t.ty_we = 1; t.ty_a = x.first; t.ty_d = x.second; t.clk = 0; t.eval();
+            if (t.ty_bad) printf("! type register %x does not take %llx\n", x.first, x.second);
+            t.clk = 1; t.eval();
+        }
+        t.ty_we = 0;
+        struct Part { u64 a; unsigned be; u64 d; };
+        std::deque<Part> single;                        // stores that nothing may be combined with
+        int ua = 0;                           // the uncached read is answered in so many clocks
+        u64 ua_a = 0;
+        bool cmd_on = false; u64 cmd_a = 0; unsigned cmd_mask = 0;
         t.tell = flags & TRACE ? 1 : 0; t.calm = flags & CALM ? 1 : 0;
         int c = 1, idle = 0, micro = 0, probing = 0, ending = 0, calm = 0;
         u64 seen = 0;
@@ -103,19 +125,25 @@ int main() {
             t.go = 0; t.tlb_flush = t.tlb_inv = 0;
             if (waiting && --waiting == 0) { t.go = 1; t.go_eip = next; }
             // ---- Microcode of MOV CR3 and INVLPG: when everything before is written ----
-            if (micro && t.quiet) {
+            t.wc_close = micro || ending || (flags & CLOSE && rng() % 200 == 0);
+            if (micro && t.quiet && t.wc_empty) {
                 if (micro == 1) { t.tlb_inv = 1; t.tlb_lin = (u32)t.temp >> 12; printf("I %u\n", (u32)t.temp); }
                 else { load_cr3(t.temp); t.tlb_flush = 1; printf("V %u\n", (u32)t.temp); }
                 micro = 0; waiting = 1;
             }
-            // ---- Memory ----
-            t.ma_v = 0;
+            t.flip = flags & FLIPS && rng() % 8 == 0; t.flip_n = rng() % 72;
+            // ---- Memory: past the caches ----
+            t.ur_ready = !(flags & SLOW) || rng() % 3; t.pw_ready = !(flags & SLOW) || rng() % 3;
+            t.ua_v = 0;
+            if (ua && --ua == 0) { t.ua_v = 1; memcpy(&t.ua_d, mem.at(ua_a), 8); }
+            // ---- Memory: lines ----
+            t.sa_v = 0;
             if (mb < 0 || (flags & SLOW && rng() % 3 == 0)) {       // answers in any order, also mixed
                 std::vector<int> can;
-                for (int i = 0; i < 8; i++) if (q[i].v && c >= q[i].when && !(t.pb_v && q[i].line == t.pb_line && !q[i].st)) can.push_back(i);
+                for (int i = 0; i < 8; i++) if (q[i].v && c >= q[i].when && !(t.sp_v && q[i].line == t.sp_line && !q[i].st)) can.push_back(i);
                 mb = can.empty() ? -1 : can[rng() % can.size()];
             }
-            if (mb >= 0 && t.pb_v && q[mb].line == t.pb_line && !q[mb].st) mb = -1;
+            if (mb >= 0 && t.sp_v && q[mb].line == t.sp_line && !q[mb].st) mb = -1;
             if (mb >= 0 && !(flags & SLOW && rng() % 4 == 0)) {
                 Req &r = q[mb];
                 bool first = !r.st;
@@ -124,28 +152,28 @@ int main() {
                         case 0: r.st = flags & SHARED && rng() % 2 ? 1 : 2; break;
                         case 1: r.st = 4; break;
                         case 2: r.st = r.refused ? 0 : 4; break;
-                        default: r.st = 1;
+                        default: r.st = 1;                  // code, shared, uncached
                     }
                     if (r.st >= 2) owned.insert(r.line);
                 }
                 unsigned n;
                 do n = rng() % 8; while (!(r.left >> n & 1));
-                t.ma_v = 1; t.ma_id = mb; t.ma_n = n; t.ma_st = r.st;
-                memcpy(&t.ma_d, mem.at(r.line << 6 | n << 3), 8);
+                t.sa_v = 1; t.sa_id = mb; t.sa_n = n; t.sa_st = r.st;
+                memcpy(&t.sa_d, mem.at(r.line << 6 | n << 3), 8);
                 r.left &= ~(1u << n);
                 if (flags & TRACE && first) printf("q %d %d %d\n", c, mb, r.st);
                 if (r.cmd == 2 || !r.left) { r.v = false; mb = -1; }
             }
-            t.mr_ready = !(flags & SLOW) || rng() % 4;
-            t.mw_ready = !(flags & SLOW) || rng() % 3;
-            if (!t.pb_v && !probing) {
+            t.sr_ready = !(flags & SLOW) || rng() % 4;
+            t.sw_ready = !(flags & SLOW) || rng() % 3;
+            if (!t.sp_v && !probing) {
                 u64 l = 0; bool p = false, inv = false;
                 if (ending == 2) {
                     if (!flush.empty()) { l = flush.back(); flush.pop_back(); p = inv = true; }
                     else ending = 3;
                 } else if (flags & PROBES && !recent.empty() && rng() % 40 == 0) { l = recent[rng() % recent.size()]; p = true; inv = rng() % 2; }
                 for (auto &r : q) if (r.v && r.line == l && r.st) p = false;
-                if (p) { t.pb_v = 1; t.pb_line = l; t.pb_inv = inv; }
+                if (p) { t.sp_v = 1; t.sp_line = l; t.sp_inv = inv; }
             }
             t.stop = ending != 0;
             // ---- Prediction ----
@@ -157,6 +185,7 @@ int main() {
             t.eval();
             seen |= t.seen;
             if (t.bad) FAIL("rule broken %x", t.bad);
+            if (t.l2_two || (t.l2_one && !(flags & FLIPS))) FAIL("wrong bits in the L2");
 
             // ---- What the core did ----
             if (state) {
@@ -169,12 +198,12 @@ int main() {
                 if (!ending && (quit || done >= count)) { ending = 1; t.calm = 1; }
             }
             if (ending == 1 && t.quiet) {
-                bool busy = t.mr_v || t.mw_v;
+                bool busy = t.sr_v || t.sw_v || t.ur_v || t.pw_v || ua || !t.wc_empty;
                 for (auto &r : q) busy = busy || r.v;
-                if (!busy && !probing && !t.pb_v && ++calm > 40) { ending = 2; flush.assign(lines.begin(), lines.end()); std::sort(flush.begin(), flush.end()); }
+                if (!busy && !probing && !t.sp_v && ++calm > 40) { ending = 2; flush.assign(lines.begin(), lines.end()); std::sort(flush.begin(), flush.end()); }
                 else if (busy) calm = 0;
             }
-            if (ending == 3 && !t.pb_v && !t.mw_v) {
+            if (ending == 3 && !t.sp_v && !t.sw_v) {
                 for (auto &m : ref.pages) if (memcmp(m.second.data(), mem.at(m.first << 12), 4096)) {
                     for (int i = 0; i < 4096; i++) if (m.second[i] != *mem.at(m.first << 12 | i)) {
                         printf("! memory at %llx is %02x, not %02x\n", m.first << 12 | i, *mem.at(m.first << 12 | i), m.second[i]); break; }
@@ -192,47 +221,92 @@ int main() {
                     o |= d; memcpy(ref.at(a), &o, 8);
                 } else {
                     if (flags & TRACE) printf("w %d\n", c);
-                    printf("W %llu %u %llu\n", a, be, d);
+                    printf("W %llu %u %llu %d\n", a, be, d, t.w_kind >> 2 * n & 3);
                     for (int i = 0; i < 8; i++) if (be >> i & 1) *ref.at(a + i) = d >> 8 * i;
+                    if ((t.w_kind >> 2 * n & 3) == 3) single.push_back({a, be, d});
                 }
-                if (!owned.count(a >> 6)) { printf("! write without the right at %llx\n", a); bad = true; }
+                if (!(t.w_kind >> 2 * n & 3) && !owned.count(a >> 6)) { printf("! write without the right at %llx\n", a); bad = true; }
             }
             if (bad) break;
-            if (t.mr_v && t.mr_ready) {
-                Req &r = q[t.mr_id];
-                if (r.v) FAIL("request %d twice", t.mr_id);
-                r = Req(); r.v = true; r.cmd = t.mr_cmd; r.line = t.mr_line; r.left = 255;
+            // Past the caches
+            static const char *names[] = {"Bytes", "LWs", "QWs"};
+            auto bytes = [](unsigned c, u64 a, unsigned mask, int q) -> unsigned {      // of quadword q of the line
+                if (c == 2) return mask >> q & 1 ? 255 : 0;
+                if (c == 1) return (int)(a >> 5 & 1) != q >> 2 ? 0 : (mask >> 2 * (q & 3) & 1 ? 15 : 0) | (mask >> 2 * (q & 3) & 2 ? 240 : 0);
+                return (int)(a >> 3 & 7) == q ? mask : 0;
+            };
+            if (t.ur_v && t.ur_ready) {
+                u64 a = t.ur_a << 3; int q = -1; unsigned be = 0;
+                for (int i = 0; i < 8; i++) if (unsigned x = bytes(t.ur_cmd, a, t.ur_mask, i)) { if (q >= 0) FAIL("read of two quadwords"); q = i; be = x; }
+                if (q < 0 || ua) FAIL("bad uncached read");
+                ua_a = (a & ~63ull) | q << 3;
+                ua = flags & SLOW ? 2 + rng() % 30 : 6;
+                if (t.ur_io != device(a >> 6, 1)) FAIL("uncached read at %llx: device %d", ua_a, t.ur_io);
+                if (t.ur_strict) printf("U %llu %u %s\n", ua_a, be, names[t.ur_cmd]);
+            }
+            if (t.pw_v && t.pw_ready) {
+                u64 a = t.pw_a << 3; int q = t.pw_n;
+                if (!cmd_on) { cmd_on = true; cmd_a = a; cmd_mask = 0; }
+                if (a != cmd_a || cmd_mask >> q || t.pw_be != bytes(t.pw_cmd, a, t.pw_mask, q)) FAIL("write command at %llx", a);
+                cmd_mask |= 1u << q;
+                if (t.pw_last) {
+                    for (int i = 0; i < 8; i++) if (!(cmd_mask >> i & 1) && bytes(t.pw_cmd, a, t.pw_mask, i)) FAIL("quadword %d of a write is missing", i);
+                    cmd_on = false;
+                }
+                a = (a & ~63ull) | q << 3;
+                if (t.pw_io != device(a >> 6, 2)) FAIL("write at %llx: device %d", a, t.pw_io);
+                u64 d = t.pw_d, o;
+                if (t.pw_walk) {
+                    memcpy(&o, ref.at(a), 8);
+                    for (int i = 0; i < 8; i++) if (!(t.pw_be >> i & 1)) d &= ~(255ull << 8 * i);
+                    if ((o | d) != o && !ending) { printf("O %llu %llu\n", a, d & ~o); idle = 0; }
+                    o |= d; memcpy(ref.at(a), &o, 8);
+                }
+                if (t.pw_one) {
+                    if (single.empty() || single[0].a != a || single[0].be != t.pw_be) FAIL("store at %llx is not the next one", a);
+                    printf("u %llu %u %llu %s\n", a, t.pw_be, d & [&] { u64 m = 0; for (int i = 0; i < 8; i++) if (t.pw_be >> i & 1) m |= 255ull << 8 * i; return m; }(), names[t.pw_cmd]);
+                    single.pop_front();
+                }
+                for (int i = 0; i < 8; i++) if (t.pw_be >> i & 1) *mem.at(a + i) = d >> 8 * i;
+                if (flags & TRACE) printf("b %d %llu %d %d %d\n", c, a, t.pw_cmd, t.pw_mask, t.pw_last);
+            }
+            if (bad) break;
+            if (t.sr_io != (t.sr_v ? device(t.sr_line, 1) : t.sr_io)) FAIL("line %x: device %d", t.sr_line, t.sr_io);
+            if (t.sr_v && t.sr_ready) {
+                Req &r = q[t.sr_id];
+                if (r.v) FAIL("request %d twice", t.sr_id);
+                r = Req(); r.v = true; r.cmd = t.sr_cmd; r.line = t.sr_line; r.left = 255;
                 r.when = c + (flags & SLOW ? 2 + rng() % (rng() % 8 ? 20 : 150) : 6);
                 if (r.cmd != 2) for (auto &o : q) if (&o != &r && o.v && o.line == r.line) FAIL("line %llx twice", r.line);
                 lines.insert(r.line);
-                if (flags & TRACE) printf("Q %d %d %d %llu\n", c, t.mr_id, t.mr_cmd, r.line << 6);
+                if (flags & TRACE) printf("Y %d %d %d %llu\n", c, t.sr_id, t.sr_cmd, r.line << 6);
                 recent.push_back(r.line); if (recent.size() > 12) recent.erase(recent.begin());
             }
-            if (t.mw_v && t.mw_ready) {
-                u64 d = t.mw_d, l = t.mw_line; memcpy(mw_buf + 8 * t.mw_n, &d, 8); mw_got |= 1u << t.mw_n;
+            if (t.sw_v && t.sw_ready) {
+                u64 d = t.sw_d, l = t.sw_line; memcpy(mw_buf + 8 * t.sw_n, &d, 8); mw_got |= 1u << t.sw_n;
                 if (mw_got == 255) {
-                    if (flags & TRACE) printf("m %d %llu %d\n", c, l << 6, t.mw_probe);
+                    if (flags & TRACE) printf("m %d %llu %d\n", c, l << 6, t.sw_probe);
                     mw_got = 0;
                     if (!owned.count(l)) FAIL("line %llx is written without the right", l);
                     // A probe that shares leaves the owner with the line; the other processor has a copy
                     if (memcmp(mw_buf, ref.at(l << 6), 64)) {
                         // It can have changed since then, but then only by writes after the line has left
-                        if (t.mw_probe ? ending == 2 : 1) FAIL("line %llx is written with old data", l);
+                        if (t.sw_probe ? ending == 2 : 1) FAIL("line %llx is written with old data", l);
                     }
-                    if (!t.mw_probe) { memcpy(mem.at(l << 6), mw_buf, 64); owned.erase(l); }
+                    if (!t.sw_probe) { memcpy(mem.at(l << 6), mw_buf, 64); owned.erase(l); }
                     else if (probing == 2) { memcpy(mem.at(l << 6), mw_buf, 64); owned.erase(l); }
-                    if (t.mw_probe) probing = 0;
+                    if (t.sw_probe) probing = 0;
                 }
             }
-            if (flags & TRACE && t.pb_done) printf("B %d %llu inv %d hit %d data %d\n", c, (u64)t.pb_line << 6, t.pb_inv, t.pb_hit, t.pb_data);
-            if (t.pb_done) {
-                if (!t.pb_v) FAIL("probe done twice");
-                t.pb_v = 0;
-                if (t.pb_inv) {
-                    for (auto &r : q) if (r.v && r.line == t.pb_line && r.cmd == 2) r.refused = true;
-                    if (!t.pb_data) owned.erase(t.pb_line);
-                } else if (t.pb_hit) owned.erase(t.pb_line);        // it has to ask before it writes
-                if (t.pb_data) { probing = t.pb_inv ? 2 : 1; owned.insert(t.pb_line); }
+            if (flags & TRACE && t.sp_done) printf("B %d %llu inv %d hit %d data %d\n", c, (u64)t.sp_line << 6, t.sp_inv, t.sp_hit, t.sp_data);
+            if (t.sp_done) {
+                if (!t.sp_v) FAIL("probe done twice");
+                t.sp_v = 0;
+                if (t.sp_inv) {
+                    for (auto &r : q) if (r.v && r.line == t.sp_line && r.cmd == 2) r.refused = true;
+                    if (!t.sp_data) owned.erase(t.sp_line);
+                } else if (t.sp_hit) owned.erase(t.sp_line);        // it has to ask before it writes
+                if (t.sp_data) { probing = t.sp_inv ? 2 : 1; owned.insert(t.sp_line); }
             }
             if (t.ret_v && t.instructions) { done += t.instructions; state = fresh = true; after = t.ret_eip; idle = 0; }
             if (t.exc_v && !ending) {

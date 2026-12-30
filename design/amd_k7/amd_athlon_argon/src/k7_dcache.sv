@@ -7,6 +7,7 @@ module k7_dcache
 (
     input  logic               clk, rst_n,
     input  dport_t [1:0]       in,
+    input  logic [1:0]         stop,            // no write after all
     output logic [1:0]         hit, wrote,
     output moesi_t [1:0]       st,
     output logic [1:0][63:0]   q,
@@ -29,14 +30,16 @@ module k7_dcache
     logic [1:0]        put;
     moesi_t [1:0]      put_st;
     assign lv = line.v;
-    always_comb begin
+    always_comb begin                           // apart from the rest: `stop` depends on `hit`
         set  = {in[1].set, lv ? line.set : in[0].set};
         page = {in[1].page, lv ? line.page : in[0].page};
         for (int p = 0; p < 2; p++) look[p] = in[p].v;
-        for (int p = 0; p < 2; p++) wrote[p] = in[p].v && in[p].wr && hit[p] && st[p] inside {L_M, L_E};
+    end
+    always_comb begin
+        for (int p = 0; p < 2; p++) wrote[p] = in[p].v && in[p].wr && !stop[p] && hit[p] && (in[p].thru || st[p] inside {L_M, L_E});
         if (in[1].after && !wrote[0]) wrote[1] = 1'b0;
         put    = wrote;
-        put_st = {L_M, L_M};
+        for (int p = 0; p < 2; p++) put_st[p] = in[p].thru ? st[p] : L_M;
         if (lv) begin
             put[0] = line.op != L_FILL;
             unique case (line.op)
@@ -106,7 +109,7 @@ module k7_dcache
     always_ff @(posedge clk) begin
         if (!rst_n) begin f_set <= in[0].set & 9'h1c1; f_page <= in[0].page; f_new <= 1'b0; end
         else begin
-            for (int p = 0; p < 2; p++) if (wrote[p] && in[p].set == f_set && in[p].page == f_page) f_new <= 1'b1;
+            for (int p = 0; p < 2; p++) if (wrote[p] && !in[p].thru && in[p].set == f_set && in[p].page == f_page) f_new <= 1'b1;
             if (lv && line.op == L_FILL && f_mine) f_new <= line.st inside {L_M, L_O};
             if (lv && line.op == L_CAST && f_mine) f_new <= 1'b0;
             if (lv && line.op == L_UP && f_mine && f_on) f_new <= 1'b1;     // the right to write
@@ -126,7 +129,7 @@ module k7_dcache
         for (int p = 0; p < 2; p++) begin
             assert (hit[p] == (u_tags.state[u_tags.row(set[p])][0] != L_I && u_tags.tag[0][u_tags.row(set[p])] == page[p] ||
                                u_tags.state[u_tags.row(set[p])][1] != L_I && u_tags.tag[1][u_tags.row(set[p])] == page[p]));
-            if (wrote[p] && in[p].set == f_set && in[p].page == f_page)
+            if (wrote[p] && !in[p].thru && in[p].set == f_set && in[p].page == f_page)
                 assert (f_on && u_tags.state[u_tags.row(f_set)][f_in[1]] inside {L_M, L_E});
         end
         if (wrote[1] && in[1].after) assert (wrote[0]);

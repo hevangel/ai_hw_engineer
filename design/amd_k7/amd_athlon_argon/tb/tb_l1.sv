@@ -1,8 +1,8 @@
-// Decoders, integer core and the first-level caches with a memory in l1.cpp. Prints what test_l1.py compares.
+// Decoders, integer core and the memory system with a memory in l1.cpp and RAMs for the L2. Prints what test_l1.py compares.
 module tb_l1
     import k7_pkg::*;
 #(
-    parameter int SEEN = 42
+    parameter int SEEN = 60
 ) (
     input  logic              clk, rst_n,
     input  logic              calm,                 // no flushes of the TLBs at odd times
@@ -11,9 +11,10 @@ module tb_l1
     input  int                clock,
     input  logic              d32,
     input  logic [5:0]        modes,                // pg, wp, pse, pae, pge, user
-    input  logic [31:5]       cr3,
+    input  logic [31:0]       cr3,
     input  logic [3:0][23:0]  pdpte,
     input  logic [3:0]        pdpte_v,
+    input  logic [3:0][1:0]   pdpte_t,
     input  logic [7:0][31:0]  seg_base,
     input  logic              tlb_flush, tlb_inv,
     input  logic [19:0]       tlb_lin,
@@ -38,27 +39,54 @@ module tb_l1
     output logic [5:0]        arch_f,
     // Writes to the D-cache: of stores and of the walker
     output logic [1:0]        w_v, w_walk,
+    output logic [1:0][1:0]   w_kind,
     output logic [1:0][35:0]  w_a,
     output logic [1:0][7:0]   w_be,
     output logic [1:0][63:0]  w_d,
-    // Memory side
-    output logic              mr_v,
-    output logic [2:0]        mr_cmd,
-    output logic [2:0]        mr_id,
-    output logic [29:0]       mr_line,
-    input  logic              mr_ready,
-    input  logic              ma_v,
-    input  logic [2:0]        ma_id, ma_n,
-    input  logic [63:0]       ma_d,
-    input  logic [2:0]        ma_st,
-    output logic              mw_v, mw_probe,
-    output logic [29:0]       mw_line,
-    output logic [2:0]        mw_n,
-    output logic [63:0]       mw_d,
-    input  logic              mw_ready,
-    input  logic              pb_v, pb_inv,
-    input  logic [29:0]       pb_line,
-    output logic              pb_done, pb_hit, pb_data,
+    // Memory types, write buffers, L2
+    input  logic              cd, ty_we,
+    input  logic [31:0]       ty_a,
+    input  logic [63:0]       ty_d,
+    output logic              ty_bad,
+    input  logic              wc_close,
+    output logic              wc_empty,
+    input  logic              l2_on,
+    input  logic [1:0]        l2_ratio,
+    input  logic              flip,                 // one bit from the RAMs is wrong
+    input  logic [6:0]        flip_n,
+    output logic              l2_one, l2_two,
+    // Memory side: past the caches
+    output logic              ur_v, ur_io, ur_strict,
+    output logic [1:0]        ur_cmd,
+    output logic [35:3]       ur_a,
+    output logic [7:0]        ur_mask,
+    input  logic              ur_ready, ua_v,
+    input  logic [63:0]       ua_d,
+    output logic              pw_v, pw_io, pw_last, pw_walk, pw_one,        // pw_one: a store that is not combined
+    output logic [1:0]        pw_cmd,
+    output logic [35:3]       pw_a,
+    output logic [2:0]        pw_n,
+    output logic [7:0]        pw_mask, pw_be,
+    output logic [63:0]       pw_d,
+    input  logic              pw_ready,
+    // Memory side: lines
+    output logic              sr_v, sr_io,
+    output logic [2:0]        sr_cmd,
+    output logic [2:0]        sr_id,
+    output logic [29:0]       sr_line,
+    input  logic              sr_ready,
+    input  logic              sa_v,
+    input  logic [2:0]        sa_id, sa_n,
+    input  logic [63:0]       sa_d,
+    input  logic [2:0]        sa_st,
+    output logic              sw_v, sw_probe,
+    output logic [29:0]       sw_line,
+    output logic [2:0]        sw_n,
+    output logic [63:0]       sw_d,
+    input  logic              sw_ready,
+    input  logic              sp_v, sp_inv,
+    input  logic [29:0]       sp_line,
+    output logic              sp_done, sp_hit, sp_data,
     output logic [SEEN-1:0]   seen,
     output logic [9:0]        bad                   // rules of the specification that are broken
 );
@@ -86,23 +114,40 @@ module tb_l1
     tag_t        old;
     logic [4:0]  ret_line;
     logic [REGS-1:0][31:0] file;
-    assign mode = '{pg: modes[5], wp: modes[4], pse: modes[3], pae: modes[2], pge: modes[1], user: modes[0], cr3: cr3, pdpte: pdpte,
-                    pdpte_v: pdpte_v};
+    assign mode = '{pg: modes[5], wp: modes[4], pse: modes[3], pae: modes[2], pge: modes[1], user: modes[0], cr3: cr3[31:5], pdpte: pdpte,
+                    pdpte_v: pdpte_v, cr3_t: cr3[4:3], pdpte_t: pdpte_t};
     assign dmode = '{d32: d32, ss32: d32, default: '0};
     assign {exc, exc_cr2, exc_code} = {exc_, pf};
-    assign mr_cmd = cmd;
+    part_t ur, pw;
+    assign sr_cmd = cmd;
+    assign {ur_cmd, ur_a, ur_mask, ur_io} = ur;
+    assign {pw_cmd, pw_a, pw_mask, pw_io} = pw;
+    assign ur_strict = u_mem.u_l1.u_unc.strict;
+    assign pw_walk = u_mem.u_l1.u_wcb.x_v && u_mem.u_l1.u_wcb.x_idle;
+    assign pw_one  = !pw_walk && u_mem.u_l1.u_wcb.h.k == B_ONE;
+
+    // Static RAMs with a clock of their own. A wrong bit is wrong only in this read
+    logic        ram_tick, ram_ce, ram_we;
+    logic [15:0] ram_a;
+    logic [71:0] ram_d, ram_q, ram [65536];
+    always_ff @(posedge clk) if (ram_tick && ram_ce) begin
+        if (ram_we) ram[ram_a] <= ram_d;
+        else ram_q <= ram[ram_a] ^ (flip ? 72'd1 << (flip_n < 7'd72 ? flip_n : 7'd0) : 72'd0);
+    end
     assign redo = v && ready && info.redo;
     assign redo_eip = info.redo_eip;
     always_comb for (int i = 0; i < 8; i++) arch[i] = file[i];
     assign temp = file[8];
 
-    k7_l1 u_l1 (.clk, .rst_n, .mode, .d32, .cs_base(seg_base[1]), .tlb_flush, .tlb_flush_all(!calm && clock[9:0] == 10'd77), .tlb_inv, .tlb_lin, .go, .go_eip,
+    k7_mem u_mem (.clk, .rst_n, .mode, .d32, .cs_base(seg_base[1]), .tlb_flush, .tlb_flush_all(!calm && clock[9:0] == 10'd77), .tlb_inv, .tlb_lin, .go, .go_eip,
         .flush, .win_v, .win, .win_ready(win_ready && !stop), .bp_eip, .bp_taken, .bp_last, .bp_target, .redo, .redo_eip,
         .redo_cl(info.redo_cl), .redirect, .redirect_eip, .kill_cl, .ret_cl, .trap, .ret(ret != 3'd0), .trap_exc, .trap_eip, .exc_v,
         .exc(exc_), .exc_pf(pf), .ls_free, .lsd, .lsa, .lss, .lsf, .ldr, .ldq, .ld_miss, .ld_exc, .st_v, .st_sync, .st_tag,
-        .st_exc, .kill, .safe, .old_v, .old, .ls_empty, .mr_v, .mr_cmd(cmd), .mr_id, .mr_line, .mr_ready, .ma_v, .ma_id, .ma_n, .ma_d,
-        .ma_st(moesi_t'(ma_st)), .mw_v, .mw_probe, .mw_line, .mw_n, .mw_d, .mw_ready, .pb_v, .pb_inv, .pb_line, .pb_done, .pb_hit,
-        .pb_data);
+        .st_exc, .kill, .safe, .old_v, .old, .ls_empty, .cd, .ty_we, .ty_a, .ty_d, .ty_q(), .ty_known(), .ty_bad, .wc_close, .wc_empty,
+        .l2_on, .l2_ratio, .l2_one, .l2_two, .ram_tick, .ram_ce, .ram_we, .ram_a, .ram_d, .ram_q, .ur_v, .ur, .ur_ready, .ua_v, .ua_d,
+        .pw_v, .pw, .pw_n, .pw_be, .pw_d, .pw_last, .pw_ready, .sr_v, .sr_cmd(cmd), .sr_id, .sr_line, .sr_io, .sr_ready, .sa_v, .sa_id,
+        .sa_n, .sa_d, .sa_st(moesi_t'(sa_st)), .sw_v, .sw_probe, .sw_line, .sw_n, .sw_d, .sw_ready, .sp_v, .sp_inv, .sp_line, .sp_done,
+        .sp_hit, .sp_data);
     k7_decode u_dec (.clk, .rst_n, .flush, .mode(dmode), .in_v(win_v && !stop), .in(win), .in_ready(win_ready), .out_v(v), .out(dec),
         .info, .out_ready(ready));
     tb_micro u_micro (.dec, .info, .line, .path);
@@ -121,25 +166,27 @@ module tb_l1
     always_ff @(posedge clk) if (u_int.disp) pair[u_int.line] <= info.vec;
     assign quiet = u_int.u_icu.count == '0 && ls_empty && !v;
 
-    // Writes
+    // Writes. w_kind: 0: to the cache alone, 1: WT, 2: WC, 3: UC, CD, WP
     always_comb
         for (int n = 0; n < 2; n++) begin
-            w_v[n]    = u_l1.u_lsu.dp[n].v && u_l1.u_lsu.dp[n].wr && u_l1.u_lsu.wrote[n];
-            w_walk[n] = u_l1.u_lsu.c[n].k == K_WALK;
-            w_a[n]    = {u_l1.u_lsu.dp[n].page, u_l1.u_lsu.dp[n].set[5:0], u_l1.u_lsu.dp[n].bank, 3'd0};
-            w_be[n]   = u_l1.u_lsu.dp[n].be;
-            w_d[n]    = u_l1.u_lsu.dp[n].d;
+            w_v[n]    = u_mem.u_l1.u_lsu.w_here[n] ? u_mem.u_l1.u_lsu.stored[n] : u_mem.u_l1.u_lsu.dp[n].v && u_mem.u_l1.u_lsu.dp[n].wr && u_mem.u_l1.u_lsu.wrote[n];
+            w_walk[n] = u_mem.u_l1.u_lsu.c[n].k == K_WALK;
+            w_a[n]    = {u_mem.u_l1.u_lsu.dp[n].page, u_mem.u_l1.u_lsu.dp[n].set[5:0], u_mem.u_l1.u_lsu.dp[n].bank, 3'd0};
+            w_kind[n] = u_mem.u_l1.u_lsu.w_here[n] ? (u_mem.u_l1.u_lsu.c_mem[n].t == T_WB ? 2'd0 : u_mem.u_l1.u_lsu.c_mem[n].t == T_WT ? 2'd1 :
+                                                    u_mem.u_l1.u_lsu.c_mem[n].t == T_WC ? 2'd2 : 2'd3) : 2'd0;
+            w_be[n]   = u_mem.u_l1.u_lsu.dp[n].be;
+            w_d[n]    = u_mem.u_l1.u_lsu.dp[n].d;
         end
 
     // Situations that the tests have to reach (SEEN in test_l1.py), and rules that hold in every clock
     logic trap_q;
     always_ff @(posedge clk) trap_q <= trap && !exc_v;
-`define LS u_l1.u_lsu
-`define L2 u_l1.u_lsu.u_ls2
-`define MU u_l1.u_miss
-`define FE u_l1.u_fetch
-`define TG u_l1.u_lsu.u_dc.u_tags
-`define DC u_l1.u_lsu.u_dc
+`define LS u_mem.u_l1.u_lsu
+`define L2 u_mem.u_l1.u_lsu.u_ls2
+`define MU u_mem.u_l1.u_miss
+`define FE u_mem.u_l1.u_fetch
+`define TG u_mem.u_l1.u_lsu.u_dc.u_tags
+`define DC u_mem.u_l1.u_lsu.u_dc
     logic [5:0] hold;
     logic [7:0] late, slow;                     // clocks that the oldest access has waited for a port; slow: also a store without urgency
     logic       waits, needed;
@@ -166,12 +213,12 @@ module tb_l1
         seen[6]  = `LS.x[0].v && `LS.x[1].v && `LS.x[0].part && !`LS.x[1].part;                             // second part and another access
         seen[7]  = &{`LS.w_v};                                                                              // two stores write
         seen[8]  = `MU.free == 1'b0;
-        seen[9]  = `MU.mr_v && mr_cmd == C_UP;
+        seen[9]  = `MU.mr_v && `MU.mr_cmd == C_UP;
         seen[10] = `MU.vc > 4'd2;
         seen[11] = `MU.ns == 2'd2 && `MU.nf == 2'd0;                                                        // the line was in another colour
         seen[12] = `MU.ns == 2'd2 && `MU.nf == 2'd1;                                                        // code that was data
-        seen[13] = pb_done && pb_data;
-        seen[14] = pb_done && pb_hit && !pb_data;
+        seen[13] = sp_done && sp_data;
+        seen[14] = sp_done && sp_hit && !sp_data;
         seen[15] = trap && trap_exc == X_SYNC;
         seen[16] = trap && !exc_v && trap_exc == X_DPAGE;                                                   // confirmation
         seen[17] = trap && !exc_v && trap_exc == X_PAGE;
@@ -181,22 +228,22 @@ module tb_l1
         seen[21] = `FE.job == 2'd2 && `FE.jtail;                                                            // predecoding again over a line's end
         seen[22] = `FE.cs_wait;
         seen[23] = `FE.cl_n[4];
-        seen[24] = u_l1.u_walk.st == 3'd4 && u_l1.u_walk.op == 2'd2;                                        // PTE bits of a line that is not writable
-        seen[25] = u_l1.u_walk.dead;
+        seen[24] = u_mem.u_l1.u_walk.st == 3'd4 && u_mem.u_l1.u_walk.op == 2'd2;                                        // PTE bits of a line that is not writable
+        seen[25] = u_mem.u_l1.u_walk.dead;
         seen[26] = `L2.urgent && `L2.count >= 6'd24;
         seen[27] = `LS.p[0].v && !`LS.p_go[0];
         seen[28] = `LS.u_tlb.st == 2'd1 && `LS.u_tlb.done;                                                  // L2 TLB hit
         seen[29] = `LS.tq.v && `LS.tq.dirty;
         seen[30] = |`LS.st_sync;
         seen[31] = `MU.im_dv && `MU.im_v == 2'b11;
-        seen[32] = u_l1.ln_hit && u_l1.ln_r && `MU.l_fill && !`MU.m[`MU.l_id].up;
+        seen[32] = u_mem.u_l1.ln_hit && u_mem.u_l1.ln_r && `MU.l_fill && !`MU.m[`MU.l_id].up;
         seen[33] = `L2.count != '0 && `L2.pop == 3'd4;
         seen[34] = `LS.m_v && !`LS.m_go;
         seen[35] = `LS.pf_v && killed(`LS.pf_tag, kill);
-        seen[36] = ma_v && ma_id < 3'd6 && `MU.m[ma_id].up && ma_st == 3'(L_I);
+        seen[36] = `MU.ma_v && `MU.ma_id < 4'd6 && `MU.m[`MU.ma_id[2:0]].up && `MU.ma_st == L_I;
         seen[37] = `LS.d[0].v && `LS.d[0].o.split && `LS.h_q[0].miss && `LS.h[0].miss;                      // both lines miss
         seen[38] = `MU.pb_v && `MU.ns == '0 && !`MU.probe_ok;
-        seen[39] = u_l1.u_walk.r_v && u_l1.u_walk.r_ok && u_l1.u_walk.st inside {3'd3, 3'd4} && u_l1.u_walk.in != u_l1.u_walk.last;
+        seen[39] = u_mem.u_l1.u_walk.r_v && u_mem.u_l1.u_walk.r_ok && u_mem.u_l1.u_walk.st inside {3'd3, 3'd4} && u_mem.u_l1.u_walk.in != u_mem.u_l1.u_walk.last;
         seen[40] = |{`LS.s_take[0] && `LS.cv[0] && `LS.c[0].t.msz == 3'd3, `LS.s_take[1] && `LS.cv[1] && `LS.c[1].t.msz == 3'd3};
         seen[41] = `LS.cv[0] && `LS.c[0].k == K_LOAD && `LS.c[0].split && `LS.c[0].t.msz == 3'd3 && `LS.hit[0];
         bad = '0;
@@ -236,6 +283,8 @@ module tb_l1
 
     always_ff @(posedge clk) if (tell && rst_n) begin
         // K: a miss in the first TLB of data (0) or code (1) ends with an entry of the second (1) or of the tables (2)
+        // Q: a request to the L2. Y, in l1.cpp: to the system
+        if (`MU.mr_v && `MU.mr_ready) $write("Q %0d %0d %0d %0d\n", clock, `MU.mr_id, `MU.mr_cmd, {`MU.mr_line, 6'd0});
         if (`LS.u_tlb.done && `LS.u_tlb.st != 2'd0) $write("K %0d 0 %0d %0d\n", clock, `LS.u_tlb.st, {`LS.u_tlb.mq_lin, 12'd0});
         if (`FE.u_tlb.done && `FE.u_tlb.st != 2'd0) $write("K %0d 1 %0d %0d\n", clock, `FE.u_tlb.st, {`FE.u_tlb.mq_lin, 12'd0});
         if (u_int.disp) for (int k = 0; k < 3; k++) if (line[k].v && line[k].op != I_MULR)

@@ -30,6 +30,7 @@ module k7_ls2
     input  logic [1:0]         tr_v, tr_part,
     input  logic [1:0][4:0]    tr_i,
     input  page_t [1:0]        tr_page,
+    input  mem_t [1:0]         tr_mem,
     input  logic [1:0]         tr_ok,           // now all parts are translated
     // Search for loads and prefetches, in $
     input  logic [1:0][4:0]    s_i,
@@ -48,6 +49,14 @@ module k7_ls2
     input  logic [5:0]         ready,           // miss buffers
     input  logic               free,
     input  logic               gave_up,
+    // Unit for uncached accesses: what it should do, what it has done
+    output logic               un_v, un_strict,
+    output logic [4:0]         un_i,
+    output try_t               un,
+    input  logic               uh_v, uh_st,
+    input  logic [4:0]         uh_i,            // also while it is under way
+    output logic               un_keep,
+    input  logic               wb_strict, wb_room,      // write buffers
     // Translation again
     output logic               tm_v,
     output logic [31:0]        tm_lin,
@@ -75,6 +84,7 @@ module k7_ls2
         logic        v;                         // not complete
         lsq_t        a;
         page_t [1:0] page;
+        mem_t [1:0]  mem;
         logic        pv;                        // translated
         logic        busy;                      // on its way through a port
         wait_t       w;
@@ -113,7 +123,18 @@ module k7_ls2
     endfunction
     function automatic try_t what(ent_t2 e);
         return '{tag: e.a.tag, own: e.a.own, d: e.a.d, msz: e.a.msz, lin: e.a.lin, load: e.a.ld && !e.loaded, st: e.a.st, pref: e.a.pref,
-                 pw: e.a.pw, senior: e.senior, pv: e.pv, page: e.page, bad: e.bad, half: e.half, sd: e.a.sd};
+                 pw: e.a.pw, senior: e.senior, pv: e.pv, page: e.page, mem: e.mem, nt: e.a.nt, bad: e.bad, half: e.half, sd: e.a.sd};
+    endfunction
+
+    // Uncached as a whole if one part is
+    function automatic logic past_(ent_t2 e);
+        return !cached(e.mem[0]) || (split(e.a) && !cached(e.mem[1]));
+    endfunction
+    function automatic logic strict(ent_t2 e);              // only in program order: not WC alone
+        return e.mem[0].t != T_WC || (split(e.a) && e.mem[1].t != T_WC);
+    endfunction
+    function automatic logic plain(ent_t2 e);               // a store that only the cache gets
+        return e.mem[0].t == T_WB && (!split(e.a) || e.mem[1].t == T_WB);
     endfunction
 
     // The ring, oldest first
@@ -135,6 +156,8 @@ module k7_ls2
                 W_ANY:   awake[i] = free || (first_v && first_i == 5'(i));
                 W_DATA:  awake[i] = !older || q[q[i].on].a.sdv;
                 W_WRITE: awake[i] = !older;
+                W_UNC:   awake[i] = uh_v && uh_i == 5'(i) && uh_st == q[i].senior;
+                W_BUF:   awake[i] = q[i].mem[q[i].half].t == T_WB ? !wb_strict : wb_room;
                 default: awake[i] = 1'b0;
             endcase
             store[i] = q[i].v && q[i].a.st && !q[i].bad;
@@ -160,6 +183,7 @@ module k7_ls2
         for (int i = 0; i < N; i++) if (store[at[i]] && 6'(i) < count && !(q[at[i]].senior && q[at[i]].busy) && !n[1] && !stop) begin
             if (q[at[i]].senior && q[at[i]].told && awake[at[i]]) begin
                 wr_v[n[0]] = 1'b1; wr_i[n[0]] = at[i]; n = n + 2'd1;
+                if (!plain(q[at[i]])) stop = 1'b1;              // alone
             end else stop = 1'b1;
         end
         for (int p = 0; p < 2; p++) begin try_[p] = what(q[try_i[p]]); wr[p] = what(q[wr_i[p]]); end
@@ -196,7 +220,8 @@ module k7_ls2
             dv = s.a.sdv; d = s.a.sd;
             for (int k = 0; k < 3; k++) if (lss[k].v && lss[k].tag == s.a.tag && !s.senior) begin dv = 1'b1; d = {32'd0, lss[k].data}; end
             if (lsf.v && lsf.tag == s.a.tag && !s.senior) begin dv = 1'b1; d = lsf.data; end
-            near_ = s.pv && s.a.lin[11:0] == l.a.lin[11:0] && l.a.msz <= s.a.msz && aligned(l.a) && aligned(s.a) && !s.a.hb && !l.a.pref;
+            near_ = s.pv && s.a.lin[11:0] == l.a.lin[11:0] && l.a.msz <= s.a.msz && aligned(l.a) && aligned(s.a) && !s.a.hb && !l.a.pref &&
+                    s.mem[0].t inside {T_WB, T_WT} && l.mem[0].t inside {T_WB, T_WT};           // ASSUMPTION A49
             s_on[p]   = on;
             s_take[p] = m != '0 && near_ && dv;
             s_data[p] = m != '0 && near_ && !dv;
@@ -204,6 +229,21 @@ module k7_ls2
             s_d[p]    = d;
             s_line[p] = {{l.page[1], second(l.a)[11:6]}, {l.page[0], l.a.lin[11:6]}};
         end
+
+    // ---- Uncached: the oldest access that needs it. UC and CD wait until they are the oldest MacroOp and no store is left ----
+    always_comb begin
+        logic stores;
+        un_v = 1'b0; un_i = '0; un_strict = 1'b0; stores = 1'b0;
+        for (int i = 0; i < N; i++) if (6'(i) < count && q[at[i]].v) begin
+            if (q[at[i]].w == W_UNC && !q[at[i]].busy && !un_v && !killed_(32'(at[i])) &&
+                    (q[at[i]].senior || !strict(q[at[i]]) || (old_v && old == q[at[i]].a.tag && !stores))) begin
+                un_v = 1'b1; un_i = at[i]; un_strict = !q[at[i]].senior && strict(q[at[i]]);
+            end
+            stores = stores || q[at[i]].a.st;
+        end
+        un = what(q[un_i]);
+        un_keep = q[uh_i].v && !killed_(32'(uh_i)) && (q[uh_i].senior || !q[uh_i].loaded);
+    end
 
     // ---- Translation: the oldest one that lacks it. The dirty bit waits until nothing can stop the store ----
     logic [4:0] ti;
@@ -293,7 +333,7 @@ module k7_ls2
         for (int p = 0; p < 2; p++) begin
             if (try_go[p]) q[try_i[p]].busy <= 1'b1;
             if (wr_go[p]) q[wr_i[p]].busy <= 1'b1;
-            if (tr_v[p]) q[tr_i[p]].page[tr_part[p]] <= tr_page[p];
+            if (tr_v[p]) begin q[tr_i[p]].page[tr_part[p]] <= tr_page[p]; q[tr_i[p]].mem[tr_part[p]] <= tr_mem[p]; end
             if (tr_v[p] && tr_ok[p]) q[tr_i[p]].pv <= 1'b1;
             if (st_v[p]) begin
                 q[ci[p]].told <= 1'b1;

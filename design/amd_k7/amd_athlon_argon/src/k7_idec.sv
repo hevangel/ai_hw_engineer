@@ -77,6 +77,7 @@ module k7_idec
             queue[k] = e.x || e.a || e.s;
             ls[k]    = '{v: ok[k] && m.agu && m.op != I_LEA, ld: m.ld, st: m.st, pref: m.op == I_PREF, lock: m.lock, own: !fast,
                          hb: move && m.bh && !m.bi,
-                         tag: e.tag, d: m.d, msz: m.msz, kind: m.cc};
+                         tag: e.tag, d: m.d, msz: m.msz, kind: m.cc,
+                         nt: m.fp && m.st && m.fc == FC_MMX && m.fop == 8'he7};
         end
 endmodule

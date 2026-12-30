@@ -1,7 +1,7 @@
 // Both levels of the TLB for code or data (specification 9.4), and the search after a miss in the first level.
 //
 // The ports look up during their clock. What a port does not find or may not do is asked again through `mq`: then L1 once
-// more, L2, and the page walker. No refusal comes from here: only the walker finds page faults (ASSUMPTION A35).
+// more, L2, and the page walker. Without paging there are entries, too: they hold the memory types. No refusal comes from here: only the walker finds page faults (ASSUMPTION A35).
 module k7_tlb
     import k7_pkg::*;
 #(
@@ -21,6 +21,7 @@ module k7_tlb
     input  logic [P-1:0]       wr,
     output logic [P-1:0]       ok, clean,       // clean: it may write, but the dirty bit is not set yet
     output page_t [P-1:0]      page,
+    output mem_t [P-1:0]       mem,
     // A miss: `mq_v` stays until `done` or `fault`, or falls if nobody needs it any more
     input  logic               mq_v,
     input  logic [31:12]       mq_lin,
@@ -79,14 +80,15 @@ module k7_tlb
                 big_t e;
                 e = b[i];
                 bh[p][i] = b_v[i] && 3'(i / WAYS) == big_set(a[p]) && big_hit(e, a[p]) && sh[p] == '0;
-                if (bh[p][i]) t[p] = t[p] | trans_t'{page: big_page(e, a[p]), u: e.t.u, w: e.t.w, d: e.t.d, g: e.t.g, big: 1'b1};
+                if (bh[p][i]) t[p] = t[p] | trans_t'{page: big_page(e, a[p]), u: e.t.u, w: e.t.w, d: e.t.d, g: e.t.g, big: 1'b1, piece: 1'b0, mem: e.t.mem};
             end
             any[p] = sh[p] != '0 || bh[p] != '0;
         end
         for (int p = 0; p < P; p++) begin
-            ok[p]    = !mode.pg || (any[p] && allowed(t[p], wr[p]));
-            clean[p] = mode.pg && !t[p].d;
-            page[p]  = mode.pg ? t[p].page : {4'd0, lin[p]};
+            ok[p]    = any[p] && allowed(t[p], wr[p]);
+            clean[p] = !t[p].d;
+            page[p]  = t[p].page;
+            mem[p]   = t[p].mem;
         end
     end
 
@@ -100,7 +102,7 @@ module k7_tlb
 `endif
     localparam int L2_SETS = 1 << LOW;
     logic [FW-1:0]        far [4][L2_SETS];
-    logic [L2_SETS-1:0][3:0]  far_v, far_g;
+    logic [L2_SETS-1:0][3:0]  far_v, far_g, far_p;
     logic [L2_SETS-1:0][5:0]  far_lru;                 // 1: used later. Pairs 01 02 03 12 13 23
     logic [3:0]        fh, fi, victim2;
     far_t              ft;
@@ -143,7 +145,7 @@ module k7_tlb
         fill = 1'b0; fill2 = 1'b0; n = wk_t; done = 1'b0; fault = 1'b0; code = wk_code;
         if (mq_v && !flush && !flush_all && !inv)
             unique case (st)
-                IDLE: done = !mode.pg || (any[P] && enough(t[P]));
+                IDLE: done = any[P] && enough(t[P]);
                 FAR:  if (fh != '0 && enough(t2)) begin fill = 1'b1; n = t2; done = 1'b1; end
                 default: if (wk_done) begin
                     done = !wk_fault; fault = wk_fault;
@@ -190,7 +192,7 @@ module k7_tlb
     always_ff @(posedge clk) begin
         for (int i = 0; i < SMALL; i++) begin
             if (s_at[i]) begin s[i] <= '{vpn: mq_lin, t: n}; s_v[i] <= 1'b1; end
-            if ((flush && !s[i].t.g) || flush_all || (inv && small_hit(s[i], inv_lin))) s_v[i] <= 1'b0;
+            if ((flush && !s[i].t.g) || flush_all || (inv && (small_hit(s[i], inv_lin) || s[i].t.piece))) s_v[i] <= 1'b0;
         end
         for (int i = 0; i < 8; i++) begin
             if (b_at[i]) begin b[i] <= '{vpn: mq_lin[31:21], four: !mode.pae, t: n}; b_v[i] <= 1'b1; end
@@ -199,12 +201,15 @@ module k7_tlb
         if (fill2) begin
             for (int w = 0; w < 4; w++) if (victim2[w]) begin
                 far[w][at] <= {mq_lin[31:18], n};
-                far_g[at][w] <= n.g; far_v[at][w] <= 1'b1;
+                far_g[at][w] <= n.g; far_p[at][w] <= n.piece; far_v[at][w] <= 1'b1;
             end
         end
         if (fill && !n.big) far_lru[at] <= touch(far_lru[at], victim2);
         if (flush) far_v <= far_v & far_g;
-        if (inv) far_v[at] <= far_v[at] & ~fi & (flush ? far_g[at] : 4'hf);
+        if (inv) begin                          // it could be any piece of the same large page
+            far_v <= far_v & ~far_p & (flush ? far_g : '1);
+            far_v[at] <= far_v[at] & ~far_p[at] & ~fi & (flush ? far_g[at] : 4'hf);
+        end
         if (flush_all) far_v <= '0;
         if (!rst_n) begin s_v <= '0; b_v <= '0; far_v <= '0; far_lru <= '0; end
     end
@@ -262,7 +267,7 @@ module k7_tlb
         end
         if (`F_PART == 3) begin                 // what the ports see
             assume (!f_none || (f_s == '0 && f_b == '0));
-            for (int p = 0; p < P; p++) if (lin[p] == f_a && mode.pg) begin
+            for (int p = 0; p < P; p++) if (lin[p] == f_a) begin
                 if (f_none) assert (!ok[p]);
                 if (ok[p]) assert ((f_s != '0 || f_b != '0) && (!mode.user || t[p].u));
             end
