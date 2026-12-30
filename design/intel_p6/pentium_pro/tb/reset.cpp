@@ -11,7 +11,9 @@
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     static std::array<char, 1 << 20> rom;
-    bool pin = argc > 1 && !std::strcmp(argv[1], "+init-pin");
+    bool init_io = argc > 1 && !std::strcmp(argv[1], "+init-io");
+    bool init_lock = argc > 1 && !std::strcmp(argv[1], "+init-lock");
+    bool pin = init_io || init_lock || (argc > 1 && !std::strcmp(argv[1], "+init-pin"));
     bool warm = pin || (argc > 1 && !std::strcmp(argv[1], "+init-ipi"));
     unsigned init_at = 0;
     bool restarted = false;
@@ -23,13 +25,14 @@ int main(int argc, char **argv) {
     unsigned start = early ? 24 : 2200;
     bool atomic = argc > 1 && !std::strcmp(argv[1], "+atomic");
     bool dos = argc == 3 && !std::strcmp(argv[1], "+freedos");
-    const char *file = warm ? "work/reset_init.bin" : pair ? "work/reset_pair.bin" : dos ? "work/dos_reset.bin" : atomic ? "work/reset_atomic.bin" : "work/reset.bin";
+    const char *file = init_lock ? "work/reset_init_lock.bin" : warm ? "work/reset_init.bin" : pair ? "work/reset_pair.bin" : dos ? "work/dos_reset.bin" : atomic ? "work/reset_atomic.bin" : "work/reset.bin";
     if (!std::ifstream(file, std::ios::binary).read(rom.data(), rom.size())) return 1;
     const auto success = dos ? std::strtoul(argv[2], nullptr, 16) : 0;
     unsigned write_addr = 0, write_beat = 4, writes = 0;
     // The other agent can update the UC operand until ownership passes
     // to the processor. Check the entire dword at each release.
-    unsigned age = 0, releases = 0, transfers = 0;
+    unsigned age = 0, releases = 0, transfers = 0, blocked = 0;
+    const unsigned expected_locks = atomic ? 2 : init_lock ? 1 : 0;
     Vp6_chip t;
     std::unique_ptr<Vp6_chip> peer;
     unsigned messages = 0;
@@ -65,7 +68,7 @@ int main(int argc, char **argv) {
     for (unsigned c = 0; c < (dos ? 16000000u : 30000u); ++c) {
         t.clk = 0;
         if (c >= 4 && t.lock_req) {
-            if (!dos && (!atomic || releases == 2)) return 1;
+            if (!dos && releases == expected_locks) return 1;
             if (++age == 9 && !dos) {
                 uint32_t value = releases ? 0x9876ffff : 0x01234567;
                 std::memcpy(&rom[0x601e], &value, 4);
@@ -101,7 +104,15 @@ int main(int argc, char **argv) {
             t.rx_msg = ((c == 10 ? 5u : 6u) << 18) | ((c == 18 ? 3u : 1u) << 16) |
                        ((c == 14 ? 2u : 3u) << 8) | (c == start ? 0x81 : 0x80);
         }
-        t.io_ready = c % 3 == 0 && (!pair || step != 2 || signalled);
+        // Assert INIT and pulse NMI with the device still busy. Keep
+        // the request outstanding past the end of the INIT pulse.
+        if (init_io && !init_at && step == 1 && t.io_v) init_at = c + 1;
+        bool stall = init_at && c < init_at + 64 && (init_io || init_lock);
+        if (stall && c >= init_at) {
+            t.nmi = c == init_at + 2;
+            ++blocked;
+        }
+        t.io_ready = !(init_io && step == 1 && (!init_at || stall)) && c % 3 == 0 && (!pair || step != 2 || signalled);
         // Withhold all boot grants until after both L2 sweeps. ID 8
         // wins first, ID 3 goes second, then ID 8 completes its FIPI.
         bool voting = elect && c <= 2126;
@@ -118,8 +129,15 @@ int main(int argc, char **argv) {
             std::memcpy(&t.data_in, &rom[(r.addr ^ (8 * r.beat)) & (rom.size()-1)], 8);
             if (++r.beat == 4) reads.pop_front();
         }
-        t.nc_grant = c % 3 != 0;
+        t.nc_grant = !(stall && init_lock) && c % 3 != 0;
         t.eval();
+        if (stall && c >= init_at) {
+            if (init_io && (!t.io_v || !t.io_write || t.io_port != 0x1234 || t.io_wdata != 0x12345678)) {
+                std::printf("FAIL: INIT dropped pending OUT at %u\n", c);
+                return 1;
+            }
+            if (init_lock && !t.lock_req) return 1;
+        }
         if (pair) {
             auto &p = *peer;
             p.clk = 0;
@@ -179,6 +197,7 @@ int main(int argc, char **argv) {
                                 reinterpret_cast<const char*>(&t.nc_wdata) + off, 2);
                 }
                 ++transfers;
+                if (init_lock && transfers == 3) init_at = c + 1;
             } else if (t.nc_write) return 1;
             if (!direct && (t.nc_pa != ((ap ? 0x81000u : 0xfffffff0u) >> 5) ||
                             t.nc_be != (ap ? 0xffffu : 0xffff0000u))) {
@@ -195,7 +214,7 @@ int main(int argc, char **argv) {
                 return 1;
             }
             if (warm && init_at && (t.pa >> 2) == (0xfffffff0u >> 5)) {
-                if (t.init_pin || c <= init_at) return 1;
+                if (t.init_pin || c <= init_at || age || step != 2 || releases != expected_locks) return 1;
                 restarted = true;
             }
             if (t.write_line) {
@@ -229,7 +248,7 @@ int main(int argc, char **argv) {
                   ((step == 1 && t.io_write && t.io_wdata == 0x12345678) || (step == 2 && !t.io_write));
             if (!ok) { std::printf("FAIL: I/O %u at port %x\n", step, t.io_port); return 1; }
             ++step;
-            if (warm && step == 2) init_at = c + 40;
+            if (warm && !init_io && !init_lock && step == 2) init_at = c + 40;
         }
         if (reinit && t.halted && !init_at && step == 1) init_at = c + 2;
         if (t.halted && ap && !(reinit && init_at && c <= init_at + 8)) {
@@ -254,7 +273,7 @@ int main(int argc, char **argv) {
                 if (elect) std::puts("PASS: boot election chose APIC ID 8 before APIC ID 3");
                 std::puts("PASS: BSP sent INIT and SIPI, AP 3 signalled and halted");
             }
-            bool ok = (!warm || restarted) && releases == (atomic ? 2u : 0u) && !age && direct && requests && step == 4 && t.vector == 0x200;
+            bool ok = (!warm || restarted) && releases == expected_locks && blocked == (init_io || init_lock ? 64u : 0u) && !age && direct && requests && step == 4 && t.vector == 0x200;
             std::printf("%s: reset through protected mode, %u locks, %u transfers, %u line reads, %u direct reads, vector %x EIP %x, %u clocks\n",
                         ok ? "PASS" : "FAIL", releases, step, requests, direct, t.vector, t.vector_eip, c);
             return !ok;

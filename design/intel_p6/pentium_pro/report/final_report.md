@@ -687,3 +687,53 @@ order follows the Pentium Pro V2 instruction descriptions and has not
 been checked on original silicon. All ten C benchmark logs matched,
 and the 200 exception programs took 1,794 interrupts and 852 NMIs.
 Lint and generic synthesis of the system unit passed.
+
+### Snoop between the halves of a device read
+
+The bus agent withholds grants after the low two bytes at 6FFEh and
+invalidates their line before granting the high two bytes at 7000h.
+Before the fix both UC and WC repeated the low transfer despite returning
+the expected register value. The test compares the complete sequence
+of memory types, physical lines and byte masks. UC and WC must each
+read the low bytes once. WT and WP must fetch the clean line again.
+All four must read the UC high bytes once. With the high page absent,
+all four must raise #PF at 7000h without making a direct data transfer.
+
+The initial snoop correction passed 18 MOB runs totaling 3,600,004
+micro-ops and 443,617 snoops. These random runs use WB traffic.
+The four direct-read cases also passed with 25 randomized delay seeds
+each on BUS=1. This tests invalidation between grants. It does not
+model arbitrary external modification of a device during a read.
+
+### INIT while a write is stalled
+
+The package test exposed a progress failure before INIT was asserted.
+A head read requested the direct port at clocks 2,490, 2,493, 2,496
+and so on. The agent granted every clock except multiples of three.
+The first transfer still had not happened at clock 30,000. A temporary
+five-clock schedule confirmed that the instruction could otherwise
+complete. Holding the read in M2 fixes the original three-clock case
+without changing the agent's grant pattern.
+
+The agent now also withholds the port or memory grant for 64 clocks,
+asserts INIT for 12 clocks and pulses NMI two clocks after INIT starts.
+For OUT it checks that the request, port and value remain stable. For
+a locked XCHG spanning lines at 601Eh, the pause starts between the
+two writes. The agent checks continuous lock ownership, all four
+transfers, the final dword and release before the reset fetch.
+Both fixtures reached the warm reset handler, verified preserved
+state and halted at clocks 2,739 and 2,811 respectively. All eleven
+package tests passed. This covers bounded delay and an NMI pulse with
+INIT already pending. There is no timeout recovery for a device that
+never grants the request.
+
+After the grant fix, both the default and BUS=1 benches passed all 265
+directed programs. Nine store cases combine UC with UC, WC, WT, WP
+or WB across a page boundary and verify masked transfers and readback.
+Five more cases omit the upper mapping and verify #PF with error 2,
+CR2 = 7000h, unchanged low bytes and no direct writes.
+The BUS=1 build repeated the 100 delayed snoop cases and matched all
+ten previous C benchmark logs. Two more MOB runs passed 400,000
+micro-ops with 49,256 snoops. Lint and generic synthesis of the MOB,
+core and package passed. FreeDOS booted and returned to the prompt
+after VER in 5,876,881 clocks on the revised package.

@@ -131,6 +131,7 @@ module p6_mob
         logic [1:0]      fb;                     // line buffer waited for
         logic            part;                   // second line of an access across two
         logic            probe, checked;         // translate both pages before a device read
+        logic            low_device;             // low bytes already consumed from UC, WC or APIC
         logic [63:0]     low;
         logic [31:0]     la;
         logic [35:5]     pa0;
@@ -300,7 +301,13 @@ module p6_mob
                         !lb[m2i].checked && (apic_load || data_type[0] != MT_WB);
     assign translation_only = load_ac || check_high || lb[m2i].probe;
     assign load_ac = unaligned[lb[m2i].tag];
-    assign apic_read = !translation_only && l2v && xhit[0] && !xflt[0] && apic_load && t_old[0] && !clear;
+    // If the cached half was invalidated while the second address
+    // was in flight, restart before issuing a side-effecting read.
+    logic restart_split, device_read;
+    assign restart_split = m2part && (!lb[m2i].part ||
+        (sn_v && sn_inv && sn_pa == lb[m2i].pa0 && !lb[m2i].probe && !lb[m2i].low_device));
+    assign device_read = apic_load || data_type[0] inside {MT_UC, MT_WC};
+    assign apic_read = !restart_split && !translation_only && l2v && xhit[0] && !xflt[0] && apic_load && t_old[0] && !clear;
     assign apic_req = apic_read || apic_write;
     assign apic_addr = apic_write ? sb[sh].la[11:0] : m2la[11:0];
     assign apic_dword = apic_write ? sb[sh].sz == 2 : lb[m2i].sz == 2;
@@ -317,7 +324,7 @@ module p6_mob
         end
         if (ms[pa[11:5]][clean_way] == M) clean_way = !clean_way;
     end
-    assign direct_load = !translation_only && !(cache_read && hit) && l2v && xhit[0] && !xflt[0] && !apic_load && data_type[0] != MT_WB &&
+    assign direct_load = !restart_split && !translation_only && !(cache_read && hit) && l2v && xhit[0] && !xflt[0] && !apic_load && data_type[0] != MT_WB &&
                          t_old[0] && !clear;
     // A store address that is in its own M2 is already visible
     function automatic logic known(input idx_t e);
@@ -397,9 +404,9 @@ module p6_mob
             end
         end
         // Snoop of the same line in this clock
-        if (l2v && sn_v && sn_inv && sn_pa == pa[35:5] && why == W_DONE && !fwd) why = W_GO;
+        if (l2v && sn_v && sn_inv && sn_pa == pa[35:5] && why == W_DONE && !fwd && !device_read && !translation_only) why = W_GO;
         // The first half has been changed meanwhile: start again
-        if (l2v && m2part && (!lb[m2i].part || (sn_v && sn_inv && sn_pa == lb[m2i].pa0))) begin why = W_GO; newfb = 0; fromcache = 0; end
+        if (l2v && restart_split) begin why = W_GO; newfb = 0; fromcache = 0; end
         if (!l2v) newfb = 0;
     end
 
@@ -563,6 +570,7 @@ module p6_mob
                     lb[m2i].probe <= 0; lb[m2i].checked <= 1;
                     lb[m2i].part <= 0; lb[m2i].why <= W_GO;
                 end else if (across && !lb[m2i].part && !xflt[0]) begin
+                    lb[m2i].low_device <= device_read && !translation_only;
                     lb[m2i].probe <= check_high && !load_ac;
                     lb[m2i].part <= 1; lb[m2i].low <= raw; lb[m2i].why <= W_GO; lb[m2i].pa0 <= pa[35:5];
                 end else begin
@@ -587,8 +595,17 @@ module p6_mob
         // Dispatch from the buffer and new dispatches
         r1v <= rv && !clear; r1i <= ri;
         if (rv) lb[ri].why <= W_PIPE;
-        m2v <= m1v; m2i <= m1i; m2la <= m1la; m2part <= r1v && lb[r1i].part;
-        if (m1v && !r1v) begin lb[m1i].la <= ld_la; lb[m1i].why <= W_PIPE; end
+        if (m1v && !r1v) lb[m1i].la <= ld_la;
+        // Retrying through M1 every three clocks can miss every grant
+        // from a periodic agent. Keep the head read in M2 and requeue
+        // the displaced load, including an incoming address from the RS.
+        if (direct_load && !direct_ack) begin
+            lb[m2i].why <= W_PIPE;
+            if (m1v) lb[m1i].why <= W_GO;
+        end else begin
+            m2v <= m1v; m2i <= m1i; m2la <= m1la; m2part <= r1v && lb[r1i].part;
+            if (m1v && !r1v) lb[m1i].why <= W_PIPE;
+        end
 
         // Store address and data
         q1v <= qv && !clear; q1i <= qi;
@@ -683,7 +700,10 @@ module p6_mob
                         if (lb[p].why == W_DONE && open && lb[p].pa0 == sn_pa) lb[p].stale <= 1;
                         // The second line of a split access is not recorded: treat it like a hit
                         if (lb[p].why == W_DONE && open && lb[p].part) lb[p].stale <= 1;
-                        if (lb[p].why != W_DONE && lb[p].part && lb[p].pa0 == sn_pa) lb[p].part <= 0;
+                        // Neither a translation probe nor a completed device
+                        // transaction holds a cached copy to invalidate.
+                        if (lb[p].why != W_DONE && lb[p].part && lb[p].pa0 == sn_pa &&
+                            !lb[p].probe && !lb[p].low_device) lb[p].part <= 0;
                         if (lb[p].why != W_DONE) open = 1;
                     end
                 end

@@ -3,7 +3,9 @@
 // x86 translator); at HLT the memories. The second-level cache is a model
 // with a fixed or random latency.
 //
-// lockstep [-l latency] [-r seed] [-n clocks] [-stall clocks] [-ferr|-ignne] [-v] [-tty] [-free] [-expect-hlt EIP] [-prof] [-stages] image
+// lockstep [-l latency] [-r seed] [-n clocks] [-stall clocks] [-ferr|-ignne] [-v] [-tty] [-free] [-expect-hlt EIP] [-snoop-read PA] [-prof] [-stages] image
+// -snoop-read: invalidate the line after the first direct read at PA.
+// Hold subsequent direct grants until the snoop has completed.
 // -stages: clocks from a restart of fetching to each of the twelve stages
 // An image with paging on has, behind start address and mode, CR3 at FFE8h and
 // the controls at FFECh (bits of tb_core's `paging`). A page fault of the core
@@ -91,11 +93,18 @@ int main(int argc, char **argv) {
     bool tty = false;
     bool legacy_service = false, ignore_errors = false;
     unsigned ferr_clocks = 0;
+    uint64_t snoop_read = UINT64_MAX;
+    enum { Waiting, Request, Accepted, Answered } snoop = Waiting;
     uint64_t expected_hlt = UINT64_MAX;
     const char *image = nullptr; uint64_t limit = 20000000, stall_limit = 3000; int lat = 4, verbose = 0, rnd = 0, seed = 1; bool free_ = false, prof = false, stages = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (a == "-l") lat = atoi(argv[++i]); else if (a == "-r") { rnd = 1; seed = atoi(argv[++i]); } else if (a == "-n") limit = strtoull(argv[++i], 0, 10);
+        else if (a == "-snoop-read" && i+1 < argc) {
+            char *end;
+            snoop_read = strtoull(argv[++i], &end, 0);
+            if (end == argv[i] || *end || snoop_read >> 36 || (snoop_read & 31)) return 2;
+        }
         else if (a == "-expect-hlt" && i+1 < argc) {
             char *end;
             expected_hlt = strtoull(argv[++i], &end, 0);
@@ -239,9 +248,24 @@ int main(int argc, char **argv) {
             if (verbose) puts("lock granted");
         }
         t->lock_grant = lock_owned;
-        t->nc_grant = !rnd || rng() % 4;
+        t->sn_v = snoop == Request;
+        if (t->sn_v) {
+            t->sn_inv = 1;
+            t->sn_pa = snoop_read;
+        }
+        t->nc_grant = snoop != Request && snoop != Accepted && (!rnd || rng() % 4);
         t->eval();
+        if (t->sn_v && t->sn_ready) snoop = Accepted;
+        if (snoop == Accepted && t->sn_done) {
+            if (t->sn_hitm) memcpy(&mem[snoop_read & (SIZE - 1)], &t->sn_d, 32);
+            snoop = Answered;
+            if (verbose) printf("invalidated %llx\n", (unsigned long long)snoop_read);
+        }
         if (t->rst_n && t->nc_v && t->nc_grant) {
+            if (!t->nc_write && snoop == Waiting && (uint64_t(t->nc_pa) << 5) == snoop_read) {
+                if (lock_owned) { puts("FAIL: snoop during bus lock"); bad = true; }
+                snoop = Request;
+            }
             auto *line = &mem[(t->nc_pa << 5) & (SIZE - 1)];
             memcpy(&t->nc_rdata, line, 32);
             t->eval();
@@ -532,6 +556,10 @@ int main(int argc, char **argv) {
         bad = true;
     }
     if (!bad && !faulted && !(t->halted && (t->vector & 0x200))) { printf("stopped: vector %x at %08x\n", t->vector, t->vector_eip); bad = true; }
+    if (snoop_read != UINT64_MAX && snoop != Answered) {
+        puts("FAIL: requested direct-read snoop did not complete");
+        bad = true;
+    }
     if (!bad && expected_hlt != UINT64_MAX &&
         (faulted || t->vector != 0x200 || t->vector_eip != expected_hlt)) {
         printf("expected HLT at %08x, got vector %x at %08x\n", unsigned(expected_hlt), t->vector, t->vector_eip);

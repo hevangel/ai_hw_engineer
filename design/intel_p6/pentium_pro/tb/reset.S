@@ -111,7 +111,20 @@ protected:
     mov dx, 0x1234
     out dx, eax
 .ifdef INIT_TEST
-    # The agent asserts INIT while the processor is executing this loop.
+.ifdef INIT_LOCK
+    # Make page six UC. INIT arrives after the low half is written.
+    mov ecx, 0x200
+    mov eax, 0x6000
+    xor edx, edx
+    wrmsr
+    inc ecx
+    mov eax, 0xfffff800
+    mov edx, 15
+    wrmsr
+    mov eax, 0xcafef00d
+    xchg dword ptr [0x601e], eax
+.endif
+    # The ordinary INIT cases interrupt this loop.
 spin:
     inc edi
     jmp spin

@@ -526,6 +526,13 @@ For an ordinary unaligned load subject to #AC, the MOB checks the page
 translations and suppresses the data access. This preserves #PF priority.
 For a load crossing a page boundary with a non-WB or APIC first page,
 the MOB checks the second translation before issuing either device read.
+A snoop invalidating the first cached line restarts the split load before
+the second read can reach a device. A translation probe holds no data.
+After an accepted UC, WC or APIC read, the MOB retains the returned
+bytes through invalidations while waiting for the second half.
+A head load denied a direct grant stays in M2 while eligible. A younger
+load arriving in M1 saves its address in the load buffer for redispatch.
+Higher priority stores and walks retain their arbitration priority.
 
 ### Self-modifying code
 

@@ -16,7 +16,8 @@ out = Path("work/protection")
 out.mkdir(parents=True, exist_ok=True)
 
 
-def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000, transfers=None, patches=None):
+def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000, transfers=None, patches=None,
+          snoop_read=None):
     mem = bytearray(0x10000)
     struct.pack_into("<IIII", mem, 0xffe0, 0x3000, 32, 0, 32)
     # Flat code and data, bounded 32-bit code, user data, 16-bit code.
@@ -190,6 +191,8 @@ def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000, transfe
     # L2 maintenance walks 2048 sets in at least two clocks per set.
     watchdog = ["-stall", "6000"] if name in ("invd", "wbinvd") or name.startswith("mt_") else []
     command = [sys.argv[1], "-free", "-n", "20000", *watchdog]
+    if snoop_read is not None:
+        command.extend(["-snoop-read", hex(snoop_read)])
     if name == "ferr_wait":
         command.append("-ferr")
     if name == "mf_ignne":
@@ -840,9 +843,16 @@ for name in ("mt_pcd", "mt_pwt"):
           "mov eax,[0xb018]; and eax,0x60; cmp eax,0x60; jne bad; "
           "test dword ptr [0xa000],0x20; jz bad; hlt; bad: ud2", 14, "ud2")
 
+
+
+def page_type(page, kind):
+    """Program a single 4 KiB variable MTRR."""
+    return (f"mov ecx,0x200; mov eax,{(page << 12) | kind}; xor edx,edx; wrmsr; "
+            "inc ecx; mov eax,0xfffff800; mov edx,15; wrmsr; ")
+
+
 for kind in (1, 4, 5):
-    setup = (f"mov ecx,0x200; mov eax,{0x6000 | kind}; xor edx,edx; wrmsr; "
-             "inc ecx; mov eax,0xfffff800; mov edx,15; wrmsr; ")
+    setup = page_type(6, kind)
     if kind == 1:
         image("mt_wc", setup +
               "mov dword ptr [0x6000],0x12345678; mov dword ptr [0x6004],0xabcdef01; "
@@ -869,6 +879,47 @@ image("mt_split_fault", split + "ud2", 14,
       transfers=[])
 image("mt_split_ok", split + "cmp eax,0x98765432; jne bad; hlt; bad: ud2", 14, "ud2",
       transfers=["direct 0 R 6fe0 c0000000", "direct 0 R 7000 00000003"])
+
+# Block the second direct grant while another bus agent invalidates
+# the first line. Device bytes are consumed once. Cacheable bytes must
+# be fetched again. The upper page is UC in all four cases.
+for kind in (0, 1, 4, 5):
+    setup = page_type(6, kind)
+    low = f"direct {kind} R 6fe0 " + ("c0000000" if kind < 4 else "ffffffff")
+    pte = {0xb018: struct.pack("<I", 0x6003)}
+    image(f"mt_split_snoop_{kind}", setup + split +
+          "cmp eax,0x98765432; jne bad; hlt; bad: ud2", 14, "ud2",
+          transfers=[low] * (1 if kind < 4 else 2) + ["direct 0 R 7000 00000003"],
+          patches=pte, snoop_read=0x6fe0)
+    image(f"mt_split_{kind}_fault", setup + split + "ud2", 14,
+          "cmp dword ptr [esp],0; jne bad; mov eax,cr2; cmp eax,0x7000; jne bad; hlt; bad: ud2",
+          transfers=[], patches=pte)
+
+# A split store translates both pages before either half can become
+# visible. Exercise both orders, including the ordinary WB cache path.
+for kind in (0, 1, 4, 5, 6):
+    for page in (6, 7):
+        if kind == 0 and page == 7:
+            continue
+        setup = page_type(page, kind)
+        pte = {0xb000 + 4*page: struct.pack("<I", (page << 12) | 3)}
+        store = setup + split.replace("mov eax,[0x6ffe]", "mov dword ptr [0x6ffe],0xabcdef01")
+        trace = []
+        for op in ("W", "R"):
+            for i, addr, mask in [(6, "6fe0", "c0000000"), (7, "7000", "00000003")]:
+                mt = kind if i == page else 0
+                if mt != 6:
+                    be = "ffffffff" if op == "R" and mt in (4, 5) else mask
+                    trace.append(f"direct {mt} {op} {addr} {be}")
+        image(f"mt_split_store_{page}_{kind}", store +
+              "mov eax,[0x6ffe]; cmp eax,0xabcdef01; jne bad; hlt; bad: ud2",
+              14, "ud2", transfers=trace, patches=pte)
+        if page == 6:
+            read_mask = "ffffffff" if kind in (4, 5) else "c0000000"
+            image(f"mt_split_store_{kind}_fault", store + "ud2", 14,
+                  "cmp dword ptr [esp],2; jne bad; mov eax,cr2; cmp eax,0x7000; jne bad; "
+                  "cmp word ptr [0x6ffe],0x5432; jne bad; hlt; bad: ud2",
+                  transfers=[] if kind == 6 else [f"direct {kind} R 6fe0 {read_mask}"], patches=pte)
 
 # V3 7.1.2.2. Emit the prefix explicitly so the assembler cannot
 # canonicalize away a deliberately illegal combination.
