@@ -109,6 +109,7 @@ module k7_bprb
         assume (!p_v || n != 4'd8);             // the system sends no more than eight (NB p. 148)
         assume (!sp_done || ask);
         assume (!r_take || r_v);
+        assume (f_in < 8'd128);                 // the first 128 probes
     end
     always_ff @(posedge clk) begin
         if (p_v) f_in <= f_in + 8'd1;
@@ -121,16 +122,16 @@ module k7_bprb
         assert (n <= 4'd8 && an <= 4'd8 && !(ask && back));
         assert (3'(h + n[2:0]) == t);
         assert (h == 3'(f_in - 8'(n)) && ah == 3'(f_out));
-        assert (8'(n) + 8'(an) == 8'(f_in - f_out));
+        assert (8'(n) + 8'(an) == 8'(f_in - f_out) && f_out <= f_in);
         if (ask || back) assert (n != '0);
         assert (f_no < 8'd8);
-        if (f_in > f_no && f_in < 8'd128) assert (f_has);
+        if (f_in > f_no) assert (f_has);
         if (!f_has) assert (!f_done);
-        if (f_has && !f_done && f_in < 8'd128) assert (q[f_at] == f_p && 8'(f_in - 8'(n)) <= f_no && f_no < f_in);
-        if (f_has && f_done && f_in < 8'd128) assert (8'(f_in - 8'(n)) > f_no);
+        if (f_has && !f_done) assert (q[f_at] == f_p && 8'(f_in - 8'(n)) <= f_no && f_no < f_in);
+        if (f_has && f_done) assert (8'(f_in - 8'(n)) > f_no);
         // The answer that leaves is that of this probe
-        if (f_done && f_out <= f_no && f_in < 8'd128) assert (a[f_at].miss == !f_hit);
-        if (ask && f_has && !f_done && 8'(f_in - 8'(n)) == f_no && f_in < 8'd128) assert ({sp_want, sp_next, sp_line} == f_p);
+        if (f_done && f_out <= f_no) assert (a[f_at].miss == !f_hit);
+        if (ask && f_has && !f_done && 8'(f_in - 8'(n)) == f_no) assert ({sp_want, sp_next, sp_line} == f_p);
     end
     (* keep *) logic cov;
     assign cov = past && f_done && r_take && f_out == f_no && f_no == 8'd1 && !r.miss;

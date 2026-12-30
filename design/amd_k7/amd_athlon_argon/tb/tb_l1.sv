@@ -363,6 +363,15 @@ module tb_l1
         seen[58] = u_mem.u_l1.u_miss.wb_close;                              // a line is needed that an open buffer has a part of
         seen[59] = `FE.job == 2'd1 && `FE.j_ok && `FE.last_q && `FE.m[`FE.jk].nc && `FE.p_mid;      // an instruction goes on behind such a line
         bad = '0;
+`ifdef BUS
+        // What the proof of the bus unit assumes: a line is on one way only
+        for (int i = 0; i < 8; i++) if (u_biu.maf[i].v && u_biu.maf[i].cmd[4]) begin
+            if (sw_v && !sw_probe && !u_biu.s_ok && sw_line == u_biu.maf[i].a[35:6]) bad[10] = 1'b1;
+            if (u_biu.s_new && !sr_io && sr_line == u_biu.maf[i].a[35:6]) bad[10] = 1'b1;
+            if (u_biu.u_new && !u_biu.ur.io && ur_a[35:6] == u_biu.maf[i].a[35:6]) bad[10] = 1'b1;
+        end
+        if (sw_v && !sw_probe && ((u_biu.s_new && !sr_io && sr_line == sw_line) || (u_biu.u_new && !u_biu.ur.io && ur_a[35:6] == sw_line))) bad[10] = 1'b1;
+`endif
         for (int n = 0; n < 2; n++) begin
             // A line lies in one place
             bad[0] = bad[0] || (`TG.state[`TG.set[n]][0] != L_I && `TG.state[`TG.set[n]][1] != L_I && `TG.tag[0][`TG.set[n]] == `TG.tag[1][`TG.set[n]]);
@@ -377,7 +386,6 @@ module tb_l1
         bad[9] = late > 8'd24 || slow > 8'd128;       // a store without urgency goes last (A31): 35 clocks seen; the rest waits 12 at most
         bad[4] = `FE.cl_n > 5'd16;
         bad[5] = `L2.count > 6'd32;
-        bad[10] = 1'b0;
         // A miss buffer of L1 asks again only when the L2 has finished with it
         if (`LL.mr_v && `LL.mr_ready && !`LL.mr_id[3] && `LL.t[`LL.mr_id[2:0]].v) bad[10] = 1'b1;
         // Strong order: no store gets into the D-cache while one that is not write-combining is on its way to memory

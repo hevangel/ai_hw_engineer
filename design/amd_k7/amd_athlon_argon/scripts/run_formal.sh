@@ -20,6 +20,8 @@ I="-verify -tempinduct -prove-asserts -seq 1 -maxsteps 1"
     echo "lru-cover|k7_lru -D F_LRU|src/k7_lru.sv|cover|-seq 5 -prove cov 0 -falsify"
     for i in 0 1; do echo "ls2-$i|k7_ls2 -D F_PART=$i|src/k7_ls2.sv|step|-verify -prove-asserts"; done
     echo "ls2-cover|k7_ls2 -D F_PART=0|src/k7_ls2.sv|step-cover|-prove cov 0 -falsify"
+    echo "ls2-order|k7_ls2 -D F_ORDER|src/k7_ls2.sv|step|-verify -prove-asserts"
+    echo "ls2-order-cover|k7_ls2 -D F_ORDER|src/k7_ls2.sv|step-cover|-prove cov 0 -falsify"
     for i in 0 1 2; do echo "tlb-$i|k7_tlb -D F_SMALL -D F_PART=$i -G SMALL=4|$L src/k7_tlb.sv|prove|$I"; done
     echo "tlb-3|k7_tlb -D F_SMALL -D F_PART=3 -G SMALL=4|$L src/k7_tlb.sv|step|-verify -prove-asserts"
     echo "tlb-cover|k7_tlb -D F_SMALL -D F_PART=0 -G SMALL=4|$L src/k7_tlb.sv|cover|-seq 7 -prove cov 0 -falsify"
@@ -27,6 +29,13 @@ I="-verify -tempinduct -prove-asserts -seq 1 -maxsteps 1"
     echo "dcache-cover|k7_dcache -D F_SMALL|$L src/k7_dcache.sv|cover|-seq 5 -prove cov 0 -falsify"
     echo "ecc|k7_ecc|src/k7_ecc.sv|prove|-verify -prove-asserts"
     echo "ecc-cover|k7_ecc|src/k7_ecc.sv|cover|-prove cov 0 -falsify"
+    echo "secc|k7_secc|src/k7_secc.sv|prove|-verify -prove-asserts"
+    echo "secc-cover|k7_secc|src/k7_secc.sv|cover|-prove cov 0 -falsify"
+    for m in conn btx bprb biu; do echo "$m|k7_$m|src/k7_$m.sv|prove|$I"; done
+    echo "conn-cover|k7_conn|src/k7_conn.sv|cover|-seq 90 -prove cov 0 -falsify"
+    echo "btx-cover|k7_btx|src/k7_btx.sv|cover|-seq 9 -prove cov 0 -falsify"
+    echo "bprb-cover|k7_bprb|src/k7_bprb.sv|cover|-seq 14 -prove cov 0 -falsify"
+    echo "biu-cover|k7_biu|src/k7_biu.sv|cover|-seq 9 -prove cov 0 -falsify"
     for i in {0..7}; do echo "wcb-$i|k7_wcb -D F_PART=$i|src/k7_wcb.sv|prove|$I"; done
     echo "wcb-cover|k7_wcb|src/k7_wcb.sv|cover|-seq 9 -prove cov 0 -falsify"
     for m in k7_ffile k7_icu k7_isched; do echo "$m-cover|$m -D F_SMALL|src/$m.sv|cover|-seq 9 -prove cov 0 -falsify"; done

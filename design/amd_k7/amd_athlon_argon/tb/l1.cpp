@@ -206,9 +206,13 @@ int main() {
             t.clk = 0; t.eval();
             u32 pc = t.bp_eip + t.seg_base[1];
             auto p = pred.lower_bound(pc);
-            t.bp_taken = p != pred.end() && (p->first ^ pc) < 16;
-            if (t.bp_taken) { t.bp_last = p->first & 15; t.bp_target = p->second; }
-            t.eval();
+            bool taken = p != pred.end() && (p->first ^ pc) < 16;
+            // Nothing to settle if these pins stay as they are
+            if (taken != (bool)t.bp_taken || (taken && (t.bp_last != (p->first & 15) || t.bp_target != p->second))) {
+                t.bp_taken = taken;
+                if (taken) { t.bp_last = p->first & 15; t.bp_target = p->second; }
+                t.eval();
+            }
             seen |= t.seen;
 #ifdef BUS
             seen2 |= t.seen2; errors += t.bus_err;

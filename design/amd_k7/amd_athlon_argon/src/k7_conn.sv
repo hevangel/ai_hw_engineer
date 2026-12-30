@@ -73,4 +73,35 @@ module k7_conn
         endcase
         if (!rst_n) begin st <= S_RESET; first <= 1'b1; armed <= 1'b0; woken <= 1'b0; clear <= 1'b1; n <= '0; sip <= '0; end
     end
+`ifdef FORMAL
+    // DS figure 7. `f_st` and the rest are values of the clock before
+    logic past;
+    st_t  f_st;
+    logic f_idle, f_wake, f_woken, f_c, f_rise, f_first, f_n2, f_f;
+    initial past = 1'b0;
+    always_ff @(posedge clk) begin
+        past <= rst_n;
+        {f_st, f_idle, f_wake, f_woken, f_c, f_rise, f_first, f_n2, f_f} <= {st, idle, wake, woken, c_s, rise, first, n == 5'd2, f_s};
+    end
+    always_comb begin
+        assume (rst_n || !past);
+        assume (!(f_s && st inside {S_CON_2, S_CONNECT, S_DIS_PEND}));  // A is the only way of the system to set it, in state Disconnect
+        if (past) begin
+            assert (st <= S_CON_2);
+            if (st == S_DIS && f_st != S_DIS) assert (f_st == S_DIS_PEND && f_idle && !f_wake && !f_woken);     // 3: nothing is under way
+            if (st == S_DIS_PEND && f_st != S_DIS_PEND) assert (f_st == S_CONNECT && f_rise && !f_c);           // 1
+            if (st == S_CONNECT && f_st != S_CONNECT)
+                assert ((f_st == S_DIS_PEND && (f_wake || f_woken) && say) || (f_st == S_CON_2 && f_rise && f_n2));    // 2 or 6
+            if (st == S_CON_1 && f_st == S_DIS) assert (f_f && (f_wake || f_woken || (f_rise && f_c)));         // 4
+            if (st == S_CON_2 && f_st == S_CON_1) assert (!f_f);                                                // 5
+            // The special cycle tells the system why; not after RESET#
+            if (say) assert (st == S_CONNECT && (f_wake || f_woken) && (f_st == S_DIS_PEND || !f_first));
+        end
+        assert (!tick || !(st inside {S_RESET, S_DROP, S_AGAIN, S_START, S_SIP, S_READY, S_CON_1}));
+        assert (!on || !slow);
+        if (slow) assert (!ready);
+    end
+    (* keep *) logic cov;
+    assign cov = past && say && f_st == S_CON_2;
+`endif
 endmodule

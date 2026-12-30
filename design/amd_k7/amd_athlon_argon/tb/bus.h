@@ -264,7 +264,7 @@ struct Sys {
     };
     std::vector<std::shared_ptr<Op>> ops, out;          // to be asked; asked, in order of the probes
     std::vector<std::shared_ptr<Op>> move;              // data have to be fetched
-    struct Rel { unsigned id; bool v, p; u64 line = ~0ull; };       // the line may be asked for afterwards
+    struct Rel { unsigned id; bool v, p; u64 line = ~0ull; bool early = false; unsigned op = 0; };   // early: the data are still on their way       // the line may be asked for afterwards
     std::vector<Rel> rel;                               // buffers to be released
     std::vector<u64> recent, flush;                     // flush: at the end
     int racing[6] = {0, 0, 0, 0, 0, 0};                 // VS, MS, victim not sent, given back, cancelled, all states
@@ -381,13 +381,16 @@ struct Sys {
         if (!room(at, in, v)) return false;
         if (!in) {
             unsigned id = c.op == 4 ? c.id : 8 | c.id;
-            bool later = !r(4);                         // the buffer is released by itself
+            bool later = !r(4), early = later && r(2);  // the buffer is released by itself, perhaps before its data are here
             order(data1(8 | x, !later, 0, id), p);
             acked(c);
             locked_.insert(c.line);
             if (c.op == 4) k1[c.line] = I;
-            fetch(at, v, x, c.op == 4, [this, c, later, id](Line &d) {
-                if (later) rel.push_back({id, true, false, c.line}); else locked_.erase(c.line);
+            fetch(at, v, x, c.op == 4, [this, c, later, early, id](Line &d) {
+                if (early) {
+                    auto e = std::find_if(rel.begin(), rel.end(), [&](const Rel &x) { return x.early && x.id == id; });
+                    if (e != rel.end()) e->early = false; else locked_.erase(c.line);
+                } else if (later) rel.push_back({id, true, false, c.line}); else locked_.erase(c.line);
                 for (size_t j = 0; j < pend.size(); j++) if (pend[j].op == c.op && pend[j].id == c.id) { pend.erase(pend.begin() + j); break; }
                 if (c.op == 4) { check(c.line, d, "victim"); save(c.line, d); return; }
                 if (c.pa == 0x1f8000000ull) { u32 y; memcpy(&y, d.data(), 4); special(y); return; }
@@ -400,6 +403,7 @@ struct Sys {
                     if (w) *mem.at(c.line << 6 | a) = d[a];
                 }
             });
+            if (early) { rel.push_back({id, true, false, c.line}); rel.back().early = true; rel.back().op = c.op; }
             // The command stays in `pend` until its data are here
             pend[i].when = 1 << 30; pend[i].released = !later;
             return true;
@@ -471,7 +475,10 @@ struct Sys {
                 fetch(at, v, x, true, [o](Line &d) { Copy c; c.d = d; c.st = 0; auto f = o->f; f(c); });
                 return true;
             } break;
-            default: if (!rel.empty() && (!slow || !r(4))) { Rel x = rel.front(); rel.erase(rel.begin()); locked_.erase(x.line); order(data1(7, x.v, x.p, x.id), p); return true; }
+            default: if (!rel.empty() && (!slow || !r(4))) { Rel x = rel.front(); rel.erase(rel.begin());
+                if (!x.early) locked_.erase(x.line);
+                else for (auto &c : pend) if (c.op == x.op && c.id == (x.id & 7)) c.released = true;
+                order(data1(7, x.v, x.p, x.id), p); return true; }
         }
         return false;
     }

@@ -283,6 +283,8 @@ PA[34] separates the two views of memory. With PA[34] = 0:
 | 1_FC00_0000 to 1_FDFF_FFFF | I/O ports |
 | 1_FE00_0000 to 1_FEFF_FFFF | PCI configuration; the processor itself turns ports CF8h and CFCh into these |
 
+The bus carries PA[34:3], and PA[34] is the view. So 34 of the 36 address bits of the processor reach the system: up to 16 GB (A62).
+
 With PA[34] = 1, masked writes go to DRAM. Masked reads of DRAM do not exist, therefore A54. NB p. 50 gives another base for configuration, 1F-E000-0000h; the table is
 used because it agrees with the special cycles in DS table 4.
 
@@ -650,7 +652,8 @@ Four of 64 bytes (SP), sent in order. Each store that is not WB enters one, eigh
 512 KB, two ways, 4096 sets by physical address bits 17:6, 64-byte lines, LRU. Tags and states on the die, data in RAMs outside (OPT p. 215, MPR p. 4).
 
 - **Inclusive** (OPT p. 215): each line of the L1 caches also has a place in the L2, and leaves L1 if it loses that. So a probe that misses here is answered without
-  L1. The L2 can be switched off (A4); then all requests pass by.
+  L1. The L2 can be switched off (A4); then all requests pass by. A store to a line in S or O then does not ask for the right to write, as nothing keeps the line
+  for the answer if a probe takes it from L1: L1 gives the line back and reads it to write it.
 - **States** M, O, E, S, I are those that the system knows. The L1 may change a line in E or M without telling. If L1 has a line in M or O, the L2's data are old;
   otherwise both are equal. L1 gets S from S and O, else E, or M if it wants to write.
 - **A miss** asks the system at once and hands the data to L1 as they come. Meanwhile the old line is removed: from L1, then from the RAMs if its newest
@@ -660,7 +663,7 @@ Four of 64 bytes (SP), sent in order. Each store that is not WB enters one, eigh
 - **Check bits** correct one wrong bit of 72 and detect two (OPT rev. D, counter 74h: "single bit error" of the L2). The code is ours (A47); reports go to the machine check of step 7c.
 - **Probes** (5.2) find the state that the system knows: M or O if L1 or the L2 has changed data. If the next state is clean, changed data of L1 are also written to the RAMs, so that
   only a line in E, O or M can be newer in L1. When dirty becomes invalid but clean stays shared, L1 loses the line in both cases, and the L2 keeps it if it was clean.
-- **Lines come in any state.** For WT and WP, L1 gets S instead of E, and O instead of M.
+- **Lines come in any state.** For WT and WP, L1 gets S instead of E, and O instead of M. Without the L2 nothing else knows the state of such a line, so a probe finds S or O.
 - The kinds of traffic are those of OPT rev. D, counter 79h: tag reads and writes; reads for loads, stores and code; writes from the system and the D-cache.
 
 ### 9.9 Memory side
@@ -746,7 +749,8 @@ Each gets an `ASSUMPTION:` comment where it is built.
 | A58 | The system does masked commands in the order in which they come, and a write counts as seen by all when its data have been fetched | Not stated. NB describes queues in order |
 | A59 | After a reconnection for a probe there is no Connect special cycle | DS figure 7 prints it for each reconnection, but figure 6 would then never disconnect again, as table 3 (Probe state) demands |
 | A60 | The system returns credits and fetches victims and written data without waiting for the answer to a probe | Not stated. Else full buffers could stop the probe that would free them |
-| A61 | A line that is not kept (A54, code without L2) but arrives M or O goes back to memory with WrVictimBlk. One that answers SharedToDirty for a line that has gone is taken into the L2 | Follows from the states; no source describes the cases |
+| A61 | A line that is not kept (A54, code without L2) but arrives M or O goes back to memory with WrVictimBlk. One that answers SharedToDirty for a line that has gone is taken into the L2; without the L2 there is no SharedToDirty (9.8) | Follows from the states; no source describes the cases |
+| A62 | PA[35:34] do not leave the processor. Software must not set TOP_MEM or MTRRs for memory above 16 GB; there the addresses repeat | EV6 has more address bits on this bus, but the packets of DS and NB have no place for them |
 
 A11 and A26 are the only ones that can change a computed result.
 

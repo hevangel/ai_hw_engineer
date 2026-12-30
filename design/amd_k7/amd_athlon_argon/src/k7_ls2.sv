@@ -403,6 +403,24 @@ module k7_ls2
     end
 
 `ifdef FORMAL
+`ifdef F_ORDER
+    // A line leaves: some load of it is done, and an older one is not. The core starts again no later than there (A57)
+    logic [4:0] f_y, f_o;                       // any two entries
+    ent_t2      f_ye, f_oe;
+    always_ff @(posedge clk) {f_y, f_o} <= {in[0].lin[4:0], in[0].tag.line};
+    always_comb begin
+        f_ye = q[f_y]; f_oe = q[f_o];
+        if (sn_v && 6'(5'(f_y - head)) < count && 5'(f_o - head) < 5'(f_y - head) && f_ye.kept && f_oe.v && f_oe.a.ld && !f_oe.loaded &&
+            !permitted(32'(f_y)) && !killed_(32'(f_y)) &&
+            ({f_ye.page[0], f_ye.a.lin[11:6]} == sn_line || (split(f_ye.a) && {f_ye.page[1], second(f_ye.a)[11:6]} == sn_line)))
+            assert (re_v);
+        // It is such a load itself, or an older one: none in front of it that would do
+        if (re_v && f_ye.kept && 5'(f_y - head) < 5'(f_o - head) && f_oe.a.tag == re_tag && f_oe.kept && 6'(5'(f_o - head)) < count) assert (sn_v);
+        if (re_v) assert (sn_v);
+    end
+    (* keep *) logic cov;
+    assign cov = re_v;
+`else
     // One step from any state: a load gets each byte from the youngest older store that writes it, or waits
     localparam int F = `F_PART;                 // port
     logic [35:0]  f_a;                          // address of a byte
@@ -455,5 +473,6 @@ module k7_ls2
     end
     (* keep *) logic cov;
     assign cov = s_take[F] && f_older && f_i == s_on[F] && f_k == 3'd3 && f_l.a.msz == 3'd2;
+`endif
 `endif
 endmodule

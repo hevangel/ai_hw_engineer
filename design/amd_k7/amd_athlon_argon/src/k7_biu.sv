@@ -69,6 +69,16 @@ module k7_biu
     output logic [3:0]         bh_v,            // writes that the system has not fetched
     output pline_t [3:0]       bh_line,
     output logic               bh_strict
+`ifdef FORMAL
+    // In place of the receiver, the transmitter, the connection and the probe unit: anything
+    , input logic              f_say, f_on, f_c_v, f_c_rvb, f_c_rpb, f_c_ack, f_f_v, f_o_last, f_k_ready, f_vic_use, f_lost,
+    input  logic [4:0]         f_c_op, f_f_op,
+    input  logic [3:0]         f_c_id, f_o_id,
+    input  logic [2:0]         f_f_id, f_f_n,
+    input  pline_t             f_pl,
+    input  logic [1:0]         f_want,
+    input  logic               f_drop
+`endif
 );
     // ---- State ----
     typedef struct packed {
@@ -117,6 +127,7 @@ module k7_biu
     probe_t       p;
     resp_t        r;
     xfer_t [3:0]  k;
+`ifndef FORMAL
     k7_conn u_conn (.clk, .rst_n, .sysclk, .connect, .clkfwdrst, .procrdy, .tick, .clear, .on, .slow, .wake(wake || want), .idle,
         .say, .sip());
     k7_brx #(.DIN(DIN), .DOUT(DOUT)) u_rx (.clk, .rst_n, .clear, .saddin_n, .saddinclk_n, .sfillval_n, .sdatainval_n, .sdataoutval_n,
@@ -124,8 +135,19 @@ module k7_biu
         .f_n, .f_op, .f_d, .f_c, .f_ready, .tick, .o_v, .o_last, .o_id, .o_q, .idle(rx_idle), .late);
     k7_btx u_tx (.clk, .rst_n, .clear, .tick, .r_v, .r, .r_take, .k_v, .k, .k_take, .d_v(o_v), .d(o_d), .dc(o_c), .saddout_n,
         .saddoutclk_n, .sdata_n(sdata_out_n), .scheck_n(scheck_out_n), .sdata_oe, .sdataoutclk_n);
+`else
+    assign {say, on, c_v, c_rvb, c_rpb, c_ack, f_v, o_last, c_op, f_op, c_id, o_id, f_id, f_n} =
+           {f_say, f_on, f_c_v, f_c_rvb, f_c_rpb, f_c_ack, f_f_v, f_o_last, f_c_op, f_f_op, f_c_id, f_o_id, f_f_id, f_f_n};
+    assign k_take = k_v && f_k_ready;
+    assign {tick, clear, slow, procrdy, rx_idle, p_v, o_v, r_v, r_take, o_q, f_d, f_c, p, r, late, saddout_n, saddoutclk_n, sdata_out_n,
+            scheck_out_n, sdata_oe, sdataoutclk_n} = '0;
+`endif
     assign o_d = o_id[3] ? wd[o_id[1:0]][64 * o_q +: 64] : vd[o_id[2:0]][64 * o_q +: 64];
+`ifndef FORMAL
     k7_secc u_ecc (.d(o_d), .c(o_c), .in(f_d), .in_c(f_c), .q(f_q), .one(f_one), .two(f_two));
+`else
+    assign {o_c, f_q, f_one, f_two} = '0;
+`endif
 
     // ---- Free buffers ----
     logic [7:0] v_free, m_free;
@@ -257,9 +279,19 @@ module k7_biu
     logic       lost_v;                         // a request that has not been sent is answered here
     logic [7:0] lost_i;
     always_comb for (int i = 0; i < 8; i++) lost_i[i] = lost_v && maf[i].v && maf[i].up && maf[i].need && maf[i].a[35:6] == pl;
+`ifndef FORMAL
     k7_bprb u_prb (.clk, .rst_n, .p_v, .p, .line(pl), .busy(p_busy), .sp_v, .sp_want, .sp_next, .sp_line, .sp_done, .sp_hit, .sp_data, .sp_st,
         .got_v, .got_i(s_i), .vic_v, .vic_sent, .vic_sh, .vic_i, .hold(k_take), .done(p_done), .vic_use, .vic_take, .vic_drop, .vic_share,
         .maf_v, .maf_i, .gone(lost_v), .r_v, .r, .r_take, .idle(pq_idle));
+`else
+    assign pl = f_pl;
+    assign vic_use   = f_vic_use && vic_v && !k_take;
+    assign vic_take  = vic_use && f_want != 2'd0 && !vdb[vic_i].p;
+    assign vic_drop  = vic_use && !vic_sent && f_drop;
+    assign vic_share = vic_use && !vic_sent && !f_drop;
+    assign lost_v    = f_lost && !k_take;
+    assign {pq_idle, p_done, sp_v, sp_want, sp_next, sp_line} = '0;
+`endif
     assign got_v = sw_v && sw_ready && sw_n == 3'd7 && sw_probe;
 
     always_ff @(posedge clk) begin
@@ -329,7 +361,7 @@ module k7_biu
         end
         if (c_rpb) vdb[c_id[2:0]].p <= 1'b0;
         if (o_last && !o_id[3]) vdb[o_id[2:0]].tx <= 1'b0;
-        if (o_last && o_id[3]) begin wrb[o_id[1:0]].tx <= 1'b0; if (wrb[o_id[1:0]].rel) wrb[o_id[1:0]].v <= 1'b0; end
+        if (o_last && o_id[3]) begin wrb[o_id[1:0]].tx <= 1'b0; if (wrb[o_id[1:0]].rel || (c_rvb && c_id[3] && c_id[1:0] == o_id[1:0])) wrb[o_id[1:0]].v <= 1'b0; end
         // ---- Answers ----
         if (a_v) maf[a_i].v <= 1'b0;
         if (beat) begin
@@ -356,4 +388,75 @@ module k7_biu
             wt <= '0; wh <= '0; w_mid <= 1'b0; s_ok <= 1'b0; say_q <= 1'b0; credit <= '0; last <= '0; mr <= '0; vr <= '0;
         end
     end
+`ifdef FORMAL
+    // Buffers and credits, for all that the L2 and the system may do
+    logic past;
+    initial past = 1'b0;
+    always_ff @(posedge clk) past <= 1'b1;
+    logic [7:0] f_other;                        // buffers that a probe can not count on
+    logic [2:0] f_len;                          // writes that wait
+    always_comb begin f_len = '0; for (int i = 0; i < 4; i++) f_len = f_len + 3'(wrb[i].v && wrb[i].need); end
+    always_comb begin
+        assume (rst_n == past);
+        // The system: buffers are released and read when they have been sent, answers belong to requests
+        if (c_v && c_op[4:2] == 3'b010 && !c_id[3]) assume (!vdb[c_id[2:0]].tx && !vdb[c_id[2:0]].fill && ((vdb[c_id[2:0]].v && !vdb[c_id[2:0]].need) || vdb[c_id[2:0]].p));
+        if (c_v && c_op[4:2] == 3'b010 && c_id[3]) assume (wrb[c_id[1:0]].v && !wrb[c_id[1:0]].need && !wrb[c_id[1:0]].tx && !wrb[c_id[1:0]].rel && !(w_mid && c_id[1:0] == wt));
+        assume (c_v || !(c_rvb || c_rpb || c_ack));
+        if (c_rvb && !c_id[3]) assume (vdb[c_id[2:0]].v && !vdb[c_id[2:0]].need);
+        if (o_last && o_id[3]) assume (wrb[o_id[1:0]].v);
+        if (c_rvb && c_id[3]) assume (wrb[c_id[1:0]].v && !wrb[c_id[1:0]].need && !wrb[c_id[1:0]].rel && !(w_mid && c_id[1:0] == wt));
+        if (c_rpb) assume (vdb[c_id[2:0]].p);
+        if (c_ack) assume (credit != '0);
+        if (o_last && !o_id[3]) assume (vdb[o_id[2:0]].tx);
+        if (o_last && o_id[3]) assume (wrb[o_id[1:0]].tx);
+        if (c_v && c_op inside {5'd4, 5'd5}) assume (maf[c_id[2:0]].v && !maf[c_id[2:0]].need && maf[c_id[2:0]].up && !maf[c_id[2:0]].won && !maf[c_id[2:0]].lost && !maf[c_id[2:0]].begun);
+        if (f_v) assume (maf[f_id].v && !maf[f_id].need && !maf[f_id].won && !maf[f_id].lost);
+        // The L2 sends each line in eight parts, and none that is also asked for, but for a probe (tb_l1.sv checks this)
+        if (s_ok) assume (sw_v);
+        for (int i = 0; i < 8; i++) if (s_start && !sw_probe && maf[i].v && maf[i].cmd[4]) assume (sw_line != maf[i].a[35:6]);
+        if (sw_v && !sw_probe && s_new && !sr_io) assume (sw_line != sr_line);
+        if (sw_v && !sw_probe && u_new && !ur.io) assume (sw_line != ur.a[35:6]);
+        // cmd[4]: reads of lines. Those of devices leave nothing behind
+        for (int i = 0; i < 8; i++) if (maf[i].v && maf[i].cmd[4])
+            assume (!(s_new && !sr_io && sr_line == maf[i].a[35:6]) && !(u_new && !ur.io && ur.a[35:6] == maf[i].a[35:6]));
+    end
+    // `sw_probe` and `sw_line` do not change within a line
+    logic f_probe;
+    always_ff @(posedge clk) if (s_start) f_probe <= sw_probe;
+    always_comb if (s_ok) assume (sw_probe == f_probe && sw_line == vdb[s_i].line);
+    always_comb for (int i = 0; i < 8; i++) f_other[i] = vdb[i].v || (vdb[i].fill && !(s_ok && s_i == 3'(i) && f_probe));
+    always_comb if (past && rst_n) begin
+        assert (credit <= 5'(CREDITS));
+        assert (f_other != '1);                                         // one is always left for a probe, or has its data
+        if (s_ok) assert (vdb[s_i].fill);
+        for (int i = 0; i < 8; i++) begin
+            if (vdb[i].fill) assert (!vdb[i].v && !vdb[i].p && !vdb[i].tx);
+            if (maf[i].v && maf[i].drop) begin
+                assert (maf[i].cmd[4] && vdb[maf[i].slot].fill && vdb[maf[i].slot].line == maf[i].a[35:6] && !(s_ok && s_i == maf[i].slot));
+                for (int j = 0; j < i; j++) if (maf[j].v && maf[j].drop) assert (maf[j].slot != maf[i].slot);
+            end
+            // A request does not leave for a line that is in a victim buffer (EV6 table 4-34)
+            for (int j = 0; j < 8; j++) if (maf[i].v && maf[i].cmd[4] && vdb[j].v) assert (vdb[j].line != maf[i].a[35:6]);
+            for (int j = 0; j < 8; j++) if (maf[i].v && maf[i].cmd[4] && vdb[j].fill && !(maf[i].drop && maf[i].slot == 3'(j)) && !(s_ok && s_i == 3'(j) && f_probe))
+                assert (vdb[j].line != maf[i].a[35:6]);
+        end
+        // Numbers are free when they are used again
+        if (s_new || u_new) assert (!maf[m_i].v && !(s_new && u_new));
+        if (n_slot || (s_start && (sw_probe ? v_one : v_two))) assert (v_free[v_i] && !(n_slot && s_start));
+        if (pw_v && pw_ready && w_first) assert (!wrb[wt].v);
+        // The writes leave in order: what waits is a row from `wh` to `wt`
+        assert (2'(wt - wh) == 2'(f_len));
+        for (int i = 0; i < 4; i++) if (wrb[i].v) begin
+            if (wrb[i].tx) assert (!wrb[i].need);
+            if (wrb[i].rel) assert (wrb[i].tx);
+        end
+        for (int i = 0; i < 4; i++) if (wrb[2'(wh + 2'(i))].v && wrb[2'(wh + 2'(i))].need)
+            for (int j = 0; j < i; j++) assert (wrb[2'(wh + 2'(j))].v && wrb[2'(wh + 2'(j))].need);
+        if (w_mid) assert (wrb[wt].v && !wrb[wt].need && !wrb[wt].tx && !wrb[wt].rel);
+        // A command is that of the buffer whose number it has
+        if (k_take) assert (credit < 5'(CREDITS));
+    end
+    (* keep *) logic cov;
+    assign cov = past && k_take && kind == 2'd2 && credit == 5'd3;
+`endif
 endmodule

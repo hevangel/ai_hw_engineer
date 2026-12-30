@@ -61,4 +61,37 @@ module k7_btx
             n <= '0; started <= 1'b0; saddout_n <= '1; saddoutclk_n <= 1'b1; sdataoutclk_n <= '1; sdata_oe <= 1'b0; sdata_n <= '1; scheck_n <= '1;
         end
     end
+`ifdef FORMAL
+    // What a packet has. `f_`: all four transfers as they leave
+    logic past, f_on;
+    initial past = 1'b0;
+    initial f_on = 1'b0;
+    always_ff @(posedge clk) f_on <= 1'b1;
+    xfer_t      f_x;                            // the transfer that was due
+    logic       f_tick, f_clk;
+    always_ff @(posedge clk) begin
+        past <= rst_n && !clear;
+        f_tick <= tick; f_clk <= saddoutclk_n; f_x <= first ? pk[0] : now[n];
+    end
+    always_comb begin
+        assume (rst_n == f_on);
+        if (past) begin
+            if (f_tick) assert (saddout_n == ~f_x && saddoutclk_n == !f_clk);
+            else assert (saddoutclk_n == f_clk);
+        end
+        if (f_on) assert (sdataoutclk_n == {4{saddoutclk_n}});
+        if (r_take || k_take) assert (first && started);
+        // Each answer in one packet: a probe response, or M1 with a command that is none, and only for a miss
+        if (first) begin
+            assert (r_take == (pk[0][13:9] == BC_RESP || pk[0][14]) || (k_take && k[0][14]) || (k_take && k[0][13:9] == BC_RESP));
+            if (pk[0][13:9] == BC_RESP && !k_take) assert (r_take && !r.miss && !pk[0][14]);
+            if (r_take && r.miss) assert (pk[0][14]);
+            if (k_take) assert (k_v && {1'b1, pk[0][13:2]} == {1'b1, k[0][13:2]} && pk[3:1] == k[3:1]);
+            if (started) assert (pk[0][13:9] != BC_NOP || k_take);
+            else assert (pk == '0);
+        end
+    end
+    (* keep *) logic cov;
+    assign cov = past && r_take && k_take && r.miss;
+`endif
 endmodule
