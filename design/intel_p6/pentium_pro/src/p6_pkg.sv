@@ -177,6 +177,7 @@ package p6_pkg;
     localparam logic [3:0] SY_IRET = 1, SY_MOVTCR = 2, SY_MOVFCR = 3, SY_LGDT = 4, SY_LIDT = 5, SY_INVLPG = 6, SY_LTR = 7, SY_CLI = 8, SY_STI = 9;
     localparam logic [9:0] V_CPUID = 10'h1c1, V_WRMSR = 10'h1c2, V_RDTSC = 10'h1c3, V_RDMSR = 10'h1c4, V_RDPMC = 10'h1c5;
     localparam logic [9:0] V_VERR = 10'h1c6, V_VERW = 10'h1c7, V_LAR = 10'h1c8, V_LSL = 10'h1c9;
+    localparam logic [9:0] V_INVD = 10'h1ca, V_WBINVD = 10'h1cb;
     localparam logic [9:0] V_FROM_DR = 10'h1d0, V_TO_DR = 10'h1d8;
     localparam logic [9:0] V_MATH = 10'h1e0;    // D9 E0..FF plus low five bits
     // With the operation 0 and a field: more of them

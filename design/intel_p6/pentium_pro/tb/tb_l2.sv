@@ -14,6 +14,7 @@ module tb_l2;
     logic brq_v, brq_own, brq_ready = 0, brs_v = 0, brs_shared = 0, bwb_v, bwb_ready = 0, bsn_v = 0, bsn_inv = 0, bsn_ready, bsr_v, bsr_hit, bsr_hitm;
     logic [2:0] brq_id, brs_id = 0; logic [1:0] brs_chunk = 0; logic [35:3] brq_pa; logic [63:0] brs_d = 0;
     logic [35:5] bwb_pa, bsn_pa = 0; logic [255:0] bwb_d, bsr_d;
+    logic wb_idle = 1, cache_done, l2_flush = 0, cache_wb = 0;
     p6_l2 #(.SETS(SETS)) dut (.*);
 
     localparam int LINES = 40;

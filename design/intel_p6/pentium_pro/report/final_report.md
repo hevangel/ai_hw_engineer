@@ -286,3 +286,19 @@ gates, nested IRET, 16-bit TSS state, error-code delivery, the debug trap,
 and selector faults before and after changing TR. Lint and generic
 synthesis of p6_sys, p6_ooo and the two wrappers passed. These tests use
 a common address space.
+
+### Selector queries, paged tasks and cache maintenance
+
+The selector build passed five programs for VERR, VERW, LAR, LSL and ARPL.
+The decoder sweep matched 1,175,174 micro-ops across 643,840 instructions.
+The cache build passed those and the preceding 100 images. Separate runs
+passed two CPL 3 cache faults, INVD (4,556 clocks), WBINVD followed by INVD
+(9,039 clocks), a nested task switch between two page directories and a
+fault while reading the incoming TSS. The cache images allow 6,000 clocks
+between retirements for the L2 scan. Other images retain the 3,000-clock
+watchdog.
+
+Generic synthesis and connectivity checks passed for the cache units,
+bus and wrappers. The serial x87 assist passed after merging duplicate
+arithmetic before the connectivity check. Native Yosys 0.72+148 reported
+7,161 MB peak memory for that unit alone.

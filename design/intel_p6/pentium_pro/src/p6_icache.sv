@@ -3,7 +3,8 @@
 // wanted part first, and that part is used before the rest has arrived.
 module p6_icache (
     input  logic          clk, rst_n,
-    input  logic          v,
+    input  logic          v, cache_req,
+    output logic          code_empty,
     input  logic [35:4]   pa,
     output logic          hit,
     output logic [127:0]  d,
@@ -39,11 +40,12 @@ module p6_icache (
         rw = lru[pa[10:5]][0] ? {1'b1, lru[pa[10:5]][2]} : {1'b0, lru[pa[10:5]][1]};
         for (int i = 0; i < 4; i++) if (!vl[pa[10:5]][i]) rw = 2'(i);
     end
+    assign code_empty = !bv;
     assign rq_v = bv && !sent;
     assign rq_pa = {ba, 1'b0};
     always_ff @(posedge clk) begin
         // The way is chosen at the miss, before other lines are used. The access that waits for the line marks it
-        if (v && !hit && !bv) begin
+        if (v && !hit && !bv && !cache_req) begin
             bv <= 1; sent <= 0; drop <= 0; got <= 0; ba <= pa; bw <= rw;
         end
         if (rq_v && rq_ready) sent <= 1;
@@ -61,6 +63,11 @@ module p6_icache (
         if (inv) begin
             for (int i = 0; i < 4; i++) if (tg[inv_pa[10:5]][i] == inv_pa[35:11]) vl[inv_pa[10:5]][i] <= 0;
             if (bv && ba[35:5] == inv_pa) drop <= 1;
+        end
+        // Drain outstanding responses without installing their data.
+        if (cache_req) begin
+            if (bv) drop <= 1;
+            for (int i = 0; i < 64; i++) vl[i] <= 0;
         end
         if (!rst_n) begin bv <= 0; for (int i = 0; i < 64; i++) begin vl[i] <= 0; lru[i] <= 0; end end
     end

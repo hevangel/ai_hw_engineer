@@ -67,7 +67,24 @@ def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000):
         elif name not in ("task_busy", "task_short", "task_absent"):
             struct.pack_into("<19I", mem, 0x271c, 0, 0x5200, 2, 0x9988, 3, 4, 5, 0x8800,
                              7, 8, 9, 0x10, 8, 0x10, 0x10, 0, 0, 0, int(name == "task_trap"))
-            if name == "task_error":
+            if name in ("task_paged", "task_page_fault"):
+                # The tasks share the GDT, stacks and code, but not page 6.
+                for pd in (0xa000, 0xc000):
+                    struct.pack_into("<I", mem, pd, (pd + 0x1000) | 3)
+                    for page in range(16):
+                        frame = 14 if pd == 0xc000 and page == 6 else page
+                        struct.pack_into("<I", mem, pd + 0x1000 + 4*page, (frame << 12) | 3)
+                struct.pack_into("<I", mem, 0x261c, 0xa000)
+                struct.pack_into("<I", mem, 0x271c, 0xc000)
+                struct.pack_into("<I", mem, 0xe000, 0xabcdef01)
+                if name == "task_page_fault":
+                    # Incoming TSS crosses into an absent page before
+                    # changing TR. No old-task state should be saved yet.
+                    struct.pack_into("<Q", mem, 0x1060, 0x89009fd00067)
+                    struct.pack_into("<I", mem, 0xb028, 0)
+                put(0x5200, "mov eax,cr3; cmp eax,0xc000; jne bad; "
+                    "cmp dword ptr [0x6000],0xabcdef01; jne bad; iretd; bad: ud2")
+            elif name == "task_error":
                 # #GP through an IDT task gate. The CPU pushes only its
                 # error code on the new task's stack.
                 put(0x5200, "cmp esp,0x87fc; jne bad; cmp dword ptr [esp],0x70; jne bad; "
@@ -103,6 +120,8 @@ def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000):
             "vme_ring0": "cd 31",
         }
         put(0x5100, bytes.fromhex(guest[name] + " 0f 0b"))
+    if name.startswith("cache_user_"):
+        put(0x5100, name[11:] + "; ud2")
     if name == "pvi":
         put(0x5100, "sti; pushfd; pop eax; cli; pushfd; pop ecx; int 0x30; ud2")
     if name.startswith("io_user"):
@@ -120,7 +139,9 @@ def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000):
                     "cmp esp,0xa000; jne bad; int 0x30; bad: ud2")
     path = out / (name + ".bin")
     path.write_bytes(mem)
-    subprocess.run([sys.argv[1], "-free", "-n", "20000", str(path)], check=True)
+    # L2 maintenance walks 2048 sets in at least two clocks per set.
+    watchdog = ["-stall", "6000"] if name in ("invd", "wbinvd") else []
+    subprocess.run([sys.argv[1], "-free", "-n", "20000", *watchdog, str(path)], check=True)
 
 
 for op, body, at in [
@@ -448,3 +469,26 @@ image("arpl", "mov eax,0xabcd0010; mov ebx,3; stc; arpl ax,bx; jnz bad; jnc bad;
 image("arpl_mem", "mov eax,3; arpl word ptr [0x6000],ax; jnz bad; "
       "cmp dword ptr [0x6000],0x1234567b; jne bad; arpl word ptr [0x6000],ax; jz bad; "
       "hlt; bad: ud2", 13, "ud2")
+
+# INVD discards the private copy. WBINVD has to push both levels to
+# external memory before an ensuing INVD can discard another write.
+image("invd", "mov dword ptr [0x6000],7; invd; cmp dword ptr [0x6000],0x12345678; "
+      "jne bad; hlt; bad: ud2", 13, "ud2")
+image("wbinvd", "mov dword ptr [0x6000],7; mov dword ptr [0x6ffc],0x13572468; "
+      "mov dword ptr [0x7000],9; wbinvd; mov dword ptr [0x6000],8; invd; "
+      "cmp dword ptr [0x6000],7; jne bad; cmp dword ptr [0x6ffc],0x13572468; jne bad; "
+      "cmp dword ptr [0x7000],9; jne bad; hlt; bad: ud2", 13, "ud2")
+
+for op in ("invd", "wbinvd"):
+    image("cache_user_" + op, "mov eax,0x50; ltr ax; push 0x23; push 0xa000; "
+          "push 2; push 0x43; push 0x5100; iretd", 13,
+          "cmp dword ptr [esp],0; jne bad; cmp dword ptr [esp+4],0x5100; jne bad; hlt; bad: ud2")
+
+paged_task = (start_task + "mov eax,0xa000; mov cr3,eax; mov eax,cr0; or eax,0x80000000; "
+              "mov cr0,eax; cmp dword ptr [0x6000],0x12345678; jne bad; "
+              ".byte 0x9a; .long 0; .short 0x60; ")
+image("task_paged", paged_task + "mov eax,cr3; cmp eax,0xa000; jne bad; "
+      "cmp dword ptr [0x6000],0x12345678; jne bad; hlt; bad: ud2", 14, "ud2")
+image("task_page_fault", paged_task + "bad: ud2", 14,
+      "cmp dword ptr [esp],0; jne bad; mov eax,cr2; cmp eax,0xa000; jne bad; "
+      "cmp byte ptr [0x1065],0x89; jne bad; cmp dword ptr [0x2620],0; jne bad; hlt; bad: ud2")

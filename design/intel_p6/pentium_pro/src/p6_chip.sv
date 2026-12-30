@@ -48,6 +48,7 @@ module p6_chip
     logic [35:5] ev_pa, sn_pa, iinv_pa;
     logic [63:0] rs_d, irs_d;
     logic [255:0] ev_d, sn_d;
+    logic wb_idle, cache_done, cache_wb, l2_flush;
     logic brq_v, brq_own, brq_ready, brs_v, brs_shared, bwb_v, bwb_ready;
     logic [2:0] brq_id, brs_id;
     logic [35:3] brq_pa;

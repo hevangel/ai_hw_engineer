@@ -84,6 +84,7 @@ module tb_core
                     loopback[io_port[12]][8*i +: 8] <= io_wdata[8*i +: 8];
         end
     end
+    logic cache_done, cache_wb, l2_flush;
     assign l2_on = L2;
     assign core_rst_n = rst_n && l2_ready;
     p6_core #(.BP(BP), .DECODERS(DECODERS), .INORDER(INORDER), .MSHR(MSHR), .FORWARD(FORWARD)) dut (.*, .rst_n(core_rst_n),
@@ -96,7 +97,7 @@ module tb_core
     logic unused_sn;
     assign unused_sn = c_sn_hit;
     if (L2) begin : g_l2
-        logic brq_v, brq_own, brq_ready, brs_v, brs_shared, bwb_v, bwb_ready;
+        logic wb_idle, brq_v, brq_own, brq_ready, brs_v, brs_shared, bwb_v, bwb_ready;
         logic [2:0] brq_id, brs_id;
         logic [35:3] brq_pa;
         logic [1:0] brs_chunk;
@@ -135,6 +136,7 @@ module tb_core
             assign sn_hitm = intervention;
             assign sn_done = (snoop_done && !hitm) || (intervention && beat == 3);
         end else begin : g_direct
+            assign wb_idle = 1;
             assign rq_v = brq_v;
             assign rq_id = brq_id;
             assign rq_pa[35:3] = brq_pa;
@@ -159,6 +161,7 @@ module tb_core
         end
         assign irq_v = 0; assign irq_pa[35:3] = 0;
     end else begin : g_no_l2
+        assign cache_done = l2_flush;
         assign l2_ready = 1;
         assign rq_v = c_rq_v; assign rq_id = {1'b0, c_rq_id}; assign rq_pa[35:3] = c_rq_pa; assign rq_own = c_rq_own; assign c_rq_ready = rq_ready;
         assign c_rs_v = rs_v; assign c_rs_id = rs_id[1:0]; assign c_rs_chunk = rs_chunk; assign c_rs_d = rs_d; assign c_rs_shared = 0;

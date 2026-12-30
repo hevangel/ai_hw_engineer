@@ -13,7 +13,8 @@ module p6_mob
     import p6_pkg::*;
 #(parameter int ROB_N = 40, parameter int LB_N = 16, parameter int SB_N = 12,
   parameter int MSHR = 4, parameter bit FORWARD = 1) (
-    input  logic          clk, rst_n,
+    input  logic          clk, rst_n, cache_req, cache_wb,
+    output logic          data_empty,
     input  logic          fetch_v, fetch_reset,
     input  logic [35:5]   fetch_line,
     output logic          fetch_wait,
@@ -181,6 +182,15 @@ module p6_mob
     fb_t fb [4];
     logic ew;                                    // evicted line waits for the L2
     logic [35:5] ewa; logic [255:0] ewd;
+    // The store buffer is empty at entry. Drain any speculative fills
+    // before walking the sets. Dirty lines use the normal eviction buffer.
+    logic [8:0] scan;
+    logic [6:0] scan_set;
+    logic scan_way, filling_cache;
+    assign scan_set = scan[7:1];
+    assign scan_way = scan[0];
+    assign filling_cache = fb[0].v || fb[1].v || fb[2].v || fb[3].v;
+    assign data_empty = scan[8] && !ew && !filling_cache;
     assign ev_v = ew; assign ev_pa = ewa; assign ev_d = ewd;
 
     // ------------------------------------------------------------------
@@ -522,6 +532,14 @@ module p6_mob
             if (rs_shared) fb[rs_id].shared <= 1;
         end
         if (ew && ev_ready) ew <= 0;
+        if (!rst_n || !cache_req) scan <= 0;
+        else if (!scan[8] && !ew && !sn_v && !filling_cache && !w_v) begin
+            if (cache_wb && ms[scan_set][scan_way] == M) begin
+                ew <= 1; ewa <= {tg[scan_set][scan_way], scan_set}; ewd <= da[scan_set][scan_way];
+            end
+            ms[scan_set][scan_way] <= I;
+            scan <= scan + 1;
+        end
         // The snooper has taken the data. Writing it back later would undo its change,
         // or mark the line as modified below although another processor holds it
         if (sn_v && ew && ewa == sn_pa) ew <= 0;

@@ -360,7 +360,7 @@ module p6_flow_ref
             8'h32: put(F(32'h1c4));
             8'h33: put(F(32'h1c5));
             8'h06: put(F(sy(7, 0)));  // CLTS
-            8'h08, 8'h09: put(A(P_01, X_MOV, no, no, no, 2, 0, 0));  // INVD, WBINVD
+            8'h08, 8'h09: put(F(x.op[0] ? 32'h1cb : 32'h1ca));  // INVD, WBINVD
             8'h0b: put(F(6));
             8'h00: if (x.rg <= 1) begin
                 if (m) begin

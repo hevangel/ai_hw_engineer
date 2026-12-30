@@ -11,6 +11,8 @@ module p6_core
     input  sys_t          rst_sys,               // system state after reset
     input  logic [31:0]   rst_eip,
     // Interrupts, see p6_sys
+    output logic          l2_flush, cache_wb,
+    input  logic          cache_done,
     // A port access remains stable until accepted, after all older stores.
     output logic          io_v, io_write,
     output logic [15:0]   io_port,
@@ -104,12 +106,14 @@ module p6_core
     logic it_v; logic [31:0] it_la; logic ic_v, ic_hit; logic [35:4] ic_pa; logic [127:0] ic_d;
     logic [ROB_N-1:0] code_store;
     logic fetch_wait, cache_hit;
+    logic cache_req, data_empty, code_empty;
+    assign l2_flush = cache_req && data_empty && code_empty;
     assign ic_hit = cache_hit && !fetch_wait;
     insn_t [2:0] x; logic [1:0] x_n, x_room;
     p6_fetch #(.BP(BP)) u_fetch (.clk, .rst_n, .d32(sys.cs32), .go(go || dgo), .go_la(go ? go_la : dgo_la), .stop(fault || at_boundary || stopped || (sbusy && !sgo)),
         .bp_req, .bp_use, .bp_la, .bp_hit, .bp_off, .bp_tgt, .bp_known, .bp_rsp, .bp_rsp_b,
         .t_v(it_v), .t_la(it_la), .t_hit(it_hit), .t_fault(it_fault), .t_pa(it_pa), .ic_v, .ic_pa, .ic_hit, .ic_d, .x, .x_n, .x_room, .empty(fetch_empty));
-    p6_icache u_icache (.clk, .rst_n, .v(ic_v && !fetch_wait), .pa(ic_pa), .hit(cache_hit), .d(ic_d), .rq_v(irq_v), .rq_pa(irq_pa), .rq_ready(irq_ready),
+    p6_icache u_icache (.clk, .rst_n, .cache_req, .code_empty, .v(ic_v && !fetch_wait), .pa(ic_pa), .hit(cache_hit), .d(ic_d), .rq_v(irq_v), .rq_pa(irq_pa), .rq_ready(irq_ready),
         .rs_v(irs_v), .rs_chunk(irs_chunk), .rs_d(irs_d), .inv((sn_v && sn_inv) || iinv_v), .inv_pa(iinv_v ? iinv_pa : sn_pa));
 
     uop_t [2:0] q; logic [1:0] q_n, q_pop;
@@ -203,7 +207,7 @@ module p6_core
     end
     logic [1:0] t_v; logic [1:0][31:0] t_la;
     assign ready[4] = 1;
-    p6_mob #(.ROB_N(ROB_N), .MSHR(MSHR), .FORWARD(FORWARD)) u_mob (.clk, .rst_n, .fetch_v(ic_v), .fetch_reset(refetch || sgo), .fetch_line(ic_pa[35:5]), .fetch_wait, .code_store, .al_u(q), .al_n(q_pop), .tail, .lb_room, .sb_room,
+    p6_mob #(.ROB_N(ROB_N), .MSHR(MSHR), .FORWARD(FORWARD)) u_mob (.clk, .rst_n, .cache_req, .cache_wb, .data_empty, .fetch_v(ic_v), .fetch_reset(refetch || sgo), .fetch_line(ic_pa[35:5]), .fetch_wait, .code_store, .al_u(q), .al_n(q_pop), .tail, .lb_room, .sb_room,
         .ld_ready(ready[2]), .sta_ready(ready[3]), .ld_v(e2.v), .ld_tag(e2.tag), .ld_la(agu(e2)), .sta_v(e3.v), .sta_tag(e3.tag), .sta_la(agu(e3)),
         .std_v(e4.v), .std_tag(e4.tag), .std_d(e4.b[63:0]), .t_v, .t_la, .t_hit, .t_fault,
         .t_pa, .t_wake, .seg_bad, .t_old, .w_v(cw_v), .w_pa(cw_pa), .w_hi, .w_set(cw_set), .w_exp, .w_ack(cw_ack), .w_d,
@@ -256,7 +260,7 @@ module p6_core
     assign retired = insns != 0;
     logic kind_sy;                               // p6_sys takes it
     assign kind_sy = fault && (sys.pe || !sys.cs32 || (code[9:8] == 2'b01 && code[7:0] != 0));
-    p6_sys #(.POWER_ON(POWER_ON)) u_sys (.clk, .rst_n, .rst_sys, .sys, .intr, .intr_vec, .nmi, .inta, .hold, .head_eip, .branch_taken, .branch_target, .dr, .data_ctrl, .data_enabled, .data_match, .io_v, .io_write, .io_port, .io_size, .io_wdata, .io_ready, .io_rdata, .port_imm(rt_u[0].imm[17:10]), .take(at_boundary), .retired, .shadow, .halted_if0, .fault, .code, .f_err(ferr), .f_cr2(fcr2), .eip(rt_u[0].eip), .next(rt_u[0].next), .dst(rt_u[0].d.r), .oseg(rt_u[0].seg), .osz(rt_u[0].d.sz), .t1(st1), .reg_w16(sw16),
+    p6_sys #(.POWER_ON(POWER_ON)) u_sys (.clk, .rst_n, .cache_req, .cache_wb, .cache_done, .rst_sys, .sys, .intr, .intr_vec, .nmi, .inta, .hold, .head_eip, .branch_taken, .branch_target, .dr, .data_ctrl, .data_enabled, .data_match, .io_v, .io_write, .io_port, .io_size, .io_wdata, .io_ready, .io_rdata, .port_imm(rt_u[0].imm[17:10]), .take(at_boundary), .retired, .shadow, .halted_if0, .fault, .code, .f_err(ferr), .f_cr2(fcr2), .eip(rt_u[0].eip), .next(rt_u[0].next), .dst(rt_u[0].d.r), .oseg(rt_u[0].seg), .osz(rt_u[0].d.sz), .t1(st1), .reg_w16(sw16),
         .sb_empty, .fp_ip_we, .fp_dp_we, .fp_ip, .fp_dp, .fp_op, .fp_seg, .fsw, .fps, .a16(rt_u[0].a16), .fsel, .fpwe, .fpd, .frd, .fsw_we, .fsw_d, .fps_we, .fps_top, .fps_empty, .fsw_clex, .fsw_init, .df, .eax(sy_eax), .ecx(sy_ecx), .edx(sy_edx), .esi(sy_esi), .edi(sy_edi), .ebx(sy_ebx), .ebp(sy_ebp), .insns, .uops, .branches, .esp(sesp), .t0(st0), .af(saf), .reg_we(swe), .reg_r(sreg_r), .reg_d(sreg_d), .fl_we(sfl), .fl(sfl_d), .df_d(sdf),
         .busy(sbusy), .m_v(sm_v), .m_wr(sm_wr), .m_sup(sm_sup), .m_la(sm_la), .m_hit(sm_wr ? mm_hit[1] : mm_hit[0]),
         .m_fault(sm_wr ? mm_fault[1] : mm_fault[0]), .m_pa(sm_wr ? t_pa[1] : t_pa[0]), .m_cr2(d_cr2), .m_err(d_err), .forget(sabort),

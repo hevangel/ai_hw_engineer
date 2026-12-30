@@ -17,7 +17,8 @@
 // ASSUMPTION P27: replacement is a tree of three bits per set (V1 says
 // "pseudo-LRU" for the first level only).
 module p6_l2 #(parameter int SETS = 2048) (
-    input  logic          clk, rst_n,
+    input  logic          clk, rst_n, l2_flush, cache_wb, wb_idle,
+    output logic          cache_done,
     output logic          ready,                 // the tags are cleared after reset
     // Data cache
     input  logic          rq_v,
@@ -91,7 +92,7 @@ module p6_l2 #(parameter int SETS = 2048) (
     } mshr_t;
     mshr_t mh [5];
 
-    typedef enum logic [3:0] {INIT, IDLE, L1SN, LOOK, VICT, RDV, WRITE, SEND, SNL1, SNLOOK, SNRD, SNWR, SNDONE} st_t;
+    typedef enum logic [3:0] {INIT, IDLE, L1SN, LOOK, VICT, RDV, WRITE, SEND, SNL1, SNLOOK, SNRD, SNWR, SNDONE, SCAN} st_t;
     typedef enum logic [1:0] {OP_DATA, OP_CODE, OP_EVICT, OP_SNOOP} op_t;
     st_t st;
     op_t op;
@@ -227,11 +228,23 @@ module p6_l2 #(parameter int SETS = 2048) (
     // The buffer is also seen by snoops
     assign bwb_v = wbv; assign bwb_pa = wbpa; assign bwb_d = wbd;
 
+    // Reuse the reset counter and the victim read path. The L1s
+    // have drained. Give snoops a chance between sets and writebacks.
+    logic flushing_line, dirty, fills;
+    logic [1:0] dirty_way;
+    always_comb begin
+        fills = 0;
+        for (int i = 0; i < 5; i++) fills |= mh[i].v;
+        dirty = 0; dirty_way = 0;
+        for (int i = 0; i < 4; i++) if (stw[set][2*i +: 2] == M) begin
+            dirty = 1; dirty_way = 2'(i);
+        end
+    end
     logic [1:0] vs;                              // state of the victim
     assign vs = stw[set][2*vw +: 2];
 
     always_ff @(posedge clk) begin
-        iinv_v <= 0; bsr_v <= 0;
+        iinv_v <= 0; bsr_v <= 0; cache_done <= 0;
         if (wv && !brs_v) begin wk <= wk + 1'b1; if (wk == 3) wv <= 0; end
         if (wbv && bwb_ready) wbv <= 0;
         // Chunk on the way up
@@ -257,7 +270,20 @@ module p6_l2 #(parameter int SETS = 2048) (
                 init <= init + 1'b1;
                 if (32'(init) == SETS - 1) st <= IDLE;
             end
-            IDLE: ;                              // see below
+            IDLE: if (l2_flush && !cache_done && !fills && !wv && !wbv && !sv &&
+                      !bsn_v && !ev_v && !rq_v && !irq_v) begin
+                a[5 +: SW] <= init;
+                st <= SCAN;
+            end
+            SCAN: if (cache_wb && dirty) begin
+                way <= dirty_way; vpa <= {tg[set][dirty_way], set};
+                stw[set][2*dirty_way +: 2] <= I;
+                k <= 0; flushing_line <= 1; st <= RDV;
+            end else if (!(&init) || wb_idle) begin
+                // Wait for the package bus to transfer the final beat.
+                stw[set] <= 0; code[set] <= 0; lru[set] <= 0;
+                init <= init + 1'b1; cache_done <= &init; st <= IDLE;
+            end
             L1SN: begin                          // newer data for an instruction fetch
                 if (sn_hitm) begin merge <= 1; line <= sn_d; end
                 st <= LOOK;
@@ -302,7 +328,10 @@ module p6_l2 #(parameter int SETS = 2048) (
                 if (k != 0) wbd[{k - 2'd1, 6'b0} +: 64] <= drd;
                 if (k == 3) st <= SNDONE;
             end
-            SNDONE: if (op != OP_SNOOP) begin    // the last chunk of the victim
+            SNDONE: if (flushing_line) begin
+                wbd[192 +: 64] <= drd; wbpa <= vpa; wbv <= 1;
+                flushing_line <= 0; st <= IDLE;
+            end else if (op != OP_SNOOP) begin    // the last chunk of the victim
                 wbd[192 +: 64] <= drd; wbpa <= vpa; wbv <= 1; k <= 0;
                 if (merge || op == OP_EVICT) st <= WRITE;
                 else begin
@@ -367,6 +396,7 @@ module p6_l2 #(parameter int SETS = 2048) (
             else if (pick_i) begin op <= OP_CODE; a <= irq_pa; own <= 0; st <= L1SN; end
         end
         if (!rst_n) begin
+            flushing_line <= 0; cache_done <= 0;
             st <= INIT; init <= 0; wbv <= 0; wv <= 0; sv <= 0; iinv_v <= 0; bsr_v <= 0;
             for (int m = 0; m < 5; m++) mh[m].v <= 0;
         end

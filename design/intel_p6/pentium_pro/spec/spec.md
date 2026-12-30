@@ -366,3 +366,15 @@ appendix C. It differs from Intel's counts here:
 - No equivalence with Intel silicon is claimed.
 - GTL+ levels, PLL, power, thermal and AC timing are outside the RTL.
 - Errata and microcode update contents are not modelled.
+
+### Selector queries and cache maintenance
+
+VERR, VERW, LAR and LSL check descriptor visibility and type without
+setting the accessed bit. ARPL raises the destination RPL when required.
+These instructions report their results through ZF.
+
+INVD and WBINVD require CPL 0. Both drain pending fills and invalidate the
+instruction cache, data cache and L2. WBINVD sends modified data through
+the eviction buffers in order from L1 to L2 to the package bus. Completion
+waits for the last accepted writeback beat. INVD drops resident dirty lines.
+The two-clock scan per clean L2 set is a model timing choice.

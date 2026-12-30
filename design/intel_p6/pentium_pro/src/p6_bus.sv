@@ -15,7 +15,7 @@ module p6_bus #(parameter int IOQ = 4) (
     input  logic bwb_v,
     input  logic [35:5] bwb_pa,
     input  logic [255:0] bwb_d,
-    output logic bwb_ready,
+    output logic wb_idle, bwb_ready,
     output logic bsn_v, bsn_inv,
     output logic [35:5] bsn_pa,
     input  logic bsn_ready, bsr_v, bsr_hit, bsr_hitm,
@@ -66,6 +66,7 @@ module p6_bus #(parameter int IOQ = 4) (
     assign write_line = active == 5;
     assign pa = write_line ? {victim, 2'b00} : address[active];
     assign own = write_line || exclusive[active];
+    assign wb_idle = !wb;
     assign bwb_ready = !wb && !probing && !sending && !(snoop && bsn_ready) && credits < 3'(IOQ);
     assign brq_ready = credits < 3'(IOQ) && !(bwb_v && bwb_ready) &&
                        phase[brq_id] == FREE && !(wb && victim == brq_pa[35:5]);

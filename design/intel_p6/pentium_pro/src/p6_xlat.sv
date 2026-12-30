@@ -260,7 +260,8 @@ module p6_xlat
             8'ha2: begin l = L_SYS; flt = V_CPUID; end
             [8'h30:8'h33]: begin l = L_SYS; flt = V_WRMSR + 10'(x.op[1:0]); end
             8'h06: begin l = L_SYS; flt = sy(SX_CLTS, 0); end
-            8'h08, 8'h09, [8'h18:8'h1f]: l = L_NOP;   // INVD, WBINVD, reserved NOPs, also the long NOP 1F
+            8'h08, 8'h09: begin l = L_SYS; flt = x.op[0] ? V_WBINVD : V_INVD; end
+            [8'h18:8'h1f]: l = L_NOP;   // reserved NOPs, also the long NOP 1F
             8'h0b, 8'hff: ;
             // LLDT, LTR, LGDT, LIDT, INVLPG, MOV CR
             8'h00: if (x.rg <= 1) begin

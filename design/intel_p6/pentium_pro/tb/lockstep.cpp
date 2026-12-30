@@ -3,7 +3,7 @@
 // x86 translator); at HLT the memories. The second-level cache is a model
 // with a fixed or random latency.
 //
-// lockstep [-l latency] [-r seed] [-n clocks] [-v] [-free] [-prof] [-stages] image
+// lockstep [-l latency] [-r seed] [-n clocks] [-stall clocks] [-v] [-free] [-prof] [-stages] image
 // -stages: clocks from a restart of fetching to each of the twelve stages
 // An image with paging on has, behind start address and mode, CR3 at FFE8h and
 // the controls at FFECh (bits of tb_core's `paging`). A page fault of the core
@@ -88,10 +88,11 @@ static void on_exception(uc_engine *uc, uint32_t n, void *p) {
 static uint32_t unpack(uint32_t f) { return (f & 1) | (f & 2) << 1 | (f & 4) << 2 | (f & 8) << 3 | (f & 16) << 3 | (f & 32) << 6; }
 
 int main(int argc, char **argv) {
-    const char *image = nullptr; uint64_t limit = 20000000; int lat = 4, verbose = 0, rnd = 0, seed = 1; bool free_ = false, prof = false, stages = false;
+    const char *image = nullptr; uint64_t limit = 20000000, stall_limit = 3000; int lat = 4, verbose = 0, rnd = 0, seed = 1; bool free_ = false, prof = false, stages = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (a == "-l") lat = atoi(argv[++i]); else if (a == "-r") { rnd = 1; seed = atoi(argv[++i]); } else if (a == "-n") limit = strtoull(argv[++i], 0, 10);
+        else if (a == "-stall") stall_limit = strtoull(argv[++i], 0, 10);
         else if (a == "-v") verbose = 1; else if (a == "-free") free_ = true; else if (a == "-prof") prof = true; else if (a == "-stages") stages = true; else image = argv[i];
     }
     std::mt19937 rng(seed);
@@ -239,8 +240,9 @@ int main(int argc, char **argv) {
         // Writes of the system unit
         if (t->rst_n && t->s_we && t->s_r < 8) gpr[t->s_r] = t->s_w16 ? (gpr[t->s_r] & ~0xffffu) | (t->s_d & 0xffff) : t->s_d;
         if (t->rst_n && t->s_fwe) fl = unpack(t->s_f);
+        if (t->rst_n && t->s_ev) last = clk;
         if (t->rst_n && t->s_ev && !free_) {
-            last = clk; uint32_t v, uf;
+            uint32_t v, uf;
             if (t->s_ev == 1) {                  // a system instruction has ended
                 if (t->s_eip != upc) { printf("system instruction at %08x, reference %08x\n", t->s_eip, upc); bad = true; }
                 else {
@@ -435,7 +437,7 @@ int main(int argc, char **argv) {
             if (un) { v = (uf & ~un) | (fl & un); uc_reg_write(uc, UC_X86_REG_EFLAGS, &v); }
             for (int j = 0; j < 8; j++) { uc_reg_read(uc, R[j], &v); if (v != gpr[j]) { printf("%s: core %08x reference %08x\n", RN[j], gpr[j], v); bad = true; } }
         }
-        if (clk - last > 3000 && !(irq_on && if_set())) { printf("nothing retired for 3000 clocks\n"); bad = true; }
+        if (clk - last > stall_limit && !(irq_on && if_set())) { printf("nothing retired for %llu clocks\n", (unsigned long long)stall_limit); bad = true; }
         edge();
         if (ack) intr = false;
     }

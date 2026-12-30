@@ -62,7 +62,8 @@ module p6_sys
     input  logic [31:0]   fp_ip, fp_dp,
     input  logic [10:0]   fp_op,
     input  logic [2:0]    fp_seg,
-    input  logic          sb_empty,
+    input  logic          sb_empty, cache_done,
+    output logic          cache_req, cache_wb,
     input  logic          df,
     // Registers, only written while nothing is in the engine
     /* verilator lint_off UNUSEDSIGNAL */
@@ -133,7 +134,7 @@ module p6_sys
         SEG, SEGD, SEGC, FAR, FARD, FARP, FARC, RINT, RPUSH, RDONE,
         FTAG, FENV, FENVD, FREG, FREGD, FREGH, FEND, VMSP, VMDS, VMGS, VMPUSH, MATH, IO_MAP, IO_BITS, IO_ACCESS, IO_MEM, IO_INDEX, IO_COUNT, VM_MAP, VM_ROUTE,
         T_BACK, T_LOOKUP, T_CHECK, T_READ, T_NEXT, T_SAVE, T_LINK, T_BUSY,
-        T_INSTALL, T_REGS, T_LDT, T_LDTC, T_SEG, T_SEGC, T_ADV, T_LIMIT, T_END, QUERY
+        T_INSTALL, T_REGS, T_LDT, T_LDTC, T_SEG, T_SEGC, T_ADV, T_LIMIT, T_END, QUERY, CACHE_WAIT
     } st_t;
     st_t st, ret;
 
@@ -449,6 +450,8 @@ module p6_sys
     assign busy = st != IDLE;
     assign stop = st == SHUT;
     assign go = st == DONE;
+    assign cache_req = st == CACHE_WAIT;
+    assign cache_wb = rcode == V_WBINVD;
     assign stop_eip = reip;
 
     logic [15:0] sword;
@@ -736,6 +739,11 @@ module p6_sys
                             else dr7 <= (t0 & 32'hffff23ff) | 32'h400;
                         end
                     end
+                    else if (rcode == V_INVD || rcode == V_WBINVD) begin
+                        ev <= 0;
+                        if (cpl != 0) `RAISE(8'd13, 32'd0)
+                        else st <= CACHE_WAIT;
+                    end
                     else if (rcode inside {[V_VERR:V_LSL]}) begin
                         ev <= 0;
                         if (!protected_segments) `RAISE(8'd6, 32'd0)
@@ -852,6 +860,7 @@ module p6_sys
                 ev <= 1; st <= DONE;
             end
             MATH: if (math_done) begin ev <= 1; st <= DONE; end
+            CACHE_WAIT: if (cache_done) begin ev <= 1; st <= DONE; end
             QUERY: begin ev <= 1; st <= DONE; end
             CPU_WRITE: if (cpu_reg == (rcode == V_CPUID ? 3 : 2)) begin
                 ev <= 1; st <= DONE;

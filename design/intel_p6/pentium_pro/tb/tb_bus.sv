@@ -1,6 +1,6 @@
 module tb_bus #(parameter int IOQ = 4);
     logic clk = 0, rst_n = 0;
-    logic brq_v, brq_own, brq_ready, brs_v, brs_shared, bwb_v, bwb_ready;
+    logic wb_idle, brq_v, brq_own, brq_ready, brs_v, brs_shared, bwb_v, bwb_ready;
     logic [2:0] brq_id, brs_id, rid, id;
     logic [35:3] brq_pa, pa;
     logic [1:0] brs_chunk, beat, response;
