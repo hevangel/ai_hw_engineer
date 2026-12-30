@@ -193,6 +193,9 @@ struct Sys {
 
     // ---- States ----
     std::unordered_map<u64, int> k1;                    // what the system knows of the processor under test
+    std::set<u64> wp;                                   // lines with stores of type WP
+    std::set<u64> stale;                                // of these the ones that the processor holds with old contents
+    bool undefined = false;
     std::set<u64> dev;                                  // lines that a device gave: they may be cached, but nobody else has them
     int K(u64 l) { auto i = k1.find(l); return i == k1.end() ? I : i->second; }
     struct Copy { int st; Line d; };
@@ -309,6 +312,7 @@ struct Sys {
         if (ms && maf != up->id) fail("MAF %d instead of %d", maf, up->id);
         bool dirty = s == M || s == O;
         if (dm != (!miss && (want == 1 || want == 3 || (want == 2 && dirty)))) fail("DM is %d: probe %02x, state %d", dm, o->type, s);
+        if (dm && stale.count(l)) undefined = true;
         if (ms) racing[1]++;
         o->vs = vs; o->id = vdb;
         if (vs) {                                       // the line is in the buffer only
@@ -402,6 +406,10 @@ struct Sys {
                 if (c.pa == 0x1f8000000ull) { u32 y; memcpy(&y, d.data(), 4); special(y); return; }
                 // Also for devices: fixed MTRRs can send reads to memory and writes to devices, which are one array here
                 give_up2(c.line);
+                // A store to WP memory leaves the line as it is in the caches (OPT table 12). If it is there in state O, it will
+                // overwrite this store; if it is clean, a probe for its data gets the old ones. Neither has a defined result.
+                // UC and CD stores have removed the line before
+                if (wp.count(c.line) && K(c.line) != I) { stale.insert(c.line); if (K(c.line) == O || K(c.line) == M) undefined = true; }
                 for (int q = 0; q < 8; q++) for (int b = 0; b < 8; b++) {
                     int a = 8 * q + b; bool w;
                     if (c.op == 14) w = c.mask >> q & 1;
@@ -429,7 +437,7 @@ struct Sys {
             Line d; for (auto &b : d) b = r(256);
             int d1 = send(at, v, d, x, false, 0, true, false);
             order(data1(1, 0, 0, c.id), p);
-            k1[c.line] = c.op == 17 ? M : E; not_before[c.line] = d1 - 3; errors++;
+            stale.erase(c.line); k1[c.line] = c.op == 17 ? M : E; not_before[c.line] = d1 - 3; errors++;
         } else {
             int s = P(c.line), st;
             Line d = s != I ? p2[c.line].d : load(c.line);
@@ -447,7 +455,7 @@ struct Sys {
                     case 1: st = O; p2[c.line].st = S; break;
                     default: st = S; p2[c.line].st = O;
                 } else { st = r(4) ? S : E; if (st == S) p2[c.line].st = S; else p2.erase(c.line); }
-                k1[c.line] = st; racing[5] |= 1 << st;
+                stale.erase(c.line); k1[c.line] = st; racing[5] |= 1 << st;
             }
             int d1 = send(at, v, d, x, false, 0, good, true);
             static const unsigned code[] = {0, 0x18, 0x10, 0x1c, 0x14};
@@ -551,7 +559,7 @@ struct Sys {
         })) under_way = false;
     }
     // Often a probe comes as close behind the data of its line as it may
-    void hot(u64 l) { if (other && !litmus && !ending && ops.empty() && !r(4)) act(l, 2 + r(8)); }
+    void hot(u64 l) { if (con == CONNECT && other && !litmus && !ending && ops.empty() && !r(4)) act(l, 2 + r(8)); }
     void act() { if (ops.size() <= 3) { u64 l = recent[r(recent.size())]; act(l, r(10)); } }
     void act(u64 l, int k) {                            // the second processor does something
         if (k == 0) give_up2_(l);

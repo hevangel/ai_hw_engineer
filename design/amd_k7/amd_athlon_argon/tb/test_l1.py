@@ -904,6 +904,9 @@ def random_part(rng, count, name):
         info.append((states, writes, traps, oracle.bits, oracle.ended, oracle.order))
     total = clocks = seen = faults = uncached = 0
     for p, (states, writes, traps, bits, ended, order), r in zip(programs, info, simulate(programs)):
+        if BUS and r.error and r.error.startswith("! undefined"):      # a store to WP memory whose line is changed in the cache
+            clashes += 1
+            continue
         what = "%s, seed %d, flags %d, modes %d, cr3 %x, %d programs before" % (name, p.seed, p.flags, p.modes, p.cr3, programs.index(p))
 
         def near(n):

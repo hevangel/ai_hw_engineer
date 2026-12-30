@@ -216,6 +216,7 @@ int main() {
             seen |= t.seen;
 #ifdef BUS
             seen2 |= t.seen2; errors += t.bus_err;
+            if (sys.undefined) FAIL("undefined");
             if (!sys.error.empty()) FAIL("bus: %s", sys.error.c_str());
             if (t.bus_two || t.bus_late || (t.bus_one && !(flags & FLIPS))) FAIL("bus: two wrong bits, or too late");
 #endif
@@ -276,6 +277,7 @@ int main() {
                     if ((t.w_kind >> 2 * n & 3) == 3) single.push_back({a, be, d});
 #ifdef BUS
                     if (t.w_kind >> 2 * n & 3) sys.past.insert(a >> 6);
+                    if (t.w_wp >> n & 1) sys.wp.insert(a >> 6);
 #endif
                 }
 #ifdef BUS

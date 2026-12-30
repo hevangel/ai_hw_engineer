@@ -55,6 +55,7 @@ module tb_l1
     // Writes to the D-cache: of stores and of the walker
     output logic [1:0]        w_v, w_walk,
     output logic [1:0][1:0]   w_kind,
+    output logic [1:0]        w_wp,             // of type WP
     output logic [1:0][35:0]  w_a,
     output logic [1:0][7:0]   w_be,
     output logic [1:0][63:0]  w_d,
@@ -268,6 +269,7 @@ module tb_l1
             w_a[n]    = {u_mem.u_l1.u_lsu.dp[n].page, u_mem.u_l1.u_lsu.dp[n].set[5:0], u_mem.u_l1.u_lsu.dp[n].bank, 3'd0};
             w_kind[n] = u_mem.u_l1.u_lsu.w_here[n] ? (u_mem.u_l1.u_lsu.c_mem[n].t == T_WB ? 2'd0 : u_mem.u_l1.u_lsu.c_mem[n].t == T_WT ? 2'd1 :
                                                     u_mem.u_l1.u_lsu.c_mem[n].t == T_WC ? 2'd2 : 2'd3) : 2'd0;
+            w_wp[n]   = u_mem.u_l1.u_lsu.w_here[n] && u_mem.u_l1.u_lsu.c_mem[n].t == T_WP;
             w_be[n]   = u_mem.u_l1.u_lsu.dp[n].be;
             w_d[n]    = u_mem.u_l1.u_lsu.dp[n].d;
         end
