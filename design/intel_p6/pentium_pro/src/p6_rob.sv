@@ -5,7 +5,7 @@
 module p6_rob
     import p6_pkg::*;
 #(parameter int ROB_N = 40, parameter bit POWER_ON = 0) (
-    input  logic          clk, rst_n,
+    input  logic          clk, rst_n, warm,
     input  logic [ROB_N-1:0] code_store,        // store data tags that may modify fetched code
     // Allocation, by the alias table
     input  uop_t [2:0]    q,
@@ -273,7 +273,7 @@ module p6_rob
             if (fsw_clex) s[10:4] = 0;
             if (fsw_init) s = 0;
             if (fsw_we) s = fsw_d;
-            fsw <= rst_n ? s : 11'b0;
+            fsw <= rst_n ? s : warm ? fsw : 11'b0;
         end
         c = cnt;
         if (restart) begin c = age(restart_tag) + 7'd1; end
@@ -282,6 +282,7 @@ module p6_rob
         cnt <= c - 7'(rn);
         if (clear) begin cnt <= 0; bnd <= 1; end
         if (!rst_n) begin head <= 0; cnt <= 0; bnd <= 1; af <= 0; rrf <= '0;
+            if (warm) rrf[23:16] <= rrf[23:16]; // INIT retains the eight x87 registers
             if (POWER_ON) rrf[2][31:0] <= 32'h617;  // same signature as CPUID.1
         end
     end

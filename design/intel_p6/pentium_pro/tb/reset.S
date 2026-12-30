@@ -26,6 +26,15 @@ ap_entry:
     hlt
 ap_fail:
     ud2
+.org 0x82000
+    mov ax, cs
+    cmp ax, 0x8200
+    jne ap_restart_fail
+    mov al, 0xad
+    out 0x80, al
+    hlt
+ap_restart_fail:
+    ud2
 .org 0xf0000
 start:
     cmp edx, 0x617
@@ -34,6 +43,10 @@ start:
     cmp ax, 0xf000
     jne fail
     mov eax, cr0
+.ifdef INIT_TEST
+    cmp eax, 0x10
+    je warm_entry
+.endif
     cmp eax, 0x60000010
     jne fail
     mov al, 0x51
@@ -68,6 +81,19 @@ protected:
     mov ds, ax
     mov ss, ax
     mov esp, 0x8000
+.ifdef INIT_TEST
+    # Leave a dirty cache line, a nonempty x87 stack, a custom control
+    # word, and a nonzero performance counter across INIT.
+    mov dword ptr [0x7000], 0xdeadbeef
+    mov word ptr [0x7004], 0x77f
+    fldcw [0x7004]
+    fld1
+    mov ecx, 0xc1
+    xor edx, edx
+    mov eax, 0x13579
+    wrmsr
+    mov ebx, 0x123
+.endif
     mov eax, 0x12345678
     push eax
     pop ebx
@@ -84,6 +110,41 @@ protected:
 .endif
     mov dx, 0x1234
     out dx, eax
+.ifdef INIT_TEST
+    # The agent asserts INIT while the processor is executing this loop.
+spin:
+    inc edi
+    jmp spin
+.code16
+warm_entry:
+    test ebx, ebx
+    jnz warm_fail
+    test edi, edi
+    jnz warm_fail
+    test esp, esp
+    jnz warm_fail
+    mov ecx, 0xc1
+    rdmsr
+    cmp eax, 0x13579
+    jne warm_fail
+    mov ecx, 0x2ff
+    rdmsr
+    cmp eax, 0x806
+    jne warm_fail
+    cmp dword ptr [0x7000], 0xdeadbeef
+    jne warm_fail
+    fnstsw ax
+    and ax, 0x3800
+    cmp ax, 0x3800
+    jne warm_fail
+    fnstcw [0x7006]
+    cmp word ptr [0x7006], 0x77f
+    jne warm_fail
+    fistp dword ptr [0x7008]
+    cmp dword ptr [0x7008], 1
+    jne warm_fail
+    mov dx, 0x1234
+.endif
     xor eax, eax
     in eax, dx
     cmp eax, 0x89abcdef
@@ -91,6 +152,7 @@ protected:
     mov al, 0xa5
     out 0x80, al
 stop:
+warm_fail:
     hlt
 .org 0xffff0
 .code16

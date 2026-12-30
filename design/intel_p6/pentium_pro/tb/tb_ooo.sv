@@ -30,7 +30,7 @@ module tb_ooo;
     logic [ROB_N-1:0] code_store = '0;
     logic [31:0] head_eip, branch_target;
     logic branch_taken, branch_miss, taken_miss, rep_exit, resource_stall, partial_stall;
-    p6_ooo #(.ROB_N(ROB_N), .RS_N(RS_N), .INORDER(INORDER)) dut (.*);
+    p6_ooo #(.ROB_N(ROB_N), .RS_N(RS_N), .INORDER(INORDER)) dut (.*, .warm(1'b0));
 
     // What a micro-op computes. The value depends on every operand bit that it may read.
     function automatic logic [DW-1:0] res(input uop_t u, input logic [DW-1:0] a, b, input logic [5:0] f);

@@ -2,7 +2,7 @@
 
 **State: in progress.** The core runs 16- and 32-bit programs: fetch, decoders, microcode sequencer,
 out-of-order engine and data cache together, with paging, exceptions, interrupts, segments, the common x87
-instructions and the second-level cache. Pin-level bus timing and INIT of a running processor remain open. An
+instructions and the second-level cache. Pin-level bus timing and system management mode remain open. An
 instruction that needs a missing part stops the core and reports it.
 
 | Block | Tests |
@@ -624,8 +624,7 @@ the resulting INIT and startup messages under delayed acknowledgement.
 The AP signals completion through port 80h, releasing the bootstrap
 processor's pending input operation. Both processors halted successfully
 by clock 2,460. This tests the startup handshake with externally assigned
-roles. INIT of a running processor and
-multiprocessor shared-memory ordering require separate verification.
+roles. Multiprocessor shared-memory ordering requires separate verification.
 
 On the startup build, all 201 BUS=1 directed system programs and ten
 C benchmark logs matched the preceding results. FreeDOS again ran VER
@@ -649,3 +648,26 @@ and package passed. Arbitration, checksum validation and distribution
 of a common bus error are the external APIC agent's responsibility.
 With external roles selected, FreeDOS still booted and returned to the
 prompt after VER in 5,876,881 clocks.
+
+### INIT from protected mode and a halted application processor
+
+The ROM entered a protected-mode loop with a dirty line at 7000h, an
+x87 operand, control word 077Fh, enabled write-back MTRRs and PMC0 set
+to 13579h. At clock 2,464 the agent delivered INIT. The reset-vector
+code checked the signature, integer registers, CR0, MTRR default type,
+PMC0, dirty data, x87 TOP, control word and integer conversion of the
+preserved operand. Holding the pin for 12 clocks completed in 2,724
+clocks. The APIC message case completed in 2,715 clocks.
+
+A separate AP halted after entering on vector 81h. It received INIT,
+waited without fetching until a new SIPI 64 clocks later and ran from
+page 82h. It signalled with a different port value and halted at clock
+2,352. The package also booted FreeDOS and completed VER in 5,876,881
+clocks. INIT during an unresponsive device transaction, competing bus
+ownership and simultaneous exception delivery remain unverified.
+
+The ROB combinational, general transition and dedicated INIT proofs
+passed. The INIT proof rejected a temporary change that cleared the x87
+registers on both resets. Lint and generic synthesis of the engine,
+system logic, core and package passed. All 201 BUS=1 system program
+logs and all ten compiled benchmark logs matched the previous build.

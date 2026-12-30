@@ -11,14 +11,19 @@
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     static std::array<char, 1 << 20> rom;
+    bool pin = argc > 1 && !std::strcmp(argv[1], "+init-pin");
+    bool warm = pin || (argc > 1 && !std::strcmp(argv[1], "+init-ipi"));
+    unsigned init_at = 0;
+    bool restarted = false;
     bool elect = argc > 1 && !std::strcmp(argv[1], "+elect");
     bool pair = elect || (argc > 1 && !std::strcmp(argv[1], "+pair"));
     bool early = argc > 1 && !std::strcmp(argv[1], "+ap-early");
-    bool ap = early || (argc > 1 && !std::strcmp(argv[1], "+ap"));
+    bool reinit = argc > 1 && !std::strcmp(argv[1], "+ap-reinit");
+    bool ap = reinit || early || (argc > 1 && !std::strcmp(argv[1], "+ap"));
     unsigned start = early ? 24 : 2200;
     bool atomic = argc > 1 && !std::strcmp(argv[1], "+atomic");
     bool dos = argc == 3 && !std::strcmp(argv[1], "+freedos");
-    const char *file = pair ? "work/reset_pair.bin" : dos ? "work/dos_reset.bin" : atomic ? "work/reset_atomic.bin" : "work/reset.bin";
+    const char *file = warm ? "work/reset_init.bin" : pair ? "work/reset_pair.bin" : dos ? "work/dos_reset.bin" : atomic ? "work/reset_atomic.bin" : "work/reset.bin";
     if (!std::ifstream(file, std::ios::binary).read(rom.data(), rom.size())) return 1;
     const auto success = dos ? std::strtoul(argv[2], nullptr, 16) : 0;
     unsigned write_addr = 0, write_beat = 4, writes = 0;
@@ -31,6 +36,7 @@ int main(int argc, char **argv) {
     bool signalled = false;
     if (pair) {
         peer = std::make_unique<Vp6_chip>("secondary");
+        peer->init_pin = 0;
         peer->elect = elect;
         peer->mp_error = 0;
         peer->tx_status = 0;
@@ -45,6 +51,7 @@ int main(int argc, char **argv) {
     unsigned step = 0, requests = 0, direct = 0;
     t.intr = t.nmi = t.intr_vec = t.snoop = t.invalidate = t.snoop_pa = 0;
     t.apic_id = t.tx_status = t.rr_valid = t.rr_data = t.rx_valid = t.rx_msg = 0;
+    t.init_pin = 0;
     t.elect = elect;
     t.mp_error = 0;
     t.application_processor = ap || elect;
@@ -78,7 +85,17 @@ int main(int argc, char **argv) {
         t.rst_n = c >= 4;
         // INIT, wrong destination, level-triggered message, then a
         // valid edge SIPI. Duplicate vectors must never change the PC.
-        if (ap) {
+        if (warm && init_at) {
+            t.init_pin = pin && c >= init_at && c < init_at + 12;
+            t.rx_valid = !pin && c == init_at;
+            t.rx_msg = (5u << 18) | (1u << 16);
+        }
+        if (reinit && init_at) {
+            t.rx_valid = c == init_at || c == init_at + 64;
+            t.rx_msg = ((c == init_at ? 5u : 6u) << 18) | (1u << 16) | (3u << 8) | 0x82;
+            if (c > init_at + 8 && c < init_at + 64 && (t.halted || t.req || t.nc_v || t.io_v))
+                return 1;
+        } else if (ap) {
             t.rx_valid = c == 10 || c == 14 || c == 18 || c == start ||
                          c == start + 1 || c == start + 16;
             t.rx_msg = ((c == 10 ? 5u : 6u) << 18) | ((c == 18 ? 3u : 1u) << 16) |
@@ -144,7 +161,7 @@ int main(int argc, char **argv) {
         }
         if (ap && t.rst_n) {
             if (t.rx_valid && (t.rx_hit != (c != 14) || t.rx_retry)) return 1;
-            if (t.apic_init != (c == 11)) return 1;
+            if (t.apic_init != (c == 11 || (reinit && init_at && c == init_at + 1))) return 1;
             if (c <= start && (t.nc_v || t.req || t.io_v)) return 1;
         }
         if (t.rst_n && t.nc_v && t.nc_grant) {
@@ -177,6 +194,10 @@ int main(int argc, char **argv) {
                 std::printf("FAIL: reset line %llx\n", (unsigned long long)t.pa << 3);
                 return 1;
             }
+            if (warm && init_at && (t.pa >> 2) == (0xfffffff0u >> 5)) {
+                if (t.init_pin || c <= init_at) return 1;
+                restarted = true;
+            }
             if (t.write_line) {
                 if (!dos || write_beat != 4 || t.pa >= (rom.size() >> 3)) return 1;
                 write_addr = unsigned(t.pa << 3);
@@ -192,7 +213,8 @@ int main(int argc, char **argv) {
             if (++write_beat == 4) ++writes;
         }
         if (ap && t.io_v && t.io_ready) {
-            if (step || !t.io_write || t.io_port != 0x80 || t.io_size || (t.io_wdata & 255) != 0xac) return 1;
+            if (step > (reinit ? 1u : 0u) || !t.io_write || t.io_port != 0x80 || t.io_size ||
+                (t.io_wdata & 255) != 0xac + step) return 1;
             ++step;
         } else if (dos && t.io_v && t.io_ready) {
             if (t.io_write && t.io_port == 0xe9) {
@@ -207,10 +229,13 @@ int main(int argc, char **argv) {
                   ((step == 1 && t.io_write && t.io_wdata == 0x12345678) || (step == 2 && !t.io_write));
             if (!ok) { std::printf("FAIL: I/O %u at port %x\n", step, t.io_port); return 1; }
             ++step;
+            if (warm && step == 2) init_at = c + 40;
         }
-        if (t.halted && ap) {
-            bool ok = direct && step == 1 && t.vector == 0x200;
-            std::printf("%s: AP startup vector 81h at clock %u, EIP %x, %u clocks\n",
+        if (reinit && t.halted && !init_at && step == 1) init_at = c + 2;
+        if (t.halted && ap && !(reinit && init_at && c <= init_at + 8)) {
+            bool ok = direct && step == (reinit ? 2u : 1u) && t.vector == 0x200;
+            if (reinit) std::printf("%s: halted AP restarted on vector 82h after INIT, %u clocks\n", ok ? "PASS" : "FAIL", c);
+            else std::printf("%s: AP startup vector 81h at clock %u, EIP %x, %u clocks\n",
                         ok ? "PASS" : "FAIL", start, t.vector_eip, c);
             return !ok;
         }
@@ -220,13 +245,16 @@ int main(int argc, char **argv) {
                         ok ? "PASS" : "FAIL", requests, writes, t.vector, t.vector_eip, c);
             return !ok;
         }
-        if (t.halted) {
+        if (t.halted && !ap) {
+            if (warm) {
+                std::printf("INIT via %s at %u, reset fetch %u\n", pin ? "pin" : "IPI", init_at, restarted);
+            }
             if (pair) {
                 if (!signalled || messages != 2 || !peer->halted || peer->vector != 0x200) return 1;
                 if (elect) std::puts("PASS: boot election chose APIC ID 8 before APIC ID 3");
                 std::puts("PASS: BSP sent INIT and SIPI, AP 3 signalled and halted");
             }
-            bool ok = releases == (atomic ? 2u : 0u) && !age && direct && requests && step == 4 && t.vector == 0x200;
+            bool ok = (!warm || restarted) && releases == (atomic ? 2u : 0u) && !age && direct && requests && step == 4 && t.vector == 0x200;
             std::printf("%s: reset through protected mode, %u locks, %u transfers, %u line reads, %u direct reads, vector %x EIP %x, %u clocks\n",
                         ok ? "PASS" : "FAIL", releases, step, requests, direct, t.vector, t.vector_eip, c);
             return !ok;

@@ -31,7 +31,7 @@ module p6_chip
     input  logic [35:0] mc_addr,
     input  logic [15:0] mc_code,
     input  logic clk, rst_n,
-    input  logic intr, nmi,
+    input  logic intr, nmi, init_pin,
     input  logic [7:0] intr_vec,
     input  logic ignne_n,
     output logic inta, ferr_n, halted,
@@ -69,15 +69,26 @@ module p6_chip
 
     // A SIPI can arrive before the L2 tag sweep completes. Hold reset
     // an extra clock after it to install the selected CS and hidden base.
-    logic started, page_valid;
+    // INIT reuses the elected role. Wait for the current instruction
+    // and senior stores before resetting the execution pipeline.
+    logic started, page_valid, init_pending, init_done, init_q, warm;
+    always_ff @(posedge clk) begin
+        init_q <= init_pin;
+        if (!rst_n || active) begin init_pending <= 0; warm <= 0; end
+        else if (init_done) begin init_pending <= 0; warm <= 1; end
+        else begin
+            if (started) warm <= 0;
+            if (started && (apic_init || (init_pin && !init_q))) init_pending <= 1;
+        end
+    end
     logic [7:0] start_page;
     always_ff @(posedge clk) begin
-        if (!rst_n || active) begin
+        if (!rst_n || active || init_done) begin
             started <= 0;
             page_valid <= 0;
             start_page <= 0;
         end else begin
-            if (bsp || page_valid) started <= 1;
+            if ((bsp || page_valid) && !init_pin) started <= 1;
             if (!bsp && !page_valid && rx_hit && !rx_retry &&
                 rx_msg.mode == 3'b110 && !rx_msg.trig) begin
                 start_page <= rx_msg.vector;
@@ -115,7 +126,7 @@ module p6_chip
     logic bsn_v, bsn_inv, bsn_ready, bsr_v, bsr_hit, bsr_hitm;
 
     /* verilator lint_off PINCONNECTEMPTY */
-    p6_core #(.POWER_ON(1)) core (.*, .apic_rst_n(rst_n && !active),
+    p6_core #(.POWER_ON(1)) core (.*, .warm(warm && rst_n && !started), .apic_rst_n(rst_n && !active),
         .tx_valid(local_tx), .tx_msg(local_msg), .tx_ready(tx_ready && !active),
         .rx_valid(rx_valid && !active), .rx_hit(local_hit), .rx_retry(local_retry),
         .rst_n(rst_n && ready && started), .rst_eip(bsp ? 32'hfff0 : 32'd0), .sn_hit());

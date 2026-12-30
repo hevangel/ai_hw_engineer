@@ -38,14 +38,14 @@ The package booted FreeDOS and returned to FreeCOM after VER in 5,876,881 clocks
 1. Test simultaneous selector faults and mixed memory types under snoops and page faults.
 2. Verify x87 rounding, unmasked responses and latency against hardware. FXCH takes a sequencer clock.
 3. External pin timing, error signaling and interrupt acknowledge.
-4. INIT of a running core, hardware error sources for machine check and remaining PMU events.
+4. INIT under simultaneous bus and interrupt traffic, hardware error sources for machine check and remaining PMU events.
 5. Extend transition proofs to interactions across the engine. Repeat speed comparisons, exercise more DOS software and run final synthesis.
 
 Open points in what exists:
 
 - The longest path measured inside a unit is in `p6_mob`, 113 gates (96 before the walker's port, reason not understood), then `p6_fetch` 83 and `p6_rat` 78. Paths between units have never been measured,
   for example result bus, wake-up and selection.
-- SORT and VM are slower than on the K5 in clocks (0.83 and 0.68), because they mispredict much and the pipeline is long.
+- SORT and VM are slower than on the K5 in clocks (0.82 and 0.67), because they mispredict much and the pipeline is long.
 - The alias table is reset when a mispredicted branch retires, as in the P6. The directed loop loses 13 clocks per misprediction; the minimum is 9.
 - Check the write fault code for read-modify-write operations on original hardware (P20).
   Exercise competing bus agents during locked operations and measure the cost of global exclusion on WB lines.

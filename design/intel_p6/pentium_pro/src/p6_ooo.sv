@@ -3,7 +3,7 @@
 module p6_ooo
     import p6_pkg::*;
 #(parameter int ROB_N = 40, parameter int RS_N = 20, parameter bit INORDER = 0, parameter bit POWER_ON = 0) (
-    input  logic          clk, rst_n,
+    input  logic          clk, rst_n, warm,
     input  logic [ROB_N-1:0] code_store,        // store data tags that may modify fetched code
     input  uop_t [2:0]    q,
     input  logic [1:0]    q_n,

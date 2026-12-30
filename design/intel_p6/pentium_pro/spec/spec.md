@@ -470,8 +470,24 @@ APIC data reads wait for the ROB head and older stores. Writes come from
 retired stores. Neither allocates cache lines. Program aligned dword
 register accesses. The timer prescaler counts core clocks. Until software
 enables the APIC through SVR, the external pins deliver INTR and NMI
-directly. INIT and SMI requests are exported to the package. Reinitializing an already running core on INIT and
-system management mode remain open.
+directly. The APIC exposes INIT and SMI messages at the package.
+System management mode remains open.
+
+### INIT on a running processor
+
+The package accepts an INIT IPI or a rising edge on the active-high
+`init_pin` input. Tie the pin low if unused. The processor waits for a
+system sequence or locked instruction to finish, then uses the interrupt
+boundary logic to cancel younger work. Fetch and rename stop while older
+stores, the write-combining buffer and instruction fill drain. A target
+that indefinitely withholds a grant can also delay INIT.
+
+The pipeline, BTB, TLBs, integer registers and segment state reset. CR0
+retains CD and NW and sets ET. The MSRs, x87 state and cache arrays stay
+live. This follows the INIT description in V3 8.1 for cache retention,
+where table 8-1 instead lists invalid caches. The BSP restarts at the
+reset vector after the pin is released. An AP waits for a fresh SIPI.
+Neither repeats the boot election.
 
 ### Memory types and physical access
 

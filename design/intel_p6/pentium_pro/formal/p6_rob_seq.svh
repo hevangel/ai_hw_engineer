@@ -1,3 +1,4 @@
+`ifndef CHECK_INIT
 // Recovery discards every slot even with simultaneous writeback.
 // Retirement moves the head modulo the physical size of the ROB.
 logic was_clear, was_reset;
@@ -17,3 +18,22 @@ always_comb begin
         assert (7'(head) + (head < old_head ? 7'(ROB_N) : 7'd0) == 7'(old_head) + 7'(retired));
     end
 end
+
+`else
+// Dedicated reset proof with arbitrary prior architectural state.
+logic was_warm;
+logic [7:0][DW-1:0] old_fp;
+logic [10:0] old_fsw;
+always_ff @(posedge clk) begin
+    was_warm <= warm;
+    old_fp <= rrf[23:16];
+    old_fsw <= fsw;
+end
+always_comb begin
+    assert (head == 0 && cnt == 0 && bnd);
+    assert (rrf[23:16] == (was_warm ? old_fp : '0));
+    assert (fsw == (was_warm ? old_fsw : '0));
+    assert (rrf[1:0] == 0 && rrf[7:3] == 0);
+    assert (rrf[2] == (POWER_ON ? DW'(32'h617) : '0));
+end
+`endif

@@ -76,7 +76,8 @@ module p6_sys
     // Registers, only written while nothing is in the engine
     /* verilator lint_off UNUSEDSIGNAL */
     input  logic [31:0]   eax, ecx, edx, esi, edi, ebx, ebp,
-    input logic bsp,
+    input logic bsp, warm,
+    output logic init_safe,
     input decode_events_t decoded,
     input logic baclear, resource_stall, partial_stall, branch_miss, taken_miss,
     input logic [1:0] insns, uops, branches,
@@ -223,7 +224,7 @@ module p6_sys
     logic mc_pending, mc_shutdown, mc_take, received_irq;
     assign cache_disabled = cr0[30];
     p6_msr #(.POWER_ON(POWER_ON)) u_msr (.mtrr, .apic_en, .apic_page, .pmi, .mc_valid, .mc_uc, .mc_pcc, .mc_bank, .mc_addr, .mc_code, .clk, .mce(cr4[6]),
-        .mc_pending, .mc_shutdown, .mc_take, .rst_n, .halted(st == HALT), .execute(st == START && !hw), .op(rcode),
+        .mc_pending, .mc_shutdown, .mc_take, .rst_n(rst_n || warm), .halted(st == HALT || warm), .execute(st == START && !hw), .op(rcode),
         .eax, .ecx, .edx, .cpl, .tsd(cr4[2]), .pce(cr4[8]), .insns, .uops, .branches,
         .bsp, .decoded, .baclear, .resource_stall, .partial_stall, .branch_miss, .taken_miss, .branch_taken,
         .masked(!ifl), .pending(intr), .received_irq,
@@ -482,6 +483,7 @@ module p6_sys
     endcase
 
     assign busy = st != IDLE;
+    assign init_safe = st inside {IDLE, HALT, SHUT};
     assign stop = st == SHUT;
     assign go = st == DONE;
     assign check_alignment = cr0[18] && eflh[4] && cpl == 3;
@@ -566,7 +568,7 @@ module p6_sys
         if (math_done) begin
             fip <= cr0[0] ? reip : reip + base[1]; fcs <= sel[1]; fop <= {6'b001111, rcode[4:0]};
         end
-        if (!rst_n || fsw_init) begin fip <= 0; fdp <= 0; fop <= 0; fcs <= 0; fds <= 0; end
+        if ((!rst_n && !warm) || fsw_init) begin fip <= 0; fdp <= 0; fop <= 0; fcs <= 0; fds <= 0; end
     end
     assign fpwe = math_we || (st == FREGH && fload);
     assign fpd = math_we ? math_value : {mrd[15:0], flo};
@@ -1432,8 +1434,8 @@ module p6_sys
         if (!rst_n) begin
             descriptor_lock <= 0; data_pending <= 0; data_partial <= 0;
             dr <= 0; dr6 <= 32'hffff0ff0; dr7 <= 32'h400;
-            step_before <= 0; step_pending <= 0; fcw <= rst_sys.fcw; st <= IDLE; dlv <= 0; swi <= 0; hw <= 0; nmi_q <= 0; nmi_pend <= 0; nmi_blk <= 0; sti_shadow <= 0; cr2 <= 0; pf_err <= 0;
-            cr0 <= POWER_ON ? 32'h60000010 : {26'b0, rst_sys.ne, 5'h10} | {28'b0, rst_sys.ts, rst_sys.em, rst_sys.mp, rst_sys.pe} | {rst_sys.pg, 14'b0, rst_sys.wp, 16'b0};
+            step_before <= 0; step_pending <= 0; fcw <= warm ? fcw : rst_sys.fcw; st <= IDLE; dlv <= 0; swi <= 0; hw <= 0; nmi_q <= 0; nmi_pend <= 0; nmi_blk <= 0; sti_shadow <= 0; cr2 <= 0; pf_err <= 0;
+            cr0 <= warm ? {1'b0, cr0[30:29], 29'h10} : POWER_ON ? 32'h60000010 : {26'b0, rst_sys.ne, 5'h10} | {28'b0, rst_sys.ts, rst_sys.em, rst_sys.mp, rst_sys.pe} | {rst_sys.pg, 14'b0, rst_sys.wp, 16'b0};
             cr4 <= {24'b0, rst_sys.pge, 1'b0, rst_sys.pae, rst_sys.pse, 3'b0, rst_sys.vme};
             cr3 <= rst_sys.cr3; base <= rst_sys.base; cs32 <= rst_sys.cs32; ss32 <= rst_sys.ss32;
             eflh <= rst_sys.efl[31:14]; iopl <= rst_sys.efl[13:12]; ifl <= rst_sys.efl[9]; tf <= rst_sys.efl[8];

@@ -52,3 +52,13 @@ set of completed senders and the final broadcast. The assertions require
 the matching BSP role, pending requests, receiver acknowledgements,
 simultaneous completion and sticky shutdown on failure. This is a bounded
 safety check. It makes no progress guarantee for a stalled arbiter.
+
+## INIT register retention
+
+`bash scripts/prove_init.sh` runs a separate two-sample check of the
+power-on ROB configuration with reset asserted. It leaves the initial
+register contents and the type of reset unconstrained. Both cases must
+reset the integer state, issue the EDX signature and empty the ROB.
+Hardware reset clears the x87 operands and status. INIT preserves them.
+The script restricts optimization to combinational logic so that tying
+reset active cannot erase the arbitrary state before the first edge.

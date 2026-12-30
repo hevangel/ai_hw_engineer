@@ -28,7 +28,9 @@ A two-package test lets the bootstrap processor send INIT and a startup
 IPI to AP 3 through the local APIC, then waits for its I/O signal.
 The bench tests both external roles and dynamic election over the APIC
 message interface. Tie `elect`, `application_processor` and `mp_error` low
-for a single processor. The tests require
+for a single processor. Tie `init_pin` low when unused. The INIT tests
+restart a protected-mode loop from the pin and an IPI, then restart a
+halted secondary processor on a different page. The tests require
 GNU as and ld with i386 support and Verilator.
 
 To exercise the original FreeDOS 1.3 boot sector, run these commands here

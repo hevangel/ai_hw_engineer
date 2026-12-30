@@ -18,7 +18,8 @@ module p6_core
     output logic [255:0] nc_wdata,
     input  logic nc_grant,
     input  logic [255:0] nc_rdata,
-    input  logic bsp, apic_rst_n,
+    input  logic bsp, apic_rst_n, warm, init_pin, init_pending,
+    output logic init_done,
     input  logic [3:0] apic_id,
     output logic tx_valid, rx_hit, rx_retry, rx_focus, apic_smi, apic_init,
     output apic_msg_t tx_msg,
@@ -101,6 +102,7 @@ module p6_core
     logic resource_stall, partial_stall, branch_miss, taken_miss;
     logic branch_taken, rep_exit;
     logic hold, shadow, at_boundary, retired, halted_if0;
+    logic init_safe, draining, boundary;
     logic stopped; logic [31:0] stop_vec, stop_eip;
     assign halted = stopped || halted_if0;
     assign vector = halted_if0 ? 32'h200 : stop_vec;
@@ -182,14 +184,14 @@ module p6_core
                     direct_fetch && nc_grant && !direct_walk && !direct_load && !direct_store;
     assign ic_d = code_type == MT_WB ? cached_code : nc_rdata[{ic_pa[4], 7'b0} +: 128];
     insn_t [2:0] x; logic [1:0] x_n, x_room;
-    p6_fetch #(.BP(BP)) u_fetch (.clk, .rst_n, .d32(sys.cs32), .go(go || dgo), .go_la(go ? go_la : dgo_la), .stop(fault || at_boundary || stopped || (sbusy && !sgo)),
+    p6_fetch #(.BP(BP)) u_fetch (.clk, .rst_n, .d32(sys.cs32), .go(go || dgo), .go_la(go ? go_la : dgo_la), .stop(draining || fault || at_boundary || stopped || (sbusy && !sgo)),
         .bp_req, .bp_use, .bp_la, .bp_hit, .bp_off, .bp_tgt, .bp_known, .bp_rsp, .bp_rsp_b,
         .t_v(it_v), .t_la(it_la), .t_hit(it_hit), .t_fault(it_fault), .t_pa(it_pa), .t_attr(i_attr), .ic_attr, .ic_accept, .ic_v, .ic_pa, .ic_hit, .ic_d, .x, .x_n, .x_room, .empty(fetch_empty));
-    p6_icache u_icache (.clk, .rst_n, .cache_req, .code_empty, .v(ic_v && !fetch_wait && code_type == MT_WB), .pa(ic_pa), .hit(cache_hit), .d(cached_code), .rq_v(irq_v), .rq_pa(irq_pa), .rq_ready(irq_ready),
+    p6_icache u_icache (.clk, .rst_n(rst_n || warm), .cache_req, .code_empty, .v(ic_v && !fetch_wait && code_type == MT_WB), .pa(ic_pa), .hit(cache_hit), .d(cached_code), .rq_v(irq_v), .rq_pa(irq_pa), .rq_ready(irq_ready),
         .rs_v(irs_v), .rs_chunk(irs_chunk), .rs_d(irs_d), .inv((sn_v && sn_inv) || iinv_v), .inv_pa(iinv_v ? iinv_pa : sn_pa));
 
     uop_t [2:0] q; logic [1:0] q_n, q_pop;
-    p6_front #(.DECODERS(DECODERS)) u_front (.decoded, .clk, .rst_n, .sys, .x, .x_n, .x_room, .go(go || fault || at_boundary || stopped || sbusy), .go_df, .go_fps, .dgo, .dgo_la, .dgo_rsp,
+    p6_front #(.DECODERS(DECODERS)) u_front (.decoded, .clk, .rst_n, .sys, .x, .x_n, .x_room, .go(draining || go || fault || at_boundary || stopped || sbusy), .go_df, .go_fps, .dgo, .dgo_la, .dgo_rsp,
         .q, .q_n, .q_pop, .empty(front_empty));
 
     // Engine
@@ -201,18 +203,22 @@ module p6_core
     lock_state_t lock_state;
     logic [1:0] admit;
     logic descriptor_lock;
+    // At a precise boundary, cancel younger work using the normal
+    // interrupt clear. Never split a locked or multi-line instruction.
+    assign draining = init_pending && init_safe && boundary && lock_state == NORMAL;
+    assign init_done = draining && empty && sb_empty && !cw_v && !nc_v && code_empty;
     assign lock_req = descriptor_lock || lock_state != NORMAL;
     always_comb begin
         admit = 0;
         for (int i = 0; i < 3; i++) if (2'(i) < q_n && admit == 2'(i)) begin
-            if (lock_state == NORMAL && !q[i].locked) admit = 2'(i+1);
+            if (!draining && lock_state == NORMAL && !q[i].locked) admit = 2'(i+1);
             if (lock_state == EXCLUSIVE && q[i].locked &&
                 (i == 0 || !q[i].first)) admit = 2'(i+1);
         end
     end
     always_ff @(posedge clk) begin
         case (lock_state)
-            NORMAL: if (q_n != 0 && q[0].locked && empty && sb_empty && !sbusy && !clear && !go)
+            NORMAL: if (!draining && q_n != 0 && q[0].locked && empty && sb_empty && !sbusy && !clear && !go)
                         lock_state <= ACQUIRE;
             ACQUIRE: if (lock_grant) lock_state <= EXCLUSIVE;
             EXCLUSIVE: for (int i = 0; i < 3; i++)
@@ -225,8 +231,8 @@ module p6_core
     logic [4:0] ready, lb_room, sb_room; iss_t [4:0] iss; tag_t tail, head, restart_tag, nuke_tag;
     logic [1:0] fin_v, fin_fault; tag_t [1:0] fin_tag;
     logic [2:0] rt_v; tag_t [2:0] rt_tag; uop_t [2:0] rt_u;
-    p6_ooo #(.ROB_N(ROB_N), .RS_N(RS_N), .INORDER(INORDER), .POWER_ON(POWER_ON)) u_ooo (.resource_stall, .partial_stall, .branch_miss, .taken_miss, .clk, .rst_n, .code_store, .q, .q_n(admit), .q_pop, .lb_room, .sb_room, .tail, .ready, .iss, .wb,
-        .fin_v, .fin_tag, .fin_fault, .hold, .shadow, .head_eip, .branch_taken, .rep_exit, .branch_target, .at_boundary, .int_take(at_boundary), .rt_v, .rt_tag, .rt_u, .nuke, .nuke_tag, .refetch, .boundary(), .restart, .clear, .fault, .flush, .restart_tag, .head, .empty,
+    p6_ooo #(.ROB_N(ROB_N), .RS_N(RS_N), .INORDER(INORDER), .POWER_ON(POWER_ON)) u_ooo (.warm, .resource_stall, .partial_stall, .branch_miss, .taken_miss, .clk, .rst_n, .code_store, .q, .q_n(admit), .q_pop, .lb_room, .sb_room, .tail, .ready, .iss, .wb,
+        .fin_v, .fin_tag, .fin_fault, .hold(hold || draining), .shadow, .head_eip, .branch_taken, .rep_exit, .branch_target, .at_boundary, .int_take(at_boundary), .rt_v, .rt_tag, .rt_u, .nuke, .nuke_tag, .refetch, .boundary, .restart, .clear, .fault, .flush, .restart_tag, .head, .empty,
         .fp_abort, .ignne_n, .fp_ne(sys.ne), .fp_mask(sys.fcw[5:0]), .fsw_clex, .fsw_init, .fsw, .sy_fsel(fsel), .sy_fpwe(fpwe), .sy_fpd(fpd), .sy_frd(frd), .fsw_we, .fsw_d, .sy_we(swe), .sy_w16(sw16), .sy_t1(st1), .sy_r(sreg_r), .sy_d(sreg_d), .sy_fwe(sfl), .sy_f(sfl_d), .sy_eax, .sy_ecx, .sy_edx, .sy_esi, .sy_edi, .sy_ebx, .sy_ebp, .sy_esp(sesp), .sy_t0(st0), .sy_af(saf));
     p6_port0 #(.ROB_N(ROB_N)) u_p0 (.clk, .rst_n, .ready(ready[0]), .iss(iss[0]), .wb(wb[0]), .head, .restart, .clear, .restart_tag, .fcw(sys.fcw));
     p6_port1 u_p1 (.cs_limit(sys.limit[1]), .clk, .rst_n, .ready(ready[1]), .iss(iss[1]), .wb(wb[1]), .target(jtgt), .br(jv), .bu(ju));
@@ -340,14 +346,14 @@ module p6_core
     assign local_irq = apic_en && sw_enabled && apic_intr && !extint;
     assign apic_ack = cpu_ack && local_irq;
     assign inta = cpu_ack && !local_irq;
-    p6_apic lapic (.clk, .rst_n(apic_rst_n && apic_en), .pmi, .sw_enabled, .init(1'b0), .id_pins(apic_id),
+    p6_apic lapic (.clk, .rst_n(apic_rst_n && apic_en), .pmi, .sw_enabled, .init(init_pin), .id_pins(apic_id),
         .req(apic_req), .we(apic_write), .dword(apic_dword), .addr(apic_addr),
         .wdata(apic_wdata), .rdata(apic_rdata), .ready(apic_ready), .lint0(intr), .lint1(nmi),
         .intr(apic_intr), .extint, .vector(apic_vec), .ack(apic_ack), .nmi(apic_nmi),
         .smi(apic_smi), .init_out(apic_init), .tx_valid, .tx_msg, .tx_ready, .tx_status,
         .rr_valid, .rr_data, .rx_valid, .rx_msg, .rx_hit, .rx_retry, .rx_focus, .apr, .rx_rdata);
     p6_mob #(.ROB_N(ROB_N), .MSHR(MSHR), .FORWARD(FORWARD)) u_mob (.data_type, .direct_load, .direct_store, .direct_ack, .direct_inv(nc_grant && nc_write), .direct_inv_pa(nc_pa), .direct_data(nc_rdata),
-        .direct_pa, .direct_mask, .direct_wdata, .direct_type, .clk, .rst_n, .apic_en, .apic_ready, .apic_page, .apic_req, .apic_write, .apic_dword, .apic_addr, .apic_wdata, .apic_rdata, .cache_req, .cache_wb, .data_empty, .fetch_v(ic_v), .fetch_reset(refetch || sgo), .fetch_line(ic_pa[35:5]), .fetch_wait, .code_store, .al_u(q), .al_n(q_pop), .tail, .lb_room, .sb_room,
+        .direct_pa, .direct_mask, .direct_wdata, .direct_type, .clk, .rst_n(rst_n || warm), .apic_en, .apic_ready, .apic_page, .apic_req, .apic_write, .apic_dword, .apic_addr, .apic_wdata, .apic_rdata, .cache_req, .cache_wb, .data_empty, .fetch_v(ic_v), .fetch_reset(refetch || sgo), .fetch_line(ic_pa[35:5]), .fetch_wait, .code_store, .al_u(q), .al_n(q_pop), .tail, .lb_room, .sb_room,
         .ld_ready(ready[2]), .sta_ready(ready[3]), .ld_v(e2.v), .ld_tag(e2.tag), .ld_la(agu(e2)), .sta_v(e3.v), .sta_tag(e3.tag), .sta_la(agu(e3)),
         .std_v(e4.v), .std_tag(e4.tag), .std_d(e4.b[63:0]), .t_rmw, .t_v, .t_la, .t_hit, .t_fault,
         .t_pa, .t_wake, .unaligned, .seg_bad, .t_old, .w_v(cw_v && !direct_walk), .w_pa(cw_pa), .w_hi, .w_set(cw_set), .w_exp, .w_ack(walk_cached_ack), .w_d(cached_walk),
@@ -409,10 +415,10 @@ module p6_core
     logic kind_sy;                               // p6_sys takes it
     assign kind_sy = fault && (sys.pe || !sys.cs32 || (code[9:8] == 2'b01 && code[7:0] != 0));
     p6_sys #(.POWER_ON(POWER_ON)) u_sys (
-        .bsp, .decoded, .baclear(dgo), .resource_stall, .partial_stall, .branch_miss, .taken_miss,
+        .bsp, .warm, .init_safe, .decoded, .baclear(dgo), .resource_stall, .partial_stall, .branch_miss, .taken_miss,
         .mtrr, .cache_disabled, .check_alignment, .mc_valid, .mc_uc, .mc_pcc, .mc_bank, .mc_addr, .mc_code, .clk, .rst_n, .cache_req, .cache_wb, .cache_done, .rst_sys, .sys, .apic_en, .apic_page, .pmi,
         .intr(apic_en && sw_enabled ? extint || apic_intr : intr), .intr_vec(local_irq ? apic_vec : intr_vec),
-        .nmi(apic_en && sw_enabled ? apic_nmi : nmi), .inta(cpu_ack), .hold, .head_eip, .branch_taken, .branch_target, .dr, .data_ctrl, .data_enabled, .data_match, .io_v, .io_write, .io_port, .io_size, .io_wdata, .io_ready, .io_rdata, .port_imm(rt_u[0].imm[17:10]), .take(at_boundary), .retired, .rep_more, .shadow, .halted_if0, .fault, .code, .f_err(ferr), .f_cr2(fcr2), .eip(rt_u[0].eip), .next(rt_u[0].next), .dst(rt_u[0].d.r), .oseg(rt_u[0].seg), .osz(rt_u[0].d.sz), .t1(st1), .reg_w16(sw16),
+        .nmi(apic_en && sw_enabled ? apic_nmi : nmi), .inta(cpu_ack), .hold, .head_eip, .branch_taken, .branch_target, .dr, .data_ctrl, .data_enabled, .data_match, .io_v, .io_write, .io_port, .io_size, .io_wdata, .io_ready, .io_rdata, .port_imm(rt_u[0].imm[17:10]), .take(at_boundary && !draining), .retired, .rep_more, .shadow, .halted_if0, .fault, .code, .f_err(ferr), .f_cr2(fcr2), .eip(rt_u[0].eip), .next(rt_u[0].next), .dst(rt_u[0].d.r), .oseg(rt_u[0].seg), .osz(rt_u[0].d.sz), .t1(st1), .reg_w16(sw16),
         .sb_empty, .fp_ip_we, .fp_dp_we, .fp_ip, .fp_dp, .fp_op, .fp_seg, .fsw, .fps, .a16(rt_u[0].a16), .fsel, .fpwe, .fpd, .frd, .fsw_we, .fsw_d, .fps_we, .fps_top, .fps_empty, .fsw_clex, .fsw_init, .df, .eax(sy_eax), .ecx(sy_ecx), .edx(sy_edx), .esi(sy_esi), .edi(sy_edi), .ebx(sy_ebx), .ebp(sy_ebp), .insns, .uops, .branches, .esp(sesp), .t0(st0), .af(saf), .reg_we(swe), .reg_r(sreg_r), .reg_d(sreg_d), .fl_we(sfl), .fl(sfl_d), .df_d(sdf),
         .descriptor_lock, .lock_grant, .busy(sbusy), .m_v(sm_v), .m_wr(sm_wr), .m_sup(sm_sup), .m_la(sm_la), .m_hit(sm_wr ? mm_hit[1] : mm_hit[0]),
         .m_fault(sm_wr ? mm_fault[1] : mm_fault[0]), .m_pa(sm_wr ? t_pa[1] : t_pa[0]), .m_cr2(d_cr2), .m_err(d_err), .forget(sabort),
@@ -437,7 +443,7 @@ module p6_core
         for (int i = 0; i < 3; i++) if (rt_v[i] && rt_u[i].last) fps <= rt_u[i].fps;
         if (fsw_init) begin fps.top <= 0; fps.empty <= 8'hff; end
         if (fps_we) begin fps.top <= fps_top; fps.empty <= fps_empty; end
-        if (!rst_n) fps <= FPS_RESET;
+        if (!rst_n && !warm) fps <= FPS_RESET;
         // Without protected mode every exception stops the core
         if (fault && !kind_sy) begin
             stopped <= 1; stop_eip <= rt_u[0].eip;
