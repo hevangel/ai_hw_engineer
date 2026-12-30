@@ -624,7 +624,7 @@ Each gets an `ASSUMPTION:` comment where it is built.
 | A43 | Stores other than WC are seen in program order | The x86 rule for processors. OPT is silent about the write buffers' part in it |
 | A44 | Uncached reads ask only for the bytes of the load | Devices may react to reads. OPT table 10 is about writes |
 | A45 | MOVNTQ in UC, CD and WP memory follows the memory type | EXT says only "no write allocate" |
-| A46 | L2: one buffer for lines that leave, one miss per set, LRU | Not published. Timing only |
+| A46 | L2: one buffer for lines that leave, one miss per set, LRU among what L1 asks for; a line goes to L1 as a whole; requests take turns | Not published. Timing only: a hit is slower than the 11 clocks that MPR (2 August 1999) lists |
 | A47 | Check bits of the L2 are a Hsiao code of our own | Neither the code nor the pins are published. Only the RAMs see it |
 | A48 | Uncached code is read by whole lines | P6 behaves alike for prefetched code; OPT is silent. A device never holds code that reacts to reads |
 | A49 | No forwarding in UC, CD, WC and WP memory | There the memory, not the store, decides what a load gets |

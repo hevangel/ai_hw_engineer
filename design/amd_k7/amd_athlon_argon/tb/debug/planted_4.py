@@ -7,7 +7,7 @@ planted_2.FAULTS = [
     # The first ones were mistakes of this step, found by the tests or proofs that are named
     ("k7_ls2", "return !q[i].senior && !permitted(i) && killed", "return !q[i].senior && killed", "flat"),
     ("k7_ls2", "stop = w_fail || failed;", "stop = 1'b0;", "flat"),
-    ("k7_ls2", " && (q[ti].pv || !split(q[ti].a));", ";", "paging"),
+    ("k7_ls2", " && (q[ti].pv || !split(q[ti].a));", ";", "sizes"),
     ("k7_tlb", " & (flush ? far_g[at] : 4'hf)", "", "prove tlb-2"),
     ("k7_align2", " || (op_pfx && in.npfx != 4'd14)", "", "rules"),
     # LS1, LS2
@@ -40,7 +40,7 @@ planted_2.FAULTS = [
     ("k7_miss", "== M_FILL)) m[rq_id[p]].col <= rq_col[p];", "== M_FILL)) ;", "aliases"),
     ("k7_miss", "(rq_move[p] ? left : left & (left - 6'd1)) != '0", "left != '0", "aliases"),
     ("k7_lsu", "&& first_v && first_i == w[n].i))) used = 2'b11;", "&& 1'b0))) used = 2'b11;", "aliases"),
-    ("k7_ls2", "|| cs_wait || dispute;", "|| cs_wait;", "aliases"),
+    ("k7_ls2", "|| cs_wait || dispute ||", "|| cs_wait ||", "aliases"),
     ("k7_lsu", "p <= p_n;", "p <= p_n[1].v && p_n[0].v ? {p_n[0], p_n[1]} : p_n;", "aliases"),
     ("k7_icu", "if (h[k].sync) begin", "if (1'b0) begin", "code"),
     ("k7_icu", "trap_exc = X_SYNC; trap_eip = after(hw, 2'(k)); go = 1'b0;", "trap_exc = X_SYNC; trap_eip = after(hw, 2'(k));", "prove k7_icu-0"),

@@ -5,7 +5,7 @@ import planted_2
 planted_2.FAULTS = [
     ("k7_pkg", "package k7_pkg;", "package k7_pkg;", "registers page combine commands check timing sizes types small"),     # unchanged
     # The first ones were mistakes of this step, found by the tests that are named
-    ("k7_unc", "(st == REMOVE && m.t != T_UC) || was;", "st == REMOVE || was;", "types"),
+    ("k7_unc", "(st == REMOVE && m.t != T_UC) || was;", "st == REMOVE || was;", "sizes"),
     ("k7_miss", "i = c_last + 3'(k);", "i = 3'(k - 1);", "small"),
     ("k7_fetch", "drop <= m[jk].stale || flush;", "drop <= flush;", "sizes"),
     ("k7_fetch", "job <= J_REDO; jfirst <= 1'b0; jtail <= 1'b1;", "", "types"),
@@ -27,8 +27,8 @@ planted_2.FAULTS = [
     ("k7_wcb", "(h.k != B_WT || merged)", "1'b1", "types"),
     ("k7_wcb", "if (h_v[i] && b[i].k != B_WC) strict = 1'b1;", "", "types"),
     # Uncached accesses
-    ("k7_unc", "(strict ? wb_empty : !held)", "!held", "types"),
-    ("k7_unc", "if (!ls_a.load) part <= ls_a.half;", "", "types"),
+    ("k7_unc", "(strict ? wb_empty : !held)", "(!held)", "types"),
+    ("k7_unc", "if (!ls_a.load) part <= ls_a.half;", "", "sizes"),
     ("k7_ls2", "(old_v && old == q[at[i]].a.tag && !stores)", "old_v", "types"),
     ("k7_ls2", "s.mem[0].t inside {T_WB, T_WT} &&", "", "timing"),
     ("k7_lsu", "a_mem[n].t = T_WC;", "", "types"),

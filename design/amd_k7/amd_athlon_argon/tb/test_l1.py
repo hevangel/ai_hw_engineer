@@ -1190,10 +1190,41 @@ def test_sizes(rng, count):
             r = run(code + UD, modes, zero=[0x400], change=clean, end=6)[2]
             assert r.traps == [(6, 0x40000 + len(code) - 6, 0x400000, 2)], "an entry that has gone: %s" % r.traps
 
+    # A store across two pages, and the second one is not there: the first one must not become dirty
+    def half(p):
+        for lin, off in ((0x400000, D), (0x401000, P)):
+            word = (lin | P | W | U | A | D).to_bytes(4, "little")
+            i = next(i for i, (a, b) in enumerate(p.memory) if word in b)
+            a, b = p.memory[i]
+            at = b.index(word)
+            p.memory[i] = (a, b[:at] + (lin | (P | W | U | A | D) & ~off).to_bytes(4, "little") + b[at + 4:])
+    for modes in (PG, PG | PAE):
+        for before in ([], [0x400000]):                     # the first page is in the TLB, or not
+            for insn in (b"\x89\x05", b"\x01\x05"):
+                code = loads(before) + insn + (0x400FFE).to_bytes(4, "little")
+                r = run(code + UD, modes, zero=[0x400], change=half, end=6)[2]
+                assert r.traps[0][:3] == (6, 0x40000 + len(code) - 6, 0x401000) and not any(x[1] & (D | D << 32) for x in r.bits), (
+                    "the first page is dirty", modes, before, r.traps, r.bits)
+
     # A line is kept out of the caches for a MOVNTQ, and loads behind it want the line: the store has to get a port (A31)
     for n in range(1, 20):
         for split in (0, 1):
             run(b"\xbb" + (0x210000 - 4 * split).to_bytes(4, "little") + b"\x0f\xe7\x03" + b"\x8b\x43\x20" * n + UD, zero=[0x20F, 0x210])
+
+    # The lines of a MOVNTQ are changed in the caches. They have to go to memory first, both of them, also if a UC access has just
+    # been there. The bench compares memory with the stores in their order
+    for split in (0, 1):
+        for uc in (b"", b"\x89\x0d", b"\x8b\x15"):          # MOV [220000h], ECX; MOV EDX, [220000h]
+            for wait in range(8):
+                p = Program(M32 | CALM, 0x40000, 1 + wait)
+                p.types.update({0x200: 0x220000, 0x201: 0xFFFFFF000 | 0x800})
+                code = b"\xb9\x11\x22\x33\x44\xbb" + (0x210000 - 4 * split).to_bytes(4, "little")
+                code += b"\x89\x4b\x08\x89\x4b\xf8\x89\x0b\x89\x4b\x04" + b"\x0f\x6f\x05" + (0x210100).to_bytes(4, "little")      # stores around it, MM0
+                code += b"\x40" * 9 * wait + (uc + (0x220000).to_bytes(4, "little") if uc else b"") + b"\x0f\xe7\x03\x8b\x43\x04\x8b\x53\x08"
+                p.memory, p.zero = [(0x40000, code + UD)], [0x20F, 0x210, 0x220]
+                r = simulate([p])[0]
+                assert r.error is None and r.traps[-1][0] == 1, ("MOVNTQ to changed lines", split, uc, wait, r.error)
+                cases += 1
 
     # A large page of two memory types has entries for 4 KB. INVLPG for one of its addresses has to remove them all
     def mixed(p):

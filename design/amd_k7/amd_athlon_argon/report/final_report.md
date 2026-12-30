@@ -1,11 +1,11 @@
 # Verification report: AMD Athlon Model 1
 
-Interim report of 28 December 2026, for steps 1 to 3 of the [plan](../plans/implementation_plan.md): the decoders, from a
-window of 16 bytes with predecode bits to lines of three MacroOps (specification section 7), and the integer core that
-executes these lines out of order (section 8).
+Interim report of 30 December 2026, for steps 1 to 5 of the [plan](../plans/implementation_plan.md): the decoders, from a
+window of 16 bytes with predecode bits to lines of three MacroOps (specification section 7), the integer core that
+executes these lines out of order (section 8), and loads and stores with caches, translation, memory types and L2 (section 9).
 
 Commands, from the design folder: `scripts/run_all.sh` (lint, proofs, simulation, synthesis), and
-`python3 tb/debug/planted_2.py` and `planted_3.py` for the planted faults. `SEED` and `COUNT` change the random programs.
+`python3 tb/debug/planted_2.py` to `planted_5.py` for the planted faults. `SEED` and `COUNT` change the random programs.
 
 # Step 2: decoders
 
@@ -217,3 +217,87 @@ of the TLBs behind the end of a comparison.
 - There is no prediction: every taken branch costs a restart, so the fetch is mostly late. Step 10.
 - The limits in A29 to A38 (when stores go first, how LS2 frees places, where a second try begins) are our choices. They change timing only.
 - That the oldest access never waits forever (A38) is tested, not proved.
+
+# Step 5: memory types, write buffers and L2
+
+`k7_mem`: `k7_l1` of step 4 with the type registers (`k7_mtrr`), four write buffers of 64 bytes (`k7_wcb`), a unit for uncached
+accesses (`k7_unc`), and the L2 with tags on the die and data in simulated RAMs behind `k7_l2ram`, at 1/2, 2/5, 1/3 or 2/3 of the
+core clock and with check bits (`k7_ecc`). The memory of the bench now takes and gives single accesses, too, and knows which addresses are devices.
+
+## Simulation of step 5
+
+| Test | Reference | Result |
+| --- | --- | --- |
+| `page`: OPT tables 15 and 16, each cell; two overlapping ranges of any types; each fixed range; random settings | The printed tables, in `tb/memtypes.py` | PASS, 25 of 25 and 24 of 24 cells, 240 combinations, 2,530 questions |
+| `registers`: each bit alone, each type in each place | OPT p. 250 to 257, table 17; A40, A41 | PASS, 35,382 writes, 32,211 refused |
+| `combine`: OPT table 9 line by line, then random stores; and in which clock a buffer closes by itself | The printed table | PASS, 36 cases of table 9, 1,551 quadwords of random stores |
+| `commands`: OPT table 10 | The printed table | PASS, 672 buffers, 3,237 quadwords |
+| `check`: the check bits, with no, any one and any two of 72 bits wrong | The definition of the code's purpose | PASS, 92,015 words |
+| `sizes`: size, ways and replacement of the L2, counted in requests to the system; pages of two memory types; a store to uncached code, 240 times with another delay; loads of a line that is kept out for a store; MOVNTQ to lines that are changed in the caches | Specification 9.3 to 9.8 | PASS, 381 cases |
+| `types`: the random programs of step 4 with random MTRRs, PAT and page types for data, code and tables | Unicorn for the instructions; the types and commands from `tb/memtypes.py`. Every uncached access has to come once, in program order, with the right command | PASS |
+| `small`: all kinds of random programs, with an L2 of 16 sets, so that lines leave it all the time | As above | PASS |
+
+All other parts of step 4 run on the new memory, with each clock ratio, sometimes without L2, and with wrong bits in its RAMs.
+
+Ten new seeds (441 to 450), each with 700 programs in each of the eight random parts (`flat`, `paging`, `pae`, `code`, `aliases`, `real`, `types`,
+`small`): PASS, 56,000 programs, 6,148,980 instructions, 123,158 exceptions. The core of step 3 passes its five random parts with these seeds, too. In `types` and `small` more than 165,000 uncached accesses came in
+order; about 140 programs were left out there, because they use write-protected memory in ways without a defined result. The first run of this
+set had two failures, both of the bench (below). `small` was then run again as a whole, `paging` for the one seed. An earlier set (431 to 440)
+found the last defect of the design in the list below, and was replaced by this one.
+
+The parts must reach their situations out of a list of 60 (`SEEN` in `tb/test_l1.py`). Rules that hold in every clock are checked, among them: no store enters the
+D-cache while an older one that is not write-combining is on its way to memory, and no request to the L2 is passed over more than seven times.
+
+## Proofs of step 5
+
+| Module | Shown |
+| --- | --- |
+| `k7_wcb` | Induction, one arbitrary byte, in eight parts: each byte leaves once for each buffer that has it, the last time with its last value; the command says the same as the bytes; only the newest buffer is open |
+| `k7_ecc` | One wrong bit of 72 is corrected, two are found, for zeros. The code is linear; simulation repeats all pairs with random data |
+| `k7_dcache`, `k7_ls2`, `k7_tlb` | Those of step 4 again, as the modules have changed. The D-cache now assumes that write-through stores use port 0 only; the bench checks it |
+
+All 48 proofs and covers of `scripts/run_formal.sh` pass. That includes those of the ICU, the schedulers, the future file and the decode path.
+
+## Planted faults of step 5
+
+34 of 34 found, and 34 of 34 of step 4 again. The first run missed 14 of 37. The tests and rules named above came from that: the
+clock in which a buffer closes, the last quadword of a command, hidden bits of the fixed MTRRs, INVLPG in a page of two types, the empty way of
+the L2, uncached code at every delay, strong order, and turns at the L2. Two planted faults hit logic that nothing needed (a hold signal
+between the uncached unit and the write buffers, and a second check for a free miss buffer). It is gone, and the bench checks what it was for.
+Two more could not change what the design does (a state in the L2 tags that L1 always corrects, and an earlier exit in the fetch), and one was never
+reached (see the limits). These left the list, and one for the last defect below came in. Four that random programs had found only by luck, one of them from step 4,
+got directed tests in `sizes`.
+
+## Lint and synthesis of step 5
+
+Lint gives no warnings. Synthesis finds no latches or loops. Generic gates: write combining, uncached unit, check bits, type registers and the RAM port are
+small (`k7_ecc` 595, `k7_l2ram` 882, `k7_unc` 1,794, `k7_mtrr` 6,558). Only mapped to generic cells: `k7_wcb` (348), `k7_l2` with 16 sets (3,263), miss unit (2,026),
+TLB (3,974), D-cache with all sets (2,356), and `k7_l1` in the reduced build of step 4 (48,586). `k7_mem` as a whole was only elaborated and linted.
+
+## Defects found on the way in step 5
+
+| Found by | Defect |
+| --- | --- |
+| Random programs | The L2 answered a probe from its tags in the clock in which the first data of the same line came from the system |
+| Random programs | A removal of a line, begun for a UC access and given up after one clock, spoiled the next one: a changed line was written with old data |
+| Random programs | Uncached code that was asked for before a store changed it was used after the store |
+| Random programs | Two endless loops of the fetch with uncached lines whose last instruction goes on into the next line |
+| `small` | The first miss buffer was always served first by the L2. With lines leaving all the time, the oldest access never got its second line |
+| Ten new seeds | A line is kept out of the caches for an uncached or write-combining store. Younger loads of it tried again in every clock and kept both ports busy, and the store, which was not urgent, never got one. `sizes` has a test for it now |
+| Lint | A loop through look-up, permission and write buffer |
+| Proof attempts | None in the RTL. The proof of the D-cache failed until it knew the rule for port 0 |
+
+Errors of the bench: the order of an access that is half WC and half cacheable, which the design does in program order;
+page tables in the last 8 MB of the 36-bit space, which TOP_MEM can not include; the bench empties all TLBs every 1,024 clocks, and with the small L2
+one instruction can need longer than that; and a program that changes a page table, but whose INVLPG faults, so that the TLB may keep the old entry.
+
+## Limits of step 5
+
+- **A load that hits the L2 takes 30 to 87 clocks, depending on the RAMs' clock** (35 to 69 at 1/2). The *Microprocessor Report* of
+  2 August 1999 lists 11 for the Athlon with RAMs at 1/2. Here L1 waits for the whole line, and the word that is needed does not come first. This is a difference from the real chip, and still open.
+- One case of the L2 was never reached, in 4,800 programs that looked for it: L1 gives back a line that the L2 has not written yet, while another line is
+  leaving. The logic for it exists and was checked by reading only.
+- The registers have no RDMSR and WRMSR yet; the bench writes them (step 7).
+- Younger cacheable loads may run before an older uncached one. Step 6 settles that together with the bus.
+- SYSCFG and TOP_MEM (A40) follow documents of later chips.
+- The full 4,096 sets of the L2 run in all simulations except `small`. Synthesis uses 16.
