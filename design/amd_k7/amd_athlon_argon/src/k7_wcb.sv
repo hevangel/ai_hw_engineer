@@ -35,6 +35,7 @@ module k7_wcb
     output logic              x_go,
     // To the system: a command stays until its last quadword is taken
     output logic              pw_v,
+    output logic              pw_strict,        // not WC
     output part_t             pw,
     output logic [2:0]        pw_n,             // this quadword
     output logic [7:0]        pw_be,
@@ -108,7 +109,7 @@ module k7_wcb
         pw_last = (left & own & ~(8'd1 << q)) == '0;
         go      = n != 3'd0 && h.closed && (h.k != B_WT || merged);
         x_go    = x_v && !mid && pw_ready;
-        pw_v    = go;
+        pw_v    = go; pw_strict = h.k != B_WC || (x_v && !mid);
         if (x_v && !mid) begin pw_v = 1'b1; pw = x; pw_n = x_n; pw_be = x_be; pw_d = x_d; pw_last = 1'b1; end
         free    = go && pw_ready && !(x_v && !mid) && (left & ~(8'd1 << q)) == '0;
         mg_v    = n != 3'd0 && h.closed && h.k == B_WT && !merged;

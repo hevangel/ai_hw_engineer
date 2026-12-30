@@ -107,6 +107,8 @@ module tb_l1
     lss_t [2:0]  lss;
     res_t [1:0]  ldr;
     logic [1:0]  ld_miss, st_v, st_sync;
+    logic        re_v;
+    tag_t        re_tag;
     exc_t [1:0]  ld_exc, st_exc;
     tag_t [1:0]  st_tag;
     kill_t       kill;
@@ -148,17 +150,17 @@ module tb_l1
     k7_mem u_mem (.clk, .rst_n, .mode, .d32, .cs_base(seg_base[1]), .tlb_flush, .tlb_flush_all(!calm && (clock & EMPTY) == 77), .tlb_inv, .tlb_lin, .go, .go_eip,
         .flush, .win_v, .win, .win_ready(win_ready && !stop), .bp_eip, .bp_taken, .bp_last, .bp_target, .redo, .redo_eip,
         .redo_cl(info.redo_cl), .redirect, .redirect_eip, .kill_cl, .ret_cl, .trap, .ret(ret != 3'd0), .trap_exc, .trap_eip, .exc_v,
-        .exc(exc_), .exc_pf(pf), .ls_free, .lsd, .lsa, .lss, .lsf, .ldr, .ldq, .ld_miss, .ld_exc, .st_v, .st_sync, .st_tag,
+        .exc(exc_), .exc_pf(pf), .ls_free, .lsd, .lsa, .lss, .lsf, .ldr, .ldq, .ld_miss, .ld_exc, .st_v, .st_sync, .st_tag, .re_v, .re_tag,
         .st_exc, .kill, .safe, .old_v, .old, .ls_empty, .cd, .ty_we, .ty_a, .ty_d, .ty_q(), .ty_known(), .ty_bad, .wc_close, .wc_empty,
         .l2_on, .l2_ratio, .l2_one, .l2_two, .ram_tick, .ram_ce, .ram_we, .ram_a, .ram_d, .ram_q, .ur_v, .ur, .ur_ready, .ua_v, .ua_d,
-        .pw_v, .pw, .pw_n, .pw_be, .pw_d, .pw_last, .pw_ready, .sr_v, .sr_cmd(cmd), .sr_id, .sr_line, .sr_io, .sr_ready, .sa_v, .sa_id,
-        .sa_n, .sa_d, .sa_st(moesi_t'(sa_st)), .sw_v, .sw_probe, .sw_line, .sw_n, .sw_d, .sw_ready, .sp_v, .sp_inv, .sp_line, .sp_done,
-        .sp_hit, .sp_data);
+        .pw_v, .pw, .pw_n, .pw_be, .pw_d, .pw_last, .pw_ready, .pw_strict(), .bh_v('0), .bh_line('0), .bh_strict(1'b0), .sr_v, .sr_cmd(cmd), .sr_id, .sr_line, .sr_io, .sr_ready, .sa_v, .sa_id,
+        .sa_n, .sa_d, .sa_st(moesi_t'(sa_st)), .sa_all(1'b0), .sw_sh(), .sw_v, .sw_probe, .sw_line, .sw_n, .sw_d, .sw_ready, .sp_v, .sp_want(2'd2), .sp_next(sp_inv ? 3'd5 : 3'd6), .sp_line, .sp_done,
+        .sp_hit, .sp_data, .sp_st());
     k7_decode u_dec (.clk, .rst_n, .flush, .mode(dmode), .in_v(win_v && !stop), .in(win), .in_ready(win_ready), .out_v(v), .out(dec),
         .info, .out_ready(ready));
     tb_micro u_micro (.dec, .info, .line, .path);
     k7_int u_int (.clk, .rst_n, .in_v(v), .in(line), .info(path), .in_ready(ready), .seg_base, .redirect, .redirect_eip, .kill_cl,
-        .trap, .trap_exc, .trap_eip, .ls_free, .lsd, .lsa, .lss, .ldr, .ld_miss, .ld_exc, .st_v, .st_sync, .st_tag, .st_exc, .kill,
+        .trap, .trap_exc, .trap_eip, .ls_free, .lsd, .lsa, .lss, .ldr, .ld_miss, .ld_exc, .st_v, .st_sync, .re_v, .re_tag, .st_tag, .st_exc, .kill,
         .ret_v, .ret, .ret_st, .ret_eip, .ret_line, .ret_cl, .safe, .old_v, .old, .arch(file), .arch_f);
 
     lsf_t             lsf;

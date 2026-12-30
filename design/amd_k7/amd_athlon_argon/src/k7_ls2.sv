@@ -73,6 +73,11 @@ module k7_ls2
     input  pline_t             cs_line, cb_line,
     output logic               cs_busy, cb_busy,
     input  logic               cs_wait,         // the fetch waits for a store
+    // A line has left the caches: a load that is done too early is done again (specification 9.10)
+    input  logic               sn_v,
+    input  pline_t             sn_line,
+    output logic               re_v,
+    output tag_t               re_tag,
     output logic               empty,
     // The access that nothing may hold up: the oldest store that is permitted, else the oldest MacroOp
     output logic               first_v,
@@ -94,6 +99,7 @@ module k7_ls2
         logic        probed;                    // a store: may be written; a prefetch: done
         logic        senior;                    // the ICU has permitted it
         logic        half;                      // the first part has written the cache
+        logic        kept;                      // a load that is done, until it retires
     } ent_t2;
     ent_t2 [N-1:0] q;
     logic  [4:0]   head;
@@ -250,6 +256,21 @@ module k7_ls2
         un_keep = q[uh_i].v && !killed_(32'(uh_i)) && (q[uh_i].senior || !q[uh_i].loaded);
     end
 
+    // ---- Order of loads. ASSUMPTION A57: only if an older load is not done ----
+    always_comb begin
+        logic  older;
+        ent_t2 e;
+        re_v = 1'b0; re_tag = q[head].a.tag; older = 1'b0;
+        for (int i = 0; i < N; i++) begin
+            e = q[at[i]];
+            if (6'(i) < count && sn_v && e.kept && older && !re_v && !permitted(32'(at[i])) && !killed_(32'(at[i])) &&
+                ({e.page[0], e.a.lin[11:6]} == sn_line || (split(e.a) && {e.page[1], second(e.a)[11:6]} == sn_line))) begin
+                re_v = 1'b1; re_tag = e.a.tag;
+            end
+            older = older || (6'(i) < count && e.v && e.a.ld && !e.loaded);
+        end
+    end
+
     // ---- Translation: the oldest one that lacks it. The dirty bit waits until nothing can stop the store ----
     logic [4:0] ti;
     always_comb begin
@@ -317,18 +338,18 @@ module k7_ls2
     always_comb begin
         last = '0;
         for (int i = 0; i < N; i++) begin
-            die[i] = q[i].v && killed_(i);
-            if (q[at[i]].v && !killed_(32'(at[i])) && 6'(i) < count) last = 6'(i) + 6'd1;
+            die[i] = killed_(i);
+            if ((q[at[i]].v || q[at[i]].kept) && !killed_(32'(at[i])) && 6'(i) < count) last = 6'(i) + 6'd1;
         end
         pop = 3'd4;
-        for (int i = 3; i >= 0; i--) if (6'(i) >= count || q[at[i]].v) pop = 3'(i);
+        for (int i = 3; i >= 0; i--) if (6'(i) >= count || q[at[i]].v || q[at[i]].kept) pop = 3'(i);
     end
     always_ff @(posedge clk) begin
         for (int i = 0; i < N; i++) begin
             for (int k = 0; k < 3; k++)
                 if (lss[k].v && lss[k].tag == q[i].a.tag && !q[i].senior) begin q[i].a.sdv <= 1'b1; q[i].a.sd <= {32'd0, lss[k].data}; end
             if (lsf.v && lsf.tag == q[i].a.tag && !q[i].senior) begin q[i].a.sdv <= 1'b1; q[i].a.sd <= lsf.data; end
-            if (permitted(i)) q[i].senior <= 1'b1;
+            if (permitted(i)) begin q[i].senior <= 1'b1; q[i].kept <= 1'b0; end
             if (q[i].w != W_TLB && awake[i]) q[i].w <= W_NONE;
             if (q[i].w == W_TLB && lacks(q[i].a, q[i].part) >> 12 == td_lin >> 12) begin
                 if (td_done) q[i].w <= W_NONE;
@@ -361,11 +382,12 @@ module k7_ls2
                 if (r[p].loaded) begin
                     q[r[p].i].loaded <= 1'b1;
                     if (!q[r[p].i].a.st || q[r[p].i].bad) q[r[p].i].v <= 1'b0;
+                    q[r[p].i].kept <= !q[r[p].i].bad;
                 end
                 if (r[p].probed) q[r[p].i].probed <= 1'b1;
             end
         end
-        for (int i = 0; i < N; i++) if (die[i]) q[i].v <= 1'b0;
+        for (int i = 0; i < N; i++) if (die[i]) begin q[i].v <= 1'b0; q[i].kept <= 1'b0; end
         for (int p = 0; p < 2; p++) if (in_v[p]) begin
             q[next[p]] <= fresh(in[p]);
         end
@@ -376,7 +398,7 @@ module k7_ls2
         count <= (kill.v && in_v == '0 ? (last < 6'(pop) ? 6'(pop) : last) : count) - 6'(pop) + 6'(in_v[0]) + 6'(in_v[1]);
         if (!rst_n) begin
             head <= '0; count <= '0; dispute <= 1'b0;
-            for (int i = 0; i < N; i++) q[i].v <= 1'b0;
+            for (int i = 0; i < N; i++) begin q[i].v <= 1'b0; q[i].kept <= 1'b0; end
         end
     end
 

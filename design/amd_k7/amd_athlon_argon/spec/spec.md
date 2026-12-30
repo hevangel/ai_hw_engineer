@@ -189,16 +189,89 @@ Four transfers of 13 bits (EV6 table 4-10, without the two optional pins):
 | RdBlkMod | 10001 | RdBlkI | 10010 |
 | CleanToDirty | 11100 | SharedToDirty | 11101 |
 
+All pins are active low, so a quiet bus carries ones, which is NOP. NOP is sent only until the first command; afterwards an idle bus carries NZNOP
+(EV6 p. 4-20). A packet starts at every fourth transfer. RV is 1 for each packet that is valid.
+
+**ProbeResponse** (EV6 tables 4-17, 4-18), in the order of the probes:
+
+| Transfer | 14 | 13:9 | 8:7 | 6 | 5 | 4:2 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 0 | 00001 | Status: 00 clean, 01 shared, 10 dirty, 11 shared/dirty | DM: data will move | VS: WrVictimBlk was sent | VDB |
+| 2 | 0 | 0 | 0 | 0 | MS: hits a request for the right to write | MAF |
+| 3, 4 | 0 | not used | | | | |
+
+A probe that finds nothing is answered by **M1** in the next packet that is not a ProbeResponse, a NZNOP if there is no other. M2 and CH belong to a mode that is not used (A56).
+
+**Which command for what**
+
+| Need | Command |
+| --- | --- |
+| Line to read; WT and WP line | RdBlk |
+| Line to write | RdBlkMod |
+| Right to write a line in S or O | SharedToDirty. A line in E becomes M without a command, so CleanToDirty is never sent |
+| Code | RdBlkI |
+| Uncached read from memory | RdBlk; the line is not kept (A54) |
+| Uncached read from a device | RdBytes, RdLWs, RdQWs |
+| Changed line that leaves | WrVictimBlk. Clean lines leave silently |
+| Store that is not WB | WrBytes, WrLWs, WrQWs |
+
+ID is the number of the miss buffer (MAF), the victim buffer (VDB), or, of the writes, one of four write buffers.
+
 ### 5.2 System to processor
 
-Bit 14 of the first transfer is 1 for a probe (4 transfers) and 0 for a data command (2 transfers); EV6 tables 4-19
-to 4-24. A probe names the data wanted (none, if hit, if dirty, always) and the next state. Data commands are ReadData, ReadDataDirty,
-ReadDataShared, ReadDataShared/Dirty and WriteData, whose low two bits choose the first octaword; ReadDataError; ChangeToDirtySuccess
-and ChangeToDirtyFail; and ReleaseBuffer. The A bit returns one request credit; probes queue eight deep.
+EV6 tables 4-19 to 4-24. **Probe**, four transfers; **data command**, two transfers, like the last two of a probe:
 
-A line that arrives with ReadDataShared is allocated S, one with ReadDataDirty M (OPT table 12).
+| Transfer | 14 | 13:9 | 8:2 |
+| --- | --- | --- | --- |
+| Probe 1 | 1 | Probe[4:0] | PA[34:28] |
+| Probe 2 | PA[27:22] and PA[12:6] over 14:2 | | |
+| Probe 3, data 1 | 0 | SysDc[4:0] | RVB in 8, RPB in 7, A in 6, ID[3:0] in 5:2 |
+| Probe 4, data 2 | C | PA[21:13] and PA[5:3] over 13:2; nothing in a data command | |
 
-### 5.3 Addresses (NB table 5)
+| Probe[4:3] | Data wanted | Probe[2:0] | Next state |
+| --- | --- | --- | --- |
+| 00 | None | 000 | As it is |
+| 01 | If hit | 001; 010; 100; 101 | Clean; clean/shared; dirty/shared; invalid |
+| 10 | If dirty | 011 | Clean and dirty/shared become clean/shared, dirty becomes invalid |
+| 11 | Always; here as 01 (A56) | 110 | Clean becomes clean/shared, dirty becomes dirty/shared |
+
+| SysDc | Meaning | SysDc | Meaning |
+| --- | --- | --- | --- |
+| 00000 | NOP | 010xx | WriteData |
+| 00001 | ReadDataError | 100xx | ReadData: state E |
+| 00100; 00101 | ChangeToDirtySuccess; Fail | 101xx | ReadDataDirty: M |
+| 00110 | MBDone, not used | 110xx | ReadDataShared: S |
+| 00111 | ReleaseBuffer | 111xx | ReadDataShared/Dirty: O |
+
+- RVB frees the victim or write buffer named by ID, RPB frees it for the probe; ID[3] = 1 names a write buffer. The system may read a buffer once for both, or twice.
+- A returns one request credit.
+- A line that arrives with ReadDataShared is allocated S, one with ReadDataDirty M (OPT table 12). A line asked for with RdBlkMod that comes S or O makes the
+  store ask for the right to write afterwards. E is as good as M.
+- SharedToDirty is answered by Success, by Fail, or by a whole line. After Fail the store starts again (EV6 p. 4-5).
+
+### 5.3 Data
+
+- **Start** (NB p. 148, 149): read data come 2 SYSCLK after the data command, data out 11 SYSCLK after it. Each block takes eight transfers. The system keeps them apart.
+- **Order** (EV6 p. 4-30): xx is the first octaword. Quadword number n is (2 xx) XOR n. RdBytes and RdLWs get the four quadwords of half a line, each twice in a row,
+  number n being PA[4:3] XOR n.
+- **Gaps** (DS table 2, EV6 p. 4-34): SDATAINVAL# holds back octawords, SDATAOUTVAL# quadwords. Both are sampled with SADDINCLK#, from the data command on, and act as much later as the data.
+- **SFILLVAL#** is sampled at the first and at the second quadword. If neither has it, the eight quadwords pass and the request waits for another answer.
+- **Check bits.** SCHECK is valid for WrVictimBlk, for data of probes and for lines from memory. One wrong bit is corrected, two are reported. The code is that of EV6 table 8-2 (A53).
+- **ReadDataError** gives ones (A55).
+
+### 5.4 Flow and order
+
+- **Credits**: at most four commands without A (NB p. 148). ProbeResponse and NZNOP need none.
+- **Eight** requests, eight victim buffers, four write buffers. One victim buffer is kept for probes (EV6 p. 4-40).
+- A victim buffer has two valid bits: for the victim and for a probe. A probe of a line whose buffer still holds data for an earlier probe waits, and all behind it (EV6 p. 4-8).
+- A probe looks in the victim buffers, too. If WrVictimBlk has been sent, VS says so and the system resolves the race (EV6 table 4-33). If not, the buffer behaves like a cache line,
+  and the victim is dropped if the probe leaves it clean or invalid (A52).
+- No request is sent for a line in a victim buffer (EV6 table 4-34).
+- An answer precedes a probe if its second quadword comes no later than the last transfer of the probe; the probe then waits for the line. In all other cases the probe goes first, and the
+  system sends an answer that depends on it only after the response (EV6 table 4-34).
+- Masked writes are sent in order. An uncached read, and every WB store behind a write that is not WC, waits until the system has fetched the data (A58).
+
+### 5.5 Addresses (NB table 5)
 
 PA[34] separates the two views of memory. With PA[34] = 0:
 
@@ -210,7 +283,7 @@ PA[34] separates the two views of memory. With PA[34] = 0:
 | 1_FC00_0000 to 1_FDFF_FFFF | I/O ports |
 | 1_FE00_0000 to 1_FEFF_FFFF | PCI configuration; the processor itself turns ports CF8h and CFCh into these |
 
-With PA[34] = 1, masked writes go to DRAM. NB p. 50 gives another base for configuration, 1F-E000-0000h; the table is
+With PA[34] = 1, masked writes go to DRAM. Masked reads of DRAM do not exist, therefore A54. NB p. 50 gives another base for configuration, 1F-E000-0000h; the table is
 used because it agrees with the special cycles in DS table 4.
 
 | Special cycle | Data |
@@ -219,17 +292,36 @@ used because it agrees with the special cycles in DS table 4.
 | WBINVD; INVD; flush acknowledge | 0001_0002; 0002_0002; 0003_0002 |
 | Connect; Stop Grant | 0004_0002; 0012_0002 |
 
-### 5.4 Start and disconnection
+### 5.6 Start and disconnection
 
-1. **Reset** (NB table 7). With RESET# the system holds CONNECT and CLKFWDRST, the processor PROCRDY. After RESET# the
-   processor drops PROCRDY, takes a serial packet of start values over CONNECT, raises PROCRDY, and three SYSCLK after
-   CLKFWDRST falls its clocks start. Its first command that is not NOP marks bit time 0.
-2. **Disconnection** (DS-G p. 14 to 19). STPCLK# or HLT leads to a special cycle; the system drops CONNECT, the processor
-   drops PROCRDY and slows its clock, the system raises CLKFWDRST. Interrupts, STPCLK# release or a probe reverse it. A
-   wake-up before the disconnection is complete is answered with a Connect special cycle.
-   The state machines in DS-G figures 6 and 7 are used as printed.
+CONNECT and CLKFWDRST are sampled, and PROCRDY changes, at the rising edge of SYSCLK (DS table 7).
 
-### 5.5 Other pins
+**Start** (NB table 7, figure 8)
+
+1. With RESET# the system holds CONNECT and CLKFWDRST, the processor PROCRDY. The system leaves its reset first and drops CONNECT.
+2. After RESET# the processor drops PROCRDY.
+3. The system drops CLKFWDRST for one or more SYSCLK and raises it again.
+4. The start bit (CONNECT high), then 27 bits of start values, one per SYSCLK, then CONNECT stays high (A2).
+5. The processor raises PROCRDY; the system drops CLKFWDRST; three SYSCLK later both start their clocks.
+6. The first command that is not NOP marks bit time 0 for the receiver, in each direction.
+
+**Disconnection** (DS p. 14 to 19). The state machines of DS figures 6 and 7 are used as printed; the numbers are theirs.
+
+| State | Leaves it |
+| --- | --- |
+| Connect | 1: CONNECT falls, after a Halt or Stop Grant special cycle |
+| Disconnect Pending | 2: a wake-up event: Connect special cycle, the disconnection is cancelled. 3: all is answered: PROCRDY falls, the core clock slows down |
+| Disconnect | 4: wake-up, or CONNECT rises: PROCRDY rises, full clock |
+| Connect Pending 1 | 5: CLKFWDRST falls |
+| Connect Pending 2 | 6: three SYSCLK later the clocks run. Connect special cycle if there was a wake-up (A59) |
+
+The system drops CONNECT at least 8 SYSCLK after its last command, and sends no data command for 4 SYSCLK after CLKFWDRST has fallen.
+
+**Clocks.** The core runs at a multiple of SYSCLK in steps of one half (DS p. 1: 500 to 700 MHz, so 5 to 7; the model takes 5 to 10.5). A transfer takes half a SYSCLK. Each group of pins has a clock whose both edges carry data: 13 pins of
+SADDOUT# or SADDIN#, and 16 data with 2 check bits each. The clock stops while CLKFWDRST is high. The processor's edges come together with the data ("skew-aligned", DS table 2);
+the edges that arrive lie inside the data (300 ps before and after, DS table 7). How they cross into the core clock is ours (A50).
+
+### 5.7 Other pins
 
 RESET#, INIT# (starts at FFFF_FFF0h, caches and floating-point state kept), INTR, NMI, SMI#, STPCLK#, A20M#, IGNNE#, FERR,
 PWROK, FID[3:0], VID[3:0], VCC2SEL, COREFB (DS table 2). Model 1 has no APIC pins. Pads are open drain; voltage,
@@ -527,7 +619,7 @@ Every access has one of the types UC, CD, WC, WT, WP, WB. CD is "cache disabled"
 - For WC and CD, and for MOVNTQ, a line that the caches have is first removed from all of them, to memory if changed (A42). Code that is not cacheable: always.
 - An access with one part in WC and one in cacheable memory is done in program order as a whole.
 - A UC or CD load is done once, unless its instruction faults after it: a split access whose other page is missing, or a read-modify-write.
-  The instruction runs again then, and so does the load. Younger cacheable loads may be done before it; step 6 settles that together with the bus, and step 7 that an
+  The instruction runs again then, and so does the load. Younger cacheable loads may be done before it; 9.10 keeps that invisible. Step 7 settles that an
   external interrupt does not come between the load and its end.
 - Nobody tells the I-cache about stores to a line that is not cacheable. So the fetch reads such a line only when no store to it is left, and gives it up when the address of
   one becomes known (A48).
@@ -564,13 +656,26 @@ Four of 64 bytes (SP), sent in order. Each store that is not WB enters one, eigh
 - **Port to the RAMs** (A5): one quadword with eight check bits per RAM clock, which is 1/2, 2/5, 1/3 or 2/3 of the core clock. Reads take two RAM clocks from address to data;
   one clock lies between a read and a write. Quadwords go in ascending order.
 - **Check bits** correct one wrong bit of 72 and detect two (OPT rev. D, counter 74h: "single bit error" of the L2). The code is ours (A47); reports go to the machine check of step 7c.
+- **Probes** (5.2) find the state that the system knows: M or O if L1 or the L2 has changed data. If the next state is clean, changed data of L1 are also written to the RAMs, so that
+  only a line in E, O or M can be newer in L1. When dirty becomes invalid but clean stays shared, L1 loses the line in both cases, and the L2 keeps it if it was clean.
+- **Lines come in any state.** For WT and WP, L1 gets S instead of E, and O instead of M.
 - The kinds of traffic are those of OPT rev. D, counter 79h: tag reads and writes; reads for loads, stores and code; writes from the system and the D-cache.
 
 ### 9.9 Memory side
 
-What the bus of step 6 will get. Five channels, each with one request at a time; answers in any order, eight bytes per clock each way:
+Five channels inside, between the L2 and the bus unit, each with one request at a time; answers in any order, eight bytes per clock each way:
 read of a line (to read, to write, of code), right to write, read of up to eight bytes, write of parts of a line, write of a line; and probes from the other side.
-Each says if it goes to memory or to devices; a line from devices is read with RdQWs. Open until later: LOCK (7c), order of loads against probes (6), APIC space, which is CD (11).
+Each says if it goes to memory or to devices; a line from devices is read with RdQWs. Open until later: LOCK (7c), APIC space, which is CD (11).
+
+### 9.10 Order of loads
+
+Other processors must not see that loads are done out of order. As in the K7 (LSP: "load hits remain in LS2 buffer 62 for snooping purposes ... may need to be discarded and reexecuted"):
+
+- A load that is done stays in LS2 until it retires.
+- When a line leaves the processor's caches, because of a probe, for another line, or for an uncached access, LS2 is searched for loads that are done and touch it. Such a load, if
+  an older one is not done yet, is done again: it and everything behind it are removed when it would retire, and the fetch starts at its instruction (A57).
+- The probe is answered only after that search. A probe that only shares changes nothing.
+- The oldest load is never removed, so the program goes on.
 
 ## 10. Assumptions
 
@@ -628,6 +733,18 @@ Each gets an `ASSUMPTION:` comment where it is built.
 | A47 | Check bits of the L2 are a Hsiao code of our own | Neither the code nor the pins are published. Only the RAMs see it |
 | A48 | Uncached code is read by whole lines | P6 behaves alike for prefetched code; OPT is silent. A device never holds code that reacts to reads |
 | A49 | No forwarding in UC, CD, WC and WP memory | There the memory, not the store, decides what a load gets |
+| A50 | A pin changes with the core clock that is next to its ideal time, so up to one core clock late. Arriving words go through a ring of eight per clock group and are counted from the first edge | EV6 p. 4-28 to 4-33 describes multiplexers with presets for one chip. Only the time inside the processor differs |
+| A51 | Credits and data delays are parameters with the values that NB p. 148 gives as fixed | The start packet probably carries them, but its bits have no published meaning (A2) |
+| A52 | A victim whose WrVictimBlk has not been sent is still part of the caches for a probe | EV6 says only that VS tells if it was sent |
+| A53 | SCHECK is the code of EV6 table 8-2 | AMD publishes none. NB passes the bits between bus and DRAM without changing them |
+| A54 | Uncached reads of memory are RdBlk, and the line is thrown away | NB: masked reads of DRAM are not supported. EV6 has FetchBlk for it; no AMD text names it |
+| A55 | A line that comes with ReadDataError holds ones, enters the caches like a good one, and is reported for the machine check (7c) | EV6 returns ones, does not keep the line and lets stores fail, which x86 stores cannot. AMD: "all bits equal to 1b" (NB p. 151) |
+| A56 | "Read anyway" without a hit moves nothing; next state 111 is 000; CH = 0 and M2 = 0 always | EV6: a hint for tags outside the processor; reserved; modes that a system may leave off |
+| A57 | A load is done again only if an older load was not done; the method is a restart from its instruction | LSP names discarding and executing again, not the method |
+| A58 | The system does masked commands in the order in which they come, and a write counts as seen by all when its data have been fetched | Not stated. NB describes queues in order |
+| A59 | After a reconnection for a probe there is no Connect special cycle | DS figure 7 prints it for each reconnection, but figure 6 would then never disconnect again, as table 3 (Probe state) demands |
+| A60 | The system returns credits and fetches victims and written data without waiting for the answer to a probe | Not stated. Else full buffers could stop the probe that would free them |
+| A61 | A line that is not kept (A54, code without L2) but arrives M or O goes back to memory with WrVictimBlk. One that answers SharedToDirty for a line that has gone is taken into the L2 | Follows from the states; no source describes the cases |
 
 A11 and A26 are the only ones that can change a computed result.
 
@@ -648,7 +765,7 @@ None of the K6's core files can therefore be used. Test programs and reference m
 ## 12. Open questions
 
 1. Addresses and fields of the L2, SYSCFG, IORR and TOP_MEM registers (21656). Until then A40 holds, and IORRs are missing.
-2. SCHECK's code. EV6's ECC table is to be compared; NB has the matching checker.
+2. SCHECK's code: that of EV6 is used (A53). Confirmation would need a trace of a real bus.
 3. Errata of steppings C1 and C2 (22557).
 
 Finding 21656 would settle questions 1 and assumptions A4, A6 and A7.

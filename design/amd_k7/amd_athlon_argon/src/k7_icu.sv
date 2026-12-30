@@ -20,6 +20,8 @@ module k7_icu
     input  tag_t [1:0]        st_tag,
     input  exc_t [1:0]        st_exc,
     input  logic [1:0]        st_sync,          // the store changes code in flight: stop behind it
+    input  logic              re_v,             // this load is to be done again (specification 9.10)
+    input  tag_t              re_tag,
     // Predictions for the branches that the queues pick
     input  tag_t [2:0]        br_tag,
     output pred_t [2:0]       br_pred,
@@ -153,6 +155,7 @@ module k7_icu
             if (st_exc[i] != X_NONE) rob[st_tag[i].line][st_tag[i].place].exc <= st_exc[i];
             if (st_sync[i]) rob[st_tag[i].line][st_tag[i].place].sync <= 1'b1;
         end
+        if (re_v) rob[re_tag.line][re_tag.place].exc <= X_SYNC;
         if (kill.v)
             for (int k = 0; k < 3; k++) if (2'(k) > kill.tag.place) rob[kill.tag.line][k].v <= 1'b0;
         if (kill.v) begin
@@ -186,6 +189,8 @@ module k7_icu
         assume (!kill.v || (!kill.all && inside_(kill.tag.line) && kill.tag.place != 2'd3 && kill.tag.line < 5'(LINES)));
         for (int i = 0; i < 8; i++) assume (!res[i].v || (res[i].tag.line < 5'(LINES) && res[i].tag.place != 2'd3 &&
                                                           (inside_(res[i].tag.line) || kill.v)));
+        // A load that has just come: an older one is on its way, so it does not retire
+        assume (!re_v || (re_tag.line < 5'(LINES) && re_tag.place != 2'd3 && inside_(re_tag.line) && !(head == re_tag.line && ret[re_tag.place])));
         for (int i = 0; i < 2; i++) assume (!st_v[i] || (st_tag[i].line < 5'(LINES) && st_tag[i].place != 2'd3 &&
                                                          (inside_(st_tag[i].line) || kill.v)));
     end
@@ -203,6 +208,7 @@ module k7_icu
                 if (st_exc[i] != X_NONE) g_e[n] <= 1'b1;
                 if (st_sync[i]) g_s[n] <= 1'b1;
             end
+            if (re_v && re_tag == f_t[n]) g_e[n] <= 1'b1;
             if (disp && line == f_t[n].line) begin
                 g_v[n] <= mop[f_t[n].place].v; g_x[n] <= wx[f_t[n].place]; g_m[n] <= wm[f_t[n].place]; g_s[n] <= 1'b0;
                 g_e[n] <= mop[f_t[n].place].exc != X_NONE; g_eip[n] <= info.eip[f_t[n].place];

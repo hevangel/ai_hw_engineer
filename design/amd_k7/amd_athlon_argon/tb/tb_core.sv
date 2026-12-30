@@ -79,7 +79,7 @@ module tb_core
     always_ff @(posedge clk) if (u_int.disp) pair[u_int.line] <= info.vec;
     k7_int u_int (.clk, .rst_n, .in_v(v), .in(line), .info(path), .in_ready(ready), .seg_base, .redirect, .redirect_eip, .trap,
                   .trap_exc(texc), .trap_eip, .ls_free, .lsd, .lsa, .lss, .ldr, .ld_miss,
-                  .ld_exc({exc_t'(ld_exc[1]), exc_t'(ld_exc[0])}), .st_v, .st_tag, .st_exc({exc_t'(st_exc[1]), exc_t'(st_exc[0])}), .st_sync('0),
+                  .ld_exc({exc_t'(ld_exc[1]), exc_t'(ld_exc[0])}), .st_v, .st_tag, .st_exc({exc_t'(st_exc[1]), exc_t'(st_exc[0])}), .st_sync('0), .re_v(1'b0), .re_tag('0),
                   .kill, .ret_v, .ret, .ret_st, .ret_eip, .ret_line, .arch(file), .arch_f);
     assign redo = v && ready && info.redo;
     assign redo_eip = info.redo_eip;

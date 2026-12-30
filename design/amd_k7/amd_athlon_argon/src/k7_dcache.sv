@@ -14,6 +14,7 @@ module k7_dcache
     input  dline_t             line,            // only when both ports are idle
     output logic               line_hit,        // not for L_FILL
     output logic               line_m,          // `line_d` is newer than memory
+    output moesi_t             line_st,         // before
     output pline_t             line_a,
     output logic [511:0]       line_d,
     input  pline_t             snoop,
@@ -44,13 +45,14 @@ module k7_dcache
             put[0] = line.op != L_FILL;
             unique case (line.op)
                 L_CAST:  put_st[0] = L_I;
-                L_SHARE: put_st[0] = st[0] inside {L_M, L_O} ? L_O : L_S;
+                L_SHARE: put_st[0] = st[0] inside {L_M, L_O} ? line.st : L_S;       // O, or S if others get the data
                 default: put_st[0] = L_M;
             endcase
         end
         lw       = line.op == L_FILL ? old_way : way[0];
         line_hit = lv && line.op != L_FILL && hit[0];
         line_m   = lv && (line.op == L_FILL ? old_st inside {L_M, L_O} : hit[0] && st[0] inside {L_M, L_O});
+        line_st  = line.op == L_FILL ? old_st : hit[0] ? st[0] : L_I;
         line_a   = {line.op == L_FILL ? old_page : line.page, line.set[5:0]};
     end
     k7_tags u_tags (.clk, .rst_n, .set, .page, .use_(look), .hit, .way, .st, .old_way, .old_page, .old_st, .snoop, .found, .found_set,
@@ -105,6 +107,7 @@ module k7_dcache
         assume (set[0][5:1] == '0 && set[1][5:1] == '0);                // see k7_tags.sv
         assume (!lv || (!in[0].v && !in[1].v));
         assume (!(in[1].v && in[1].wr && in[1].thru));                  // write-through: port 0 only
+        assume (!(lv && line.op == L_SHARE) || line.st inside {L_O, L_S});
         assume (!(lv && line.op == L_FILL) || (line.st != L_I && line.st <= L_M && !hit[0]));
     end
     always_ff @(posedge clk) begin
@@ -113,12 +116,13 @@ module k7_dcache
             for (int p = 0; p < 2; p++) if (wrote[p] && !in[p].thru && in[p].set == f_set && in[p].page == f_page) f_new <= 1'b1;
             if (lv && line.op == L_FILL && f_mine) f_new <= line.st inside {L_M, L_O};
             if (lv && line.op == L_CAST && f_mine) f_new <= 1'b0;
+            if (lv && line.op == L_SHARE && line.st == L_S && f_mine) f_new <= 1'b0;
             if (lv && line.op == L_UP && f_mine && f_on) f_new <= 1'b1;     // the right to write
             if (lv && line.op == L_FILL && line.set == f_set && f_in[old_way]) f_new <= 1'b0;
         end
     end
     logic f_stay;
-    assign f_stay = !(lv && line.op == L_CAST && f_mine) && !(lv && line.op == L_FILL && line.set == f_set && f_in[old_way]);
+    assign f_stay = !(lv && (line.op == L_CAST || (line.op == L_SHARE && line.st == L_S)) && f_mine) && !(lv && line.op == L_FILL && line.set == f_set && f_in[old_way]);
     always_comb if (past && rst_n) begin
         assert (f_in != 2'b11);
         for (int w = 0; w < 2; w++) begin

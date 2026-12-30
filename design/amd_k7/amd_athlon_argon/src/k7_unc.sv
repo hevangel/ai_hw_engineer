@@ -27,8 +27,8 @@ module k7_unc
     output pline_t            fl_line,
     input  logic              fl_done,
     // Write buffers
-    input  logic [3:0]        wb_v,
-    input  pline_t [3:0]      wb_line,
+    input  logic [7:0]        wb_v,             // here and at the bus
+    input  pline_t [7:0]      wb_line,
     input  logic              wb_empty,
     output logic              close,
     output logic              x_v,
@@ -64,7 +64,7 @@ module k7_unc
         b    = walk ? wbe : part ? be[15:8] : be[7:0];
         m    = a.mem[part];
         held = 1'b0;
-        for (int k = 0; k < 4; k++) if (wb_v[k] && wb_line[k] == at[35:6]) held = 1'b1;
+        for (int k = 0; k < 8; k++) if (wb_v[k] && wb_line[k] == at[35:6]) held = 1'b1;
         wk_go = st == IDLE && wk_v;
         fl_v    = (st == REMOVE && m.t != T_UC) || was;     // it stays until `fl_done`
         fl_line = at[35:6];

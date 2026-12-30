@@ -51,6 +51,11 @@ module k7_lsu
     input  logic               ln_v,
     input  dline_t             ln,
     output logic               ln_go, ln_r, ln_hit, ln_m,
+    output moesi_t             ln_st,
+    input  logic               sn_v,            // this line has left the caches
+    input  pline_t             sn_line,
+    output logic               re_v,            // this load is to be done again
+    output tag_t               re_tag,
     output pline_t             ln_a,
     output logic [511:0]       ln_d,
     input  pline_t             look,
@@ -453,8 +458,8 @@ module k7_lsu
                   .w_v, .w_part, .w_i(c_i), .w_here, .w_fail, .r_v, .r, .ready(mab_ready), .free(mab_free), .gave_up,
                   .tm_v(tn.v), .tm_lin(tn.lin), .tm_wr(tn.wr), .tm_dirty(tn.dirty), .tm_pref(tn.pref), .tm_tag(tn.tag),
                   .td_done(td), .td_fault(tf), .td_lin(tq.lin), .td_wr(tq.wr), .td_tag(tq.tag),
-                  .st_v, .st_fault, .st_sync, .st_tag, .cs_line, .cb_line, .cs_busy, .cb_busy, .cs_wait, .empty(empty2),
+                  .st_v, .st_fault, .st_sync, .st_tag, .cs_line, .cb_line, .cs_busy, .cb_busy, .cs_wait, .sn_v, .sn_line, .re_v, .re_tag, .empty(empty2),
                   .first_v, .first_i, .first_hold, .first_line);
-    k7_dcache u_dc (.clk, .rst_n, .in(dp), .stop(w_here & {wb_strict, c_mem[0].t == T_WB ? wb_strict : !wb_v}), .hit, .wrote, .st, .q(q64), .line(dl), .line_hit(ln_hit), .line_m(ln_m), .line_a(ln_a),
+    k7_dcache u_dc (.clk, .rst_n, .in(dp), .stop(w_here & {wb_strict, c_mem[0].t == T_WB ? wb_strict : !wb_v}), .hit, .wrote, .st, .q(q64), .line(dl), .line_hit(ln_hit), .line_m(ln_m), .line_st(ln_st), .line_a(ln_a),
                     .line_d(ln_d), .snoop(look), .found, .found_set);
 endmodule

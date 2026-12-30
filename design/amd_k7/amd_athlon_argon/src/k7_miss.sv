@@ -24,6 +24,7 @@ module k7_miss
     input  logic               ln_go,           // granted, in S
     input  logic               ln_r,            // done, in $
     input  logic               ln_hit, ln_m,
+    input  moesi_t             ln_st,
     input  pline_t             ln_a,
     input  logic [511:0]       ln_d,
     output pline_t             look,
@@ -50,8 +51,8 @@ module k7_miss
     input  pline_t             wt_line,
     output logic               wt_ok,
     // Lines in the write buffers; the open one that somebody waits for
-    input  logic [3:0]         wb_v,
-    input  pline_t [3:0]       wb_line,
+    input  logic [7:0]         wb_v,
+    input  pline_t [7:0]       wb_line,
     input  logic               wb_open,
     input  pline_t             wb_last,
     output logic               wb_close,
@@ -68,13 +69,19 @@ module k7_miss
     input  logic [63:0]        ma_d,
     input  moesi_t             ma_st,           // C_UP: M if the right was given
     output logic               mw_v, mw_probe,  // mw_probe: the answer to a probe, not for memory
+    output logic               mw_sh,           // state O
     output pline_t             mw_line,
     output logic [2:0]         mw_n,
     output logic [63:0]        mw_d,
     input  logic               mw_ready,
-    input  logic               pb_v, pb_inv,
+    input  logic               pb_v, pb_inv,    // remove, else share
+    input  logic               pb_cln, pb_rd,   // a changed line becomes S, not O; the data are wanted even if unchanged
     input  pline_t             pb_line,
-    output logic               pb_done, pb_hit, pb_data     // pb_data: the line follows
+    output logic               pb_done, pb_hit, pb_data,    // pb_data: the line follows
+    output moesi_t             pb_st,           // before
+    // LS2: loads of this line have to be done again (specification 9.10)
+    output logic               sn_v,
+    output pline_t             sn_line
 );
     typedef enum logic [1:0] {M_LOOK, M_ASK, M_WAIT, M_FILL} mst_t;
     typedef struct packed {
@@ -125,17 +132,22 @@ module k7_miss
     end
 
     // ---- Look for a line, one at a time ----
-    typedef enum logic [1:0] {N_IDLE, N_LOOK, N_REMOVE, N_DONE} nst_t;
+    typedef enum logic [2:0] {N_IDLE, N_LOOK, N_REMOVE, N_DONE, N_LAND, N_SNOOP} nst_t;
     typedef enum logic [1:0] {F_DATA, F_CODE, F_PROBE, F_FLUSH} for_t;
     nst_t        ns;
     for_t        nf;
     logic [2:0]  ni;
     logic        ic;                            // the I-cache miss that is considered in this clock
     logic [8:0]  nset;
-    logic        n_hit, n_data, n_inv;
+    logic        n_hit, n_data, n_inv, n_cln, n_rd;
+    moesi_t      n_st;
+    logic        n_gone;                        // the caches lose the line, so probes will not be asked for here
+    assign n_gone  = (nf == F_PROBE && n_inv) || nf == F_FLUSH || (nf == F_CODE && im_nc[ni[0]]);
+    assign sn_v    = ns == N_SNOOP;
+    assign sn_line = nl;
     pline_t      nl;
     // ---- Victims ----
-    typedef struct packed {logic probe; pline_t line;} vic_t;
+    typedef struct packed {logic probe, sh; pline_t line;} vic_t;
     vic_t [7:0]        vq;
     logic [511:0]      vd [8];
     logic [2:0]        vh, vn;
@@ -148,7 +160,7 @@ module k7_miss
     endfunction
     function automatic logic held(pline_t l);   // the write buffers have a part of it
         held = 1'b0;
-        for (int i = 0; i < 4; i++) if (wb_v[i] && wb_line[i] == l) held = 1'b1;
+        for (int i = 0; i < 8; i++) if (wb_v[i] && wb_line[i] == l) held = 1'b1;
     endfunction
     // Removal for an uncached access: L1, victims, then the L2
     typedef enum logic [2:0] {R_IDLE, R_LOOK, R_WRITE, R_ASK, R_WAIT, R_DONE} rst_t;
@@ -207,10 +219,12 @@ module k7_miss
     logic [5:0] full;
     always_comb for (int i = 0; i < 6; i++) full[i] = m[i].v && m[i].s == M_FILL;
     assign ln_v = l_act && !l_fly;
+    logic give;                                 // the line goes out
+    assign give = ln_m || (!l_fill && nf == F_PROBE && n_rd && ln_hit);
     always_comb begin
         ln = '{v: 1'b1, op: L_FILL, set: {m[l_id].col, m[l_id].line[11:6]}, page: m[l_id].line[35:12], st: m[l_id].st, d: md[l_id]};
         if (m[l_id].up) ln.op = L_UP;
-        if (!l_fill) ln = '{v: 1'b1, op: nf == F_PROBE && !n_inv ? L_SHARE : L_CAST, set: nset, page: nl[35:12], st: L_I, d: '0};
+        if (!l_fill) ln = '{v: 1'b1, op: nf == F_PROBE && !n_inv ? L_SHARE : L_CAST, set: nset, page: nl[35:12], st: n_cln ? L_S : L_O, d: '0};
         for (int i = 0; i < 6; i++) ready[i] = !m[i].v || (l_fly && l_fill && l_id == 3'(i));
     end
     assign look    = ns == N_LOOK ? nl : wt_line;
@@ -245,7 +259,7 @@ module k7_miss
         if (c_id[3]) begin mr_line = fl_line; mr_io = 1'b0; mr_cmd = C_FLUSH; end
     end
     assign mw_v = vc != 4'd0;
-    assign {mw_probe, mw_line} = vq[vh];
+    assign {mw_probe, mw_sh, mw_line} = vq[vh];
     assign mw_n = vn;
     assign mw_d = vd[vh][64 * vn +: 64];
 
@@ -304,21 +318,22 @@ module k7_miss
         if (l_fly && ln_r) begin
             l_fly <= 1'b0; l_act <= 1'b0;
             if (l_fill) m[l_id].v <= 1'b0;
-            else ns <= N_DONE;
+            else ns <= n_gone ? N_LAND : N_DONE;
         end
-        n_data <= n_data || (l_fly && ln_r && !l_fill && ln_m);
+        n_data <= n_data || (l_fly && ln_r && !l_fill && give);
+        if (l_fly && ln_r && !l_fill) n_st <= ln_st;
         n_hit  <= n_hit || (l_fly && ln_r && !l_fill && ln_hit);
 
         // Victims
-        if (l_fly && ln_r && ln_m && !(l_fill && m[l_id].up)) begin
-            vq[vt] <= '{probe: !l_fill && nf == F_PROBE, line: ln_a};
+        if (l_fly && ln_r && give && !(l_fill && m[l_id].up)) begin
+            vq[vt] <= '{probe: !l_fill && nf == F_PROBE, sh: ln_st == L_O, line: ln_a};
             vd[vt] <= ln_d;
         end
         if (mw_v && mw_ready) begin
             vn <= vn + 3'd1;
             if (vn == 3'd7) vh <= vh + 3'd1;
         end
-        vc <= vc + 4'(l_fly && ln_r && ln_m && !(l_fill && m[l_id].up)) - 4'(mw_v && mw_ready && vn == 3'd7);
+        vc <= vc + 4'(l_fly && ln_r && give && !(l_fill && m[l_id].up)) - 4'(mw_v && mw_ready && vn == 3'd7);
 
         // A line that is removed: until memory has it
         if (rs == R_WRITE && !waits(fl_line)) rs <= R_ASK;
@@ -329,26 +344,28 @@ module k7_miss
         pb_done <= 1'b0;
         unique case (ns)
             N_IDLE: begin
-                n_hit <= 1'b0; n_data <= 1'b0;
+                n_hit <= 1'b0; n_data <= 1'b0; n_st <= L_I;
                 if (turn_v) begin ns <= N_LOOK; nf <= F_DATA; ni <= turn; nl <= m[turn].line; last <= turn; end
                 if (fl_ok) begin ns <= N_LOOK; nf <= F_FLUSH; nl <= fl_line; rs <= R_LOOK; end
                 if (code_ok && !fl_ok) begin ns <= N_LOOK; nf <= F_CODE; ni <= 3'(ic); nl <= im_line[ic]; end
-                if (probe_ok && !pb_done) begin ns <= N_LOOK; nf <= F_PROBE; nl <= pb_line; n_inv <= pb_inv; if (fl_ok) rs <= R_IDLE; end
+                if (probe_ok && !pb_done) begin ns <= N_LOOK; nf <= F_PROBE; nl <= pb_line; n_inv <= pb_inv; n_cln <= pb_cln; n_rd <= pb_rd; if (fl_ok) rs <= R_IDLE; end
             end
             N_LOOK: if (!(l_act && l_fill)) begin                       // no line comes in just now
                 nset <= found_set;
-                ns <= found ? N_REMOVE : N_DONE;
+                ns <= found ? N_REMOVE : n_gone ? N_LAND : N_DONE;
                 // ASSUMPTION A38: only the oldest access moves a line inside the D-cache. The others give up and try again
                 if (gave_up) begin ns <= N_IDLE; m[ni].v <= 1'b0; end
             end
             N_REMOVE: ;
+            N_LAND: ns <= N_SNOOP;                                      // loads that have read the line arrive in LS2
+            N_SNOOP: ns <= N_DONE;
             N_DONE: begin
                 ns <= N_IDLE;
                 if (nf == F_DATA) m[ni].s <= M_ASK;
                 if (nf == F_CODE) is[ni[0]] <= G_ASK;
                 if (nf == F_FLUSH) rs <= R_WRITE;
                 // If the line has just left, the probe is answered when memory has it
-                if (nf == F_PROBE && (n_hit || !waits(nl))) begin pb_done <= 1'b1; pb_hit <= n_hit; pb_data <= n_data; end
+                if (nf == F_PROBE && (n_hit || !waits(nl))) begin pb_done <= 1'b1; pb_hit <= n_hit; pb_data <= n_data; pb_st <= n_st; end
             end
         endcase
         if (!rst_n) begin
