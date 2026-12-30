@@ -17,6 +17,8 @@ verilator $opt --top-module tb_mtrr --Mdir work/mtrr_unit src/p6_pkg.sv src/p6_m
 work/mtrr_unit/Vtb_mtrr
 verilator $opt --top-module tb_mca --Mdir work/mca_unit src/p6_mca.sv tb/tb_mca.sv > work/build_mca_unit.log 2>&1
 work/mca_unit/Vtb_mca
+verilator $opt --top-module tb_mp --Mdir work/mp_unit src/p6_pkg.sv src/p6_mp.sv tb/tb_mp.sv > work/build_mp_unit.log 2>&1
+work/mp_unit/Vtb_mp
 for depth in 1 4; do
     verilator $opt --top-module tb_bus -GIOQ=$depth --Mdir work/bus$depth src/p6_bus.sv tb/tb_bus.sv > work/build_bus$depth.log 2>&1
     work/bus$depth/Vtb_bus

@@ -22,6 +22,7 @@ in the [implementation plan](implementation_plan.md), all measurements are in th
 | 5 Fetch, decoders, microcode, core | Done for integer instructions, in twelve stages |
 | 6 `p6_mmu`, `p6_sys` | Paging, and delivery of exceptions, software and hardware interrupts in 32-bit protected mode with IRETD, MOV CR, LGDT, LIDT, LTR, INVLPG, CLI, STI; segment register loads, far transfers, data limit and access checks. CS and system access checks, LDT, call gates, 16-bit gates, virtual-8086 entry and interrupt exit, VME and PVI, TF single stepping, execution breakpoints and data watchpoints |
 | 7 Cache | MTRRs, page cache controls, L2, page and line filtering for code write replay and a split-transaction bus in the optional BUS=1 bench |
+| 8 Multiprocessing | APIC boot election, addressed startup, paired ROM handshake and bounded three-agent safety proof |
 | 8 Monitoring | CPUID, TSC, last branch and exception recording, branch stepping and two programmable counters with 18 events including branch, decode, stall and interrupt counts |
 
 The core runs 16- and 32-bit integer programs in lockstep with Unicorn, also with paging. Last full run: lint, block tests,
@@ -37,7 +38,7 @@ The package booted FreeDOS and returned to FreeCOM after VER in 5,876,881 clocks
 1. Test simultaneous selector faults and mixed memory types under snoops and page faults.
 2. Verify x87 rounding, unmasked responses and latency against hardware. FXCH takes a sequencer clock.
 3. External pin timing, error signaling and interrupt acknowledge.
-4. Dynamic BSP election and INIT of a running core, hardware error sources for machine check and remaining PMU events.
+4. INIT of a running core, hardware error sources for machine check and remaining PMU events.
 5. Extend transition proofs to interactions across the engine. Repeat speed comparisons, exercise more DOS software and run final synthesis.
 
 Open points in what exists:

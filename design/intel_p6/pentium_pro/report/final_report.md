@@ -2,7 +2,7 @@
 
 **State: in progress.** The core runs 16- and 32-bit programs: fetch, decoders, microcode sequencer,
 out-of-order engine and data cache together, with paging, exceptions, interrupts, segments, the common x87
-instructions and the second-level cache. Pin-level bus timing and dynamic bootstrap election remain open. An
+instructions and the second-level cache. Pin-level bus timing and INIT of a running processor remain open. An
 instruction that needs a missing part stops the core and reports it.
 
 | Block | Tests |
@@ -624,10 +624,28 @@ the resulting INIT and startup messages under delayed acknowledgement.
 The AP signals completion through port 80h, releasing the bootstrap
 processor's pending input operation. Both processors halted successfully
 by clock 2,460. This tests the startup handshake with externally assigned
-roles. Dynamic BIPI/FIPI arbitration, INIT of a running processor and
+roles. INIT of a running processor and
 multiprocessor shared-memory ordering require separate verification.
 
 On the startup build, all 201 BUS=1 directed system programs and ten
 C benchmark logs matched the preceding results. FreeDOS again ran VER
 and returned to the prompt in 5,876,881 clocks. Lint and generic synthesis
 of the package, core, APIC, MSR and system logic passed.
+
+### Dynamic bootstrap election
+
+The election test held off all boot grants until clock 2,120, after L2
+initialization. Neither package fetched early. ID 8 won the first grant,
+ID 3 completed its BIPI, and ID 8 completed its FIPI at clock 2,126.
+The externally supplied bootstrap roles were reversed deliberately.
+The elected processor then sent INIT and SIPI through its own local APIC.
+Both packages halted successfully by clock 2,535.
+
+The controller bench exercised all 15 legal IDs as first sender and
+four shutdown cases. The three-agent bounded proof passed through ten
+samples. Releasing the winner before FIPI in a temporary copy of the
+controller caused the proof to fail. Lint and synthesis of the controller
+and package passed. Arbitration, checksum validation and distribution
+of a common bus error are the external APIC agent's responsibility.
+With external roles selected, FreeDOS still booted and returned to the
+prompt after VER in 5,876,881 clocks.

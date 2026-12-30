@@ -11,7 +11,8 @@
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     static std::array<char, 1 << 20> rom;
-    bool pair = argc > 1 && !std::strcmp(argv[1], "+pair");
+    bool elect = argc > 1 && !std::strcmp(argv[1], "+elect");
+    bool pair = elect || (argc > 1 && !std::strcmp(argv[1], "+pair"));
     bool early = argc > 1 && !std::strcmp(argv[1], "+ap-early");
     bool ap = early || (argc > 1 && !std::strcmp(argv[1], "+ap"));
     unsigned start = early ? 24 : 2200;
@@ -30,7 +31,10 @@ int main(int argc, char **argv) {
     bool signalled = false;
     if (pair) {
         peer = std::make_unique<Vp6_chip>("secondary");
-        peer->application_processor = 1;
+        peer->elect = elect;
+        peer->mp_error = 0;
+        peer->tx_status = 0;
+        peer->application_processor = !elect;
         peer->apic_id = 3;
         peer->intr = peer->nmi = peer->snoop = peer->mc_valid = peer->rr_valid = 0;
         peer->rsp = peer->grant = peer->lock_grant = 0;
@@ -41,7 +45,10 @@ int main(int argc, char **argv) {
     unsigned step = 0, requests = 0, direct = 0;
     t.intr = t.nmi = t.intr_vec = t.snoop = t.invalidate = t.snoop_pa = 0;
     t.apic_id = t.tx_status = t.rr_valid = t.rr_data = t.rx_valid = t.rx_msg = 0;
-    t.application_processor = ap;
+    t.elect = elect;
+    t.mp_error = 0;
+    t.application_processor = ap || elect;
+    if (elect) t.apic_id = 8;
     if (ap) t.apic_id = 3;
     t.tx_ready = 1;
     t.mc_valid = t.mc_bank = t.mc_uc = t.mc_pcc = t.mc_addr = t.mc_code = 0;
@@ -78,7 +85,14 @@ int main(int argc, char **argv) {
                        ((c == 14 ? 2u : 3u) << 8) | (c == start ? 0x81 : 0x80);
         }
         t.io_ready = c % 3 == 0 && (!pair || step != 2 || signalled);
-        if (pair) t.tx_ready = c % 5 == 0;
+        // Withhold all boot grants until after both L2 sweeps. ID 8
+        // wins first, ID 3 goes second, then ID 8 completes its FIPI.
+        bool voting = elect && c <= 2126;
+        if (pair) t.tx_ready = voting ? c == 2120 || c == 2126 : c % 5 == 0;
+        if (elect) {
+            t.rx_valid = c == 2123;
+            t.rx_msg = peer->tx_msg;
+        }
         t.grant = c % 5 != 0;
         t.rsp = !reads.empty() && c >= reads.front().due;
         if (t.rsp) {
@@ -93,10 +107,20 @@ int main(int argc, char **argv) {
             auto &p = *peer;
             p.clk = 0;
             p.rst_n = t.rst_n;
+            p.tx_ready = voting ? c == 2123 : 1;
             p.rx_valid = t.tx_valid && t.tx_ready;
             p.rx_msg = t.tx_msg;
             p.eval();
-            if (p.rst_n && p.rx_valid) {
+            if (p.rst_n && (p.mp_shutdown || t.mp_shutdown)) return 1;
+            if (voting && p.rst_n) {
+                if (t.req || t.nc_v || p.req || p.nc_v || !t.tx_valid ||
+                    t.tx_msg != (c <= 2120 ? 0xf48 : 0xf18) ||
+                    p.tx_valid != (c <= 2123) || (p.tx_valid && p.tx_msg != 0xf43) ||
+                    (t.rx_valid && !t.rx_hit) || (p.rx_valid && !p.rx_hit)) {
+                    std::printf("FAIL: boot election at %u, messages %x and %x\n", c, t.tx_msg, p.tx_msg);
+                    return 1;
+                }
+            } else if (p.rst_n && p.rx_valid) {
                 unsigned expected = ((messages ? 6u : 5u) << 18) | (1u << 16) |
                                     (3u << 8) | (messages ? 0x81 : 0);
                 if (messages >= 2 || p.rx_msg != expected || !p.rx_hit || p.rx_retry) {
@@ -199,6 +223,7 @@ int main(int argc, char **argv) {
         if (t.halted) {
             if (pair) {
                 if (!signalled || messages != 2 || !peer->halted || peer->vector != 0x200) return 1;
+                if (elect) std::puts("PASS: boot election chose APIC ID 8 before APIC ID 3");
                 std::puts("PASS: BSP sent INIT and SIPI, AP 3 signalled and halted");
             }
             bool ok = releases == (atomic ? 2u : 0u) && !age && direct && requests && step == 4 && t.vector == 0x200;

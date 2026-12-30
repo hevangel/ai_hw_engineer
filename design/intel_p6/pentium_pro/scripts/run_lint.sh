@@ -10,7 +10,7 @@ verilator --lint-only -Wall -Wno-UNUSEDPARAM --top-module p6_port1 src/p6_pkg.sv
 verilator --lint-only -Wall -Wno-UNUSEDPARAM --top-module p6_bpu src/p6_pkg.sv src/p6_bpu.sv
 . scripts/core_sources.sh
 verilator --lint-only -Wall -Wno-UNUSEDPARAM --top-module p6_core $src
-verilator --lint-only -Wall -Wno-UNUSEDPARAM --top-module p6_chip -GL2_KB=512 $src src/p6_chip.sv
+verilator --lint-only -Wall -Wno-UNUSEDPARAM --top-module p6_chip -GL2_KB=512 $src src/p6_mp.sv src/p6_chip.sv
 verilator --lint-only -Wall -Wno-UNUSEDPARAM --top-module p6_mmu src/p6_pkg.sv src/p6_tlb.sv src/p6_mmu.sv
 # The arithmetic of the Pentium's x87 unit, which has its own lint settings
 verilator --lint-only -Wall -Wno-UNUSEDPARAM --top-module p6_fpx src/p6_pkg.sv ../../intel_pentium/p5/src/p5_fpu_pkg.sv src/p6_fpx.sv

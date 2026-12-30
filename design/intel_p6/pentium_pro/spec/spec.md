@@ -443,20 +443,34 @@ The APIC ID comes from the package input. APICBASE defaults to FEE00900h
 for the bootstrap processor and FEE00800h for application processors.
 Clearing the global enable lasts until reset.
 
-At RESET the package samples `application_processor` as the result of
-external bootstrap election (V3 7.5). Tie it low on a single processor.
-A high value keeps the execution core in reset while the local APIC can
-receive INIT and startup IPIs. The first accepted edge-triggered SIPI
-selects CS = vector << 8, hidden base = vector << 12 and EIP = 0.
-Execution waits for both the startup vector and the L2 tag sweep.
-Later SIPIs have no effect on the running core.
+The package samples `elect` during reset. With it low the external agent
+assigns roles using `application_processor` (low for the bootstrap processor).
+Tie both inputs low on a single processor. With `elect` high, `p6_mp`
+implements the V3 7.5.6 election. Each processor requests a fixed, edge,
+deasserted broadcast to destination 0Fh with vector 40h plus its APIC ID.
+The first sender wins. The winner requests the final broadcast with
+vector 10h plus its ID. All processors wait for this FIPI.
+
+The external agent holds off grants until all processors are ready,
+then grants in round-robin order so that every BIPI precedes the FIPI.
+On a grant, assert `tx_ready` on the sender and `rx_valid` with the same
+message on the other processors. The grant counts as local delivery.
+Use distinct IDs 0 through 14. During election, keep normal interrupts
+disabled and broadcast any bus or acceptance error on `mp_error` to all
+participants in the transaction clock. An error latches `mp_shutdown`
+and holds the execution core in reset until hardware reset.
+
+After election an application processor keeps its execution core in reset
+while the local APIC receives INIT and startup IPIs. The first accepted
+edge-triggered SIPI selects CS = vector << 8, hidden base = vector << 12
+and EIP = 0. Execution waits for both the startup vector and the L2 tag
+sweep. Later SIPIs have no effect on the running core.
 
 APIC data reads wait for the ROB head and older stores. Writes come from
 retired stores. Neither allocates cache lines. Program aligned dword
 register accesses. The timer prescaler counts core clocks. Until software
 enables the APIC through SVR, the external pins deliver INTR and NMI
-directly. INIT and SMI requests are exported to the package. Dynamic
-BIPI/FIPI election, reinitializing an already running core on INIT and
+directly. INIT and SMI requests are exported to the package. Reinitializing an already running core on INIT and
 system management mode remain open.
 
 ### Memory types and physical access

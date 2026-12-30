@@ -40,3 +40,15 @@ runs both modes.
 
 These are transition properties. They do not prove eventual retirement
 or correct recovery over an arbitrary sequence of interacting units.
+
+## Bootstrap election
+
+`bash scripts/prove_mp.sh` checks three instances of `p6_mp` over ten
+samples starting at hardware reset. The [harness](../formal/mp.sv)
+allows arbitrary sender order and idle clocks, with one atomic broadcast
+per grant and all BIPIs preceding the FIPI. It can inject a broadcast
+bus error on any clock. It independently tracks the first sender, the
+set of completed senders and the final broadcast. The assertions require
+the matching BSP role, pending requests, receiver acknowledgements,
+simultaneous completion and sticky shutdown on failure. This is a bounded
+safety check. It makes no progress guarantee for a stalled arbiter.

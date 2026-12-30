@@ -14,7 +14,9 @@ module p6_chip
     output logic [255:0] nc_wdata,
     input  logic nc_grant,
     input  logic [255:0] nc_rdata,
-    input  logic application_processor,          // result of external BSP election, sampled on RESET
+    input  logic elect, application_processor,   // run MP election or use external role on RESET
+    input  logic mp_error,                       // agent broadcasts boot protocol errors
+    output logic mp_shutdown,
     input  logic [3:0] apic_id,
     output logic tx_valid, rx_hit, rx_retry, rx_focus, apic_smi, apic_init,
     output apic_msg_t tx_msg,
@@ -55,24 +57,31 @@ module p6_chip
     output logic [63:0] data_out,
     input  logic data_ready
 );
-    // V3 7.5. After external election the BSP boots normally. An AP
-    // keeps its local APIC listening while the execution core is held
-    // in reset. Remember a SIPI even during the L2 tag sweep.
-    logic bsp, started, start_pending;
+    // The boot protocol owns the APIC message port until the final
+    // broadcast. The local APIC then listens even while an AP waits.
+    logic bsp, active, mp_tx, mp_hit, local_tx, local_hit, local_retry;
+    apic_msg_t mp_msg, local_msg;
+    p6_mp mp (.*, .tx_valid(mp_tx), .tx_msg(mp_msg), .rx_hit(mp_hit));
+    assign tx_valid = active ? mp_tx : local_tx;
+    assign tx_msg = active ? mp_msg : local_msg;
+    assign rx_hit = active ? mp_hit : local_hit;
+    assign rx_retry = !active && local_retry;
+
+    // A SIPI can arrive before the L2 tag sweep completes. Hold reset
+    // an extra clock after it to install the selected CS and hidden base.
+    logic started, page_valid;
     logic [7:0] start_page;
     always_ff @(posedge clk) begin
-        if (!rst_n) begin
-            bsp <= !application_processor;
-            started <= !application_processor;
-            start_pending <= 0;
+        if (!rst_n || active) begin
+            started <= 0;
+            page_valid <= 0;
             start_page <= 0;
         end else begin
-            if (start_pending) started <= 1;
-            if (!started && !start_pending && rx_hit && !rx_retry &&
+            if (bsp || page_valid) started <= 1;
+            if (!bsp && !page_valid && rx_hit && !rx_retry &&
                 rx_msg.mode == 3'b110 && !rx_msg.trig) begin
                 start_page <= rx_msg.vector;
-                // Keep reset asserted another clock to load CS and its base.
-                start_pending <= 1;
+                page_valid <= 1;
             end
         end
     end
@@ -106,7 +115,9 @@ module p6_chip
     logic bsn_v, bsn_inv, bsn_ready, bsr_v, bsr_hit, bsr_hitm;
 
     /* verilator lint_off PINCONNECTEMPTY */
-    p6_core #(.POWER_ON(1)) core (.*, .apic_rst_n(rst_n),
+    p6_core #(.POWER_ON(1)) core (.*, .apic_rst_n(rst_n && !active),
+        .tx_valid(local_tx), .tx_msg(local_msg), .tx_ready(tx_ready && !active),
+        .rx_valid(rx_valid && !active), .rx_hit(local_hit), .rx_retry(local_retry),
         .rst_n(rst_n && ready && started), .rst_eip(bsp ? 32'hfff0 : 32'd0), .sn_hit());
     /* verilator lint_on PINCONNECTEMPTY */
     p6_l2 #(.SETS(L2_KB * 8)) l2 (.*);

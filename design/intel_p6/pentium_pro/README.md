@@ -26,8 +26,9 @@ The second checks real-mode XCHG and LOCK ADD under delayed bus grants.
 Startup tests send a startup IPI before and after the L2 tag sweep.
 A two-package test lets the bootstrap processor send INIT and a startup
 IPI to AP 3 through the local APIC, then waits for its I/O signal.
-The bench supplies the election result on `application_processor` during
-reset. Tie this input low for a single processor. The tests require
+The bench tests both external roles and dynamic election over the APIC
+message interface. Tie `elect`, `application_processor` and `mp_error` low
+for a single processor. The tests require
 GNU as and ld with i386 support and Verilator.
 
 To exercise the original FreeDOS 1.3 boot sector, run these commands here
