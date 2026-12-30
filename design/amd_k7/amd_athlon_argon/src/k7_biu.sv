@@ -116,6 +116,7 @@ module k7_biu
     logic [511:0] vd [8], wd [4];
 
     // ---- Connection, receiver, transmitter ----
+    logic [4:0]   credit;                       // commands without an acknowledge
     logic         tick, clear, on, say, say_q, idle, rx_idle, want;
     logic         c_v, c_rvb, c_rpb, c_ack, p_v, f_v, f_ready, o_v, o_last, r_v, r_take, k_v, k_take, pq_idle;
     logic [4:0]   c_op, f_op;
@@ -201,7 +202,6 @@ module k7_biu
     logic [2:0] kwho, mr, vr;                   // mr, vr: where the search starts
     logic [2:0] can;
     logic [2:0] mi, vi;
-    logic [4:0] credit;
     always_comb begin
         can = '0; mi = '0; vi = '0;
         can[0] = wrb[wh].v && wrb[wh].need;

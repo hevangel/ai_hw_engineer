@@ -98,10 +98,13 @@ struct Sys {
         t.saddin_n = 0x1fff; t.saddinclk_n = 1; t.sdatainclk_n = 15; t.sfillval_n = t.sdatainval_n = t.sdataoutval_n = 1;
         t.sdata_in_n = ~0ull; t.scheck_in_n = 255;
     }
+    int phase = 0;
     void start() {
         clocks = true; n = 0; rn = 0; locked = false; packet.clear(); iv.clear(); ov.clear(); fv.clear(); dout.clear(); expect.clear(); words.clear(); not_before.clear();
         last_iv = last_ov = -1; wend[0] = wend[1] = -100; oldclk = t.saddoutclk_n;
         no_data_before = 2;                             // four SYSCLK after CLKFWDRST has fallen
+        phase = r(2);                                   // the first packet begins with an even or an odd transfer
+        if (phase) packet.push_back(0);
     }
 
     // ---- From the processor ----
@@ -365,17 +368,19 @@ struct Sys {
         if (c.op == 29) {                               // the right to write
             int k = K(c.line), s = P(c.line);
             bool data = false, good = false;
+            u64 line = 0;
             if (k != I) { good = r(8) != 0; data = good && !r(8); }
             else data = r(2);
             if (data && !room(at, true, v)) return false;
             if (good || data) {
                 Line d = s >= O ? p2[c.line].d : k == O ? Line() : load(c.line);
                 if (k == O) data = false;               // only the processor has the newest data
-                if (data) { racing[3] += k == I; int d1 = send(at, v, d, x, false, 0, true, true); order(data1(0x14 | x, 0, 0, c.id), p); not_before[c.line] = d1 - 3; }
-                else { order(data1(4, 0, 0, c.id), p); not_before[c.line] = at + 2; }
+                if (data) { racing[3] += k == I; int d1 = send(at, v, d, x, false, 0, true, true); order(data1(0x14 | x, 0, 0, c.id), p); not_before[c.line] = d1 - 3; line = c.line; }
+                else { order(data1(4, 0, 0, c.id), p); not_before[c.line] = at + 2; line = c.line; }
                 p2.erase(c.line); k1[c.line] = M;
             } else order(data1(5, 0, 0, c.id), p);
             acked(c); pend.erase(pend.begin() + i);
+            if (line) hot(line);
             return true;
         }
         if (!room(at, in, v)) return false;
@@ -446,7 +451,7 @@ struct Sys {
             int d1 = send(at, v, d, x, false, 0, good, true);
             static const unsigned code[] = {0, 0x18, 0x10, 0x1c, 0x14};
             order(data1(code[st] | x, 0, 0, c.id), p);
-            if (good) not_before[c.line] = d1 - 3;
+            if (good) { not_before[c.line] = d1 - 3; hot(c.line); }
         }
         if (!good) { pend[i].when = v[7] + 1 + r(20); pend[i].cancelled = true; return true; }
         acked(c); pend.erase(pend.begin() + i);
@@ -487,7 +492,7 @@ struct Sys {
         if (!clocks) return;
         while (!words.empty() && words.front().when <= now) hear();
         for (size_t i = 0; i < ack_at.size(); i++) if (ack_at[i] <= n) { acks++; ack_at.erase(ack_at.begin() + i); break; }
-        if (packet.empty() && !(n & 1)) {
+        if (packet.empty() && (n & 1) == phase) {
             bool may = con == CONNECT || con == DIS_REQ || con == DIS_PEND;
             if (may) {
                 if (!flush.empty() && ops.empty()) {
@@ -544,10 +549,10 @@ struct Sys {
             step_ = !step_; under_way = false; pause = r(3) ? 0 : r(40);
         })) under_way = false;
     }
-    void act() {                                        // the second processor does something
-        if (ops.size() > 3) return;
-        u64 l = recent[r(recent.size())];
-        int k = r(10);
+    // Often a probe comes as close behind the data of its line as it may
+    void hot(u64 l) { if (other && !litmus && !ending && ops.empty() && !r(4)) act(l, 2 + r(8)); }
+    void act() { if (ops.size() <= 3) { u64 l = recent[r(recent.size())]; act(l, r(10)); } }
+    void act(u64 l, int k) {                            // the second processor does something
         if (k == 0) give_up2_(l);
         else if (k == 1) dma(l);
         else access2(l, k < 5, own && k < 5 && l >= 0x400000 >> 6 ? [this, l](Copy &c) {      // its own bytes: the upper half of each quadword
