@@ -56,7 +56,7 @@ module p6_port0
     end
     assign mbusy = m[1].v || m[2].v || m[3].v;
     p6_fpx u_fpx (.clk, .rst_n, .v(e.v && fp && !mbusy && !dbusy && !dead(e.tag)), .op(fop), .a(fa), .b(fb),
-        .ea(e.u.fpe[0]), .eb(e.u.fpe[1]), .full(e.u.fpe[2]), .pc(fcw[9:8]), .rc(fcw[11:10]), .tag(e.tag), .ready(fready),
+        .ea(e.u.fpe[0]), .eb(e.u.fpe[1]), .full(e.u.fpe[2]), .range_mask(fcw[4:3]), .pc(fcw[9:8]), .rc(fcw[11:10]), .tag(e.tag), .ready(fready),
         .done(fdone), .done_tag(ftag), .d(fd), .exc(fexc), .sf(fsf), .c1(fc1), .cc(fcc), .killed, .busy(fbusy));
     logic [1:0] ms;                              // size of the factors
     assign mul = e.u.op inside {X_MUL, X_IMUL, X_MUL8, X_IMUL8};

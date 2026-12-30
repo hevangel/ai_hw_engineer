@@ -737,3 +737,45 @@ ten previous C benchmark logs. Two more MOB runs passed 400,000
 micro-ops with 49,256 snoops. Lint and generic synthesis of the MOB,
 core and package passed. FreeDOS booted and returned to the prompt
 after VER in 5,876,881 clocks on the revised package.
+
+### Unmasked rounding and x87 retirement
+
+The host reference generator now varies FCW.OM, UM and PM independently
+alongside precision and rounding. It captures the status with FNSTSW
+and clears the pending exception before reading an 80-bit register.
+The reference here was an AMD EPYC 9V74. The mixed-mask million-vector
+input included 1,120 unmasked register overflows, 3,233 register
+underflows, 3,724 memory overflows, 10,296 memory underflows and
+122,215 unmasked precision indications. Flags can overlap. These are
+input counts before the testbench cancels operations.
+
+Register overflow and underflow exercise exponent adjustment by 24,576.
+The unit bench compares exception bits and C1 even when the core must
+suppress a store. The retirement proof checks that precision alone cannot
+abort an operation, that a range-only abort requires a single or double
+memory conversion and that a later waiting instruction cannot retire
+through a pending error with native exception delivery enabled.
+
+The previous RTL failed all 34 directed programs. The handler checks
+the saved WAIT address, status and TOP before clearing #MF and inspecting
+the destination. The cases include half-ulp additions at 24, 53 and
+64 bits under all four rounding modes, integer and single precision
+conversions, FRNDINT, packed BCD and exact register overflow and
+underflow. FBSTP initially lost C1 during high-word extraction despite
+storing the right digits. With an input of 1.5 the host reported 82A0h
+for nearest and upward rounding and 80A0h for downward and truncation.
+
+Both million-vector runs passed. With 54 directed latency operations
+included, the masked run checked 997,566 results and cancelled 2,488.
+The mixed-mask run checked 997,532 and cancelled 2,522. Square root
+took 70 clocks and FRNDINT took three with 20 completing in 22 clocks.
+These are simulated latencies. Original Pentium Pro measurements and
+exhaustive coverage of simultaneous exceptions remain open.
+
+The default and BUS=1 configurations each passed 299 directed programs.
+The latter also passed 100 random x87 programs against Unicorn and
+matched all ten previous C benchmark logs. Lint and generic synthesis
+of the arithmetic unit, port 0 and out-of-order engine passed.
+The combinational and transition proofs for retirement and the dedicated
+INIT proof passed. All eleven package fixtures passed. FreeDOS booted
+from reset, executed VER and returned to the prompt in 5,876,881 clocks.

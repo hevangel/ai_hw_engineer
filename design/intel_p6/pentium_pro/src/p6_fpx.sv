@@ -8,8 +8,8 @@
 //   divide                                17, 36 or 56 clocks by precision
 //   square root                           70 clocks, not pipelined
 //
-// ASSUMPTION P24: all exceptions answer as if masked. The flags come with each
-// result; the status word, and later the deferred #MF, are built from them.
+// Sample UM and OM with the operands. The ROB decides whether to
+// commit the result and records status for the deferred exception.
 //
 // Some bits of intermediate records are not used
 /* verilator lint_off UNUSEDSIGNAL */
@@ -23,6 +23,7 @@ module p6_fpx
     input  logic          ea, eb,                // that stack register is empty
     input  logic          full,                  // the push finds no room
     input  logic [1:0]    pc, rc,                // FCW precision (0, 2, 3) and rounding
+    input  logic [1:0]    range_mask,            // {UM, OM} from FCW[4:3]
     input  logic [5:0]    tag,
     output logic          ready,                 // takes this operation now
     output logic          done,
@@ -54,7 +55,7 @@ module p6_fpx
         logic        mul;
         logic [79:0] x, y;                       // factors, or x the finished result
         align_t      al;
-        logic [1:0]  p, rc;
+        logic [1:0]  p, rc, mask;
         st_t         s;
     } s1_t;
     typedef struct packed {
@@ -63,7 +64,7 @@ module p6_fpx
         logic        rnd, mul;                   // round u, or x is finished
         u_t          u;
         logic [79:0] x;
-        logic [1:0]  p, rc;
+        logic [1:0]  p, rc, mask;
         st_t         s;
     } s2_t;
     typedef struct packed {
@@ -110,7 +111,7 @@ module p6_fpx
         logic over;
         rmem_t rm;
         w = 0; val = 0; snan_in = 0; den_in = 0; dbl = 0; m = 0; magnitude = 0; over = 0;
-        n1 = '0; n1.v = go; n1.tag = tag; n1.mul = op == FX_MUL; n1.p = p; n1.rc = rc; n1.m = M_DONE; n1.x = a; n1.y = b;
+        n1 = '0; n1.v = go; n1.tag = tag; n1.mul = op == FX_MUL; n1.p = p; n1.rc = rc; n1.mask = range_mask; n1.m = M_DONE; n1.x = a; n1.y = b;
         start_div = 0; start_sqrt = 0;
         two = op == FX_ADD || op == FX_SUB || op == FX_MUL || op == FX_DIV || op == FX_COM || op == FX_UCOM || op == FX_COMI || op == FX_UCOMI;
         y = two ? b : a;
@@ -118,7 +119,7 @@ module p6_fpx
         bad = bad_enc(a) || (two && bad_enc(y));
         ie = 0; de = 0; ze = 0; r = X_NAN; sub_b = '0;
         r = rndint(a, rc); i64 = to_i64(r, RZ); ind = 0;
-        rm = roundmem(a, op == FX_ST64, rc, 1'b1, 1'b1);
+        rm = roundmem(a, op == FX_ST64, rc, range_mask[1], range_mask[0]);
         case (op)
             FX_ADD, FX_SUB, FX_MUL, FX_DIV, FX_SQRT, FX_RND: begin
                 if (ea || (two && eb)) begin ie = 1; n1.s.sf = 1; n1.x = X_NAN; end
@@ -254,10 +255,10 @@ module p6_fpx
     // ------------------------------------------------------------------
     // Stages 2 and 3
     r80_t r3, rd;
-    assign r3 = round80(s2.u, s2.p, s2.rc, 1'b1, 1'b1);
+    assign r3 = round80(s2.u, s2.p, s2.rc, s2.mask[1], s2.mask[0]);
     always_ff @(posedge clk) begin
         s1 <= n1;
-        s2.v <= s1.v; s2.tag <= s1.tag; s2.mul <= s1.mul; s2.x <= s1.x; s2.p <= s1.p; s2.rc <= s1.rc; s2.s <= s1.s;
+        s2.v <= s1.v; s2.tag <= s1.tag; s2.mul <= s1.mul; s2.x <= s1.x; s2.p <= s1.p; s2.rc <= s1.rc; s2.mask <= s1.mask; s2.s <= s1.s;
         s2.rnd <= s1.m != M_DONE;
         s2.u <= s1.m == M_MUL ? umul(s1.x, s1.y) : usum(s1.al, s1.rc);
         s3.v <= s2.v && !s2.mul; m4.v <= s2.v && s2.mul;
@@ -287,7 +288,7 @@ module p6_fpx
     st_t bcd_status;
     logic [6:0]  left, age;                      // iterations to go; clocks since the start
     logic [5:0]  itag;
-    logic [1:0]  ip, irc;
+    logic [1:0]  ip, irc, imask;
     logic        isign, ide;
     logic signed [31:0] iexp;
     logic [64:0] dr, quo;
@@ -296,7 +297,7 @@ module p6_fpx
     logic [65:0] sq_r;
     logic [64:0] sq_q;
     u_t          iu;
-    assign rd = round80(iu, ip, irc, 1'b1, 1'b1);
+    assign rd = round80(iu, ip, irc, imask[1], imask[0]);
     logic [6:0]  total;                          // latency of this operation
     assign total = bcd ? 7'd61 : sq ? 7'd70 : ip == 0 ? 7'd17 : ip == 1 ? 7'd36 : 7'd56;
     logic give;                                  // the result leaves; the pipeline goes first
@@ -312,7 +313,7 @@ module p6_fpx
             end else if (start_div || start_sqrt) begin
                 u_t x, y;
                 x = u80(a); y = u80(b);
-                bcd <= 0; sq <= start_sqrt; itag <= tag; ip <= p; irc <= rc; age <= 7'd1; is <= I_RUN; ide <= den(a) || (start_div && den(b));
+                bcd <= 0; sq <= start_sqrt; itag <= tag; ip <= p; irc <= rc; imask <= range_mask; age <= 7'd1; is <= I_RUN; ide <= den(a) || (start_div && den(b));
                 if (start_div) begin
                     logic lt;
                     lt = x.m[127:64] < y.m[127:64];

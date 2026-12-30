@@ -38,6 +38,8 @@ verilator $opt --top-module tb_ooo --Mdir work/ooo_small -GRS_N=5 $engine tb/tb_
 for p in $pids; do wait $p; done
 work/fp_vectors 1000000 > work/fp.txt
 work/fpx/Vtb_fpx | grep -v '^- '
+work/fp_vectors 1000000 unmasked > work/fp_unmasked.txt
+work/fpx/Vtb_fpx +file=work/fp_unmasked.txt | grep -v '^- '
 # Integer units against vectors from the processor this runs on
 work/alu_vectors 1000000 > work/alu.txt
 work/exec/Vtb_exec | grep -v '^- '

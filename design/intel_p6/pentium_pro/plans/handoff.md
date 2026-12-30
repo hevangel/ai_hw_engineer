@@ -17,7 +17,7 @@ in the [implementation plan](implementation_plan.md), all measurements are in th
 |---|---|
 | 1 Predictor | Done: 512 entries, two-level, return stack of 16 with repair |
 | 2 Engine | Done: renaming, reorder buffer of 40, reservation station of 20. Combinational and clock transition proofs in [formal plan](formal_plan.md) |
-| 3 Execution | Integer and x87 including serial arithmetic assists. Timing and unmasked responses need further validation |
+| 3 Execution | Integer and x87 including serial arithmetic assists. Host x87 comparisons include variable overflow, underflow and precision masks |
 | 4 Memory order buffer, data cache | Done, inside `p6_mob`; snoop port tested at block level |
 | 5 Fetch, decoders, microcode, core | Done for integer instructions, in twelve stages |
 | 6 `p6_mmu`, `p6_sys` | Paging, and delivery of exceptions, software and hardware interrupts in 32-bit protected mode with IRETD, MOV CR, LGDT, LIDT, LTR, INVLPG, CLI, STI; segment register loads, far transfers, data limit and access checks. CS and system access checks, LDT, call gates, 16-bit gates, virtual-8086 entry and interrupt exit, VME and PVI, TF single stepping, execution breakpoints and data watchpoints |
@@ -30,13 +30,13 @@ The core runs 16- and 32-bit integer programs in lockstep with Unicorn, also wit
 units, all passed. The current nine-program comparison at `1d737460` measured geometric mean
 clock ratios of 1.34 for K5/P6 and 1.52 for Pentium/P6 before cleanup.
 See the report for measurement windows and the two slower workloads.
-Both memory configurations passed 265 directed system programs. The package passed 11 reset and startup tests, including INIT under stalled I/O and locked writes.
+Both memory configurations passed 299 directed system programs. The package passed 11 reset and startup tests, including INIT under stalled I/O and locked writes.
 The package booted FreeDOS and returned to FreeCOM after VER in 5,876,881 clocks.
 
 ## Remaining work
 
 1. Exercise conflicting external writes during mixed-type loads and stores.
-2. Verify x87 rounding, unmasked responses and latency against hardware. FXCH takes a sequencer clock.
+2. Verify x87 exception combinations, serial assists and latency against original P6 hardware. FXCH takes a sequencer clock.
 3. External pin timing, error signaling and interrupt acknowledge.
 4. INIT coincident with exception delivery, hardware error sources for machine check and remaining PMU events.
 5. Extend transition proofs to interactions across the engine. Repeat speed comparisons, exercise more DOS software and run final synthesis.

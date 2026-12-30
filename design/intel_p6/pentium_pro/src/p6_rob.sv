@@ -151,15 +151,18 @@ module p6_rob
     assign head_eip = rou[head].eip;
     assign boundary = bnd;
     always_comb begin
-        logic stop;
+        logic stop, fp_pending;
         tag_t t;
         fp_abort = 0;
+        fp_pending = |(fsw[10:5] & ~fp_mask);
         branch_miss = 0;
         replay_next = replay;
         rt_v = 0; rn = 0; stop = 0; fault = 0; flush = 0; clear = 0; refetch = 0;
         for (int i = 0; i < 3; i++) begin
             tag_t j;
+            logic [5:0] raised;
             t = add(head, 7'(i));
+            raised = rob[t].fx[10:5] & ~fp_mask;
             rt_tag[i] = t; rt_u[i] = rou[t];
             j = add(t, 7'(rou[t].check_br));
             // Finish the writing instruction, including any trailing
@@ -184,7 +187,7 @@ module p6_rob
                 stop = 1;
                 if (i == 0) begin refetch = 1; clear = 1; end
             end
-            if (!stop && rou[t].fp_wait && (fp_ne || ignne_n) && |(fsw[10:5] & ~fp_mask)) begin
+            if (!stop && rou[t].fp_wait && (fp_ne || ignne_n) && fp_pending) begin
                 stop = 1;
                 // V3 CR0.NE. Legacy service can release WAIT with IGNNE#.
                 // Native #MF delivery is independent of the external pin.
@@ -197,12 +200,18 @@ module p6_rob
                 stop = 1;
                 if (i == 0) begin fault = 1; clear = 1; end
             end
-            // An unmasked arithmetic exception sets status but suppresses
-            // writeback, the stack change and any following store micro-ops.
+            // IE, DE and ZE prevent completion. Unmasked range errors
+            // suppress a memory conversion, but register arithmetic
+            // commits the wrapped result. PE commits the rounded result
+            // including any trailing store and pop. A younger waiting
+            // instruction must see the pending error even in this group.
             if (!stop && rou[t].fp_record && rou[t].port == P_0 &&
-                rou[t].op[6:5] == 2'b11 && |(rob[t].fx[10:5] & ~fp_mask)) begin
-                stop = 1;
-                if (i == 0) begin fp_abort = 1; clear = 1; end
+                rou[t].op[6:5] == 2'b11) begin
+                if (|raised[2:0] || (|raised[4:3] && rou[t].op[4:0] inside {FX_ST32, FX_ST64})) begin
+                    stop = 1;
+                    if (i == 0) begin fp_abort = 1; clear = 1; end
+                end
+                if (|raised) fp_pending = 1;
             end
             if (!stop) begin
                 rt_v[i] = 1; rn = 2'(i) + 2'd1;
@@ -263,7 +272,10 @@ module p6_rob
             s = fsw;
             for (int i = 0; i < 3; i++) if (rt_v[i] && rt_u[i].op[6:5] == 2'b11 && rt_u[i].port == P_0) begin
                 s[10:4] = s[10:4] | rob[rt_tag[i]].fx[10:4];
-                s[3] = rob[rt_tag[i]].fx[3];
+                // FBSTP splits the converted BCD result into two stores.
+                // Its high-word extraction must preserve the conversion's C1.
+                if (rt_u[i].op[4:0] != FX_HIGH || rt_u[i].first)
+                    s[3] = rob[rt_tag[i]].fx[3];
                 if (rt_u[i].op[4:0] == FX_COM || rt_u[i].op[4:0] == FX_UCOM || rt_u[i].op[4:0] == FX_XAM) s[2:0] = rob[rt_tag[i]].fx[2:0];
             end
             if (fp_abort) begin

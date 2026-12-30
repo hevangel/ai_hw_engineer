@@ -8,6 +8,7 @@ module tb_fpx;
     logic [63:0] killed;
     assign killed = {64{kill}};
     logic [4:0] op = 0; logic [79:0] a = 0, b = 0, d; logic [1:0] pc = 3, rc = 0; logic [5:0] tag = 0, done_tag, exc; logic [2:0] cc;
+    logic [1:0] range_mask = 3;
     p6_fpx dut (.*, .busy(busy_));
     typedef struct {int op; int cw; logic [79:0] a, b, d; int f, c1, cc; bit ea, eb, full; int at;} vec_t;
     bit directed = 0; vec_t cur, pend [64]; bit busy [64]; int fd, now = 0, n = 0, checked = 0, cancelled = 0, seed; int count [24];
@@ -19,7 +20,7 @@ module tb_fpx;
         return r == 8;
     endfunction
     task automatic drive(input vec_t x, input int t);
-        v = 1; op = 5'(x.op); a = x.a; b = x.b; pc = 2'(x.cw >> 8); rc = 2'(x.cw >> 10); tag = 6'(t); ea = x.ea; eb = x.eb; full = x.full;
+        v = 1; range_mask = 2'(x.cw >> 3); op = 5'(x.op); a = x.a; b = x.b; pc = 2'(x.cw >> 8); rc = 2'(x.cw >> 10); tag = 6'(t); ea = x.ea; eb = x.eb; full = x.full;
     endtask
     // Only these bits of a result reach memory
     function automatic logic [79:0] stored(input int o);
@@ -31,7 +32,11 @@ module tb_fpx;
             vec_t x;
             if (!busy[done_tag]) begin $display("FAIL: result without an operation, tag %0d", done_tag); $fatal(1); end
             x = pend[done_tag]; busy[done_tag] = 0;
-            if ((!(x.op inside {6, 7, 21, 22, 23}) && (d & stored(x.op)) !== x.d) || int'(exc) != x.f || int'(c1) != x.c1 || int'(cc) != x.cc) begin
+            // An unmasked memory range exception leaves the destination
+            // unchanged. Retirement suppresses the unused conversion data.
+            if ((!(x.op inside {6, 7, 21, 22, 23}) &&
+                 !(x.op inside {12, 13} && (x.f & ~x.cw & 'h18) != 0) &&
+                 (d & stored(x.op)) !== x.d) || int'(exc) != x.f || int'(c1) != x.c1 || int'(cc) != x.cc) begin
                 $display("FAIL: op %0d cw %h a %h b %h: %h flags %h c1 %b cc %0d, expected %h flags %h c1 %0d cc %0d", x.op, x.cw, x.a, x.b, d, exc, c1, cc, x.d, x.f, x.c1, x.cc);
                 $fatal(1);
             end
@@ -70,6 +75,8 @@ module tb_fpx;
         // Latencies of OPT table 2-1
         rate("Add", 0, 'h37f, 20, 3, 22); rate("Multiply", 2, 'h37f, 10, 5, 23);
         rate("Divide, extended", 3, 'h37f, 1, 56, 56); rate("Divide, double", 3, 'h27f, 1, 36, 36); rate("Divide, single", 3, 'h07f, 1, 17, 17);
+        rate("Square root", 4, 'h37f, 1, 70, 70);
+        rate("Round to integer", 5, 'h37f, 20, 3, 22);
         if (!$value$plusargs("file=%s", file)) file = "work/fp.txt";
         fd = $fopen(file, "r"); if (fd == 0) $fatal(1, "no vectors");
         have = get(); next = 0;

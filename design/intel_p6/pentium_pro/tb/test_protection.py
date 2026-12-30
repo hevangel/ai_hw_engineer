@@ -441,6 +441,66 @@ image("mf_store", "mov eax,0x31; mov cr0,eax; mov word ptr [0x6100],0x37e; "
       "fldcw [0x6100]; mov eax,0x7fffffff; mov [0x6200],eax; fild dword ptr [0x6200]; "
       "fistp word ptr [0x6200]; fld1", 16,
       "cmp dword ptr [0x6200],0x7fffffff; jne bad; hlt; bad: ud2")
+
+# Unmasked #O and #U return a register result biased by -/+24576,
+# but a failing memory conversion must leave ST0 and memory intact.
+# #P completes the operation, including the pop. In every case verify
+# #MF at the next WAIT and inspect the committed state in the handler.
+def rounding_case(name, cw, instruction, status, check, operand):
+    prefix = (f"mov eax,0x31; mov cr0,eax; mov word ptr [0x6100],{cw}; "
+              "fldcw [0x6100]; fld xword ptr [0x6200]; " + instruction + "; ")
+    ip = 0x4000 + len(ks.asm(prefix, 0x4000)[0])
+    image("round_" + name, prefix + "wait", 16,
+          f"cmp dword ptr [esp],{ip}; jne bad; fnstsw ax; and ax,0xbaff; "
+          f"cmp ax,{status | 0x8080}; jne bad; fnclex; " + check + "; hlt; bad: ud2",
+          patches={0x6200: operand, 0x6300: b"\x55"*10})
+
+
+def extended(exponent, fraction=0):
+    return struct.pack("<QH", (1 << 63) | fraction, exponent)
+
+
+def check_extended(exponent, fraction=0):
+    lo, hi = struct.unpack("<II", extended(exponent, fraction)[:8])
+    return (f"fstp xword ptr [0x6400]; cmp dword ptr [0x6400],{lo}; jne bad; "
+            f"cmp dword ptr [0x6404],{hi}; jne bad; "
+            f"cmp word ptr [0x6408],{exponent}; jne bad")
+
+
+for name, cw, exponent, operation, flag, result in [
+        ("overflow", 0x377, 0x7ffe, "fmulp", 8, 0x1fff),
+        ("underflow", 0x36f, 1, ".byte 0xde,0xf9", 16, 0x6000)]:
+    rounding_case(name, cw, "fld1; fadd st(0),st(0); " + operation,
+                  0x3800 | flag, check_extended(result), extended(exponent))
+    for size in ("dword", "qword"):
+        rounding_case(name + "_" + size, cw, f"fstp {size} ptr [0x6300]",
+                      0x3800 | flag, "cmp dword ptr [0x6300],0x55555555; jne bad; "
+                      "cmp dword ptr [0x6304],0x55555555; jne bad; " + check_extended(exponent),
+                      extended(exponent))
+
+for rc, value in enumerate((2, 1, 2, 1)):
+    cw = 0x35f | (rc << 10)
+    flag = 0x220 if value == 2 else 0x20
+    rounding_case(f"int_{rc}", cw, "fistp dword ptr [0x6300]", flag,
+                  f"cmp dword ptr [0x6300],{value}; jne bad", extended(0x3fff, 1 << 62))
+    rounding_case(f"bcd_{rc}", cw, ".byte 0xdf,0x35; .long 0x6300", flag,
+                  f"cmp dword ptr [0x6300],{value}; jne bad; cmp dword ptr [0x6304],0; jne bad; "
+                  "cmp word ptr [0x6308],0; jne bad", extended(0x3fff, 1 << 62))
+    rounding_case(f"rnd_{rc}", cw, "frndint", 0x3800 | flag,
+                  check_extended(0x3ffe + value), extended(0x3fff, 1 << 62))
+    # 1 + 2^-24 is exactly halfway between two binary32 values.
+    rounding_case(f"single_{rc}", cw, "fstp dword ptr [0x6300]", 0x220 if rc == 2 else 0x20,
+                  f"cmp dword ptr [0x6300],{0x3f800000 + (rc == 2)}; jne bad",
+                  extended(0x3fff, 1 << 39))
+
+    # Adding half an ulp to 1 rounds up only for RC=+infinity.
+    # Verify all 80 bits after the register result and pop commit.
+    for pc, bits in [(0, 24), (2, 53), (3, 64)]:
+        fraction = 1 << (64 - bits) if rc == 2 else 0
+        rounding_case(f"add_{bits}_{rc}", 0x5f | (pc << 8) | (rc << 10), "fld1; faddp",
+                      0x3820 | (0x200 if rc == 2 else 0), check_extended(0x3fff, fraction),
+                      extended(0x3fff - bits))
+
 # Protected-mode 28-byte environment: IP, opcode, selectors and operand
 # address must survive FNINIT followed by FLDENV.
 image("fptr", "fld dword ptr [0x6000]; fnstenv [0x6100]; fninit; fldenv [0x6100]; "

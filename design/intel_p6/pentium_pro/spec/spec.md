@@ -228,12 +228,20 @@ FCOMI clears OF, SF and AF, as the Intel processor of the test machine does.
 
 The sequencer saves and restores instruction and operand pointers, selectors and the last opcode.
 CR0.EM and TS gate x87 execution. WAIT also checks MP. Unmasked exceptions set pending
-status at retirement and suppress the destination. With NE set a waiting operation
+status at retirement. Invalid operation, denormal operand and divide by zero
+suppress destination writes and stack changes. For an unmasked overflow or
+underflow the arithmetic unit delivers a rounded register result with the
+biased exponent adjusted by −24576 or +24576 respectively. FST and FSTP
+to single or double memory suppress the store and pop on an unmasked
+range exception. An unmasked precision exception completes the rounded
+operation, including stores and pops. Waiting instructions in later slots
+of the retirement group see the pending exception.
+With NE set a waiting operation
 raises #MF. With NE clear the core asserts FERR# and waits for external service.
 The active-low package input IGNNE# releases the waiting operation only
 with NE clear (V3, CR0.NE). Tie it high without an external controller.
 The pending status and FERR# remain until software clears the error.
-Exact results for unmasked rounding exceptions remain open.
+Multiple simultaneous exception flags and the serial assists need further validation.
 
 FBLD and FBSTP use packed decimal conversion on port 0. D9 constants and transcendental
 operations use `p6_math` after draining the ROB. The sequencer transfers the stack
@@ -376,7 +384,7 @@ The RTL marks each with `ASSUMPTION Pn`.
 | P27 | The second-level cache replaces by a tree of three bits per set | Not published for the second level |
 | P26 | A fault in the middle of FRSTOR leaves the registers already read; the environment is taken over at the end | V2 does not describe the partial state |
 | P25 | FCMOVcc is one micro-op with two registers and the flags | The P6 takes two. Only the count differs |
-| P24 | Suppress destination on unmasked x87 exceptions | Check precision, underflow and overflow responses against hardware |
+| P24 | x87 destination updates depend on exception class | Register wrapping, memory suppression and precision completion checked against host x87. Verify on original P6 hardware |
 | P23 | A register that is already null gets selector 0 at an outward RET or IRET | V2 does not say. QEMU does so for DS and ES but keeps the RPL bits in FS and GS. Not checked against a processor |
 | P16 | F6 /1 and F7 /1 are TEST like /0, and shift /6 is SHL | Undocumented |
 
