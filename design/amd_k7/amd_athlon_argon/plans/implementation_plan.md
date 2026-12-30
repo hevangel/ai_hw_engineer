@@ -4,7 +4,7 @@ New RTL with the prefix `k7_`. No core file of the K6 or K5 is used (spec sectio
 reference models, none of which came from RTL: Unicorn and QEMU, the host's x87 and MMX, the K6-2's 3DNow! model, the
 PC board.
 
-**State:** steps 1 to 4 done ([report](../report/final_report.md)). Step 5 is next.
+**State:** steps 1 to 5 done ([report](../report/final_report.md)). Step 6 is next.
 
 | Step | Content | Done when |
 | --- | --- | --- |

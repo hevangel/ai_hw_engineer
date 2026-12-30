@@ -191,7 +191,8 @@ module k7_ls2
             end else stop = 1'b1;
         end
         for (int p = 0; p < 2; p++) begin try_[p] = what(q[try_i[p]]); wr[p] = what(q[wr_i[p]]); end
-        urgent = count >= 6'd24 || cs_wait || dispute;         // ASSUMPTION A31
+        // ASSUMPTION A31. A line that is kept out for a store may be what all younger loads want
+        urgent = count >= 6'd24 || cs_wait || dispute || (uh_v && uh_st);
         for (int i = 0; i < N; i++) if (q[i].v && q[i].w == W_WRITE) urgent = 1'b1;
     end
 

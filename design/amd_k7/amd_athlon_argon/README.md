@@ -10,9 +10,9 @@ It matters because it gave AMD the lead: the July article expected it to be the 
 AMD's own results held. Its x87 unit, unlike the K6's, is pipelined and can start an addition and a multiplication
 every clock. It was also the first PC processor to leave the shared bus for a point-to-point one (October article).
 
-**State: step 4 of 12. Fetch, decoders, integer core, load/store unit, both 64-KB L1 caches, both TLB levels and the page walker
-exist and are verified together: random programs run out of order, with paging, faults, probes and code that changes itself.
-Memory types, L2, the bus, microcode, floating point and branch prediction are missing.**
+**State: step 5 of 12. Fetch, decoders, integer core, load/store unit, both 64-KB L1 caches, both TLB levels, the page walker, memory
+types with MTRRs and PAT, write buffers and the L2 cache exist and are verified together: random programs run out of order, with
+paging, faults, probes, uncached accesses and code that changes itself. The bus, microcode, floating point and branch prediction are missing.**
 
 - [Specification](spec/spec.md): sources, structure, instructions, bus, assumptions, what is unknown
 - [Implementation plan](plans/implementation_plan.md)

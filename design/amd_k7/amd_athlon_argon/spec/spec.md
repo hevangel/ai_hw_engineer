@@ -608,7 +608,7 @@ Each gets an `ASSUMPTION:` comment where it is built.
 | A28 | The multiplier starts one operation per clock | OPT p. 211 calls it pipelined. FOG measured 2 to 2.5 clocks between independent multiplications; whether microcode is the reason must be seen in step 7 |
 | A29 | LS2 is a ring; its places are free again in order | LSP keeps all accesses, hits too, for the order of loads. Limits only how much waits |
 | A30 | Two accesses to one bank conflict unless bits 14:6 are equal | OPT for K8 (25112) states it so for the same organization |
-| A31 | Stores get priority at 24 used entries of LS2 | MPR: "occasionally store priority is boosted" |
+| A31 | Stores get priority at 24 used entries of LS2, and when a line is kept out of the caches for one (9.7) | MPR: "occasionally store priority is boosted" |
 | A32 | False dependences are found per doubleword | OPT p. 90 gives the advice, not the comparator |
 | A33 | D- and I-cache are indexed by linear address, and one place at most holds a line | MPR: in parallel with translation. The third tag port is documented, its width is not |
 | A34 | Reserved bits are checked as in AMD's later manuals | No K7 document lists them |

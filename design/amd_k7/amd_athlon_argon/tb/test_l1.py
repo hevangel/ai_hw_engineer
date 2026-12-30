@@ -1009,6 +1009,7 @@ def test_timing(rng, count):
             ("66890b 8b03", False), ("880b 8b03", False), ("880b 668b03", False),                  # narrow to wide
             ("890b 668b4302", False), ("890b 8a4301", False), ("890b 8a4303", False),              # not at the beginning
             ("894b02 8b4302", False), ("894b01 8a4301", False), ("66894b03 668b4303", False),      # misaligned
+            ("0f7f03 0f6f03", True), ("0fe703 0f6f03", False),                                     # MOVQ; MOVNTQ is write-combining (A49)
             ("882b 8a03", False),                                                                  # AH, BH, CH, DH
             ("890b 8b8300100000", None), ("890b 8b8300800000", None)):                             # another page
         store, load = run(text)
@@ -1184,6 +1185,11 @@ def test_sizes(rng, count):
             code += insn + (0x400000).to_bytes(4, "little")
             r = run(code + UD, modes, zero=[0x400], change=clean, end=6)[2]
             assert r.traps == [(6, 0x40000 + len(code) - 6, 0x400000, 2)], "an entry that has gone: %s" % r.traps
+
+    # A line is kept out of the caches for a MOVNTQ, and loads behind it want the line: the store has to get a port (A31)
+    for n in range(1, 20):
+        for split in (0, 1):
+            run(b"\xbb" + (0x210000 - 4 * split).to_bytes(4, "little") + b"\x0f\xe7\x03" + b"\x8b\x43\x20" * n + UD, zero=[0x20F, 0x210])
 
     # A large page of two memory types has entries for 4 KB. INVLPG for one of its addresses has to remove them all
     def mixed(p):

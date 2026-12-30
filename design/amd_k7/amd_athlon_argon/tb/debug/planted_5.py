@@ -11,6 +11,7 @@ planted_2.FAULTS = [
     ("k7_fetch", "job <= J_REDO; jfirst <= 1'b0; jtail <= 1'b1;", "", "types"),
     ("k7_fetch", "if (once && cl_line[p][x] == once_l) drop <= 1'b1;", "", "sizes"),
     ("k7_l2", "(t[i].got != '0 || (sa_v && sa_id == 3'(i)))", "t[i].got != '0", "aliases"),
+    ("k7_ls2", " || (uh_v && uh_st);", ";", "sizes"),
     # Memory types
     ("k7_mtrr", "if (uc) m = 3'd0;", "", "page"),
     ("k7_mtrr", "(t == T_WP && !rd)", "t == T_WP", "page"),
@@ -29,7 +30,7 @@ planted_2.FAULTS = [
     ("k7_unc", "(strict ? wb_empty : !held)", "!held", "types"),
     ("k7_unc", "if (!ls_a.load) part <= ls_a.half;", "", "types"),
     ("k7_ls2", "(old_v && old == q[at[i]].a.tag && !stores)", "old_v", "types"),
-    ("k7_ls2", "s.mem[0].t inside {T_WB, T_WT} &&", "", "types"),
+    ("k7_ls2", "s.mem[0].t inside {T_WB, T_WT} &&", "", "timing"),
     ("k7_lsu", "a_mem[n].t = T_WC;", "", "types"),
     ("k7_lsu", "&& (have || !other)", "", "types"),
     ("k7_miss", "&& !held(l)", "", "types"),
