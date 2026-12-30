@@ -405,6 +405,25 @@ def full_trace():
     return image, start, out, end, answers
 
 
+def timed_trace():
+    """The full trace of a loop while the service period ends again and again: a trace event that is due goes
+    first, then the process goes to the dispatching port and the processor takes it from there again."""
+    image, start, out, end, answers = full_trace()
+    system(image)
+    image.add_processes(__import__("random").Random(1))
+    image.fill_dispatching(0)
+    image.add_delayed(__import__("random").Random(1), [])
+    image.put(img.PROCESS + 20, 3 << 4 | 1 << 6, 2)
+    image.put(img.PROCESS + 16, 0xFFFF, 2)             # endless periods
+    image.put(img.PROCESS + 18, 2, 2)
+    carrier = img.OBJECT["CARRIER"][1]
+    image.slot(carrier, 3, 0)
+    image.slot(carrier, 4, image.ad("CARRIER"))        # it sends itself
+    image.clock = 0
+    image.ticks = {k: 2 for k in (2, 6, 11, 17)}
+    return image, start, out, end, answers
+
+
 def flow_trace():
     """A subroutine in another instruction object, flow mode and a breakpoint."""
     a, values = Assembler(), [12, 1000, 65535]
@@ -852,7 +871,7 @@ def process_mode():
     """SET PROCESS MODE and READ PROCESS CLOCK. The clock holds a value from the image."""
     a, h = Assembler(), Assembler()
     own, weak, data = 13 << 2, 20 << 2, img.DATA_SELECTOR
-    a.put(0x40, [own, weak, data, 0x2000, 0], 2)
+    a.put(0x40, [own, weak, data, 0x2000, 3], 2)        # the last: bits that stay as they are
     a.put(0x50, [21 << 2], 2)
     word_of_refinement = at(0x50)
     a.put(0x60, [0x1234, 2, 0xFFFE], 2)
@@ -876,6 +895,8 @@ def process_mode():
         (img.DATA + 0x380, 4, 0x12345678), (img.DATA + 0x384, 2, 0x1234),
         (img.DATA + 26, 2, len(faults)), *[(img.DATA + 0x3D0 + 2 * k, 2, code) for k, code in enumerate(faults)]])
     system(image)
+    image.put(img.PROCESS + 20, 0x40, 2)                # Trace Enable stays
+    answers.append((img.PROCESS + 20, 2, 0x40))
     h.attach(image, out, FAULT, 0, CLOSED)
     image.put(img.PROCESS + 22, 0x12345678, 4)
     image.slot(img.CONTEXT, 21, image.ad("TYPED1R"))
@@ -977,7 +998,7 @@ def ports(mode="wake"):
     for index, value in ((1, image.ad("PORT")), (2, image.ad("PORT2")), (4, image.ad("GLOBALS")),
                          (5, image.ad("OTHER"))):
         image.slot(sender, index, value)
-    queue("PORT2", {"wake": 2, "full": 1, "priority": 4}[mode], image.ad("W2") if mode == "wake" else 0)
+    queue("PORT2", {"wake": 2, "full": 1, "priority": 4, "deadline": 4}[mode], image.ad("W2") if mode == "wake" else 0)
     fence = place["PORT2"]
     if full:                                           # one message, no free entry, and a sender waits
         for offset, value in ((4, 0), (6, 16), (8, 16)):
@@ -986,13 +1007,15 @@ def ports(mode="wake"):
         other = image.ad("W1")
         image.slot(fence, 0, other)
         image.slot(fence, 1, other)
-    if mode == "priority":                             # priorities 3 and 0 are queued, 2 arrives, then 0
-        for offset, value in ((2, 1), (4, 32), (6, 16), (8, 24), (16, 24), (24, 0), (32, 40), (40, 0)):
+    if mode in ("priority", "deadline"):               # priorities 3 and 0 are queued, 2 arrives, then 0
+        for offset, value in ((2, 1 + (mode == "deadline")), (4, 32), (6, 16), (8, 24), (16, 24), (24, 0), (32, 40),
+                              (40, 0)):
             image.put(fence + offset, value, 2)
-        for offset, priority in ((16, 3), (24, 0)):
-            image.put(fence + offset + 2, priority << 16, 4)
+        for offset, priority in ((16, 3), (24, 0)):    # the deadline of the second is relative to the first
+            image.put(fence + offset + 2, priority << 16 | (mode == "deadline") * (5 if offset == 16 else 1), 4)
             image.slot(fence, offset // 8, image.ad("TDO1"))
-        image.put(place["W0"] + 8, 2 << 16, 4)
+        image.put(place["W0"] + 8, 2 << 16 | 2 * (mode == "deadline"), 4)
+        image.clock = 0                                # no time passes
     for offset, value in ((0, 0x101), (2, 0)):         # a processor that waits for a message
         image.put(place["W2"] + offset, value, 2)
     image.slot(place["W2"], 1, image.ad("PORT2"))
@@ -1009,7 +1032,9 @@ def ports(mode="wake"):
         "full": [(pair - 4, 4, image.ad("W1")), (pair - 8, 4, image.ad("W0")),
                  (place["W1"] - 4, 4, image.ad("W0")), (sender - 4 * 6, 4, image.ad("GLOBALS") | 1 << 16)],
         # the queue: priority 3, then 2 in the free entry at 32, then 1
-        "priority": [(pair + 16, 2, 32), (pair + 32, 2, 24), (pair + 24, 2, 40), (pair + 8, 2, 40), (pair + 34, 4, 2 << 16)]}[mode]
+        "priority": [(pair + 16, 2, 32), (pair + 32, 2, 24), (pair + 24, 2, 40), (pair + 8, 2, 40), (pair + 34, 4, 2 << 16)],
+        # priorities 3 and 0 with deadlines 5 and 6; two of priority 2 and deadline 2 go between them
+        "deadline": [(pair + 16, 2, 32), (pair + 32, 2, 40), (pair + 40, 2, 24), (pair + 34, 4, 2 << 16 | 0xFFFD), (pair + 26, 2, 6)]}[mode]
     return image, start, out, end, answers
 
 
@@ -1019,6 +1044,10 @@ def ports_full():
 
 def ports_priority():
     return ports("priority")
+
+
+def ports_deadline():
+    return ports("deadline")
 
 
 def surrogates():
@@ -1158,12 +1187,73 @@ def switching_alone():
     return switching(ready=0)
 
 
+def scheduling():
+    """DELAY PROCESS and the end of service periods: the process is delayed and the processor idles until the
+    system clock wakes it, then it uses up two periods of 3 and goes to its scheduling port."""
+    a, h = Assembler(), Assembler()
+    a.put(0x40, [0, 5], 2)
+    a("DELAY_PRCS", at(0x40))                          # 0002: the delay must be positive
+    a("DELAY_PRCS", at(0x42))
+    a("INC_SO", at(0x60), at(0x60))                    # its period ends in here
+    a("INC_SO", at(0x60), at(0x60))                    # and the second one in here
+    a("INC_SO", at(0x60), at(0x60))                    # never
+    h("MOV_SO", area(66), element(0x3D0, 26))
+    h("INC_SO", EVENTS, EVENTS)
+    h("BR_ISEG_WO_TRACE", area(48))
+    image, start, out, end, _ = finish(a, [], stop=True)
+    end = img.CODE, -1                                 # it stops by idling
+    system(image)
+    h.attach(image, out, FAULT, 0, CLOSED)
+    image.add_processes(__import__("random").Random(1))
+    image.fill_dispatching(0)
+    image.add_delayed(__import__("random").Random(1), [])
+    for offset, value in ((16, 1), (18, 3), (22, 0), (24, 0)):     # one more period, of 3
+        image.put(img.PROCESS + offset, value, 2)
+    carrier = img.OBJECT["CARRIER"][1]
+    image.slot(carrier, 3, 0)
+    image.slot(carrier, 4, image.ad("CARRIER"))        # it sends itself
+    scheduler = img.SYSTEM_OBJECT["PORT2"][1]          # an empty FIFO port with two entries
+    for offset, value in ((0, 0), (2, 0), (4, 16), (6, 0), (8, 0), (16, 24), (24, 0)):
+        image.put(scheduler + offset, value, 2)
+    image.slot(scheduler, 0, 0)
+    image.slot(scheduler, 1, 0)
+    image.slot(img.PROCESS, 7, image.ad("PORT2"))
+    image.clock = 0
+    image.ticks = {5: 3, 7: 3}                         # during the two increments that run
+    image.wakes = [2, 4]                               # while the processor is idle
+    answers = [(img.DATA + 0x60, 2, 2), (img.DATA + 26, 2, 1), (img.DATA + 0x3D0, 2, 2), (img.PROCESS + 16, 2, 0), (img.PROCESS + 22, 4, 6),
+               (scheduler + 6, 2, 16), (img.PROCESSOR + 2, 2, 0x101)]
+    return image, start, out, end, answers
+
+
+def rescheduling():
+    """DELAY PROCESS in alarm mode: the process is not delayed. Its carrier goes to the port that it names as
+    its second one, the dispatching port, and the processor takes it from there again."""
+    a = Assembler()
+    a.put(0x40, [5], 2)
+    a("DELAY_PRCS", at(0x40))
+    a("INC_SO", at(0x60), at(0x60))
+    image, start, out, end, _ = finish(a, [])
+    system(image)
+    image.add_processes(__import__("random").Random(1))
+    image.fill_dispatching(0)
+    image.add_delayed(__import__("random").Random(1), [])
+    image.put(img.PROCESSOR + 2, img.pack("processor_status", processor_id=1, processor_state=4, dispatching_mode=1), 2)
+    for offset in (16, 18):
+        image.put(img.PROCESS + offset, 0xFFFF, 2)
+    carrier = img.OBJECT["CARRIER"][1]
+    image.slot(carrier, 3, 0)
+    image.slot(carrier, 4, image.ad("CARRIER"))        # it sends itself
+    answers = [(img.DATA + 0x60, 2, 1), (img.DATA + 0x3F0, 2, 1), (img.PROCESSOR + 2, 2, 0x114)]
+    return image, start, out, end, answers
+
+
 def switching_away():
     """The first process sends itself away and no other is ready."""
     image, start, out, end, _ = switching(ready=0, away=True)
     return image, start, out, end, [(img.PROCESSOR + 2, 2, 0x101)]
 
 
-CONTEXTS = [switching, switching_alone, switching_away, processors, surrogates, ports, ports_full, ports_priority, process_mode, creation, locks_and_moves, recursion, type_manager, refined_domain, raised, traced_calls, local_objects, own_environments]
+CONTEXTS = [switching, switching_alone, switching_away, scheduling, rescheduling, timed_trace, processors, surrogates, ports, ports_full, ports_priority, ports_deadline, process_mode, creation, locks_and_moves, recursion, type_manager, refined_domain, raised, traced_calls, local_objects, own_environments]
 ALL = [total, sort, fibonacci, divisor, expression, checksum, remainder, statistics, saturate, full_trace, flow_trace,
        *CONTEXTS]

@@ -13,7 +13,9 @@ import gdp_port as port
 
 VALID, INDICES = 1, 0xFFF0FFF0
 CONTEXT, PROCESS, PORT, CARRIER = 4, 5, 7, 8           # system types [p.9-22]
-NAMES = {"SEND", "RECEIVE", "SEND_PRCS"}
+NAMES = {"SEND", "RECEIVE", "SEND_PRCS", "DELAY_PRCS"}
+UNDERFLOW = 0x0002
+PERIOD_COUNT, SERVICE_PERIOD, CLOCK = 16, 18, 22      # process object, data part [pp.9-39, 9-42]
 SEND_PROCESS_RIGHT = 1 << 3                            # of a port [p.9-11]
 UNBOUND, FAULTED, WAITING = 1 << 0, 1 << 1, 1 << 7     # process status [pp.9-40, 9-41]
 IDLE, SUSPENSION, EXECUTION, STOPPED = 1, 5, 4, 1 << 6 # processor status [p.9-31]
@@ -55,6 +57,80 @@ class Switching(port.Ports):
         self.send_common(ad, message, queuing, carrier, False)
         return self.switch_process()
 
+    def op_delay_prcs(self, delay):
+        """DELAY PROCESS [p.10-99]. The delay is the deadline at the delay port. It must be positive: a
+        short-integer underflow otherwise, as in AdaPX (B83)."""
+        unit = self.unit
+        if not delay or delay & 0x8000:
+            raise adr.Fault(UNDERFLOW)
+        carrier = self.ad_in(5, 0)
+        self.resolve_carrier(9, carrier)
+        second = self.ad_in(9, 2)
+        self.pstatus = self.field(4, 20)             # the two port bits are not set here (B83)
+        normal = not self.field(5, 2) >> 4 & 3
+        target = self.ad_in(5, 7) if normal else second
+        if not target & VALID:
+            raise adr.Fault(adr.AD_INVALID)
+        unit.resolve(8, target, kind=PORT)             # every check before the first store (B46)
+        if normal:                                     # the second port is put aside
+            self.put_ad(9, 3, second)
+            queuing = delay
+        else:
+            queuing = self.field(9, 8, 4)
+        self.put_ad(9, 2, 0)
+        message = self.ad_in(9, 4)
+        self.send_common(target, message, queuing, carrier, False)
+        return self.switch_process()
+
+    def time_out(self):
+        """The service period has ended: the process goes to its dispatching port, or after its last
+        period to its scheduling port (B22, B84). AdaPX has no such thing."""
+        unit = self.unit
+        self.events.add("timeout")
+        count = self.field(4, PERIOD_COUNT)
+        target = self.ad_in(4, 7 if not count else 6)
+        if count not in (0, 0xFFFF):
+            self.set_field(4, PERIOD_COUNT, count - 1)
+        carrier = self.ad_in(5, 0)
+        self.resolve_carrier(9, carrier)
+        self.pstatus = self.field(4, 20) | port.FIRST_DONE | port.NULL_SECOND
+        self.put_ad(9, 2, 0)
+        queuing, message = self.field(9, 8, 4), self.ad_in(9, 4)
+        if not target & VALID:
+            raise adr.Fault(adr.AD_INVALID)
+        unit.resolve(8, target, kind=PORT)
+        self.send_common(target, message, queuing, carrier, False)
+        self.switch_process()
+
+    def serve_delay_port(self, port_ad):
+        """The carriers whose delay has passed go on to the ports that they had put aside [pp.5-9,
+        10-99, 12-30]."""
+        unit = self.unit
+        unit.resolve(8, port_ad, kind=PORT)
+        if not self.field(8, 6):
+            return
+        self.port_lock(8, port.PORT_LOCK)
+        for _ in range(port.LIMIT):
+            carrier = self.dequeue_message()
+            if carrier is None:
+                break
+            self.resolve_carrier(9, carrier)
+            saved = self.ad_in(9, 3)
+            self.put_ad(9, 3, 0)
+            self.put_ad(9, 2, saved)
+            self.port_unlock(8)
+            self.events.add("delay over")
+            self.pstatus = port.FIRST_DONE
+            self.forward(carrier, 0)
+            port_ad = self.ad_in(5, 7)                 # the registers have been used otherwise
+            unit.resolve(8, port_ad, kind=PORT)
+            self.port_lock(8, port.PORT_LOCK)
+            if not self.field(8, 6):
+                break
+        else:
+            raise port.Unmodelled("a delay port that does not end")
+        self.port_unlock(8)
+
     # --------------------------------------------------------------- switching
     def switch_process(self):
         self.suspend()
@@ -69,6 +145,7 @@ class Switching(port.Ports):
         self.save_context()
         self.pstatus |= UNBOUND
         self.set_field(4, 20, self.pstatus)
+        self.set_field(4, CLOCK, self.field(4, CLOCK, 4) + self.used & 0xFFFFFFFF, 4)
         self.set_field(4, 0, 0)                        # the process is free for another processor
         self.put_ad(5, 0, 0)
         self.processor_state(SUSPENSION)
@@ -82,9 +159,7 @@ class Switching(port.Ports):
             raise port.Unmodelled("a stopped processor")
         delay = self.ad_in(5, 7)
         if delay & VALID:
-            unit.resolve(8, delay, kind=PORT)
-            if self.field(8, 6):
-                raise port.Unmodelled("processes at a delay port")
+            self.serve_delay_port(delay)
         waiting, dispatching = self.ad_in(5, 4), self.ad_in(5, 5)
         if not waiting & VALID or not dispatching & VALID:
             return self.idle()
@@ -140,6 +215,7 @@ class Switching(port.Ports):
         self.put_ad(13, 6, 0)
         self.set_field(13, 2, self.field(13, 2) & ~port.RECEIVED)
         self.put_ad(5, 0, chosen)
+        self.period, self.used = self.field(4, SERVICE_PERIOD), 0
         self.processor_state(EXECUTION)
         self.events.add("bound")
         self.enter_context()

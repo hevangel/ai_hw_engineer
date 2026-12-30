@@ -35,9 +35,10 @@ mode_kind: RES S8 W8 1 5 0
         CALL  status
         END
 
-; Without the timers of stage 10 no time is used in the service period (B67).
         .entry READ_PRCS_CLOCK 10-101
         LD    W8 4 S4 DP 22
+        RDS   W9 PRCS_CLOCK             ; the time used of the service period
+        ADD   W8 W9
         PUT   W8 1
         END
 

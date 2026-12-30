@@ -6,7 +6,8 @@
 //   - after a fault the operator's ID is sent and the fault microprogram starts, at once and
 //     from wherever the machine was; after class 3 nothing is sent until a new instruction
 //     pointer has come;
-//   - before an instruction COND starts the trace microprogram, and only COND does.
+//   - before an instruction COND starts the trace microprogram, and only COND does;
+//   - class 5 starts the timeout microprogram in place of an instruction.
 // That each path of the microprogram consists of microinstructions, ends, and nests no more
 // than 4 calls is checked by scripts/gen_microcode.py.
 //
@@ -37,8 +38,8 @@ module intel_43201_sequencer_props (
     logic [11:0] f_pc;
     // The entries, from the ROM itself. Return and Return and Fault have their own trace
     // microprograms; an instruction that could not be decoded has the general one, number 0.
-    logic [11:0] fault_entry, trace_entry;
-    intel_43201_rom rom (.operator_i(undefined || fetch_fault || fetch_error ? 8'd0 : operator_no), .addr_i(12'd0), .fault_o(fault_entry), .trace_o(trace_entry));
+    logic [11:0] fault_entry, trace_entry, timeout_entry;
+    intel_43201_rom rom (.operator_i(undefined || fetch_fault || fetch_error ? 8'd0 : operator_no), .addr_i(12'd0), .fault_o(fault_entry), .trace_o(trace_entry), .timeout_o(timeout_entry));
     intel_43201_sequencer dut (
         .f_state_o(f_state), .f_depth_o(f_depth), .f_sent_o(f_sent), .f_step_o(f_step), .f_need_o(f_need),
         .f_pc_o(f_pc), .f_word_o(f_word), .clk, .rst_n,
@@ -90,6 +91,7 @@ module intel_43201_sequencer_props (
     logic [3:0] l_state = 4'd0;
     logic       l_stuck = 1'b0, l_note = 1'b0, l_begin = 1'b0, l_trace = 1'b0;
     logic [11:0] l_entry = 12'd0;
+    logic        l_time = 1'b0;
     logic       settled, broken;
     assign settled = is[6] && !f_sent;
     assign broken  = is[4:0] == 5'd1 || is[4:0] == 5'd2 || is[4:0] == 5'd3;
@@ -107,7 +109,8 @@ module intel_43201_sequencer_props (
         else if (more != 3'd0)    more <= more - 3'd1;
         l_stuck <= is[4:0] == 5'd3;
         l_note  <= f_state == Note;
-        l_begin <= f_state == Next && settled && !broken && !fetch && valid;
+        l_begin <= f_state == Next && settled && !broken && is[4:0] != 5'd5 && !fetch && valid;
+        l_time  <= f_state == Next && settled && is[4:0] == 5'd5;
         l_trace <= is[5];
         l_entry <= trace_entry;
         {l_live, l_settled, l_broken, l_restart} <= {started && rst_n, settled, broken, restart};
@@ -160,6 +163,7 @@ module intel_43201_sequencer_props (
                                           && ui[15:8] == 8'h00 && ui[7:0] != 8'd221 && ui[7:0] <= 8'd252);
             // A trace event comes before the instruction, even before one that cannot be decoded
             if (l_live && l_begin) `CHECK ((f_state == Load && !f_sent && f_pc == l_entry && f_depth == 3'd0) == l_trace);
+            if (l_live && l_time) `CHECK (f_state == Load && !f_sent && f_pc == timeout_entry && f_depth == 3'd0);
             // Silence after class 3, until there is a new instruction pointer
             if (l_live && l_settled && l_stuck && l_state != Stop) `CHECK (f_state == Stop && !f_sent);
             if (l_live && l_state == Stop) `CHECK (!f_sent && (f_state == Stop) == !l_restart);

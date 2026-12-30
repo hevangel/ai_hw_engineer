@@ -2,7 +2,7 @@
 
 Canonical issue: [#479](https://github.com/hevangel/ai_hw_engineer/issues/479). One family folder and one public card; one native sub-issue per physical chip. Parent program: [ai_engineer#490](https://github.com/hevangel/ai_engineer/issues/490).
 
-**Status: specifications written. The 43204 and 43205 exist in RTL with their pads and work together in simulation. The 43205 lacks three functions, and neither chip has an independent oracle. The 43201 and 43202 blocks run programs of several contexts and domains, with all integer and floating-point operators, fault handlers, tracing, and 44 of 45 object operators; the 43203 has no RTL.** This folder holds the source inventory, the revision decision and a written specification for each member, with checked tables. Nothing here claims a complete implementation.
+**Status: specifications written. The 43204 and 43205 exist in RTL with their pads and work together in simulation. The 43205 lacks three functions, and neither chip has an independent oracle. The 43201 and 43202 blocks run programs of several contexts and domains, with all integer and floating-point operators, fault handlers, tracing, and all 45 object operators; the 43203 has no RTL.** This folder holds the source inventory, the revision decision and a written specification for each member, with checked tables. Nothing here claims a complete implementation.
 
 | Chip | Function | Member issue | Folder |
 | --- | --- | --- | --- |

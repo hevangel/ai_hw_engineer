@@ -7,7 +7,8 @@ FILE.bin holds the first memory image of each program, IMAGE bytes each. FILE is
   P  status start sp code_ad context_ad env1 env2 env3 process_ad processor_ad dai code_base code_length
      bad_code accesses clock                                      status: process status, context status
   I  ip sp tos_valid tos new_stream stop code selector displacement exceptional? result code_base code_length
-     accesses                                               (an instruction, a fault or a trace event)
+     accesses ticks    (an instruction, a fault, a trace event, a timeout or the wake-up of an idle processor;
+     stop: 1 a fault without a handler, 2 idle; ticks: of the system clock, before or during it)
   A  other write rmw address length modifier data error     (the accesses of the line before)
   K  address size value                                     (an answer known without the model)
   E  end of a program
@@ -42,7 +43,7 @@ EVENTS = {"spill", "pop from the register", "forward", "backward", "not taken", 
           "refinement created from a heap", "refinement of a refinement", "block too small", "large object", "queued", "receiver waiting",
           "sender blocked", "sender released", "forwarded", "wake-up", "port empty", "port full",
           "surrogate waits", "surrogate through a refinement",
-          "suspended", "bound", "idle", "carrier waits", "IPC sent", "IPC refused: busy", "IPC refused: locked", "message taken along", "restart"} | {
+          "suspended", "bound", "idle", "carrier waits", "timeout", "delay over", "woken by the clock", "IPC sent", "IPC refused: busy", "IPC refused: locked", "message taken along", "restart"} | {
               f"fault {c:04x}" for c in (0, 1, 2, 3, 0x20, 0x400, 0x600, 0x3880, 0x7880, 0x2080, 0x60E0, 0x20C0, 0x5F,
                                          core.DOMAIN_INDEX, 0x8043)}
 
@@ -90,7 +91,8 @@ class Writer:
         for other, write, half, address, size, modifier, value, error in log:
             self.line("A", other, write, half > 0, address, av.BUS_LENGTH[size], modifier, value, error)
 
-    def program(self, image, start, sp, instructions, codes, limit, end=None, answers=(), errors=False, fail_at=None, intrude=None, bad_at=None):
+    def program(self, image, start, sp, instructions, codes, limit, end=None, answers=(), errors=False, fail_at=None, intrude=None, bad_at=None,
+                clocked=True):
         """Write one program. codes: (base, length) of the instruction objects, the first one is where it
         starts. errors: it may get a bus error. fail_at, intrude: a bus error, a change by another processor
         at this access of the first instruction. bad_at: address of a byte whose fetch gives a bus error."""
@@ -109,7 +111,7 @@ class Writer:
             bad = base + rng.randrange(8, length - 4) if length > 20 else None
         envs = [image.get(u.s[0].access - 4 * (5 + e), 4) for e in (1, 2, 3)]
         self.line("P", c.process_status << 16 | c.status, start, sp, image.code, image.context, *envs,
-                  image.ad("PROCESS"), programs.PROCESSOR_AD, c.dai, u.s[6].data, u.s[6].data_length,
+                  image.ad("PROCESS"), programs.PROCESSOR_AD, c.period << 16 | c.dai, u.s[6].data, u.s[6].data_length,
                   0xFFFFFFFF if bad is None else bad, len(u.log), c.system_clock)
         self.accesses(u.log)
         first = {b: bytes(u.memory.ram[b:b + n]) for b, n in codes}
@@ -117,12 +119,12 @@ class Writer:
         for n in range(limit):
             code = u.s[6]
             place, traced = (code.data, c.ip), c.trace_next
-            ins = instructions.get(place)
+            ins, late = instructions.get(place), c.expired  # late: the service period has ended instead
             if ins is None or "fault" not in ins and c.ip + ins["length"] > 8 * code.data_length or \
                     not (code.allocated and code.usable):
                 break                                  # not known, or its descriptor has been changed
             fetch = []
-            if new:                                    # the first fetch sets Accessed
+            if new and not late:                       # the first fetch sets Accessed
                 stream, u.log = code.data + (c.ip >> 4) * 2, []
                 u.fail_at = None
                 u.mark(code, False, (0, 0))
@@ -133,17 +135,16 @@ class Writer:
             if n == 0 and (fail_at or intrude):
                 u.fail_at, u.intrude = fail_at, intrude or {}
             last = code.data + min((c.ip + ins["length"] - 1) // 8, code.data_length - 1)
-            if bad is not None and bad >= stream and last >= bad - (bad - stream) % 4 and not traced:
+            if bad is not None and not late and bad >= stream and last >= bad - (bad - stream) % 4 and not traced:
                 self.seen["bus error in the code"] += 1
                 ins = {"name": ins["name"], "fault": adr.BUS_ERROR, "length": ins["length"]}
+            # the answers of a hand-written program hold for a clock that it sets itself
+            c.ticks = ticks = getattr(image, "ticks", {}).get(n, 0) if answers or not clocked else \
+                rng.choice([0] * 9 + [1, 1, 2, 5])
             try:
                 c.step(ins)
             except gdp_port.Unmodelled:                # the processor would go on for ever, or stops
-                self.text.seek(written[0])
-                self.text.truncate()
-                self.binary.seek(written[1])
-                self.binary.truncate()
-                self.steps = written[2]
+                self.forget(written)
                 return
             except adr.Fault as f:
                 stopped = f
@@ -153,17 +154,19 @@ class Writer:
                 stopped = None
                 break
             fault = c.fault
-            new = traced or fault is not None or bool(c.events & JUMPS)
+            new = traced or fault is not None or bool(c.events & JUMPS) or late and new
+            ticks = self.counted(c, u, ticks)
             u.log = fetch + u.log
             shown = (fault.code, fault.selector, fault.displacement) if stopped else (0, 0, 0)
             special = getattr(fault, "exceptional", None)
             self.seen["exceptional result"] += special is not None
             self.line("I", c.ip, c.sp, c.tos is not None, c.tos or 0, new, 2 if c.halted else stopped is not None, *shown,
-                      stopped is not None and special is not None, special or 0, u.s[6].data, u.s[6].data_length, len(u.log))
+                      stopped is not None and special is not None, special or 0, u.s[6].data, u.s[6].data_length, len(u.log),
+                      ticks)
             self.accesses(u.log)
             self.steps += 1
             self.seen["change by another processor"] += any(a[-1] == 2 for a in u.log)
-            self.names[ins["name"]] += not traced
+            self.names[ins["name"]] += not traced and not late
             self.seen.update(e for e in c.events if not e.startswith("no handler"))
             self.seen["fault inside a fault"] += any(e.startswith("no handler") for e in c.events)
             self.seen["fault of a trace event"] += traced and fault is not None
@@ -171,14 +174,20 @@ class Writer:
                 self.seen["IP at the end"] += 1
             if fault:
                 self.seen[f"fault {fault.code:04x}"] += 1
-                if not traced:
+                if not traced and not late:
                     self.own.add((ins["name"], fault.code))
                 if fault.code < 4:
                     self.rows.add((ins["name"], fault.code))
                 if fault.code == adr.BUS_ERROR and u.log and u.log[-1][-1] == 1:
                     self.seen["bus error 0600"] += 1
                     self.seen["bus error in an operator on objects"] += n == 0 and fail_at is not None
-            if stopped or c.halted or place == end and not traced and not fault:         # the last one of a hand-written program
+            # an idle processor looks again when the system clock has advanced
+            wakes = list(getattr(image, "wakes", []))
+            while c.halted and not stopped and (wakes if answers else clocked and rng.randrange(4)):
+                if not self.wake(c, u, wakes.pop(0) if answers else rng.choice([1, 1, 2, 4, 9]), written):
+                    return
+                new = True
+            if stopped or c.halted or place == end and not traced and not late and not fault:  # the last one of a hand-written program
                 break
         for address, size, value in answers:
             if u.memory.get(address, size) != value:
@@ -188,11 +197,44 @@ class Writer:
         self.line("E")
         self.programs += 1
 
+    def forget(self, written):
+        """The model does not cover what came: the program is left out."""
+        self.text.seek(written[0])
+        self.text.truncate()
+        self.binary.seek(written[1])
+        self.binary.truncate()
+        self.steps = written[2]
+
+    def counted(self, c, u, ticks):
+        """The testbench gives the ticks at the first read of a step. A step without one gets none."""
+        if ticks and not any(not a[1] for a in u.log):
+            c.system_clock = c.system_clock - ticks & 0xFFFF
+            c.used -= ticks
+            return 0
+        return ticks
+
+    def wake(self, c, u, ticks, written):
+        u.log, u.accesses, u.fail_at, u.intrude = [], 0, None, {}
+        c.ticks = ticks
+        try:
+            c.look_again()
+        except (gdp_port.Unmodelled, adr.Fault):
+            self.forget(written)
+            return False
+        self.seen["woken by the clock"] += not c.halted
+        self.seen.update(c.events)
+        self.line("I", c.ip, c.sp, c.tos is not None, c.tos or 0, not c.halted, 2 if c.halted else 0, 0, 0, 0, 0, 0,
+                  u.s[6].data, u.s[6].data_length, len(u.log), ticks)
+        self.accesses(u.log)
+        self.steps += 1
+        return True
+
     def every_step(self, share):
         """Each operator on objects alone: with a bus error at each of its accesses, and with other
         values in each place that it reads. share: how many of these, as a fraction."""
         rng = self.rng
-        for snap, instructions, codes, ins, events in programs.single_steps(rng, core.OBJECT, [make() for make in hand.CONTEXTS]):
+        for snap, instructions, codes, ins, events in programs.single_steps(rng, core.OBJECT,
+                                                                  [make() for make in (*hand.CONTEXTS, hand.switching_away)]):
             def run(image, **what):
                 limit = rng.randrange(1, 5)            # and what the new registers do next
                 try:
@@ -261,7 +303,7 @@ class Writer:
                 for k in ports:
                     for tries in (2, 33):
                         run(snap, intrude={k: rng.getrandbits(14) << 2 | 1, k + 2 * tries: 0})
-            if ins["name"] == "LOCK_OBJ":
+            if ins["name"] == "LOCK_OBJ" and halves:      # not if it came to a fault first
                 for tries in (1, 2, 32, 33):           # another one holds this lock for so many tries
                     run(snap, intrude={halves[-1]: rng.getrandbits(14) << 2 | rng.randrange(1, 4), halves[-1] + 2 * tries: 0})
             if ins["name"] in gdp_create.NAMES and halves:
@@ -337,7 +379,7 @@ def main():
         w.program(image, start, img.STACK, instructions, [(b, 8) for b in {b for b, _ in instructions}], 100000, end,
                   bad_at=img.CODE + 8 + rng.randrange(8))
     for p in programs.data_faults(rng):
-        w.program(p.image, p.start, p.sp, p.instructions, [(c.base, c.size) for c in p.codes.values()], 200)
+        w.program(p.image, p.start, p.sp, p.instructions, [(c.base, c.size) for c in p.codes.values()], 200, clocked=False)
     w.every_step(0.4)
     data = [r["mnemonic"] for r in programs.ROWS if r["mnemonic"] not in core.CONTROL | core.OBJECT]
     while w.steps < count:

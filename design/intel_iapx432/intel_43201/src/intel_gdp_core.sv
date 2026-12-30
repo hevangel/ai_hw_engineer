@@ -30,6 +30,7 @@ module intel_gdp_core #(
 
     // State after each instruction, for tests
     output logic        retire_o,
+    output logic        idle_o,            // no process to run
     output logic [15:0] ip_o,
     output logic [15:0] sp_o,
     output logic        tos_valid_o,
@@ -106,7 +107,7 @@ module intel_gdp_core #(
 
     intel_43202_execute #(.OBJECT_ENTRIES(OBJECT_ENTRIES), .TABLE_ENTRIES(TABLE_ENTRIES)) u_execute (
         .clk, .rst_n, .pclk_ni, .ui_i(ui), .is_o(is), .load_valid_i, .load_ready_o, .load_op_i, .load_reg_i, .load_value_i,
-        .load_length_i, .retire_o, .ip_o, .sp_o, .tos_valid_o, .tos_o, .fault_code_o,
+        .load_length_i, .retire_o, .idle_o, .ip_o, .sp_o, .tos_valid_o, .tos_o, .fault_code_o,
         .fault_selector_o, .fault_disp_o, .exceptional_o, .req_valid_o(req_valid), .req_ready_i(req_ready),
         .req_other_o(req_other), .req_write_o(req_write), .req_rmw_o(req_rmw), .req_length_o(req_length),
         .req_modifier_o(req_modifier), .req_addr_o(req_addr), .req_data_o(req_data), .rsp_valid_i(rsp_valid),

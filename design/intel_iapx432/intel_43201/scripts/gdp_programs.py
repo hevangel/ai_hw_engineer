@@ -72,7 +72,9 @@ def make_unit(ram, code_ad, context_ad, **caches):
 def make_core(image, unit, start, sp):
     """The processor at the start of a program, with its state from the memory image."""
     at = unit.s[0].data
-    return core.Core(unit, start, sp, image.get(at, 2), image.get(img.PROCESS + 20, 2), image.get(at + 4, 2))
+    c = core.Core(unit, start, sp, image.get(at, 2), image.get(img.PROCESS + 20, 2), image.get(at + 4, 2))
+    c.period = image.get(img.PROCESS + 18, 2)
+    return c
 
 
 class Snapshot(img.Image):
@@ -512,6 +514,8 @@ class Program:
             good = [x for x, c in codes.items() if c >= OTHER] or [2]
             index = rng.choice(good) if rng.randrange(10) else rng.choice([rng.randrange(20), 0x3FFF, 32])
             return domain | (index << 2 | rng.randrange(4)) << 16
+        if name == "DELAY_PRCS":
+            return rng.choice([1, 2, 3, 5, 100, 0, 0xFFFF])
         if name in gdp_switch.NAMES:
             return self.pick(7) if k == 0 else self.pick(*range(17))
         if name in gdp_port.NAMES:

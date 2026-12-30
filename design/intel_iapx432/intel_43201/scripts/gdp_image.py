@@ -130,6 +130,8 @@ class Image:
         self.slot(OBJECT["CARRIER"][1], 7, self.ad("PROCESS"))
         self.put(OBJECT["CARRIER"][1] + 2, 1, 2)      # process carrier
         self.slot(PROCESS, 3, self.context)
+        for offset in (16, 18):                       # no limit of periods, the longest period
+            self.put(PROCESS + offset, 0xFFFF, 2)
         self.slot(PROCESS, 5, self.ad("CARRIER"))
         self.put(PROCESS + 32, PROCESS_ID, 2)
 
@@ -257,7 +259,41 @@ class Image:
                 self.slot(context, index, self.ad("PORT" if index == 16 else "PORT2", RIGHTS & ~(3 << 18)))
             for offset, value in ((2, STACK), (4, OTHER_DAI), (6, 64)):
                 self.put(context + offset, value, 2)
-        self.fill_dispatching(rng.choice([0, 1, 1, 2, 2]))
+        count = rng.choice([0, 1, 1, 2, 2])
+        self.fill_dispatching(count)
+        # Scheduling: periods that may end soon, and the processes that do not wait perhaps delayed
+        self.slot(PROCESS, 7, self.ad("PORT2"))
+        for k, at in enumerate([PROCESS] + [READY_OBJECT[f"P{n}"][1] for n in range(2)]):
+            self.put(at + 16, rng.choice([0xFFFF, 0xFFFF, 0, 2]), 2)
+            self.put(at + 18, rng.choice([0xFFFF] * 6 + [1, 2, 4, 9]), 2)
+            if k:
+                self.slot(at, 7, self.ad("PORT2") if rng.randrange(4) else port)
+        if rng.randrange(8):
+            self.add_delayed(rng, [k for k in range(count, 2) if rng.randrange(3)])
+
+    def add_delayed(self, rng, waiting):
+        """The delay port of the processor, the object PORT3, with the ready processes of these numbers."""
+        self.slot(PROCESSOR, 7, self.ad("PORT3"))
+        self.slot(OBJECT["NORMAL_CARRIER"][1], 8, self.ad("PCO"))    # the processor wakes itself
+        fence = SYSTEM_OBJECT["PORT3"][1]
+        offsets = [16 + 8 * k for k in range(4)]
+        queued, free = offsets[:len(waiting)], offsets[len(waiting):]
+        for offset, value in ((0, 0), (2, 3), (4, free[0]), (6, queued[0] if queued else 0),
+                              (8, queued[-1] if queued else 0), (10, 0)):
+            self.put(fence + offset, value, 2)
+        for chain in (queued, free):
+            for k, at in enumerate(chain):
+                self.put(fence + at, chain[k + 1] if k + 1 < len(chain) else 0, 2)
+        for index in range(6):
+            self.slot(fence, index, 0)
+        for n, (k, at) in enumerate(zip(waiting, queued)):
+            carrier = READY_OBJECT[f"C{k}"][1]
+            mine = ad(SYSTEM_TABLE, READY_OBJECT[f"C{k}"][0])
+            self.put(fence + at + 2, rng.choice([-1, 0, 1, 5, 10, 14, 20] if not n else [0, 1, 3]) & 0xFFFF, 4)
+            self.slot(fence, at // 8, mine)
+            self.slot(carrier, 3, ad(SYSTEM_TABLE, READY_OBJECT["DPORT"][0]))
+            self.slot(carrier, 2, 0)
+            self.slot(carrier, 4, mine)
 
     def fill_dispatching(self, count):
         """The dispatching port with this many of the ready processes."""

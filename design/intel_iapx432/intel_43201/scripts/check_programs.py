@@ -54,7 +54,7 @@ ENTERS = MOVES | {"RET_FAULT", "ENTER_ENV_1", "ENTER_ENV_2", "ENTER_ENV_3"}   # 
 
 PROCESSES = [img.PROCESS] + [img.READY_OBJECT[f"P{k}"][1] for k in range(2)]
 CARRIERS = [img.OBJECT["CARRIER"][1]] + [img.READY_OBJECT[f"C{k}"][1] for k in range(2)]
-TWO_OPCODES = {"SET_PRCS_MODE", "SEND", "RECEIVE", "SEND_PRCS"}
+TWO_OPCODES = {"SET_PRCS_MODE", "SEND", "RECEIVE", "SEND_PRCS", "DELAY_PRCS"}
 READY_CONTEXTS = [img.READY_OBJECT[f"X{k}"][1] for k in range(2)]
 CONTEXTS = [(base, 0x100) for base in READY_CONTEXTS] + [(img.CONTEXT, 0x410)] + \
     [(img.SYSTEM_OBJECT[f"CONTEXT{k}"][1], img.CONTEXT_ROOM[0]) for k in range(1, img.CONTEXTS + 1)]
@@ -172,6 +172,9 @@ def compare_area(c, ins, ours, theirs, kinds):
             code in (0x005F, 0x0200, 0x0201, 0x0204, 0x0205, 0x0206, 0x0207, 0x0208, 0x0209, 0x020A, 0x020C):
         mine[10:] = other[10:]                         # AdaPX names no selector
     data = code < 4
+    if ins["name"] == "DELAY_PRCS" and code == 2 and other[3] == mine[3] + 2:
+        kinds["a delay that is not positive: AdaPX leaves the pop out of the stack pointer"] += 1
+        return None
     if code == adr.AD_INVALID and mine[10] == 0 and ins["name"] in ("MOV_TO_ICT", "MOV_FM_ICT", "CREATE_TYPED_RFN"):
         kinds["null access descriptor: AdaPX names a selector, the model none (B81, open)"] += 1
         mine[10:] = other[10:]
@@ -205,6 +208,12 @@ def compare_area(c, ins, ours, theirs, kinds):
 
 def run_program(p, lib, kinds, names, errors, limit):
     c, other = p.replay(), AdaPX(lib, p.image, p.start)
+    dispatch = c.dispatch
+
+    def later():
+        c.system_clock += 1                            # AdaPX selects in a step of its own
+        return dispatch()
+    c.dispatch = later
     switched, main = False, img.CONTEXT            # the context of the first process
     first, done = {b.base: bytes(p.image.ram[b.base:b.base + b.size]) for b in p.codes.values()}, 0
     visits = collections.Counter()
@@ -217,7 +226,8 @@ def run_program(p, lib, kinds, names, errors, limit):
         c.unit.log, fault, before = [], None, (c.ip, c.sp)
         code, bottom = None, c.bottom
         switcher, earlier = None, []
-        sent_away = ins.get("name") == "SEND_PRCS"
+        c.system_clock = lib.adapx_port_clock(other.state) + 1       # AdaPX counts its steps
+        sent_away = ins.get("name") in ("SEND_PRCS", "DELAY_PRCS")
         try:
             c.step(ins)
             events = set(c.events)
@@ -271,6 +281,8 @@ def run_program(p, lib, kinds, names, errors, limit):
         status, ip = other.step()
         if "suspended" in events and status == 0:
             status, ip = other.step()                  # selection and binding, or idle
+            if status == 0 and "wake-up" in events and ip != c.ip and ip == place[1]:
+                status, ip = other.step()              # it first takes the message that it has sent itself
         for put_back in changed:
             if put_back:
                 other.ram[put_back[0]:put_back[0] + len(put_back[1])] = put_back[1]
@@ -393,7 +405,7 @@ def run_program(p, lib, kinds, names, errors, limit):
             kinds["operand written into the running process object"] += 1     # not defined [p.6-3]
             break
         switched = switched or "suspended" in events
-        if sent_away and code is None or switcher == "SEND_PRCS":     # AdaPX keeps its carrier locked (B76)
+        if sent_away and code is None or switcher in ("SEND_PRCS", "DELAY_PRCS"):   # AdaPX keeps its carrier locked (B76)
             for at in CARRIERS:
                 other.ram[at:at + 2] = ours[at:at + 2]
         a, b = comparable(ours, main, switched), comparable(other.ram, main, switched)
@@ -418,6 +430,7 @@ def run(job):
     lib, rng = C.CDLL(library), random.Random(432 + part)
     lib.adapx_create.restype = C.c_void_p
     lib.adapx_destroy.argtypes = [C.c_void_p]
+    lib.adapx_port_clock.argtypes, lib.adapx_port_clock.restype = [C.c_void_p], C.c_uint32
     lib.adapx_machine_step.argtypes = [C.c_void_p, C.c_void_p, U32, U32, U32, U32, C.POINTER(U32), C.POINTER(U32)]
     kinds, names, errors, done = collections.Counter(), collections.Counter(), [], 0
     for p in programs.data_faults(rng, part, 4):

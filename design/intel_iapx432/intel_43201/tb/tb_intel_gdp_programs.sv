@@ -25,14 +25,14 @@ module tb_intel_gdp_programs #(
     logic [3:0]  load_reg = 4'd0;
     logic [31:0] load_value = 32'd0;
     logic [15:0] load_length = 16'd0;
-    logic        retire, tos_valid, stopped, unbuilt;
+    logic        retire, idle, tos_valid, stopped, unbuilt;
     logic [15:0] ip, sp, tos, fault_code, fault_selector, fault_disp;
     logic [79:0] exceptional;
 
     intel_gdp_core #(.OBJECT_ENTRIES, .TABLE_ENTRIES) dut (
         .clk, .rst_n, .acd_i(acd_in), .acd_o(acd_out), .acd_oe_o(oe), .prq_o(prq), .ics_i(ics), .bout_mid_o(bout),
         .alarm_i(1'b0), .pclk_ni(pclk_n), .load_valid_i(load_valid), .load_ready_o(load_ready), .load_op_i(load_op),
-        .load_reg_i(load_reg), .load_value_i(load_value), .load_length_i(load_length), .retire_o(retire), .ip_o(ip),
+        .load_reg_i(load_reg), .load_value_i(load_value), .load_length_i(load_length), .retire_o(retire), .idle_o(idle), .ip_o(ip),
         .sp_o(sp), .tos_valid_o(tos_valid), .tos_o(tos), .stopped_o(stopped), .unbuilt_o(unbuilt),
         .fault_code_o(fault_code), .fault_selector_o(fault_selector), .fault_disp_o(fault_disp),
         .exceptional_o(exceptional));
@@ -79,6 +79,17 @@ module tb_intel_gdp_programs #(
     int unsigned refused_at;
     int unsigned retries = 0;
 
+    // Ticks of the system clock that are still to come. The memory answers after them, so that all of
+    // them count before the processor goes on.
+    int unsigned due = 0, held = 0;
+    always @(negedge clk) begin
+        if (due != 0 && pclk_n) pclk_n = 1'b0;
+        else if (!pclk_n && due != 0) begin
+            pclk_n = 1'b1;
+            due--;
+        end
+    end
+
     // The whole address is known: is this the access that must come now?
     task automatic check_access;
         logic        code;
@@ -100,6 +111,10 @@ module tb_intel_gdp_programs #(
             error     = bad_code >= {8'd0, addr} && bad_code < {8'd0, addr} + n;
             code_next = code_next + n;
         end else begin
+            if (!spec[6] && held != 0) begin        // the first read of a step
+                due  = held;
+                held = 0;
+            end
             check(made < wanted, $sformatf("access that must not happen: %b at %h", spec, addr));
             if (made < wanted) begin
                 access_t w;
@@ -162,7 +177,7 @@ module tb_intel_gdp_programs #(
             end
             default: phase <= 0;
         endcase
-        ics <= to_end ? error : $urandom_range(slow) == 0;
+        ics <= to_end ? error : due == 0 && $urandom_range(slow) == 0;
         if (!rst_n) phase <= 0;
     end
 
@@ -207,19 +222,20 @@ module tb_intel_gdp_programs #(
         string       path;
         logic [79:0] p [16], v [16];
         int unsigned waited;
-        logic        fault;
+        logic        fault, resting;
         if ($value$plusargs("VECTORS=%s", path) == 0) $fatal(1, "+VECTORS is missing");
         file   = $fopen(path, "r");
         images = $fopen({path, ".bin"}, "rb");
         if (file == 0 || images == 0) $fatal(1, "cannot open the vectors");
         repeat (4) @(negedge clk);
         rst_n = 1'b1;
-        fault = 1'b0;
+        fault   = 1'b0;
+        resting = 1'b0;
         while (failures < 12 && $fscanf(file, "%s", word) == 1) begin
             if (word != "P") $fatal(1, "program expected after program %0d", programs);
             numbers(16, p);
             // After a stop the processor takes a new context without a reset.
-            if (!fault || $urandom_range(3) == 0) begin
+            if (!fault || resting || $urandom_range(3) == 0) begin
                 rst_n = 1'b0;
                 repeat (3) @(negedge clk);
                 rst_n = 1'b1;
@@ -228,6 +244,7 @@ module tb_intel_gdp_programs #(
             programs++;
             slow      = $urandom_range(3);
             closing   = 1'b0;
+            resting   = 1'b0;
             code_base = p[11][31:0];
             code_size = p[12][31:0];
             bad_code  = p[13][31:0];       // physical address
@@ -266,19 +283,24 @@ module tb_intel_gdp_programs #(
 
             fault = 1'b0;
             while ($fscanf(file, "%s", word) == 1 && word == "I") begin
-                numbers(14, v);
+                numbers(15, v);
                 read_accesses(v[13][31:0]);
                 waited = 0;
-                fault  = v[5][0] || v[5][1];   // 2: idle, no process to run
+                fault  = v[5][0];
+                if (resting) due = v[14][31:0];     // an idle processor waits for the clock
+                else held = v[14][31:0];
+                resting = v[5][1];             // 2: idle, no process to run
                 // A stop shows one clock after the start is accepted.
                 do begin
                     @(negedge clk);
                     waited++;
-                end while (!retire && !(stopped && waited > 3) && waited < Limit);
+                end while (!(retire && !resting) && !(stopped && waited > 3)
+                           && !(resting && idle && made == wanted && due == 0 && waited > 3) && waited < Limit);
                 check(waited < Limit, "the instruction does not end");
                 check(made == wanted, $sformatf("%0d accesses, expected %0d", made, wanted));
                 check(!unbuilt, "operator without a routine");
-                check(retire == !fault, fault ? "does not stop" : $sformatf("stops, fault %h", fault_code));
+                check(retire == !(fault || resting) && idle == resting,
+                      fault ? "does not stop" : resting ? "does not wait" : $sformatf("stops, fault %h", fault_code));
                 check(ip == v[0][15:0], $sformatf("next instruction, expected %h", v[0][15:0]));
                 check(sp == v[1][15:0], $sformatf("stack pointer %h, expected %h", sp, v[1][15:0]));
                 check(tos_valid == v[2][0] && (!tos_valid || tos == v[3][15:0]),
@@ -309,10 +331,10 @@ module tb_intel_gdp_programs #(
                 if ($fscanf(file, "%s", word) != 1) $fatal(1, "vectors end inside a program");
             end
             if (word != "E" && failures < 12) $fatal(1, "end of program %0d expected, not %s", programs, word);
-            if (fault) begin                       // it must stay stopped, without any access
+            if (fault || resting) begin            // it must stay stopped or idle, without any access
                 closing = 1'b0;
                 repeat ($urandom_range(40)) @(negedge clk);
-                check(stopped, "goes on after a stop");
+                check(resting ? idle : stopped, "goes on after a stop");
             end
         end
         $display("%0d programs, %0d instructions, %0d accesses, %0d known answers, %0d retries of locks, %0d clocks, %0d checks, %0d failures",

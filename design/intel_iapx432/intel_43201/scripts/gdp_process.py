@@ -33,8 +33,8 @@ class Process:
         self.set_status(self.process_status & KEPT | value & ~KEPT & 0xFFFF)
 
     def op_read_prcs_clock(self):
-        """Without the timers of stage 10 no time is used in the service period (B67)."""
-        return self.unit.part(4, "DP", CLOCK, 4, False)
+        """The process clock and the time used in the current service period [p.10-101]."""
+        return self.unit.part(4, "DP", CLOCK, 4, False) + self.used & 0xFFFFFFFF
 
     def op_send_psor(self, selector, code):
         """SEND TO PROCESSOR [p.10-102]. Returns the boolean. The PCO is unlocked before the result is

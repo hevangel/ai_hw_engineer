@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare SEND, RECEIVE and SEND PROCESS of gdp_switch.py, with suspension, selection and binding,
+"""Compare SEND, RECEIVE, SEND PROCESS and DELAY PROCESS of gdp_switch.py, with suspension, selection and binding,
 with the AdaPX emulator.
 
 check_switch.py PATH/libadapx.so [cases]
@@ -30,7 +30,8 @@ READY = 2
 OBJECTS = {"DPORT": (1, 0x9A00, 48, 24, 7), "CODE": (2, 0x9B00, 8, 0, 3), "DOMAIN": (3, 0x9C00, 0, 16, 2),
            **{f"P{k}": (4 + k, 0xA000 + 0x400 * k, 96, 64, 5) for k in range(READY)},
            **{f"C{k}": (6 + k, 0xA100 + 0x400 * k, 72, 64, 8) for k in range(READY)},
-           **{f"X{k}": (8 + k, 0xA200 + 0x400 * k, 0x100, 64, 4) for k in range(READY)}}
+           **{f"X{k}": (8 + k, 0xA200 + 0x400 * k, 0x100, 64, 4) for k in range(READY)},
+           "LPORT": (10, 0x9D00, 48, 24, 7)}           # the delay port
 
 
 def ad(name):
@@ -96,6 +97,7 @@ def build(rng, name):
     rights = ports.ad("PORT") & ~0xE | (rng.choice([0xE] * 12 + [0xC, 0xA, 0x6]))
     i.slot(img.CONTEXT, ports.PORT_SLOT, rights)
     row = next(r for r in enc.load() if r["mnemonic"] == name)
+    delay_port(i, rng, name, current, [k for k in range(READY) if 16 + 8 * k not in queued])
     places = [ports.PORT_AT, ports.MESSAGE_AT] if name == "SEND" else [ports.PORT_AT]
     code, _ = enc.encode({**row, "opcode": row["ch11_opcode"] if row["ch11_opcode"] != "none" else row["opcode"]},
                          "0" * len(places) if len(places) == 2 else "0",
@@ -110,6 +112,11 @@ class Alone(gdp_switch.Switching):
     def __init__(self, unit):
         self.unit, self.events, self.process_status = unit, set(), 0
         self.system_clock = 1                          # AdaPX counts its steps
+        self.used = 0
+
+    def dispatch(self):
+        self.system_clock = 2                          # AdaPX selects in its second step
+        return super().dispatch()
 
     def enter_context(self):
         pass                                           # AdaPX does this in the step that runs the next one
@@ -118,6 +125,35 @@ class Alone(gdp_switch.Switching):
         at = self.unit.s[0].data
         for offset, value in zip((2, 4, 6), self.registers):
             self.unit.memory.put(at + offset, value, 2)
+
+
+def delay_port(i, rng, name, current, waiting):
+    """The delay port with some of the ready processes that do not wait to be dispatched."""
+    fence = OBJECTS["LPORT"][1]
+    if name == "DELAY_PRCS":                           # it sends its own carrier, and so it is delayed
+        i.slot(current, 4, img.ad(img.TABLE, img.OBJECT["CARRIER"][0]))
+        i.put(img.DATA + ports.PORT_AT, rng.choice([1, 2, 5, 100, 0x7FFF]), 2)
+        i.put(img.PROCESSOR + 2, img.pack("processor_status", processor_id=1, processor_state=4,
+                                          dispatching_mode=rng.choice([0] * 6 + [1])), 2)
+    waiting = [k for k in waiting if rng.getrandbits(1)]
+    if name != "DELAY_PRCS" and not rng.randrange(3):
+        return
+    i.slot(img.PROCESSOR, 7, ad("LPORT"))
+    offsets = [16 + 8 * k for k in range(4)]
+    queued, free = offsets[:len(waiting)], offsets[len(waiting):]
+    for offset, value in ((2, 3), (4, free[0]), (6, queued[0] if queued else 0), (8, queued[-1] if queued else 0),
+                          (10, rng.choice([0, 1, 0xFFFF]))):
+        i.put(fence + offset, value, 2)
+    for chain in (queued, free):
+        for k, at in enumerate(chain):
+            i.put(fence + at, chain[k + 1] if k + 1 < len(chain) else 0, 2)
+    for n, (k, at) in enumerate(zip(waiting, queued)):
+        carrier = OBJECTS[f"C{k}"][1]
+        i.put(fence + at + 2, rng.choice([-1, 0, 1, 2, 3] if not n else [0, 1, 3]) & 0xFFFF, 4)
+        i.slot(fence, at // 8, ad(f"C{k}"))
+        i.slot(carrier, 2, 0)
+        i.slot(carrier, 3, rng.choice([ad("DPORT"), ad("DPORT"), 0]))
+        i.slot(carrier, 4, ad(f"C{k}"))
 
 
 def comparable(ram):
@@ -142,7 +178,7 @@ def main():
     kinds, errors = collections.Counter(), []
     for seed in range(count):
         rng = random.Random(seed)
-        name = rng.choice(["SEND", "RECEIVE", "SEND_PRCS"])
+        name = rng.choice(["SEND", "RECEIVE", "SEND_PRCS", "DELAY_PRCS"])
         image = build(rng, name)
         unit = programs.make_unit(bytearray(image.ram), image.code, image.context)
         model, fault, context = Alone(unit), None, None
@@ -155,8 +191,10 @@ def main():
                 context = model.op_send(ports.PORT_SLOT << 2, ports.MESSAGE_SLOT << 2)
             elif name == "RECEIVE":
                 context = model.op_receive(ports.PORT_SLOT << 2)
-            else:
+            elif name == "SEND_PRCS":
                 context = model.op_send_prcs(ports.PORT_SLOT << 2)
+            else:
+                context = model.op_delay_prcs(unit.memory.get(img.DATA + ports.PORT_AT, 2))
         except adr.Fault as f:
             fault = f.code
         except gdp_switch.port.Unmodelled:
@@ -179,7 +217,7 @@ def main():
                 # The message is to this processor: AdaPX accepts it before it selects (stage 10)
                 pco = img.OBJECT["PCO"][1]
                 b[pco + 4:pco + 6] = a[pco + 4:pco + 6]
-            if name == "SEND_PRCS":                    # the manual unlocks the carrier, AdaPX does not (B76)
+            if name in ("SEND_PRCS", "DELAY_PRCS"):    # the manual unlocks the carrier, AdaPX does not (B76)
                 lock = img.OBJECT["CARRIER"][1]
                 b[lock:lock + 2] = a[lock:lock + 2]
             if a != b:

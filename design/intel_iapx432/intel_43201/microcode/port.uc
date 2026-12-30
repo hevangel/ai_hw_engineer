@@ -1,5 +1,5 @@
 ; The port operators and process switching, with the port sub-operators [171860-004 pp.9-50 to 9-58, 10-89
-; to 10-98]. Deadline and delay ports need the processor clock of stage 10 and stop the processor.
+; to 10-98]. Deadlines count with the system clock of the processor.
 ; W0: 0 conditional send, 1 conditional receive, 2 surrogate send, 3 surrogate receive. W1: process status.
 ; W2: the received message, or the surrogate carrier that is still to be forwarded. W3: lock word. W4: message to send or
 ; to queue. W5: its queuing value. W6: AD of the current carrier. W7: AD of the port. W11: result.
@@ -162,7 +162,12 @@ p_f_port: RES S8 W7 1 7 0
         LIT   W14 0
         JMP   p_send
 
-p_finish: LIT W8 4
+p_finish: LIT W8 8
+        TEQ   W0 W8
+        BC    F c_near0
+        JMP   p_d_again
+c_near0:
+        LIT   W8 4
         TEQ   W0 W8
         BC    F c_near1
         JMP   p_bind_or_idle
@@ -695,6 +700,75 @@ p_cl_second: ST W10 4 S9 AP 2
         LIT   W14 0
         JMP   p_send
 
+        .entry DELAY_PRCS 10-99 read
+        GET   W5 1
+        EXT   W8 W5 0 16
+        TZ    W8
+        FAULT T 0x0002                  ; the delay must be positive (43202 ledger B83)
+        TBIT  W8 15
+        FAULT T 0x0002
+        CALL  p_start
+        LD    W7 4 S9 AP 2
+        LD    W1 2 S4 DP 20             ; its two port bits stay as they are (43202 ledger B83)
+        LD    W8 2 S5 DP 2
+        EXT   W8 W8 4 2                 ; the dispatching mode
+        TZ    W8
+        BC    F p_delay_other
+        MOV   W12 W7
+        LD    W7 4 S5 AP 7              ; normal mode: the delay port
+        TBIT  W7 0
+        BC    T p_delay_normal
+        FAULT AL Access_Descriptor_Validity
+p_delay_normal: RES S8 W7 1 7 0
+        ST    W12 4 S9 AP 3             ; the second port is put aside
+        EXT   W5 W5 0 16
+        JMP   p_delay_send
+p_delay_other: TBIT W7 0
+        BC    T p_delay_second
+        FAULT AL Access_Descriptor_Validity
+p_delay_second: RES S8 W7 1 7 0
+        LD    W5 4 S9 DP 8
+p_delay_send: LIT W8 0
+        ST    W8 4 S9 AP 2
+        LD    W4 4 S9 AP 4
+        LIT   W0 7                      ; then the process leaves the processor
+        LIT   W11 0
+        LIT   W14 0
+        JMP   p_send
+p_delay_go: LIT W0 7                    ; then the process leaves the processor
+        LIT   W11 0
+        LIT   W14 0
+        TBIT  W7 0
+        BC    T p_delay_port
+        FAULT AL Access_Descriptor_Validity
+p_delay_port: RES S8 W7 1 7 0
+        JMP   p_send
+
+; The service period has ended (43202 ledger B84): to the dispatching port, or after the last period to the
+; scheduling port.
+        .routine TIMEOUT 5-11
+        LD    W8 2 S4 DP 16             ; Period Count
+        TZ    W8
+        BC    F p_to_more
+        LD    W7 4 S4 AP 7
+        JMP   p_to_go
+p_to_more: LD W7 4 S4 AP 6
+        LIT16 W9 0xFFFF
+        TEQ   W8 W9
+        BC    T p_to_go
+        LIT   W9 1
+        SUB   W8 W9
+        ST    W8 2 S4 DP 16
+p_to_go: CALL p_start
+        LD    W1 2 S4 DP 20
+        LIT16 W9 0xC000
+        OR    W1 W9
+        LIT   W8 0
+        ST    W8 4 S9 AP 2
+        LD    W5 4 S9 DP 8
+        LD    W4 4 S9 AP 4
+        JMP   p_delay_go
+
 p_sent: TBIT  W11 0
         BC    F p_switch
         CALL  p_status_word
@@ -724,6 +798,10 @@ p_switch: FLUSH 4
         LIT   W8 1                      ; unbound
         OR    W1 W8
         ST    W1 2 S4 DP 20
+        RDS   W9 PRCS_CLOCK             ; the time used of the service period
+        LD    W8 4 S4 DP 22
+        ADD   W8 W9
+        ST    W8 4 S4 DP 22
         LIT   W8 0
         ST    W8 2 S4 DP 0
         ST    W8 4 S5 AP 0
@@ -732,7 +810,7 @@ p_switch: FLUSH 4
         CLR   S0
 
 ; Selection: the processor carrier takes the next process carrier from the dispatching port.
-        LD    W8 2 S5 DP 2
+p_select: LD W8 2 S5 DP 2
         TBIT  W8 6
         BC    F p_d_running
         STOP                            ; stopped by IPC: stage 10
@@ -743,7 +821,32 @@ p_d_running: LD W8 4 S5 AP 7
         LD    W9 2 S8 DP 6
         TZ    W9
         BC    T p_d_carrier
-        STOP                            ; processes at the delay port: stage 10
+; The delay port: the carriers whose delay has passed go on to the ports that they had put aside.
+        LIT   W14 0
+        CALL  p_lock
+p_d_serve: CALL p_dequeue
+        TZ    W9
+        BC    T p_d_served
+        MOV   W6 W4
+        RES   S9 W6 1 8 0
+        LD    W7 4 S9 AP 3
+        LIT   W8 0
+        ST    W8 4 S9 AP 3
+        ST    W7 4 S9 AP 2
+        ST    W8 2 S8 DP 0
+        LIT16 W1 0x8000
+        LIT   W0 8
+        LIT   W11 0
+        JMP   p_forward
+p_d_again: LD W8 4 S5 AP 7
+        RES   S8 W8 1 7 0
+        LIT   W14 0
+        CALL  p_lock
+        LD    W9 2 S8 DP 6
+        TZ    W9
+        BC    F p_d_serve
+p_d_served: LIT W8 0
+        ST    W8 2 S8 DP 0
 p_d_carrier: LD W6 4 S5 AP 4
         LD    W7 4 S5 AP 5
         TBIT  W6 0
@@ -874,6 +977,8 @@ p_b_carrier: RES S13 W3 1 8 0
         BIC   W8 W9
         ST    W8 2 S13 DP 2
         ST    W2 4 S5 AP 0
+        LD    W8 2 S4 DP 18             ; the service period begins
+        WRS   W8 PRCS_CLOCK
         LIT   W9 4                      ; process execution
         CALL  p_state
 
@@ -919,7 +1024,8 @@ p_b_enter: MOV W10 W4
 
 p_idle: LIT   W9 1
         CALL  p_state
-        STOP                            ; nothing to run
+        WAIT  0                         ; nothing to run: until the system clock advances
+        JMP   p_select
 
 ; Processor state W9 [p.9-31].
 p_state: LD   W8 2 S5 DP 2

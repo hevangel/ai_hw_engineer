@@ -30,7 +30,7 @@ Electrical values and set-up times are taken from [DS] only. Stage 11 builds the
 | --- | --- | --- |
 | 6 | READY | All earlier microinstructions are finished; COND and the class are valid |
 | 5 | COND | Result of the last test. After `END`, and when a context starts: a trace event comes before the next instruction |
-| 4:0 | Class | 0 none, 1 fault (code in `FAULT_CODE`), 2 bus error, 3 cannot continue: FATAL/, 4 no more instruction bytes (answer to `FETCH`), 16 to 31 new instruction stream: bits 3:0 are the bits 3:0 of the new IP |
+| 4:0 | Class | 0 none, 1 fault (code in `FAULT_CODE`), 2 bus error, 3 cannot continue: FATAL/, 4 no more instruction bytes (answer to `FETCH`), 5 the service period has ended, 16 to 31 new instruction stream: bits 3:0 are the bits 3:0 of the new IP |
 
 - A new microinstruction may start only in the clock after one in which READY was high and the 43201 sent no word. READY is late by one clock, so in the clock of a word it still belongs to the microinstruction before. The words of one microinstruction follow without a gap. In every other clock the 43201 sends NOP.
 - A class is valid only together with READY. Class 3 also answers a microinstruction whose stage is not built yet.
@@ -39,6 +39,7 @@ Electrical values and set-up times are taken from [DS] only. Stage 11 builds the
 - `BC` and `FAULT` wait for READY.
 - After a fault the 43202 performs no more accesses for this instruction. The 43201 sends the operator's ID with `LIT16` to W4 and starts the routine `FAULT`. Until its `END` the 43202 keeps the fault information of the first fault; another fault gives class 3.
 - If COND is set after `END` or a start, the 43201 waits for the next instruction as usual, then starts a trace routine in its place: `TRACE_RET` or `TRACE_RET_FAULT` before these two operators, else `TRACE`. `ENDNT` ends an instruction after which no trace event may come.
+- The 43202 counts the pulses of PCLK/: one low clock advances the system timer and the time used of the service period, which `WRS` to `PRCS_CLOCK` starts. When it is used up at an `END` and no trace event is due, the class is 5, and the 43201 starts the routine `TIMEOUT` instead of the next instruction. `WAIT 0` lasts until the timer advances; the processor idles in it.
 - The conditions IPC and ALARM are known in the 43201: ALARM/ is its pin, and it sees messages on ICS.
 
 `LEN` has a bit for operators that can replace the IP. For all others an instruction that ends beyond the last address faults at once (43202 ledger B36). A second bit says that the result goes to memory, for the fault data area.
@@ -104,7 +105,7 @@ The ROM has 4,096 words of 16 bits, as many as [DS] gives for the original. Sour
 
 Attributes of an entry change how the decoder's microinstructions are formed: `read`, `write` or `modify` for the last operand, if it is not a plain destination, and `flow` for operators that can replace the IP. `late` is a destination whose routine changes the stack pointer before it stores the result. `.routine` names one that no operator starts: `FAULT` and the three trace routines.
 
-[`gen_microcode.py`](../scripts/gen_microcode.py) builds `intel_43201_rom.sv` from `data.uc`, `float.uc`, `branch.uc`, `object.uc`, `context.uc`, `storage.uc`, `create.uc`, `process.uc`, `port.uc` and `fault.uc`: 3,364 of 4,096 words, for 244 operators with 223 opcodes of 256 possible ones. It follows every path from every entry and refuses a path that leaves the program, has no end, or nests more than 4 calls. `run_tables.sh` checks that the file in `src/` is current.
+[`gen_microcode.py`](../scripts/gen_microcode.py) builds `intel_43201_rom.sv` from `data.uc`, `float.uc`, `branch.uc`, `object.uc`, `context.uc`, `storage.uc`, `create.uc`, `process.uc`, `port.uc` and `fault.uc`: 3,635 of 4,096 words, for 245 operators with 224 opcodes of 256 possible ones. It follows every path from every entry and refuses a path that leaves the program, has no end, or nests more than 4 calls. `run_tables.sh` checks that the file in `src/` is current.
 
 ## 6. Is this interface enough?
 

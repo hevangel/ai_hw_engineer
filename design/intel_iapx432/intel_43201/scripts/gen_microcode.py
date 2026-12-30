@@ -19,7 +19,7 @@ from gen_decode_tables import operator_numbers         # noqa: E402
 
 SOURCES = ["fault.uc", "branch.uc", "data.uc", "float.uc", "object.uc", "context.uc", "storage.uc", "create.uc", "process.uc", "port.uc"]     # fault.uc first: the sequencer covers assume its page
 # Started by the sequencer itself; TRACE_x instead of TRACE before operator x
-ROUTINES = ["FAULT", "TRACE_RET", "TRACE_RET_FAULT", "TRACE"]
+ROUTINES = ["FAULT", "TRACE_RET", "TRACE_RET_FAULT", "TRACE", "TIMEOUT"]
 OUT = os.path.join(HERE, "..", "src", "intel_43201_rom.sv")
 CALL_DEPTH = 4
 KIND = {"read": 0, "write": 1, "modify": 2, "late": 3}
@@ -29,7 +29,7 @@ BUILT = {"NOP", "RET", "END", "ENDNT", "STOP", "FAULT", "JMP", "CALL", "BC", "LI
          "LDX", "STX", "LDLX", "STUX", "LDDAI", "SEL", "RES", "LVL", "LVLB", "SLVL", "DLEN", "COP", "ODR", "MOVS", "CLR",
          "FLUSH", "WAIT", "GET", "PUT", "PUTR", "GETL", "PUTU", "PUTUR", "PUSH", "RESI", "PHYS", "PHYSI", "GETR", "TOPR", "DATA", "RDS", "WRS"}
 # Special registers: SP, IP, DAI, both statuses, fault information, TARGET, NEXT_IP, the fault data area's, QUIET, new context
-READABLE, WRITABLE = {0, 1, 2, 3, 4, 9, 10, 11, 12, 14, 15, 16, 17, 18, 19}, {0, 1, 2, 3, 4, 11, 12, 20, 21, 22, 23}
+READABLE, WRITABLE = {0, 1, 2, 3, 4, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 19}, {0, 1, 2, 3, 4, 8, 11, 12, 20, 21, 22, 23}
 PARTS = {0, 1, 2, 3}                                   # DP, AP, SLOT and interconnect
 
 
@@ -127,11 +127,13 @@ module intel_43201_rom (
     output logic [11:0] entry_o,
     output logic [11:0] fault_o,           // routines that the sequencer starts itself: after a fault,
     output logic [11:0] trace_o,           // before this instruction
+    output logic [11:0] timeout_o,         // when the service period has ended
 
     input  logic [11:0] addr_i,
     output logic [15:0] word_o             // 0 = NOP where the ROM is empty
 );
     assign fault_o = 12'h{asm.routines["FAULT"]:03x};
+    assign timeout_o = 12'h{asm.routines["TIMEOUT"]:03x};
 
     always_comb begin
         unique case (operator_i)''']

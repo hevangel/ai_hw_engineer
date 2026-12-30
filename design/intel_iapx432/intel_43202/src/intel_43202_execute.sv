@@ -29,6 +29,7 @@ module intel_43202_execute #(
 
     // Test: state after each instruction, and the fault that stopped the processor
     output logic        retire_o,          // in the clock after an instruction ended
+    output logic        idle_o,            // nothing to run: waits for the system timer
     output logic [15:0] ip_o,
     output logic [15:0] sp_o,
     output logic        tos_valid_o,
@@ -61,7 +62,7 @@ module intel_43202_execute #(
     localparam logic [2:0] LoStatus  = 3'd6; // process status, context status
     localparam logic [2:0] LoDai     = 3'd7; // domain access index of the instruction object
 
-    localparam logic [4:0] ClNone = 5'd0, ClFault = 5'd1, ClBusError = 5'd2, ClStuck = 5'd3, ClCodeEnd = 5'd4;
+    localparam logic [4:0] ClNone = 5'd0, ClFault = 5'd1, ClBusError = 5'd2, ClStuck = 5'd3, ClCodeEnd = 5'd4, ClTime = 5'd5;
     localparam logic [15:0] BusError = 16'h0600;
 
     localparam logic [2:0] StIdle  = 3'd0;
@@ -92,6 +93,7 @@ module intel_43202_execute #(
     logic [15:0]      dai_q, dai_new_q;    // of this instruction; of the next one
     logic             moved_q;             // there is a dai_new_q
     logic             quiet_q;             // no trace event came before this instruction: ENDNT
+    logic             until_tick_q;        // WAIT 0: until the system timer advances
     logic [9:0]       clocks_q;            // of WAIT
     // For the fault data area [pp.12-5 to 12-8]
     logic             faulting_q;          // from a fault to the end of its microprogram
@@ -392,15 +394,24 @@ module intel_43202_execute #(
     logic [15:0] memory_code;
     assign memory_code = step[Memory] && ext_q[8:7] == 2'b11 && adr_code[8:5] == 4'd4 ? 16'h0202 : adr_code;
 
-    // The system timer [171860-004 pp.5-2, 10-103; data sheet PCLK/]: one count for each pulse.
-    logic [15:0] clock_q;
+    // The system timer [171860-004 pp.5-2, 10-103; data sheet PCLK/]: one count for each pulse. The same
+    // pulses count the time that the bound process has used of its service period [pp.5-11, 9-39].
+    logic [15:0] clock_q, used_q, period_q;
     logic        pclk_low_q, pclk_long_q;
+    logic        tick, time_up;
+    assign tick    = pclk_ni && pclk_low_q && !pclk_long_q;
+    assign time_up = used_q != 16'd0 && used_q >= period_q;
     always_ff @(posedge clk) begin
         pclk_low_q  <= !pclk_ni;
         pclk_long_q <= !pclk_ni && pclk_low_q;
         if (!pclk_ni && pclk_low_q) clock_q <= 16'd0;
-        else if (pclk_ni && pclk_low_q && !pclk_long_q) clock_q <= clock_q + 16'd1;
-        if (!rst_n) {clock_q, pclk_low_q, pclk_long_q} <= '0;
+        else if (tick) clock_q <= clock_q + 16'd1;
+        if (tick && used_q != 16'hFFFF) used_q <= used_q + 16'd1;
+        if (idle && ui_i[15:8] == 8'hD1 && ui_i[3:0] == 4'd8)             // WRS PRCS_CLOCK: a new period
+            {period_q, used_q} <= {w_q[ui_i[7:4]][15:0], 16'd0};
+        if (idle && ui_i == 16'h0000 && load_valid_i && load_op_i == LoDai)
+            {period_q, used_q} <= {load_value_i[31:16], 16'd0};
+        if (!rst_n) {clock_q, used_q, period_q, pclk_low_q, pclk_long_q} <= {16'd0, 16'd0, 16'hFFFF, 2'b00};
     end
 
     // Special registers. The stack pointers of the fault data area do not count the register.
@@ -412,6 +423,7 @@ module intel_43202_execute #(
             5'd2:    special = {16'd0, dai_q};
             5'd3:    special = {16'd0, cstatus_q};
             5'd4:    special = {16'd0, pstatus_q};
+            5'd8:    special = {16'd0, used_q};
             5'd9:    special = {16'd0, clock_q};
             5'd10:   special = {16'd0, fault_code_q};
             5'd11:   special = {16'd0, fault_selector_q};
@@ -426,7 +438,7 @@ module intel_43202_execute #(
     end
     logic special_built;
     assign special_built = ui_i[9] ? ui_i[3:0] <= 4'd3
-                         : ui_i[3:0] <= 4'd4 || (ui_i[3:0] >= 4'd9 && ui_i[3:0] != 4'd13);
+                         : ui_i[3:0] <= 4'd4 || (ui_i[3:0] >= 4'd8 && ui_i[3:0] != 4'd13);
 
     // Fields of W registers
     logic [31:0] mask, source, extracted, inserted;
@@ -508,6 +520,8 @@ module intel_43202_execute #(
                                 class_q <= {1'b1, next_ip[3:0]};
                                 code_q  <= {1'b0, next_ip[15:4], 1'b0};
                             end
+                            // The service period has ended; a trace event goes first
+                            if (time_up && !(trace_next && !ui_i[0])) class_q <= ClTime;
                         end
                     end
                     16'b0111_010?_????_????: cond_q <= w_q[ui_i[7:4]][{ui_i[8], ui_i[3:0]}];     // TBIT
@@ -579,6 +593,7 @@ module intel_43202_execute #(
                         state_q          <= StFault;
                     end
                     16'b1101_0001_????_0000: ;                       // WRS to the SP: change_sp
+                    16'b1101_0001_????_1000: ;                       // WRS PRCS_CLOCK: see the timer
                     16'b1101_0001_????_0011: cstatus_q <= w_q[ui_i[7:4]][15:0];
                     16'b1101_0001_????_1011: begin                   // WRS: what a FAULT will name
                         fault_selector_q <= w_q[ui_i[7:4]][15:0];
@@ -609,8 +624,9 @@ module intel_43202_execute #(
                         state_q        <= ui_i[2:0] != 3'd0 ? StRun : StIdle;
                     end
                     16'b1111_0001_????_????: begin                   // WAIT
-                        clocks_q <= {ui_i[7:0], 2'b00};
-                        state_q  <= StWait;
+                        clocks_q     <= {ui_i[7:0], 2'b00};
+                        until_tick_q <= ui_i[7:0] == 8'd0;
+                        state_q      <= StWait;
                     end
                     16'b1111_0011_0000_0000: begin                   // FETCH
                         todo_q[Code] <= 1'b1;
@@ -775,7 +791,7 @@ module intel_43202_execute #(
 
             StWait: begin
                 clocks_q <= clocks_q - 10'd1;
-                if (clocks_q <= 10'd1) state_q <= StIdle;
+                if (until_tick_q ? tick : clocks_q <= 10'd1) state_q <= StIdle;
             end
 
             default: begin                 // StFault. The 43201 starts the fault microprogram.
@@ -806,6 +822,7 @@ module intel_43202_execute #(
 
     assign is_o             = {idle, cond_q, class_q};
     assign retire_o         = retire_q;
+    assign idle_o           = state_q == StWait && until_tick_q;
     assign fault_code_o     = fault_code_q;
     assign fault_selector_o = fault_selector_q;
     assign fault_disp_o     = fault_disp_q;

@@ -46,7 +46,7 @@ CONTEXT_FAULTED, VECTOR, ENABLE = 1 << 2, 1 << 3, 1 << 6         # process statu
 
 
 def built(row):
-    """All operators but DELAY PROCESS."""
+    """All operators."""
     return row["mnemonic"] in CONTROL | OBJECT or row["group"] != "OBJECT"
 
 
@@ -83,6 +83,8 @@ class Core(gdp_objects.Objects, gdp_storage.Storage, gdp_create.Create, gdp_proc
         self.bottom = 16                               # first stack element, as far as a CALL has named it
         self.system_clock = 0                          # advanced by PCLK/
         self.halted = False                            # idle: no process to run
+        self.period, self.used = 0xFFFF, 0             # service period and the time used of it
+        self.ticks = 0                                 # of the system clock, during the next step
 
     @property
     def fpu(self):
@@ -95,9 +97,28 @@ class Core(gdp_objects.Objects, gdp_storage.Storage, gdp_create.Create, gdp_proc
         mode = self.process_status >> 4 & 3
         return bool(self.process_status & ENABLE) and not self.quiet and (mode == 3 or mode == 2 and self.moved)
 
+    @property
+    def expired(self):
+        """The service period of the process has ended. A trace event goes first."""
+        return not self.halted and not self.trace_next and self.used > 0 and self.used >= self.period
+
+    def tick(self):
+        """The system clock advances; the time counts for the process that runs."""
+        self.system_clock = self.system_clock + self.ticks & 0xFFFF
+        self.used = min(self.used + self.ticks, 0xFFFF)
+        self.ticks = 0
+
+    def look_again(self):
+        """An idle processor after the system clock has advanced: selection again."""
+        self.events, self.fault, self.halted = set(), None, False
+        self.tick()
+        context = self.dispatch()
+        self.halted = context is None
+
     def step(self, ins):
         """The next event: a trace event, or this instruction with the start of its fault handler.
         A fault that has no handler here stops the processor: it is raised."""
+        expired = self.expired                         # before this step changes what it depends on
         self.events, self.fault = set(), None
         traced = self.trace_next
         self.hushed = self.quiet
@@ -105,7 +126,15 @@ class Core(gdp_objects.Objects, gdp_storage.Storage, gdp_create.Create, gdp_proc
         self.a = self.b = self.r = 0
         self.before = self.ip, self.sp, self.tos       # a RETURN puts the caller's here
         self.lowest, self.memory, self.following = self.sp, 0, self.ip
+        self.tick()
         try:
+            if expired:
+                try:
+                    self.time_out()
+                except adr.Fault as f:                 # of the processor level: stage 10, part 3
+                    raise gdp_port.Unmodelled(f"fault {f.code:04x} at a timeout") from f
+                self.halted = "idle" in self.events
+                return "timeout"
             if traced:
                 code = EVENT.get(ins["name"], 1) if "fault" not in ins else 1
                 self.events.add(f"trace event {code}")

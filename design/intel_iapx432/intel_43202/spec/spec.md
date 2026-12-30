@@ -1128,7 +1128,9 @@ the manual while its top element is in the register; the tests leave it out.
   Set Mode right (0206), refinement (B63), object type and then the indices are
   checked in that order. **Open.**
 - **B67 — Process clock.** READ PROCESS CLOCK adds the time used in the current
-  service period [p.10-101]. Until the timers of stage 10 exist that time is 0.
+  service period [p.10-101]. That time is the number of system clock pulses
+  since the process was bound, and suspension adds it to the clock. AdaPX
+  counts instructions instead.
 - **B68 — Environments in the interconnect space.** The manual does not say
   what ENTER ENVIRONMENT of an interconnect object does. The result is not
   defined. **Open.**
@@ -1147,8 +1149,8 @@ the manual while its top element is in the register; the tests leave it out.
 - **B72 — Port Time in priority ports.** ASSUMPTION: only deadline and delay
   ports have deadline information, so only they write Port Time. AdaPX writes
   it for priority ports too. **Open.**
-- **B73 — Limits of the port operators so far.** Deadline and delay ports stop
-  the processor until the clock of stage 10 exists. Carriers that forward one
+- **B73 — Limits of the port operators.** A receiver that would have to wait at
+  a delay port that holds blocked senders stops the processor. Carriers that forward one
   another in a circle are followed without end. A fault after the first port
   has been changed (for example a locked second port) does not undo that
   change. **Open.**
@@ -1175,8 +1177,8 @@ the manual while its top element is in the register; the tests leave it out.
   moved to context AD 13, the second port of its carrier set to the saved port
   or the dispatching port, and the processor state set to execution. **Open.**
 - **B78 — Idling.** With nothing to dispatch the processor carrier waits at the
-  dispatching port and the processor state is idle. Waking up, a stopped
-  processor, processes at the delay port and service periods need stage 10.
+  dispatching port and the processor state is idle. A stopped processor needs
+  the messages of stage 10.
 - **B79 — SEND TO PROCESSOR.** The manual stores the result before it unlocks
   the processor communication object [p.10-102]. The object is unlocked first,
   as AdaPX does, so that a fault on the destination leaves nothing locked. A
@@ -1190,6 +1192,34 @@ the manual while its top element is in the register; the tests leave it out.
   FROM INTERCONNECT and CREATE TYPED REFINEMENT record no access selector in
   the fault data area when the descriptor they resolve is null. AdaPX records
   one. **Open.**
+- **B82 — Deadlines.** The deadline of a queue entry is relative to the entry
+  before it, in priority ports too [p.9-54]. Deadline and delay ports subtract
+  the time since Port Time from the head entry, not below -16,384, before an
+  entry is added or removed; a delay port gives nothing while the head is
+  positive [p.10-89]. Priority and deadline ports put a higher priority first,
+  and deadline and delay ports then a shorter deadline; delay ports have no
+  priority. A priority port does not add the deadline of a removed entry to
+  the next one. The order of these steps follows AdaPX.
+- **B83 — DELAY PROCESS.** A delay that is not positive is a short-integer
+  underflow, as in AdaPX. The operator leaves First Port Done and Null
+  Surrogate Destination as they are, so its carrier stays locked at the delay
+  port. The delay port must exist before anything is changed (B46). The
+  processor serves the delay port at each selection: every carrier whose time
+  has passed gets its saved second port back and is forwarded [p.10-99].
+  The Level Fault that the fault list gives the operator is not raised, because
+  no text says what it compares. **Open.**
+- **B84 — End of a service period.** The manual states the parameters [pp.5-11,
+  9-39] and gives no algorithm, and AdaPX has none. ASSUMPTION: the period has
+  ended when the time used is above 0 and not below Service Period. This is
+  looked at between instructions, after a trace event. The process is
+  suspended. If Period Count is 0 its carrier goes to the scheduling port,
+  else to the dispatching port, and a count other than 0 and FFFF goes down by
+  one (B22). The carrier sends its second message with its queuing value, as
+  SEND PROCESS does. A fault here stops the processor until processor-level
+  faults exist. **Open.**
+- **B85 — Waking by the clock.** An idle processor looks again, from selection
+  on, each time the system clock advances, so that it finds processes whose
+  delay has passed. **Open.**
 - **D4 — Negate and absolute value. Corrected.** Section 6.2 used to say
   that they do not check their operand, against the fault table of this same
   specification. The comparison with AdaPX exposed it.
