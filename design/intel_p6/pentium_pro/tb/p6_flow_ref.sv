@@ -177,6 +177,12 @@ module p6_flow_ref
             [8'h6c:8'h6f]:
                 put(F({17'b0, x.seg, !x.as, |x.rep, 6'h1a, 1'b1, x.op[1],
                        x.op[0] ? (x.os ? 2'd3 : 2'd2) : 2'd1}));
+            8'h63: if (!sys.pe || sys.efl[17]) put(F(6)); else begin
+                E = m ? T(0, 1) : X(x.rm, 1);
+                if (m) begin put(EA(P_LD, E, 1)); put(EA(P_STA, no, 1)); end
+                put(A(P_01, X_ARPL, E, E, X(x.rg, 1), 1, 2, 2));
+                if (m) put(SD(E));
+            end
             8'h68, 8'h6a: push(v, SI(im));
             8'h69, 8'h6b: begin src(v); put(I(P_0, X_IMUL, X(x.rg, v), E, im, v, FA, 0)); end
             [8'h70:8'h7f]: jump({3'b100, x.op[3:0]}, no, cond_fr(x.op[3:1]));
@@ -363,9 +369,14 @@ module p6_flow_ref
                 t = F({18'b0, x.os, x.seg, 6'h1b, m, x.rg[0] ? 3'd2 : 3'd1});
                 if (m) t.a16 = !x.as; else t.d = X(x.rm, 2);
                 put(t);
-            end else if (x.rg != 3 && x.rg != 2) put(F(V_NOTYET)); else begin  // LLDT, LTR
+            end else if (x.rg >= 6) put(F(6)); else begin  // LLDT, LTR, VERR, VERW
                 if (m) put(EA(P_LD, T(0, 1), 1)); else put(MOV(T(0, 2), X(x.rm, 2)));
-                put(F(sy(x.rg == 2 ? 1 : 0, 7)));
+                if (x.rg >= 4) put(F(x.rg == 4 ? 32'h1c6 : 32'h1c7));
+                else put(F(sy(x.rg == 2 ? 1 : 0, 7)));
+            end
+            8'h02, 8'h03: begin
+                if (m) put(EA(P_LD, T(0, 1), 1)); else put(MOV(T(0, 2), X(x.rm, 2)));
+                put(F({18'b0, x.os, x.rg, 9'h0e4, x.op[0]}));
             end
             8'h01: if ((m && x.rg <= 1) || x.rg == 4) begin
                 if (m) begin

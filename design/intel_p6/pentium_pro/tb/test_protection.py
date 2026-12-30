@@ -428,3 +428,23 @@ image("task_bad_link", start_task + ".byte 0x9a; .long 0; .short 0x60", 10,
 image("task_bad_ds", jump_task, 10,
       "cmp dword ptr [esp],0x70; jne bad; cmp dword ptr [esp+4],0x5200; jne bad; "
       "cmp eax,0x9988; jne bad; hlt; bad: ud2")
+
+# ZF reports selector visibility. A rejected query preserves the destination.
+image("verify", "mov eax,8; stc; verr ax; jnz bad; jnc bad; verw ax; jz bad; "
+      "mov ax,0x10; verw ax; jnz bad; mov ax,0x13; verr ax; jz bad; "
+      "mov ax,0x50; verr ax; jz bad; xor eax,eax; verr ax; jz bad; hlt; bad: ud2", 13, "ud2")
+image("rights", "mov eax,0x10; lar ebx,eax; jnz bad; and ebx,0xf0ff00; cmp ebx,0xc09300; jne bad; "
+      "mov ax,0x48; lar ebx,eax; jnz bad; lsl edx,eax; jz bad; cmp edx,0; jne bad; "
+      "mov ax,0x60; lar edx,eax; jz bad; cmp edx,0; jne bad; hlt; bad: ud2", 13, "ud2")
+image("limits", "mov eax,0x30; lldt ax; mov word ptr [0x6001],4; verw word ptr [0x6001]; jnz bad; "
+      "mov edx,0x12340000; lsl dx,word ptr [0x6001]; jnz bad; cmp edx,0x123400ff; jne bad; "
+      "test byte ptr [0x2405],1; jnz bad; mov eax,8; lsl ecx,eax; jnz bad; cmp ecx,-1; jne bad; "
+      "mov ax,0x50; lsl ecx,eax; jnz bad; cmp ecx,0x67; jne bad; hlt; bad: ud2", 13, "ud2")
+
+# ARPL always uses r/m16, including under a 32-bit operand default.
+image("arpl", "mov eax,0xabcd0010; mov ebx,3; stc; arpl ax,bx; jnz bad; jnc bad; "
+      "cmp eax,0xabcd0013; jne bad; arpl ax,bx; jz bad; mov bx,1; arpl ax,bx; jz bad; "
+      "cmp eax,0xabcd0013; jne bad; hlt; bad: ud2", 13, "ud2")
+image("arpl_mem", "mov eax,3; arpl word ptr [0x6000],ax; jnz bad; "
+      "cmp dword ptr [0x6000],0x1234567b; jne bad; arpl word ptr [0x6000],ax; jz bad; "
+      "hlt; bad: ud2", 13, "ud2")

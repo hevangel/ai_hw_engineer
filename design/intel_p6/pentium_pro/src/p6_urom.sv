@@ -166,6 +166,7 @@ module p6_urom
             L_SXM: t = W(SXD(EA(P_LD, RGV, ZB)));
             L_SX8: t = W(A(P_01, X_SX8, O_, RGV, NO0, '{RM, Z0}));
             L_SX16: t = W(A(P_01, X_SX16, O_, RGV, NO0, '{RM, Z1}));
+            L_ARPL: t = W(A(P_01, X_ARPL, O_, '{RM, Z1}, '{RM, Z1}, '{RG, Z1}, 2, F_O));
             L_BSWAP: t = W(A(P_01, X_BSWAP, O_, '{RO, Z2}, '{RO, Z2}, NO0));
             L_SYS: begin t = W(A(P_NONE, X_ADD, O_, NOV, NO0, NO0)); t[0].n = N_FLT; end   // d.sz: the operand size
             L_SYSD: begin t = W(A(P_NONE, X_ADD, O_, '{RM, Z2}, NO0, NO0)); t[0].n = N_FLT; end
@@ -176,6 +177,11 @@ module p6_urom
             L_ALU_M1: begin c = 1; t = W(LDW, A(P_01, X_ADD, O_ALU, RGW, RGW, T0W, 3)); end
             L_ALU_M: begin c = 3; t = W(LDW, STW, A(P_01, X_ADD, O_ALU, T0W, T0W, GIW, 3), SD(T0W)); end
             L_CMP_M: begin c = 1; t = W(LDW, A(P_01, X_CMP, O_, NOW, T0W, GIW, 3)); end
+            L_ARPL_M: begin
+                c = 3;
+                t = W(EA(P_LD, '{T0, Z1}, Z1), EA(P_STA, NO0, Z1),
+                      A(P_01, X_ARPL, O_, '{T0, Z1}, '{T0, Z1}, '{RG, Z1}, 2, F_O), SD('{T0, Z1}));
+            end
             L_ADC0: begin c = 1; t = W(CC(P_01, T22, RMW, F_C), A(P_01, X_ADD, O_ALU, RMW, T2W, GIW, 3)); end
             L_ADC1: begin c = 1; t = W(CC(P_01, T22, RGW, F_C), A(P_01, X_ADD, O_ALU, RGW, T2W, RMW, 3)); end
             L_ADCA: begin c = 1; t = W(CC(P_01, T22, AXW, F_C), I(P_01, X_ADD, O_ALU, AXW, T2W, N_IM, 0, 3)); end

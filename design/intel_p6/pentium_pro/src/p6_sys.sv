@@ -133,7 +133,7 @@ module p6_sys
         SEG, SEGD, SEGC, FAR, FARD, FARP, FARC, RINT, RPUSH, RDONE,
         FTAG, FENV, FENVD, FREG, FREGD, FREGH, FEND, VMSP, VMDS, VMGS, VMPUSH, MATH, IO_MAP, IO_BITS, IO_ACCESS, IO_MEM, IO_INDEX, IO_COUNT, VM_MAP, VM_ROUTE,
         T_BACK, T_LOOKUP, T_CHECK, T_READ, T_NEXT, T_SAVE, T_LINK, T_BUSY,
-        T_INSTALL, T_REGS, T_LDT, T_LDTC, T_SEG, T_SEGC, T_ADV, T_LIMIT, T_END
+        T_INSTALL, T_REGS, T_LDT, T_LDTC, T_SEG, T_SEGC, T_ADV, T_LIMIT, T_END, QUERY
     } st_t;
     st_t st, ret;
 
@@ -541,6 +541,20 @@ module p6_sys
     always_comb for (int i = 0; i < 8; i++) fps_empty[i] = math_done ? math_empty[i] : ftw[2*i +: 2] == 2'b11;
 
     // Where things are written
+    // V3 4.10. Only conforming code bypasses the visibility test.
+    // Presence and the accessed bit do not affect these queries.
+    logic query_ok, query_valid, visible_desc;
+    assign query_valid = t0[15:2] != 0 && in_table(t0[15:0]);
+    assign visible_desc = (&mrd[44:42]) || (cpl <= mrd[46:45] && t0[1:0] <= mrd[46:45]);
+    always_comb begin
+        query_ok = query_valid && visible_desc;
+        case (rcode)
+            V_VERR: query_ok &= mrd[44] && (!mrd[43] || mrd[41]);
+            V_VERW: query_ok &= mrd[44] && !mrd[43] && mrd[41];
+            V_LAR: query_ok &= mrd[44] || mrd[43:40] inside {1, 2, 3, 4, 5, 9, 11, 12};
+            default: query_ok &= mrd[44] || mrd[43:40] inside {1, 2, 3, 9, 11};
+        endcase
+    end
     logic done_int, done_ret;
     assign done_int = st == COMMIT;
     assign done_ret = st == RET || st == VMGS;
@@ -584,6 +598,12 @@ module p6_sys
         if (st == START && !hw && (rcode == V_SMSW ||
             (protected_segments && (rcode == V_SLDT || rcode == V_STR)))) begin
             reg_we = 1; reg_r = rdst; reg_w16 = !wide; reg_d = descriptor_value[31:0];
+        end
+        if (st == QUERY) begin
+            fl_we = 1; fl = af; fl[3] = query_ok; df_d = df;
+            reg_we = query_ok && (rcode == V_LAR || rcode == V_LSL);
+            reg_r = rdst; reg_w16 = !wide;
+            reg_d = rcode == V_LAR ? mrd[63:32] & 32'h00f0ff00 : dlim(mrd);
         end
         if (st == CPU_WRITE) begin
             reg_we = 1; reg_r = {3'b0, cpu_reg}; reg_d = cpu_data[cpu_reg];
@@ -661,6 +681,9 @@ module p6_sys
                     rseg <= code[2] ? port_imm[4:2] : 3'd0;
                     ra16 <= port_imm[1];
                 end
+                if (code == V_LAR || code == V_LSL) begin
+                    rdst <= {2'b0, port_imm[2:0]}; wide <= port_imm[3];
+                end
                 if (code[9:4] == V_SLDT[9:4] && |code[3:0]) begin
                     rseg <= port_imm[2:0]; wide <= port_imm[3];
                 end
@@ -712,6 +735,12 @@ module p6_sys
                             else if (!rcode[0]) dr6 <= (t0 & 32'h0000e00f) | 32'hffff0ff0;
                             else dr7 <= (t0 & 32'hffff23ff) | 32'h400;
                         end
+                    end
+                    else if (rcode inside {[V_VERR:V_LSL]}) begin
+                        ev <= 0;
+                        if (!protected_segments) `RAISE(8'd6, 32'd0)
+                        else if (!query_valid) st <= QUERY;
+                        else `ACCESS(descriptor(t0[15:0]), 4'd8, 1'b0, 64'd0, 1'b1, QUERY)
                     end
                     else if (rcode inside {[V_CPUID:V_RDPMC]}) begin
                         if (cpu_gp) begin ev <= 0; `RAISE(8'd13, 32'd0) end
@@ -823,6 +852,7 @@ module p6_sys
                 ev <= 1; st <= DONE;
             end
             MATH: if (math_done) begin ev <= 1; st <= DONE; end
+            QUERY: begin ev <= 1; st <= DONE; end
             CPU_WRITE: if (cpu_reg == (rcode == V_CPUID ? 3 : 2)) begin
                 ev <= 1; st <= DONE;
             end else cpu_reg <= cpu_reg + (rcode == V_CPUID ? 2'd1 : 2'd2);

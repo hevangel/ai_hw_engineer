@@ -165,6 +165,10 @@ module p6_alu
             end
             X_CMOV: r = cond(imm[3:0], fa) ? y : x;
             X_SAHF: fo = {f[F_OF], a[7], a[6], a[4], a[2], a[0]};
+            X_ARPL: begin
+                fo[F_ZF] = x[1:0] < y[1:0];
+                r = {x[31:2], fo[F_ZF] ? y[1:0] : x[1:0]};
+            end
             X_ZF: fo[F_ZF] = (x | y) == 0;
             X_SET: r = {31'b0, cond(imm[3:0], f)};
             X_RDF: r = {20'b0, f[F_OF], 3'b0, f[F_SF], f[F_ZF], 1'b0, f[F_AF], 1'b0, f[F_PF], 1'b1, f[F_CF]} | imm;

@@ -61,6 +61,7 @@ module p6_xlat
             // ASSUMPTION P13: a page fault in the middle leaves the registers
             // already read changed; ESP is not, so that POPA can be repeated
             8'h61: l = L_POPA;
+            8'h63: if (sys.pe && !sys.efl[17]) l = m ? L_ARPL_M : L_ARPL;
             [8'h6c:8'h6f]: begin
                 l = L_SYS;
                 flt = V_STRIO | {6'b0, 1'b1, x.op[1], !x.op[0] ? 2'd1 : x.os ? 2'd3 : 2'd2};
@@ -265,7 +266,13 @@ module p6_xlat
             8'h00: if (x.rg <= 1) begin
                     l = x.mem ? L_SYSA : L_SYSD;
                     flt = (x.rg[0] ? V_STR : V_SLDT) | (x.mem ? 10'd8 : 10'd0);
-                end else if (x.rg inside {3'd2, 3'd3}) begin l = x.mem ? L_SYSM : L_SYSR; flt = sy({2'b0, !x.rg[0]}, SY_LTR); end else flt = V_NOTYET;
+                end else if (x.rg inside {3'd2, 3'd3}) begin l = x.mem ? L_SYSM : L_SYSR; flt = sy({2'b0, !x.rg[0]}, SY_LTR); end
+                else if (x.rg inside {3'd4, 3'd5}) begin
+                    l = x.mem ? L_SYSM : L_SYSR; flt = x.rg[0] ? V_VERW : V_VERR;
+                end
+            8'h02, 8'h03: begin
+                l = x.mem ? L_SYSM : L_SYSR; flt = x.op[0] ? V_LSL : V_LAR;
+            end
             8'h01: if (x.mem && x.rg <= 1) begin
                     l = L_SYSA; flt = x.rg[0] ? V_SIDT : V_SGDT;
                 end else if (x.rg == 4) begin
