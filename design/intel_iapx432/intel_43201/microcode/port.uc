@@ -42,7 +42,7 @@ p_receive: CALL p_lock
         LD    W9 2 S8 DP 6
         TZ    W9
         BC    F p_r_message
-        LIT   W8 1                      ; empty: whoever waits is a receiver (43202 ledger B69)
+p_r_none: LIT W8 1                      ; empty: whoever waits is a receiver (43202 ledger B69)
         TEQ   W0 W8
         BC    T p_r_empty
         LD    W8 2 S9 DP 2              ; the carrier waits
@@ -54,7 +54,15 @@ p_r_empty: LIT W8 0
         ST    W8 2 S8 DP 0
         JMP   p_finish
 p_r_message: CALL p_dequeue
-        LIT   W9 1
+        TZ    W9
+        BC    F p_r_taken
+        TBIT  W10 0                     ; a delay port with nothing expired
+        BC    F p_r_none
+        LIT   W8 1
+        TEQ   W0 W8
+        BC    T p_r_empty
+        STOP                            ; a receiver would wait at a full delay port
+p_r_taken: LIT W9 1
         TEQ   W0 W9
         BC    T p_r_context
         LIT   W9 6
@@ -312,13 +320,8 @@ p_dq_more: LIT W9 0
         RET
 
 ; Enqueue Message [p.10-89]: W4 with queuing value W5. Entry n at 16 + 8n belongs to AD 2 + n (B9).
-p_enqueue: LD W8 2 S8 DP 2
-        EXT   W8 W8 0 2
-        LIT   W9 2
-        TLTU  W8 W9
-        BC    T p_eq_kind
-        STOP
-p_eq_kind: MOV W14 W8                  ; the discipline
+p_enqueue: LD W14 2 S8 DP 2
+        EXT   W14 W14 0 2                   ; the discipline
         LD    W12 2 S8 DP 4             ; the free entry
         LDX   W8 2 S8 DP W12
         ST    W8 2 S8 DP 4
@@ -327,45 +330,142 @@ p_eq_kind: MOV W14 W8                  ; the discipline
         CALL  p_delete_message
         STX   W8 4 S8 AP W13
         LIT   W13 0                     ; the entry before
-        LD    W15 2 S8 DP 6             ; the entry behind
         TZ    W14
-        BC    F p_eq_priority
+        BC    F p_eq_ordered
         LD    W13 2 S8 DP 8
         LIT   W15 0
         JMP   p_eq_link
-p_eq_priority: EXT W9 W5 16 16
+p_eq_ordered: LIT W8 2
+        TLTU  W14 W8
+        BC    T p_eq_search_from
+        MOV   W4 W12                    ; the free entry
+        CALL  p_age                     ; keeps W4 and W5
+        MOV   W12 W4
+        LIT   W13 0
+p_eq_search_from: LD W15 2 S8 DP 6      ; the entry behind
+        EXT   W9 W5 16 16               ; priority; delay ports have none
+        LIT   W8 3
+        TEQ   W14 W8
+        BC    F p_eq_deadline
+        LIT   W9 0
+p_eq_deadline: EXT W10 W5 0 16          ; the deadline, signed
+        TBIT  W10 15
+        BC    F p_eq_start
+        LITH  W10 0xFFFF
+p_eq_start: LIT W5 0                    ; deadlines summed up to the entry behind
 p_eq_search: TZ W15
-        BC    T p_eq_value
-        MOV   W8 W15
-        LIT   W10 4
-        ADD   W8 W10
-        LDX   W8 2 S8 DP W8
-        TLTU  W8 W9
-        BC    T p_eq_value
+        BC    T p_eq_link
+        LIT   W8 0
+        LIT   W4 3
+        TEQ   W14 W4
+        BC    T p_eq_other
+        LIT   W4 4
+        ADD   W4 W15
+        LDX   W8 2 S8 DP W4
+p_eq_other: TLTU W8 W9
+        BC    F p_eq_not_higher
+        CALL  p_eq_sum
+        JMP   p_eq_link
+p_eq_not_higher: TEQ W8 W9
+        BC    F p_eq_advance
+        LIT   W4 2
+        TLTU  W14 W4
+        BC    T p_eq_advance
+        CALL  p_eq_sum
+        MOV   W4 W10                    ; a shorter deadline goes in front
+        SUB   W4 W8
+        TBIT  W4 31
+        BC    T p_eq_link
+        JMP   p_eq_move
+p_eq_advance: CALL p_eq_sum
+p_eq_move: MOV W5 W8
         MOV   W13 W15
         LDX   W15 2 S8 DP W13
         JMP   p_eq_search
-p_eq_value: MOV W8 W12
-        LIT   W10 2
-        ADD   W8 W10
-        STX   W5 4 S8 DP W8
 p_eq_link: STX W15 2 S8 DP W12
-        TZ    W13
+        MOV   W4 W13
+        TZ    W4
         BC    F p_eq_behind
-        LIT   W13 6
-p_eq_behind: STX W12 2 S8 DP W13
+        LIT   W4 6
+p_eq_behind: STX W12 2 S8 DP W4
         TZ    W15
-        BC    F p_eq_done
+        BC    F p_eq_between
         ST    W12 2 S8 DP 8
+        JMP   p_eq_value
+p_eq_between: LIT W4 2
+        TLTU  W14 W4
+        BC    T p_eq_value
+        SUB   W8 W10                    ; the entry behind: relative to the new one
+        LIT   W4 2
+        ADD   W4 W15
+        STX   W8 2 S8 DP W4
+p_eq_value: TZ W14
+        BC    T p_eq_done
+        SUB   W10 W5
+        EXT   W10 W10 0 16
+        INS   W10 W9 16 16
+        LIT   W4 2
+        ADD   W4 W12
+        STX   W10 4 S8 DP W4
 p_eq_done: RET
+; W8 := the sum of the deadlines up to and with the entry W15.
+p_eq_sum: LIT W4 2
+        ADD   W4 W15
+        LDX   W8 2 S8 DP W4
+        TBIT  W8 15
+        BC    F p_eq_summed
+        LITH  W8 0xFFFF
+p_eq_summed: ADD W8 W5
+        RET
 
-; Dequeue Message [p.10-89]: W4 := the message at the head of the queue of S8.
-p_dequeue: LD W8 2 S8 DP 2
-        EXT   W8 W8 0 2
+; The deadline of the head entry goes down by the time since the last update (43202 ledger B82).
+; W12 := that deadline, signed; 0 for an empty queue. Changes W8, W9, W13 and W15.
+p_age:  LD    W8 2 S8 DP 6
+        LIT   W12 0
+        TZ    W8
+        BC    T p_age_time
+        RDS   W13 SYS_CLOCK
+        LD    W15 2 S8 DP 10
+        SUB   W13 W15
+        EXT   W13 W13 0 16
         LIT   W9 2
-        TLTU  W8 W9
+        ADD   W9 W8
+        LDX   W12 2 S8 DP W9
+        TBIT  W12 15
+        BC    F p_age_sub
+        LITH  W12 0xFFFF
+p_age_sub: SUB W12 W13
+        LIT16 W15 0xC000                ; -16384: compared with the sign bits inverted
+        LITH  W15 0x7FFF
+        LIT   W13 0
+        LITH  W13 0x8000
+        XOR   W13 W12
+        TLTU  W13 W15
+        BC    F p_age_store
+        LIT16 W12 0xC000
+        LITH  W12 0xFFFF
+p_age_store: STX W12 2 S8 DP W9
+p_age_time: RDS W13 SYS_CLOCK
+        ST    W13 2 S8 DP 10
+        RET
+
+; Dequeue Message [p.10-89]: W4 := the message at the head of the queue of S8, W9 := 1. A delay port
+; whose head entry has time left gives none: W9 := 0. Changes W5, W8, W12 to W15.
+p_dequeue: LD W14 2 S8 DP 2
+        EXT   W14 W14 0 2
+        LIT   W9 2
+        TLTU  W14 W9
         BC    T p_dm_kind
-        STOP
+        CALL  p_age
+        LIT   W9 3
+        TEQ   W14 W9
+        BC    F p_dm_kind
+        TBIT  W12 31
+        BC    T p_dm_kind
+        TZ    W12
+        BC    T p_dm_kind
+        LIT   W9 0
+        RET
 p_dm_kind: LD W12 2 S8 DP 6
         EXT   W13 W12 3 13
         LDX   W4 4 S8 AP W13
@@ -374,11 +474,23 @@ p_dm_kind: LD W12 2 S8 DP 6
         TZ    W15
         BC    F p_dm_more
         ST    W15 2 S8 DP 8
-p_dm_more: LD W8 2 S8 DP 4
+        JMP   p_dm_free
+p_dm_more: LIT W9 2
+        TLTU  W14 W9
+        BC    T p_dm_free
+        ADD   W9 W12                    ; the next entry is now relative to the one before this
+        LDX   W8 2 S8 DP W9
+        LIT   W9 2
+        ADD   W9 W15
+        LDX   W5 2 S8 DP W9
+        ADD   W5 W8
+        STX   W5 2 S8 DP W9
+p_dm_free: LD W8 2 S8 DP 4
         STX   W8 2 S8 DP W12
         ST    W12 2 S8 DP 4
         LIT   W8 0
         STX   W8 4 S8 AP W13
+        LIT   W9 1
         RET
 
 ; A Wake-Up IPC to the processor that the carrier S9 carries [pp.6-5, 9-33]. A locked or busy processor

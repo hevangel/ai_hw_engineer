@@ -56,7 +56,7 @@ def build(rng, name):
         if not processor:                              # what Forward Carrier takes
             i.slot(at, 2, rng.choice([0, ad("PORT2"), ad("PORT2")]))
             i.slot(at, 4, ad(f"M{rng.randrange(6)}"))
-            i.put(at + 8, rng.randrange(4) << 16, 4)
+            i.put(at + 8, rng.randrange(4) << 16 | rng.choice([0, 0, 1, 3, 200, 0xFFFF]), 4)
     for port, waiting, senders in (("PORT", ["W0", "W1"], True), ("PORT2", ["W2", "W3"], False)):
         i.fill_port(rng, OBJECTS[port][1], ad(port), [(OBJECTS[w][1], ad(w)) for w in waiting], senders,
                     lambda: ad(f"M{rng.randrange(6)}"))
@@ -97,6 +97,7 @@ class Alone(gdp_port.Ports):
 
     def __init__(self, unit):
         self.unit, self.events = unit, set()
+        self.system_clock = 1                          # AdaPX counts its steps
 
 
 def comparable(ram):
@@ -137,6 +138,9 @@ def main():
                 unit.memory.put(img.DATA + RESULT_AT, done, 1)
         except adr.Fault as f:
             fault = f.code
+        except gdp_port.Unmodelled:
+            kinds["not modelled"] += 1
+            continue
         other = cp.AdaPX(lib, image, 64)
         status, _ = other.step()
         lib.adapx_destroy(other.state)

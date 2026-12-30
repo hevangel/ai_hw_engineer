@@ -2,8 +2,7 @@
 
 Written from 171860-004 pp.9-33, 9-50 to 9-58 and 10-89 to 10-98 and 12-33 without any RTL. It is a part of
 gdp_core.Core; check_ports.py also compares it alone with the emulator. Rules that the manual leaves open have B numbers of
-the 43202 ledger. Ports of the deadline and delay disciplines are not modelled: they need the
-processor clock of stage 10.
+the 43202 ledger. In deadline and delay ports the deadline of an entry is relative to the entry before it [p.9-54].
 
 Unit of the address model; S8 port, S9 current carrier, S10 message, S11 PCO.
 """
@@ -16,7 +15,8 @@ PORT_RIGHTS, LEVEL_FAULT, PORT_LOCK = 0x0206, 0x0204, 0x020A
 NULL_SECOND, FIRST_DONE = 1 << 14, 1 << 15             # process status
 RECEIVED, UNBLOCKED = 1 << 2, 1 << 3                   # carrier status
 RETRIES = 32
-FIFO, PRIORITY = 0, 1
+FIFO, PRIORITY, DEADLINE, DELAY = 0, 1, 2, 3
+LEAST_DEADLINE, PORT_TIME = -16384, 10              # of the port data part [p.9-53]
 
 
 SURROGATES = {"SUR_SEND", "SUR_RECEIVE"}
@@ -28,7 +28,7 @@ LIMIT = 64                                             # entries of a queue, car
 
 
 class Unmodelled(Exception):
-    """A case that the model does not cover: a deadline or delay port, or queues that never end."""
+    """A case that the model does not cover: a stopped processor, or queues that never end."""
 
 
 class Ports:
@@ -67,40 +67,71 @@ class Ports:
         self.put_ad(s, index, ad | DELETE if ad & VALID else ad)
 
     # ---------------------------------------------------------- message queue
+    def signed(self, offset):
+        value = self.field(8, offset)
+        return value - 0x10000 if value & 0x8000 else value
+
+    def age(self):
+        """The deadline of the head entry goes down by the time since the last update (B82). Returns it."""
+        head, deadline = self.field(8, 6), 0
+        if head:
+            elapsed = self.system_clock - self.field(8, PORT_TIME) & 0xFFFF
+            deadline = self.signed(head + 2) - elapsed
+            deadline = max(deadline, LEAST_DEADLINE)
+            self.set_field(8, head + 2, deadline & 0xFFFF)
+        self.set_field(8, PORT_TIME, self.system_clock & 0xFFFF)
+        return deadline
+
     def enqueue_message(self, ad, queuing):
         discipline = self.field(8, 2) & 3
-        if discipline > PRIORITY:
-            raise Unmodelled("deadline and delay ports")
         entry = self.field(8, 4)
         self.set_field(8, 4, self.field(8, entry))
         self.give(8, entry // 8, ad)
-        previous, following = 0, self.field(8, 6)
+        previous = following = 0
+        priority = 0 if discipline == DELAY else queuing >> 16
+        deadline = queuing & 0xFFFF
+        deadline -= 0x10000 if deadline & 0x8000 else 0
+        before = after = 0                             # deadlines summed up to and with the entry behind
         if discipline == FIFO:
             previous, following = self.field(8, 8), 0
         else:
-            for _ in range(LIMIT):                     # higher priority first, equal ones in order
+            if discipline >= DEADLINE:
+                self.age()
+            following = self.field(8, 6)
+            for _ in range(LIMIT):                     # higher priority first, then the shorter deadline
                 if not following:
                     break
-                if queuing >> 16 > self.field(8, following + 4):
+                other = 0 if discipline == DELAY else self.field(8, following + 4)
+                after = before + self.signed(following + 2)  # summed in priority ports too [p.9-54]
+                if priority > other or discipline >= DEADLINE and priority == other and deadline < after:
                     break
+                before = after
                 previous, following = following, self.field(8, following)
             else:
                 raise Unmodelled("a queue that does not end")
-            self.set_field(8, entry + 2, queuing, 4)
         self.set_field(8, entry, following)
         self.set_field(8, previous or 6, entry)            # the head, or the link of the entry before
         if not following:
             self.set_field(8, 8, entry)
+        elif discipline >= DEADLINE:
+            self.set_field(8, following + 2, after - deadline & 0xFFFF)
+        if discipline != FIFO:
+            self.set_field(8, entry + 2, priority << 16 | deadline - before & 0xFFFF, 4)
 
     def dequeue_message(self):
-        if self.field(8, 2) & 3 > PRIORITY:
-            raise Unmodelled("deadline and delay ports")
+        """None if the port is a delay port whose head entry has time left."""
+        discipline = self.field(8, 2) & 3
+        if discipline >= DEADLINE and self.age() > 0 and discipline == DELAY:
+            return None
         head = self.field(8, 6)
         ad = self.ad_in(8, head // 8)
         following = self.field(8, head)
         self.set_field(8, 6, following)
         if not following:
             self.set_field(8, 8, 0)
+        elif discipline >= DEADLINE:
+            left = self.field(8, head + 2)
+            self.set_field(8, following + 2, left + self.field(8, following + 2) & 0xFFFF)
         self.set_field(8, head, self.field(8, 4))
         self.set_field(8, 4, head)
         self.put_ad(8, head // 8, 0)
@@ -224,14 +255,16 @@ class Ports:
             raise
         waiter = self.ad_in(8, 0)
         if not self.field(8, 6):                       # empty; waiters here are receivers (D2)
-            if carrier_ad is not None:                 # not a conditional receive
-                self.set_field(9, 2, self.field(9, 2) & ~(RECEIVED | UNBLOCKED))
-                self.enqueue_carrier(port_ad, carrier_ad)
-                self.events.add("surrogate waits" if surrogate else "carrier waits")
-            self.port_unlock(8)
-            self.events.add("port empty")
-            return None
+            return self.wait_for_message(port_ad, carrier_ad, surrogate)
         message = self.dequeue_message()
+        if message is None:                            # a delay port: nothing has expired
+            if waiter & VALID and carrier_ad is not None:
+                raise Unmodelled("a receiver that would wait at a full delay port")
+            if waiter & VALID:
+                self.port_unlock(8)
+                self.events.add("port empty")
+                return None
+            return self.wait_for_message(port_ad, carrier_ad, surrogate)
         self.give(9, 6, message)
         self.set_field(9, 2, self.field(9, 2) | RECEIVED | UNBLOCKED)
         self.pstatus |= FIRST_DONE
@@ -245,6 +278,15 @@ class Ports:
         else:
             self.port_unlock(8)
         return message
+
+    def wait_for_message(self, port_ad, carrier_ad, surrogate):
+        if carrier_ad is not None:                     # not a conditional receive
+            self.set_field(9, 2, self.field(9, 2) & ~(RECEIVED | UNBLOCKED))
+            self.enqueue_carrier(port_ad, carrier_ad)
+            self.events.add("surrogate waits" if surrogate else "carrier waits")
+        self.port_unlock(8)
+        self.events.add("port empty")
+        return None
 
     # -------------------------------------------------------- surrogate carriers
     def surrogate(self, port, second_selector, carrier_selector, message_selector=None):

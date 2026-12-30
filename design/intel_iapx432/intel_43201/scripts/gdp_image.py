@@ -204,7 +204,7 @@ class Image:
             if not processor:                          # what Forward Carrier takes
                 self.slot(at, 2, rng.choice([0, self.ad("PORT2"), self.ad("PORT2")]))
                 self.slot(at, 4, self.ad(rng.choice(["DATA", "OTHER", "GLOBALS", "TDO1"])))
-                self.put(at + 8, rng.randrange(4) << 16, 4)
+                self.put(at + 8, rng.randrange(4) << 16 | rng.choice([0, 0, 1, 3, 200, 0xFFFF]), 4)
         for name, waiting, senders in (("PORT", ["W0", "W1"], True), ("PORT2", ["W2", "W3"], False)):
             self.fill_port(rng, SYSTEM_OBJECT[name][1], self.ad(name), [(SYSTEM_OBJECT[w][1], self.ad(w)) for w in waiting],
                            senders, lambda: self.ad(rng.choice(["DATA", "OTHER", "GLOBALS", "TDO1", "TYPED2"])))
@@ -278,26 +278,31 @@ class Image:
             at = SYSTEM_OBJECT[name][1]
             self.put(at, rng.choice([0] * 9 + [0x0201]), 2)            # perhaps locked
             self.put(at + 2, rng.choice([2] * 9 + [1]), 2)             # perhaps no surrogate carrier
-            self.put(at + 8, rng.randrange(4) << 16, 4)
+            self.put(at + 8, rng.randrange(4) << 16 | rng.choice([0, 0, 1, 3, 200, 0xFFFF]), 4)
             self.slot(at, 1, self.ad("PORT2") if rng.randrange(10) == 0 else 0)
             self.slot(at, 4, self.ad(rng.choice(["DATA", "OTHER", "GLOBALS", "TDO1", "SC1"])))
             self.slot(at, 8, self.ad("PCO2"))
 
     def fill_port(self, rng, fence, port, carriers, senders, message):
-        """A FIFO or priority port. carriers: (fence, AD) of those that may wait there. senders: may
+        """A port of any discipline. carriers: (fence, AD) of those that may wait there. senders: may
         they be blocked senders? message(): the AD of a message."""
         capacity = rng.randrange(1, CAPACITY + 1)
         count = rng.choice([0, rng.randrange(capacity + 1), capacity])
         offsets = rng.sample([16 + 8 * k for k in range(CAPACITY)], capacity)
         queued, free = offsets[:count], offsets[count:]
-        for offset, value in ((0, 0), (2, rng.choice([0, 1])), (4, free[0] if free else 0), (6, queued[0] if queued else 0),
+        discipline = rng.choice([0, 0, 1, 1, 2, 3])
+        for offset, value in ((10, rng.choice([0, 0, 1, 0xFFF0])), (0, 0), (2, discipline), (4, free[0] if free else 0), (6, queued[0] if queued else 0),
                               (8, queued[-1] if queued else 0)):
             self.put(fence + offset, value, 2)
         for chain in (queued, free):
             for k, at in enumerate(chain):
                 self.put(fence + at, chain[k + 1] if k + 1 < len(chain) else 0, 2)
-        for at, priority in zip(queued, sorted((rng.randrange(4) for _ in queued), reverse=True)):
-            self.put(fence + at + 2, priority << 16, 4)
+        priorities = sorted((rng.randrange(4) if discipline < 3 else 0 for _ in queued), reverse=True)
+        for k, (at, priority) in enumerate(zip(queued, priorities)):
+            left = 0                                   # of a deadline relative to the entry before
+            if discipline >= 2:                        # the first may have expired
+                left = rng.choice([-3, 0, 1, 2, 5, 100] if not k else [0, 1, 2, 100]) & 0xFFFF
+            self.put(fence + at + 2, priority << 16 | left, 4)
             self.slot(fence, at // 8, message())
         used = carriers[:rng.choice([0, 1, 1, len(carriers)])] if count == 0 or count == capacity and senders else []
         for k, (at, _) in enumerate(used):
@@ -307,7 +312,7 @@ class Image:
             if count:                                  # a blocked sender
                 self.put(at + 2, 1 | 8, 2)
                 self.slot(at, 5, message())
-                self.put(at + 4, rng.randrange(4) << 16, 4)
+                self.put(at + 4, rng.randrange(4) << 16 | rng.choice([0, 0, 1, 3, 200, 0xFFFF]), 4)
         self.slot(fence, 0, used[0][1] if used else 0)
         self.slot(fence, 1, used[-1][1] if used else 0)
 

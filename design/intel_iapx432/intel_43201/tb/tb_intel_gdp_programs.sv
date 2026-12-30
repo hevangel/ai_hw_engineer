@@ -122,7 +122,7 @@ module tb_intel_gdp_programs #(
                 refused_addr = addr;
                 refused_at   = clocks;
                 if (!w.write && !w.other && !error && {8'd0, addr} + n <= Image)
-                    check(stored == w.data, "memory differs from the model's");
+                    check(stored == w.data, $sformatf("memory differs from the model's at %h: %h, model %h", addr, stored, w.data));
             end
             made++;
         end

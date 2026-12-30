@@ -109,6 +109,7 @@ class Alone(gdp_switch.Switching):
 
     def __init__(self, unit):
         self.unit, self.events, self.process_status = unit, set(), 0
+        self.system_clock = 1                          # AdaPX counts its steps
 
     def enter_context(self):
         pass                                           # AdaPX does this in the step that runs the next one
