@@ -16,7 +16,7 @@ out = Path("work/protection")
 out.mkdir(parents=True, exist_ok=True)
 
 
-def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000, transfers=None):
+def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000, transfers=None, patches=None):
     mem = bytearray(0x10000)
     struct.pack_into("<IIII", mem, 0xffe0, 0x3000, 32, 0, 32)
     # Flat code and data, bounded 32-bit code, user data, 16-bit code.
@@ -183,6 +183,8 @@ def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000, transfe
         put(0x5200, "cmp ebx,1; jne bad; hlt; bad: ud2")
         put(0x5100, "push 22; push 11; .byte 0x9a; .long 0; .short 0x4b; "
                     "cmp esp,0xa000; jne bad; int 0x30; bad: ud2")
+    for addr, data in (patches or {}).items():
+        put(addr, data)
     path = out / (name + ".bin")
     path.write_bytes(mem)
     # L2 maintenance walks 2048 sets in at least two clocks per set.
@@ -247,6 +249,94 @@ image("inner_call", "mov eax,0x50; ltr ax; push 0x23; push 0xa000; push 2; push 
       "push 0x5100; iretd", 0x30,
       "cmp esp,0x8fe8; jne bad; cmp dword ptr [esp+8],11; jne bad; "
       "cmp dword ptr [esp+12],22; jne bad; inc ebx; .byte 0xca,8,0; bad: ud2")
+
+
+# A ring-3 caller targets ring 1. Deliver any fault on the independent
+# ring-0 stack so the handler can check the original CS:EIP and error.
+user_entry = ("mov eax,0x50; ltr ax; push 0x23; push 0xa000; push 2; push 0x43; "
+              "push 0x5100; iretd")
+for bits in (16, 32):
+    for op, instruction in [("int", "int 0x30"), ("call", ".byte 0x9a; .long 0; .short 0x48")]:
+        for reason, vector, error in [
+                ("short", 10, 0x50), ("null", 10, 0), ("rpl", 10, 0x38),
+                ("type", 10, 0x38), ("absent", 12, 0x38), ("space", 12, 0x38),
+                ("offset", 13, 0), ("code_absent", 11, 0x28)]:
+            # All targets also exceed CS.limit. Neither accessed bit
+            # can be written before all descriptor and limit checks pass.
+            code = 0x40ba0000004fff
+            stack = 0x40b2000000ffff
+            ss1 = 0x39
+            if reason == "code_absent":
+                code &= ~(1 << 47)
+                ss1 = 0
+            if reason == "null":
+                ss1 = 0
+            if reason == "rpl":
+                ss1 = 0x3b
+            if reason == "type":
+                stack = 0x4030000000ffff  # read-only as well as absent
+            if reason == "absent":
+                stack &= ~(1 << 47)
+            if reason == "space":
+                stack = 0x40b20000007fff
+            if bits == 16:
+                tss = 0x810026000000 | (8 if reason == "short" else 43)
+                stacks = struct.pack("<4H", 0x9000, 16, 0x8800, ss1)
+            else:
+                tss = 0x890026000000 | (17 if reason == "short" else 103)
+                stacks = struct.pack("<4I", 0x9000, 16, 0x8800, ss1)
+            patches = {0x1028: struct.pack("<Q", code), 0x1038: struct.pack("<Q", stack),
+                       0x1050: struct.pack("<Q", tss), 0x2600 + bits//8: stacks,
+                       0x1048: struct.pack("<Q", 0xec0000285200),
+                       0x1980: struct.pack("<Q", 0xee0000285200),
+                       0x5100: instruction + "; ud2"}
+            image(f"priority_{bits}_{op}_{reason}", user_entry, vector,
+                  f"cmp dword ptr [esp],{error}; jne bad; cmp dword ptr [esp+4],0x5100; jne bad; "
+                  "cmp word ptr [esp+8],0x43; jne bad; cmp dword ptr [esp+16],0xa000; jne bad; "
+                  "test byte ptr ss:[0x102d],1; jnz bad; test byte ptr ss:[0x103d],1; jnz bad; "
+                  "hlt; bad: ud2", patches=patches)
+
+# A 32-bit gate on a 16-bit TSS reads SP0 at +2 and SS0 at +4.
+for op, instruction, frame in [("int", "int 0x30", 20),
+                               ("call", ".byte 0x9a; .long 0; .short 0x48", 16)]:
+    image("tss16_stack_" + op, user_entry, 0x30,
+          f"cmp esp,{0x9000-frame}; jne bad; cmp word ptr [esp+4],0x43; jne bad; "
+          f"cmp dword ptr [esp+{frame-8}],0xa000; jne bad; hlt; bad: ud2", gate=0xee,
+          patches={0x1050: struct.pack("<Q", 0x81002600002b),
+                   0x2602: struct.pack("<HH", 0x9000, 16),
+                   0x1048: struct.pack("<Q", 0xec0000085000),
+                   0x5100: instruction + "; ud2"})
+
+# On success the ring-1 handler uses its own stack and then enters
+# ring 0 via a second gate. The two stack records must be distinct.
+for bits, descriptor, stacks in [
+        (16, 0x81002600002b, struct.pack("<4H", 0x9000, 16, 0x8800, 0x39)),
+        (32, 0x890026000067, struct.pack("<4I", 0x9000, 16, 0x8800, 0x39))]:
+    image(f"ring1_tss{bits}", user_entry, 0x31,
+          "cmp esp,0x8fec; jne bad; cmp word ptr [esp+4],0x29; jne bad; "
+          "cmp dword ptr [esp+12],0x87ec; jne bad; cmp word ptr [esp+16],0x39; jne bad; "
+          "hlt; bad: ud2", gate=0xae,
+          patches={0x1028: struct.pack("<Q", 0x40bb000000ffff),
+                   0x1038: struct.pack("<Q", 0x40b3000000ffff),
+                   0x1050: struct.pack("<Q", descriptor), 0x2600 + bits//8: stacks,
+                   0x1980: struct.pack("<Q", 0xee0000285200), 0x5100: "int 0x30; ud2",
+                   0x5200: "cmp esp,0x87ec; jne bad; cmp dword ptr [esp],0x5102; jne bad; "
+                           "cmp word ptr [esp+4],0x43; jne bad; int 0x31; bad: ud2"})
+
+# V2 IRET and RET check the outer stack descriptor before the return
+# offset. An absent stack reports #NP for IRET and #SS for RETF.
+for op, instruction, flags, absent in [("iret", "iretd", "push 2; ", 11),
+                                       ("retf", ".byte 0xcb", "", 12)]:
+    for reason, ss, vector, error in [("absent", 0x3b, absent, 0x38),
+                                      ("type", 0x43, 13, 0x40),
+                                      ("offset", 0x3b, 13, 0)]:
+        prefix = f"push {ss}; push 0xa000; " + flags + "push 0x43; push 0x5100; "
+        ip = 0x4000 + len(ks.asm(prefix, 0x4000)[0])
+        image(f"priority_{op}_{reason}", prefix + instruction, vector,
+              f"cmp dword ptr [esp],{error}; jne bad; cmp dword ptr [esp+4],{ip}; jne bad; "
+              "test byte ptr [0x1045],1; jnz bad; hlt; bad: ud2",
+              patches={0x1040: struct.pack("<Q", 0x40fa0000004fff),
+                       0x1038: struct.pack("<Q", 0xcf72000000ffff if reason == "absent" else 0xcff2000000ffff)})
 
 # Replace a prefetched NOP with INC EBX. Repeat across a line boundary
 # with a store covering the final byte of one line and the next byte.

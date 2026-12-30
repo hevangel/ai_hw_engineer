@@ -30,12 +30,12 @@ The core runs 16- and 32-bit integer programs in lockstep with Unicorn, also wit
 units, all passed. The current nine-program comparison at `1d737460` measured geometric mean
 clock ratios of 1.34 for K5/P6 and 1.52 for Pentium/P6 before cleanup.
 See the report for measurement windows and the two slower workloads.
-Both memory configurations passed all 201 directed system programs.
+Both memory configurations passed 201 directed system programs. BUS=1 also passed 42 privilege stack and fault priority cases.
 The package booted FreeDOS and returned to FreeCOM after VER in 5,876,881 clocks.
 
 ## Remaining work
 
-1. Test simultaneous selector faults and mixed memory types under snoops and page faults.
+1. Test mixed memory types under snoops and page faults.
 2. Verify x87 rounding, unmasked responses and latency against hardware. FXCH takes a sequencer clock.
 3. External pin timing, error signaling and interrupt acknowledge.
 4. INIT under simultaneous bus and interrupt traffic, hardware error sources for machine check and remaining PMU events.

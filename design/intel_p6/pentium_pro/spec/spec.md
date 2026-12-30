@@ -148,7 +148,10 @@ executes IRETD, MOV to and from CR0, CR2, CR3 and CR4, LGDT, LIDT, SGDT, SIDT, L
 The 32-bit flat test mode with CR0.PE clear stops on exceptions. Real mode uses the vector table.
 The protected-mode sequencer handles
 
-- the checks of gate, code segment and, from level 3, the stack segment of the TSS, with their error codes;
+- gate and code descriptor checks, then the destination stack on a privilege change, before checking the target offset.
+  TR selects SP and SS at 2 + 4 × DPL for a 16-bit TSS or ESP and SS at 4 + 8 × DPL for a 32-bit TSS.
+  A short record raises #TS with the TR selector. An outer return checks SS before the offset and reports
+  a missing stack segment as #NP for IRET or #SS for RETF (V2, CALL, INT, IRET and RET);
 - the accessed bits of the descriptors it loads and the busy bit of the TSS;
 - RF in the pushed EFLAGS of a fault;
 - double fault, and shutdown (the core stops with vector 8) for a fault while delivering it;

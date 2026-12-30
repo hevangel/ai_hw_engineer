@@ -664,6 +664,12 @@ module p6_sys
 
     logic [31:0] gsel;                           // address of a descriptor in the GDT
     assign gsel = descriptor(nsel);
+    // V2 CALL and INT: TR selects the stack record format, independently
+    // of the gate width and the B bit of the destination stack.
+    logic [31:0] stack_record;
+    logic [15:0] stack_selector;
+    assign stack_record = tss32 ? 4 + {27'b0, ncpl, 3'b0} : 2 + {28'b0, ncpl, 2'b0};
+    assign stack_selector = tss32 ? mrd[47:32] : mrd[31:16];
 
     always_ff @(posedge clk) begin
         // Access memory, then go on at `after`
@@ -989,20 +995,19 @@ module p6_sys
                 if (!mrd[44] || !mrd[43] || mrd[46:45] > cpl || (vm && (mrd[42] || mrd[46:45] != 0)) ||
                     (via_jump && !mrd[42] && mrd[46:45] != cpl)) `RAISE(8'd13, sel_err(nsel, ext))
                 else if (!mrd[47]) `RAISE(8'd11, sel_err(nsel, ext))
-                else if (neip > dlim(mrd)) `RAISE(8'd13, 32'd0)
                 else begin
                     ncpl <= mrd[42] ? cpl : mrd[46:45];
                     if (!mrd[42] && mrd[46:45] < cpl) begin inner <= 1; st <= TSSR; end
                     else st <= ACC1;
                 end
             end
-            TSSR: if ({27'b0, ncpl, 3'b0} + 32'd9 > tr_limit) `RAISE(8'd10, sel_err(16'h0, ext))
-                  else `ACCESS(tr_base + 32'd4 + {27'b0, ncpl, 3'b0}, 4'd8, 1'b0, 64'b0, 1'b1, TSSC)
+            TSSR: if (stack_record + (tss32 ? 7 : 4) > tr_limit) `RAISE(8'd10, sel_err(tr_sel, ext))
+                  else `ACCESS(tr_base + stack_record, tss32 ? 4'd8 : 4'd4, 1'b0, 64'b0, 1'b1, TSSC)
             TSSC: begin
-                nesp <= mrd[31:0]; nss <= mrd[47:32];
-                if (mrd[47:34] == 0) `RAISE(8'd10, {31'b0, ext})
-                else if (!in_table(mrd[47:32]) || mrd[33:32] != ncpl) `RAISE(8'd10, sel_err(mrd[47:32], ext))
-                else `ACCESS(descriptor(mrd[47:32]), 4'd8, 1'b0, 64'b0, 1'b1, SSC)
+                nesp <= tss32 ? mrd[31:0] : 32'(mrd[15:0]); nss <= stack_selector;
+                if (stack_selector[15:2] == 0) `RAISE(8'd10, {31'b0, ext})
+                else if (!in_table(stack_selector) || stack_selector[1:0] != ncpl) `RAISE(8'd10, sel_err(stack_selector, ext))
+                else `ACCESS(descriptor(stack_selector), 4'd8, 1'b0, 64'b0, 1'b1, SSC)
             end
             SSC: begin
                 ssd <= mrd;
@@ -1013,7 +1018,8 @@ module p6_sys
             // The accessed bits of the descriptors
             ACC1: if (param_bytes != 0 && stack_fault(0, param_bytes, 0)) `RAISE(8'd12, 32'd0)
                   else if (!via_jump && seg_fault(frame_start, inner ? dlim(ssd) : slim[2], inner ? dattr(ssd) : sattr[2], 1, frame_bytes))
-                      `RAISE(8'd12, {31'b0, ext})
+                      `RAISE(8'd12, inner ? sel_err(nss, ext) : {31'b0, ext})
+                  else if (neip > dlim(csd)) `RAISE(8'd13, 32'd0)
                   else begin
                 pi <= inner ? 3'd0 : via_call ? 3'd3 : 3'd2;
                 params <= gate[36:32]; vm_index <= 0;
@@ -1158,7 +1164,7 @@ module p6_sys
                 csd <= mrd;
                 if (!mrd[44] || !mrd[43] || (mrd[42] ? mrd[46:45] > ncpl : mrd[46:45] != ncpl)) `RAISE(8'd13, sel_err(nsel, 1'b0))
                 else if (!mrd[47]) `RAISE(8'd11, sel_err(nsel, 1'b0))
-                else if (neip > dlim(mrd)) `RAISE(8'd13, 32'd0)
+                else if (!outer && neip > dlim(mrd)) `RAISE(8'd13, 32'd0)
                 else if (outer && stack_fault(frame, wide ? 8'd8 : 8'd4, 0)) `RAISE(8'd12, 32'd0)
                 else if (outer) `ACCESS(stk(frame), wide ? 4'd8 : 4'd4, 1'b0, 64'b0, cpl != 3, RSS)
                 else begin nesp <= spv(frame); st <= RACC1; end
@@ -1177,7 +1183,8 @@ module p6_sys
                 if (outer && ret == RACC1) begin     // the stack descriptor has just been read
                     ssd <= mrd; ret <= RACC2;
                     if (!mrd[44] || mrd[43] || !mrd[41] || mrd[46:45] != ncpl) `RAISE(8'd13, sel_err(nss, 1'b0))
-                    else if (!mrd[47]) `RAISE(8'd12, sel_err(nss, 1'b0))
+                    else if (!mrd[47]) `RAISE(sop == SY_IRET ? 8'd11 : 8'd12, sel_err(nss, 1'b0))
+                    else if (neip > dlim(csd)) `RAISE(8'd13, 32'd0)
                 end else if (!csd[40]) begin
                     csd[40] <= 1; `ACCESS(gsel + 32'd5, 4'd1, 1'b1, {56'b0, csd[47:41], 1'b1}, 1'b1, RACC2)
                 end else st <= RACC2;
@@ -1273,6 +1280,7 @@ module p6_sys
                 else if (!mrd[44]) `RAISE(8'd13, sel_err(nsel, 0))
                 else if (!mrd[43] || (mrd[42] ? mrd[46:45] > cpl : nsel[1:0] > cpl || mrd[46:45] != cpl)) `RAISE(8'd13, sel_err(nsel, 1'b0))
                 else if (!mrd[47]) `RAISE(8'd11, sel_err(nsel, 1'b0))
+                else if (sop == SY_CALLF && stack_fault(0 - osize - osize, wide ? 8'd8 : 8'd4, 1)) `RAISE(8'd12, 32'd0)
                 else if (neip > dlim(mrd)) `RAISE(8'd13, 32'd0)
                 else if (!mrd[40]) `ACCESS(gsel + 32'd5, 4'd1, 1'b1, {56'b0, mrd[47:41], 1'b1}, 1'b1, FARP)
                 else st <= FARP;

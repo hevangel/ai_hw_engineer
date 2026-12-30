@@ -671,3 +671,19 @@ passed. The INIT proof rejected a temporary change that cleared the x87
 registers on both resets. Lint and generic synthesis of the engine,
 system logic, core and package passed. All 201 BUS=1 system program
 logs and all ten compiled benchmark logs matched the previous build.
+
+### Privilege stacks and simultaneous faults
+
+The BUS=1 bench passed 243 protected-mode and system programs. Of the
+42 new programs, 32 enter a call or interrupt gate from ring 3 with an
+out-of-range target and vary the TSS, stack selector and descriptors.
+A separate ring-0 handler checks the error code, saved instruction,
+original privilege and stack pointer and both descriptor accessed bits.
+Six exercise outer returns. Four successful transfers cover SP0 in a
+16-bit TSS and nested ring 3 to 1 to 0 gates with both TSS formats.
+
+The previous build failed 34 of the first 40 cases. The expected fault
+order follows the Pentium Pro V2 instruction descriptions and has not
+been checked on original silicon. All ten C benchmark logs matched,
+and the 200 exception programs took 1,794 interrupts and 852 NMIs.
+Lint and generic synthesis of the system unit passed.
