@@ -708,16 +708,16 @@ module k7_urom
             11'd706: q <= 372'h3002c359a00000000001fffffe00000007e0000000003fffffc0000000fc00000040c22893f80000001f8100000;
             // rsr T2, #SEL+2 | neg.d T3, T11 | dlim.d T7, T5, T12
             11'd707: q <= 372'h2c40000000000191079aa7e00000007e0400002520b4fffc0000000fc0800005ec15ffffa4000001f8040340;
-            // add.k T8, T10, #-2v | step.k T8, T8, T3, #LOG | add.k T4, T8, #-2v
-            11'd708: q <= 372'h2c50000000000101c621ffed0000007e0707f02e79040bfd8000000fc0e00004072097ffb4000001f81c1fc0;
+            // add.k T8, T10, #-2v | step.k T4, T8, T3, #LOG | add.k T4, T4, #-2v
+            11'd708: q <= 372'h2c50000000000101c619ffed0000007e0707f02e78c40bfd8000000fc0e00004072097ffb4000001f81c1fc0;
             // store.v [STK:T10-1v]k, T2 | store.v [STK:T10-2v]k, SP | trps.d?2 T7, T0, #GP
             11'd709: q <= 372'h2c600000000001871f9e47e90800007e040040240bffc4480000487fc72dfe04817ff9490000090ff8e5bfe0;
-            // mov.d T7, SP | ctr.d T11 ; count CGATE9
-            11'd710: q <= 372'h1802c759200000000001fffffe00000007e00000030a3f4fffc0000000fc0800004841ff89f80000001f8100000;
-            // load.v T2, [SS:T7]s | add.s T7, T7, #PS | store.v [STK:T8]k, T2
-            11'd711: q <= 372'h2c800000000001205ffe5200000243fe3900002030f3fffd4000000fc0c000048415ffe781000a05f8c40000;
-            // add.k T8, T8, #PS ; loop CGATEL else CGATE9
-            11'd712: q <= 372'h200ac958e00000000001fffffe00000007e0000000003fffffc0000000fc0000004072087ffa8000001f81c0000;
+            // step.d T7, SP, T11, #LOG | ctr.d T11 ; count CGATE9
+            11'd710: q <= 372'h1802c759200000000001fffffe00000007e00000030a3f4fffc0000000fc0800005cc1e227fb0000001f8100000;
+            // load.v T2, [SS:T7-1v]s | add.s T7, T7, #MS | store.v [STK:T8-1v]k, T2
+            11'd711: q <= 372'h2c800000000001205ffe5200000243fe396ff82030f3fffd6000000fc0c000048415ffe781000a05f8c5bfe0;
+            // add.k T8, T8, #MS ; loop CGATEL else CGATE9
+            11'd712: q <= 372'h200ac958e00000000001fffffe00000007e0000000003fffffc0000000fc0000004072087ffac000001f81c0000;
             // store.v [STK:T4+1v]k, T6 | store.v [STK:T4]k, #NEXT
             11'd713: q <= 372'h2ca00000000000001fffffe00000007e000000240bffff30c000487fc7200004817ff9c60000090ff8e5a020;
             // wsr _, #SSTK ; after

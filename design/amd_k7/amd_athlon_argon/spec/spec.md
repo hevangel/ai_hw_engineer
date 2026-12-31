@@ -584,11 +584,11 @@ table 19. #DE comes from the unit.
 - **Error codes.** Exceptions that name a selector take it from a temporary register, which an earlier line of the instruction has written. #PF brings the code of 9.4. Bit
   EXT is set if the exception came while another one was delivered (A83).
 - **Privileged instructions.** Outside level 0, and in V86 mode, HLT, CLTS, LMSW, MOV with control and debug registers, LGDT, LIDT, LLDT, LTR, INVLPG,
-  INVD, WBINVD, RDMSR and WRMSR are #GP(0); the decoder decides it. SYSRET and SYSEXIT check their other condition first (8.13). In real and V86 mode SLDT, STR, LLDT, LTR, VERR, VERW, LAR,
+  INVD, WBINVD, RDMSR, WRMSR and SYSEXIT are #GP(0); the decoder decides it. SYSRET looks at EFER first (8.13). In real and V86 mode SLDT, STR, LLDT, LTR, VERR, VERW, LAR,
   LSL and ARPL are invalid opcodes.
 - **Transfers.** JMP, CALL, RETF, IRET, INT and exceptions between levels follow PRM: JMP and CALL to conforming or equal code and through call gates, which copy
   up to 31 parameters to the stack of the inner level; RETF and IRET to the same or an outer level, where data segments that the
-  new level may not use become null.
+  new level may not use become null. Frames and parameters are read and written in the order of pushes, the highest address first, so CR2 names that one if two pages are missing.
 - **CLI, STI, POPF, IRET, IN and OUT** obey IOPL; the ports also the permission map of a 32-bit task state segment, of which always two bytes are read.
 - **LAR, LSL, VERR, VERW** clear ZF for selectors that are null, beyond their table, of a type without that property or not visible.
 - **Control registers.** In every mode #GP(0) for PG without PE, NW without CD and reserved bits of CR4. Reserved bits of CR0 are ignored (A74).
