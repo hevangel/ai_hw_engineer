@@ -8,13 +8,16 @@
 #include <deque>
 #include <fstream>
 #include <memory>
+#include <string>
 #include <string_view>
 
 // A competitor takes one or both dirty WB lines before grant.
 // The next request waits for the first clock after release.
 struct WbPeer {
     enum Phase { Idle, Probe, Reply, Data, Owned, Done } phase = Idle;
-    bool split = false;
+    bool split = false, mixed = false, pressure = false;
+    unsigned victim = 0, wb_start = 0, wb_beats = 0, probe_wait = 0, overlap = 0;
+    unsigned kind = 0, direct_slot = 0, direct_count = 0, delays = 0;
     unsigned fills[2] = {};
     unsigned part = 0;
     bool injected = false;
@@ -23,13 +26,34 @@ struct WbPeer {
     uint64_t held = 0;
     std::array<uint32_t, 16> line{};
 
+    unsigned base() const { return mixed ? 0x9fe0 : 0x6000; }
+    unsigned direct_line() const { return (base() >> 5) + direct_slot; }
     // Probe the high half first after release to catch premature unlock.
-    unsigned slot() const { return split && released ? 1 - part : part; }
+    unsigned slot() const {
+        if (mixed) return 1 - direct_slot;
+        return split && released ? 1 - part : part;
+    }
     unsigned offset() const { return split ? 30 : 20; }
     uint32_t operand() const {
         uint32_t value;
         std::memcpy(&value, reinterpret_cast<const char *>(line.data()) + offset(), 4);
         return value;
+    }
+
+    bool direct_transfer(Vp6_chip &t, char *mem) {
+        bool write = direct_count == 1;
+        bool locked = direct_count < 2;
+        unsigned mask = !write && kind >= 4 ? 0xffffffffu : direct_slot ? 3u : 0xc0000000u;
+        if (direct_count >= 3 || t.nc_type != kind || t.nc_write != write || t.nc_be != mask ||
+            t.lock_grant != locked || phase != (locked ? Owned : Done)) return false;
+        if (write) {
+            if (delays != 16) return false;
+            unsigned off = direct_slot ? 0 : 30;
+            std::memcpy(mem + (direct_line() << 5) + off,
+                        reinterpret_cast<const char*>(&t.nc_wdata) + off, 2);
+        }
+        ++direct_count;
+        return true;
     }
 
     void drive(Vp6_chip &t, unsigned c, bool contend) {
@@ -45,13 +69,40 @@ struct WbPeer {
         t.lock_grant = phase == Owned;
         t.snoop = phase == Probe;
         t.invalidate = 1;
-        t.snoop_pa = (0x6000 >> 5) + slot();
-        t.data_ready = c % 3 != 0;
+        t.snoop_pa = (base() >> 5) + slot();
+        if (mixed && phase == Owned && direct_count == 1 && delays < 16) t.nc_grant = 0;
+        t.data_ready = c % 3 != 0 && (!wb_start || c > wb_start + 64);
     }
 
-    bool sample(Vp6_chip &t, char *mem, bool contend) {
+    bool sample(Vp6_chip &t, char *mem, bool contend, unsigned c) {
+        if (pressure && t.req && t.grant && t.write_line) {
+            if (victim || phase != Owned) return false;
+            victim = unsigned(t.pa << 3);
+            unsigned delta = victim - (base() + slot() * 32);
+            if (delta < 0x20000 || delta > 0x80000 || (delta & 0x1ffff)) return false;
+            wb_start = c;
+        }
+        if (pressure && t.snoop && victim && wb_beats < 4) {
+            if (t.snoop_ready) return false;
+            ++probe_wait;
+        }
         if (requested && !released && !t.lock_req) return false;
-        auto index = (t.pa >> 2) - (0x6000 >> 5);
+        if (mixed && phase == Owned && direct_count == 1) {
+            // The peer's FFFFh low word forces a carry into the high word.
+            // Check enabled bytes on every stalled clock and on acceptance.
+            if (t.nc_v && t.nc_write && t.nc_pa == direct_line()) {
+                uint16_t word;
+                std::memcpy(&word, reinterpret_cast<const char*>(&t.nc_wdata) + (direct_slot ? 0 : 30), 2);
+                if (t.nc_type != kind || t.nc_be != (direct_slot ? 3u : 0xc0000000u) ||
+                    word != (direct_slot ? 0x9877 : 0)) return false;
+                if (delays < 16) {
+                    if (t.data_v && !t.data_ready && !t.intervention) ++overlap;
+                    ++delays;
+                }
+            } else if (delays) return false;
+        }
+        if (mixed && released && direct_count < 2) return false;
+        auto index = (t.pa >> 2) - (base() >> 5);
         if (requested && !released && t.req && t.grant && index <= unsigned(split)) {
             if (phase != Owned || !t.lock_grant || t.write_line) return false;
             ++fills[index];
@@ -65,24 +116,38 @@ struct WbPeer {
         if (stalled && (!t.data_v || held != t.data_out)) return false;
         stalled = t.data_v && !t.data_ready;
         if (stalled) held = t.data_out;
+        if (pressure && victim && wb_beats < 4) {
+            if (c == wb_start) return true;
+            if (!t.data_v || t.intervention || t.beat != wb_beats ||
+                t.data_out != (wb_beats == 0 ? victim : 0u)) return false;
+            if (t.data_ready) {
+                std::memcpy(mem + victim + 8 * wb_beats, &t.data_out, 8);
+                ++wb_beats;
+            }
+            return true;
+        }
         if (t.data_v) {
             if (phase != Data || !t.intervention || t.beat != beat) return false;
             if (t.data_ready) {
                 std::memcpy(&line[8 * slot() + 2 * beat], &t.data_out, 8);
                 if (++beat == 4) {
-                    if (split && part == 0) {
+                    if (mixed) {
+                        // The bypassed half is visible in memory. The other
+                        // half must come from the modified intervention.
+                        std::memcpy(&line[8 * direct_slot], mem + (direct_line() << 5), 32);
+                    } else if (split && part == 0) {
                         part = 1;
                         phase = Probe;
                         return true;
                     }
                     part = 0;
                     uint32_t expected = !released ? 0x01234567u :
-                                        contend ? 0x98770000u : 0x01234568u;
+                                        (mixed || contend) ? 0x98770000u : 0x01234568u;
                     if (operand() != expected || line[0] != 0x12345678u ||
                         (split && line[15] != 0x76543210u)) return false;
                     uint32_t update = released ? 0x89abcdefu : 0x9876ffffu;
-                    std::memcpy(mem + 0x6000, line.data(), split ? 64 : 32);
-                    std::memcpy(mem + 0x6000 + offset(), &update, 4);
+                    std::memcpy(mem + base(), line.data(), split ? 64 : 32);
+                    std::memcpy(mem + base() + offset(), &update, 4);
                     phase = released ? Done : Owned;
                 }
             }
@@ -116,14 +181,26 @@ int main(int argc, char **argv) {
     unsigned start = early ? 24 : 2200;
     std::string_view mode = argc > 1 ? argv[1] : "";
     WbPeer wb_peer;
+    wb_peer.pressure = mode == "+wb-pressure" || mode == "+mixed-pressure";
+    std::string mixed_rom;
+    if (mode == "+mixed" || mode == "+mixed-pressure") {
+        if (argc != 4 || std::strlen(argv[2]) != 1 || !std::strchr("0145", argv[2][0]) ||
+            std::strlen(argv[3]) != 1 || !std::strchr("01", argv[3][0])) return 2;
+        wb_peer.mixed = true;
+        wb_peer.kind = argv[2][0] - '0';
+        wb_peer.direct_slot = argv[3][0] - '0';
+        mixed_rom = std::string(wb_peer.pressure ? "work/reset_pressure_" : "work/reset_mixed_") +
+                    argv[2] + "_" + argv[3] + ".bin";
+    }
     bool wb_retry = mode == "+wb-retry" || mode == "+wb-split-retry";
     bool wb_defer = mode == "+wb-defer" || mode == "+wb-split-defer";
-    bool contend = wb_retry || wb_defer || mode == "+wb-contend" || mode == "+wb-split-contend";
-    bool wb_lock = contend || mode == "+wb-lock" || mode == "+wb-split-lock";
-    wb_peer.split = wb_lock && mode.starts_with("+wb-split-");
+    bool contend = (wb_peer.mixed && !wb_peer.pressure) || wb_retry || wb_defer || mode == "+wb-contend" || mode == "+wb-split-contend";
+    bool wb_lock = wb_peer.pressure || contend || mode == "+wb-lock" || mode == "+wb-split-lock";
+    wb_peer.split = wb_peer.mixed || mode.starts_with("+wb-split-");
     bool atomic = argc > 1 && !std::strcmp(argv[1], "+atomic");
     bool dos = argc == 3 && !std::strcmp(argv[1], "+freedos");
-    const char *file = wb_peer.split ? "work/reset_split.bin" : wb_lock ? "work/reset_wb.bin" :
+    const char *file = wb_peer.mixed ? mixed_rom.c_str() : wb_peer.pressure ? "work/reset_pressure.bin" :
+                       wb_peer.split ? "work/reset_split.bin" : wb_lock ? "work/reset_wb.bin" :
                        hard ? "work/reset_hard.bin" : extint ? "work/reset_extint.bin" : irq ? "work/reset_inta.bin" :
                        init_fault ? "work/reset_init_fault.bin" :
                        init_lock ? "work/reset_init_lock.bin" : warm ? "work/reset_init.bin" : pair ? "work/reset_pair.bin" : dos ? "work/dos_reset.bin" : atomic ? "work/reset_atomic.bin" : "work/reset.bin";
@@ -269,7 +346,7 @@ int main(int argc, char **argv) {
             if (step == 2 && wb_peer.phase != WbPeer::Done) t.io_ready = 0;
         }
         t.eval();
-        if (wb_lock && t.rst_n && !wb_peer.sample(t, rom.data(), contend)) {
+        if (wb_lock && t.rst_n && !wb_peer.sample(t, rom.data(), contend, c)) {
             std::printf("FAIL: WB peer clock %u phase %u beat %u words %08x %08x\n",
                         c, unsigned(wb_peer.phase), wb_peer.beat, wb_peer.line[0], wb_peer.operand());
             return 1;
@@ -339,8 +416,14 @@ int main(int argc, char **argv) {
             if (c <= start && (t.nc_v || t.req || t.io_v)) return 1;
         }
         if (t.rst_n && t.nc_v && t.nc_grant) {
-            if (t.nc_type != 0 || !t.nc_be) return 1;
-            if (t.nc_pa == (0x6000 >> 5) || t.nc_pa == (0x6020 >> 5)) {
+            if (wb_peer.mixed && t.nc_pa == wb_peer.direct_line()) {
+                if (!wb_peer.direct_transfer(t, rom.data())) {
+                    std::printf("FAIL: mixed transfer %u, type %u write %u mask %08x phase %u\n",
+                                wb_peer.direct_count, t.nc_type, t.nc_write, t.nc_be, unsigned(wb_peer.phase));
+                    return 1;
+                }
+            } else if (t.nc_type != 0 || !t.nc_be) return 1;
+            else if (t.nc_pa == (0x6000 >> 5) || t.nc_pa == (0x6020 >> 5)) {
                 bool high = transfers & 1;
                 if (!t.lock_grant || transfers >= 4 || t.nc_write != (transfers >= 2) ||
                     t.nc_pa != ((0x6000 >> 5) + high) || t.nc_be != (high ? 3u : 0xc0000000u)) {
@@ -374,9 +457,12 @@ int main(int argc, char **argv) {
                 restarted = true;
             }
             if (t.write_line) {
-                if (!dos || write_beat != 4 || t.pa >= (rom.size() >> 3)) return 1;
-                write_addr = unsigned(t.pa << 3);
-                write_beat = 0;
+                // WbPeer handles its own dirty victim above.
+                if (!wb_peer.pressure) {
+                    if (!dos || write_beat != 4 || t.pa >= (rom.size() >> 3)) return 1;
+                    write_addr = unsigned(t.pa << 3);
+                    write_beat = 0;
+                }
             } else {
                 if (hard && t.pa == (0x9018 >> 3)) ++error_reads;
                 ++requests;
@@ -434,11 +520,24 @@ int main(int argc, char **argv) {
                 std::printf("WB lock: %u clocks waiting, %u clocks exclusive, %u fill requests\n",
                             wb_peer.granted - wb_peer.requested, wb_peer.released - wb_peer.granted,
                             wb_peer.fills[0] + wb_peer.fills[1]);
+                if (wb_peer.pressure) {
+                    std::printf("WB victim %x, %u beats, %u clocks of snoop backpressure\n",
+                                wb_peer.victim, wb_peer.wb_beats, wb_peer.probe_wait);
+                    if (wb_peer.wb_beats != 4) return 1;
+                    if (wb_peer.mixed)
+                        std::printf("Concurrent direct and writeback stalls: %u clocks\n", wb_peer.overlap);
+                }
+                if (wb_peer.mixed) {
+                    std::printf("Mixed type %u on %s half, %u direct transfers\n", wb_peer.kind,
+                                wb_peer.direct_slot ? "high" : "low", wb_peer.direct_count);
+                    if (wb_peer.direct_count != 3) return 1;
+                }
                 if (wb_peer.injected != (wb_retry || wb_defer)) return 1;
                 for (unsigned i = 0; i <= unsigned(wb_peer.split); ++i) {
                     // Only the last line receives a retry.
                     bool retry_line = wb_retry && i == unsigned(wb_peer.split);
-                    if (wb_peer.fills[i] != unsigned(contend) + unsigned(retry_line)) return 1;
+                    bool cached = !wb_peer.mixed || i != wb_peer.direct_slot;
+                    if (wb_peer.fills[i] != unsigned(cached && (contend || wb_peer.pressure)) + unsigned(retry_line)) return 1;
                 }
             }
             if (hard) {

@@ -31,16 +31,18 @@ units, all passed. The current nine-program comparison at `1d737460` measured ge
 clock ratios of 1.34 for K5/P6 and 1.52 for Pentium/P6 before cleanup.
 See the report for measurement windows and the two slower workloads.
 Both the default and BUS=1 builds passed 313 directed programs each, including conflicting peer writes during mixed-type split accesses.
-The package passed 24 tests at each combination of 256/512 KiB L2 and IOQ 1/4, including INIT during stalled I/O,
-locked writes and exception delivery, and immediate and deferred hard errors.
+The package passed 41 tests at each combination of 256/512 KiB L2 and IOQ 1/4, including INIT during stalled I/O,
+locked writes and exception delivery, immediate and deferred hard errors,
+and mixed-type locked operations in both address orders under dirty eviction.
+The bus proof bounds each accepted writeback to seven advancing clocks, excluding external stalls.
 The package booted FreeDOS and returned to FreeCOM after VER in 5,894,097 clocks.
 
 ## Remaining work
 
-1. Exercise mixed memory types and simultaneous writeback pressure during WB lock contention. Single-line and two-line locked ADD tests cover retries and deferral.
+1. Vary arbitration, retry and deferred response timing during mixed-type locked operations. The matrix covers deterministic simultaneous stalls and checks the overlap. Retry and deferral currently target WB-only locks.
 2. Verify x87 exception combinations, serial assists and latency against original P6 hardware. FXCH takes a sequencer clock.
 3. External pin timing and error signaling. The package accepts delayed INTR and ExtINT vectors and pulses BERR and BINIT. External bus reinitialization remains open.
-4. Cache and bus ECC, parity and remaining PMU events.
+4. Cache and bus ECC, parity and remaining PMU events. Implement SMM entry, state save and return, and check watchpoints on internal sequencer accesses.
 5. Extend the reduced-size engine transition proof to longer sequences and production sizes. Repeat speed comparisons, exercise more DOS software and run final synthesis.
 
 Open points in what exists:

@@ -3,17 +3,25 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 # Exercise both L2 sizes and queue depths. Finish with the default
 # package so run_freedos.sh --package uses the usual configuration.
+mkdir -p work
 if [[ ${1:-} == --matrix ]]; then
     shift
     for size in 512 256; do
         for depth in 1 4; do
             echo "L2 $size KiB, IOQ $depth"
-            bash scripts/run_reset.sh "$@" -GL2_KB="$size" -GIOQ="$depth"
+            log="work/reset-$size-$depth.log"
+            bash scripts/run_reset.sh "$@" -GL2_KB="$size" -GIOQ="$depth" | tee "$log"
+            # A serialized run alone would miss the simultaneous stall case.
+            overlap=0
+            if ((depth == 4)); then overlap=16; fi
+            if [[ $(grep -Fxc "Concurrent direct and writeback stalls: $overlap clocks" "$log") != 8 ]]; then
+                echo "Expected $overlap concurrent stall clocks in all eight mixed eviction cases" >&2
+                exit 1
+            fi
         done
     done
     exit 0
 fi
-mkdir -p work
 . scripts/core_sources.sh
 as --32 tb/reset.S -o work/firmware.o
 ld -melf_i386 -Ttext=0 -e 0 --oformat binary work/firmware.o -o work/reset.bin
@@ -35,6 +43,16 @@ as --32 --defsym WB_LOCK=1 tb/reset.S -o work/firmware_wb.o
 ld -melf_i386 -Ttext=0 -e 0 --oformat binary work/firmware_wb.o -o work/reset_wb.bin
 as --32 --defsym WB_LOCK=1 --defsym WB_SPLIT=1 tb/reset.S -o work/firmware_split.o
 ld -melf_i386 -Ttext=0 -e 0 --oformat binary work/firmware_split.o -o work/reset_split.bin
+for kind in 0 1 4 5; do
+    for high in 0 1; do
+        as --32 --defsym MIXED_TYPE="$kind" --defsym MIXED_HIGH="$high" --defsym WB_PRESSURE=1 tb/reset.S -o work/firmware_mixed.o
+        ld -melf_i386 -Ttext=0 -e 0 --oformat binary work/firmware_mixed.o -o "work/reset_pressure_${kind}_$high.bin"
+        as --32 --defsym MIXED_TYPE="$kind" --defsym MIXED_HIGH="$high" tb/reset.S -o work/firmware_mixed.o
+        ld -melf_i386 -Ttext=0 -e 0 --oformat binary work/firmware_mixed.o -o "work/reset_mixed_${kind}_$high.bin"
+    done
+done
+as --32 --defsym WB_LOCK=1 --defsym WB_PRESSURE=1 tb/reset.S -o work/firmware_pressure.o
+ld -melf_i386 -Ttext=0 -e 0 --oformat binary work/firmware_pressure.o -o work/reset_pressure.bin
 as --32 --defsym HARD_TEST=1 tb/reset.S -o work/firmware_hard.o
 ld -melf_i386 -Ttext=0 -e 0 --oformat binary work/firmware_hard.o -o work/reset_hard.bin
 verilator --cc --exe --build -j "${JOBS:-2}" --top-module p6_chip --Mdir work/reset \
@@ -64,3 +82,10 @@ work/reset/Vp6_chip +wb-split-lock
 work/reset/Vp6_chip +wb-split-contend
 work/reset/Vp6_chip +wb-split-retry
 work/reset/Vp6_chip +wb-split-defer
+for kind in 0 1 4 5; do
+    for high in 0 1; do
+        work/reset/Vp6_chip +mixed "$kind" "$high"
+        work/reset/Vp6_chip +mixed-pressure "$kind" "$high"
+    done
+done
+work/reset/Vp6_chip +wb-pressure

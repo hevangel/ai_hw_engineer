@@ -36,6 +36,33 @@ idtr:
 .org 0x1090
     .quad 0x000f8e0000080300   # machine check
 .endif
+.ifdef MIXED_TYPE
+.org 0x9fe0
+    .long 0x12345678
+.org 0x9ffe
+.ifdef WB_PRESSURE
+    .long 0x9876ffff
+.else
+    .long 0x01234567
+.endif
+.org 0xa01c
+    .long 0x76543210
+.endif
+.macro dirty_set base
+    # Four congruent lines for either L2 size. The address doubles
+    # as the data pattern checked by the external agent.
+    .irp delta, 0x20000, 0x40000, 0x60000, 0x80000
+        mov dword ptr [\base + \delta], (\base + \delta)
+    .endr
+.endm
+.ifdef WB_PRESSURE
+.ifndef MIXED_TYPE
+.org 0x6000
+    .long 0x12345678
+.org 0x6014
+    .long 0x01234567
+.endif
+.endif
 # Secondary processor startup vector 81h. Check the visible selector,
 # processor signature and APIC_BASE.BSP before signalling the agent.
 .org 0x81000
@@ -155,9 +182,40 @@ protected:
 .else
     .set wb_operand, 0x6014
 .endif
+.ifdef WB_PRESSURE
+    dirty_set 0x6000
+.else
     mov dword ptr [0x6000], 0x12345678
     mov dword ptr [wb_operand], 0x01234567
+.endif
     lock add dword ptr [wb_operand], 1
+.endif
+.ifdef MIXED_TYPE
+    # The MTRR covers only the direct half of the locked dword.
+    mov ecx, 0x200
+    mov eax, (0x9000 + MIXED_HIGH * 4096 + MIXED_TYPE)
+    xor edx, edx
+    wrmsr
+    inc ecx
+    mov eax, 0xfffff800
+    mov edx, 15
+    wrmsr
+.ifdef WB_PRESSURE
+    # Leave the operand cold. The WB half must evict a dirty line.
+.if MIXED_HIGH
+    dirty_set 0x9fe0
+.else
+    dirty_set 0xa000
+.endif
+.else
+.if MIXED_HIGH
+    mov word ptr [0x9ffe], 0x4567
+.else
+    mov word ptr [0xa000], 0x0123
+.endif
+.endif
+    lock add dword ptr [0x9ffe], 1
+    mov dx, 0x1234
 .endif
 .ifdef HARD_TEST
     lidt [idtr]
@@ -280,6 +338,10 @@ warm_entry:
     in eax, dx
     cmp eax, 0x89abcdef
     jne stop
+.ifdef MIXED_TYPE
+    cmp dword ptr [0x9ffe], 0x89abcdef
+    jne stop
+.endif
 .ifdef WB_LOCK
     # The port response follows the peer's post-release write.
     cmp dword ptr [wb_operand], 0x89abcdef

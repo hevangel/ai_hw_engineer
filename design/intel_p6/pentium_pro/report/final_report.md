@@ -968,3 +968,63 @@ produced a SAT counterexample. They skipped writeback selection on a
 response, flipped the victim address low bit, flipped payload bit 211,
 released on beat two instead of three, removed the victim read interlock
 and overwrote the last word with returning read data.
+
+### Mixed memory types under LOCK and dirty eviction
+
+All 164 runs of `bash scripts/run_reset.sh --matrix` passed. Each of
+the four configurations ran 41 tests. The 17 additions exercise a
+dirty eviction alone and eight mixed memory layouts with and without
+eviction. The timing below measures the simulated package with fixed
+stalls. It is specific to this arbitration schedule.
+
+A locked ADD at 9FFEh spans two pages. A variable MTRR selects UC, WC,
+WT or WP for one page. The other page uses WB. In the first group the
+peer takes the dirty WB line before granting the lock. It combines the
+line with the other half in memory and changes 01234567h to 9876FFFFh.
+After release the peer must observe 98770000h and intact guard words.
+Firmware then reads back the peer's final write of 89ABCDEFh.
+
+Every mixed case requires one WB fill during ownership and three direct
+transfers on the other line, in order. These are the locked read, the
+locked write and the later read of the peer's update. The agent denies
+the write grant for 16 clocks before resuming periodic arbitration.
+It checks the address, byte mask and enabled bytes through acceptance.
+WT and WP read a clean line. UC and WC read only the requested bytes.
+
+The separate WB eviction test dirties four lines spaced 128 KiB apart
+so they map to one L2 set at either capacity. A locked miss at 6014h
+requests a fifth line. The bench stalls the dirty victim for 64 clocks,
+checks all four beats against the address pattern and submits a snoop
+as soon as the lock drops.
+
+Type columns show exclusive clocks with that type on the **low / high**
+half. The last two columns are the lock duration and subsequent snoop
+wait in the separate WB eviction test, also in clocks.
+
+| L2 KiB | IOQ | UC | WC | WT | WP | WB eviction lock | Snoop wait |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 256 | 1 | 58 / 61 | 59 / 66 | 58 / 61 | 58 / 61 | 108 | 0 |
+| 256 | 4 | 55 / 54 | 56 / 58 | 55 / 54 | 55 / 54 | 37 | 50 |
+| 512 | 1 | 58 / 61 | 59 / 66 | 58 / 61 | 58 / 61 | 108 | 0 |
+| 512 | 4 | 55 / 54 | 56 / 58 | 55 / 54 | 55 / 54 | 37 | 51 |
+
+The second group combines both delays in one instruction. The operand
+starts cold at 9876FFFFh. Four dirty lines fill the WB set before the ADD.
+The peer probes after release and checks the carry and final reload as
+above. IOQ 1 serializes writeback and refill. IOQ 4 allows the direct
+write stall to overlap the writeback stall for all 16 clocks in every
+layout. The matrix checks this overlap explicitly. The last column
+gives the range of snoop wait clocks across the eight layouts.
+
+| L2 KiB | IOQ | UC | WC | WT | WP | Overlap | Snoop wait |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 256 | 1 | 133 / 127 | 134 / 132 | 133 / 127 | 133 / 127 | 0 | 0 |
+| 256 | 4 | 62 / 58 | 63 / 62 | 62 / 58 | 62 / 58 | 16 | 26–34 |
+| 512 | 1 | 135 / 128 | 136 / 132 | 135 / 128 | 135 / 128 | 0 | 0 |
+| 512 | 4 | 62 / 57 | 64 / 61 | 62 / 57 | 62 / 57 | 16 | 26–34 |
+
+As a negative control on 512 KiB with IOQ 4, both WT layouts passed
+unchanged. Five separate changes to the eviction firmware were rejected
+in both layouts. They changed the starting low word to FFFEh, changed
+the high word to 9875h, flipped the high guard's low bit, incremented
+the dirty victim data and programmed WP while the peer expected WT.
