@@ -19,6 +19,8 @@ module k7_useq
     input  exc_t        xc,
     input  logic [31:0] xc_eip,
     input  logic        slow,                   // a group of elements had a fault
+    input  logic        again,                  // a line left the caches between two loads
+    input  logic        ret_end,                // an instruction is complete
     // A test or a counter from the core
     input  logic        seq_v, seq_yes,
     input  logic [31:0] seq_d,
@@ -40,7 +42,7 @@ module k7_useq
     logic        osv, os32;                     // the operand size has been set by a word
     logic        tss;
     logic [31:0] new_eip;
-    logic        hold, done, hx, element;       // waits; nothing more to come; an exception is delivered; one element at a time
+    logic        hold, done, hx, element, careful;       // waits; nothing more to come; an exception is delivered; one element at a time
     logic [31:0] ctr, left;
     logic [31:0] hx_eip;
     logic [7:0]  hx_vec, vec;
@@ -224,7 +226,7 @@ module k7_useq
     always_comb begin
         for (int k = 0; k < 3; k++) line[k] = fill(w.u[k]);
         info = i;
-        info.vec = 1'b1; info.atom = 1'b1; info.mid = !last && !w.c.done; info.multi = w.c.multi; info.start = hx; info.ser = w.c.ser || w.c.drain || exact; info.drain = w.c.drain;
+        info.vec = 1'b1; info.atom = 1'b1; info.mid = !last && !w.c.done; info.multi = w.c.multi; info.start = hx; info.ser = w.c.ser || w.c.drain || exact || careful; info.drain = w.c.drain;
         for (int k = 0; k < 3; k++) begin
             info.eip[k]   = i.eip[0]; info.cl[k] = i.cl[0];
             info.len[k]   = last ? i.len[0] : 4'd0;
@@ -281,6 +283,9 @@ module k7_useq
             hold <= 1'b0; done <= 1'b0; hx <= 1'b0; osv <= 1'b0; tss <= 1'b0; exact <= 1'b0; halted <= 1'b0;
         end
         if (slow) element <= 1'b1;
+        // ASSUMPTION A98: line by line, so that no load can be done before an older one of another line
+        if (again) careful <= 1'b1;
+        else if (ret_end) careful <= 1'b0;
         if (xc_v && !shutdown) begin
             hx <= !dead; element <= 1'b0; shutdown <= dead;
             // A second fault finds the state before the first instruction, which is still the one to come back to
@@ -289,6 +294,6 @@ module k7_useq
             hx_exc <= xc; hx_code <= xc_code; ext <= hx;
             hx_vec <= twice ? 8'd8 : vec;
         end
-        if (!rst_n) begin hold <= 1'b0; done <= 1'b0; hx <= 1'b0; element <= 1'b0; shutdown <= 1'b0; osv <= 1'b0; tss <= 1'b0; exact <= 1'b0; halted <= 1'b0; end
+        if (!rst_n) begin hold <= 1'b0; done <= 1'b0; hx <= 1'b0; element <= 1'b0; careful <= 1'b0; shutdown <= 1'b0; osv <= 1'b0; tss <= 1'b0; exact <= 1'b0; halted <= 1'b0; end
     end
 endmodule

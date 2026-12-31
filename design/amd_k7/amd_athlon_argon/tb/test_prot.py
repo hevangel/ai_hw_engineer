@@ -140,12 +140,12 @@ def run(jobs):
 
 
 def simulate(programs, fill=None):
-    jobs = list(enumerate(programs))
-    with ThreadPoolExecutor(4) as pool:
-        done = list(pool.map(run, [jobs[i::4] for i in range(4) if jobs[i::4]]))
+    jobs, n = list(enumerate(programs)), int(os.environ.get("JOBS", 4))
+    with ThreadPoolExecutor(n) as pool:
+        done = list(pool.map(run, [jobs[i::n] for i in range(n) if jobs[i::n]]))
     result = [None] * len(jobs)
     for i, x in enumerate(done):
-        result[i::4] = x
+        result[i::n] = x
     return result, []
 
 

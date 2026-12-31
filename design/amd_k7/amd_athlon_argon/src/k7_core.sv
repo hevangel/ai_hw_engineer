@@ -65,7 +65,7 @@ module k7_core
     output logic [REGS-1:0][31:0] arch,
     output flags_t             arch_f
 );
-    logic        sr_we, seq_v, seq_yes, trap_soft;
+    logic        sr_we, seq_v, seq_yes, trap_soft, trap_load;
     sr_t         sr_i, sr_wi;
     logic        vm;
     logic [7:0][31:0] seg_base, seg_limit;
@@ -86,10 +86,10 @@ module k7_core
     assign redo_eip = info.redo_eip;
     assign redo_cl  = info.redo_cl;
     k7_decode u_dec (.clk, .rst_n, .flush, .mode, .in_v(win_v), .in(win), .in_ready(win_ready), .out_v(v), .out(line), .info, .out_ready(ready),
-                     .xc_v(exc_v), .xc(exc), .xc_eip(trap_eip), .slow(trap_soft), .seq_v, .seq_yes, .seq_d, .xc_code(exc_pf.code), .exact, .shutdown, .halted);
+                     .xc_v(exc_v), .xc(exc), .xc_eip(trap_eip), .slow(trap_soft), .again(trap_load), .ret_end, .seq_v, .seq_yes, .seq_d, .xc_code(exc_pf.code), .exact, .shutdown, .halted);
     k7_int u_int (.clk, .rst_n, .in_v(v), .in(line), .info, .in_ready(ready), .ls_quiet, .drain, .seg_base, .seg_limit, .seg_attr, .pe(mode.pe), .ac(mode.ac), .cpl(mode.cpl), .init(init_r),
                   .sr_i, .sr_q, .sr_we, .sr_wi, .sr_d, .seq_v, .seq_yes, .seq_d, .redirect, .redirect_eip, .trap, .trap_exc, .trap_eip,
-                  .trap_soft, .ls_free, .lsd, .lsa, .lss, .ldr, .ld_miss, .ld_exc, .st_v, .st_tag, .st_exc, .st_sync, .re_v, .re_tag, .kill,
+                  .trap_soft, .trap_load, .ls_free, .lsd, .lsa, .lss, .ldr, .ld_miss, .ld_exc, .st_v, .st_tag, .st_exc, .st_sync, .re_v, .re_tag, .kill,
                   .kill_cl, .ret_cl, .safe, .old_v, .old, .ret_v, .ret, .ret_st, .ret_end, .ret_n, .ret_eip, .ret_line, .arch, .arch_f);
     k7_sreg u_sreg (.clk, .rst_n, .init, .vm, .ri(sr_i), .rd(sr_q), .we(sr_we), .wi(sr_wi), .wd(sr_d), .xc_v(exc_v), .xc(exc), .xc_pf(exc_pf),
                     .s(sreg), .tlb_flush, .tlb_flush_all, .tlb_inv, .tlb_lin, .pd_v, .pd_a, .pd);
