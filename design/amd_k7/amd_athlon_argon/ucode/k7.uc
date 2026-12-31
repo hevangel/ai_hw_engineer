@@ -424,11 +424,11 @@ CGATE:  prot.d _, T3, T1, _, #GATE | and.d T11, T3, #31 ; call GATE
         or.d T9, T9, T1 ; call INNER
         // Old SS:SP, T11 parameters, CS:EIP. T4: the new stack pointer
         rsr T2, #SEL+2 | neg.d T3, T11 | dlim.d T7, T5, T12
-        add.k T8, T10, #-2v | step.k T8, T8, T3, #LOG | add.k T4, T8, #-2v
+        add.k T8, T10, #-2v | step.k T4, T8, T3, #LOG | add.k T4, T4, #-2v
         store.v [STK:T10-1v]k, T2 | store.v [STK:T10-2v]k, SP | trps.d?2 T7, T0, #GP
-        mov.d T7, SP | ctr.d T11 ; count CGATE9
-CGATEL: load.v T2, [SS:T7]s | add.s T7, T7, #PS | store.v [STK:T8]k, T2
-        add.k T8, T8, #PS ; loop CGATEL else CGATE9
+        step.d T7, SP, T11, #LOG | ctr.d T11 ; count CGATE9
+CGATEL: load.v T2, [SS:T7-1v]s | add.s T7, T7, #MS | store.v [STK:T8-1v]k, T2     // the last one first, as they were pushed
+        add.k T8, T8, #MS ; loop CGATEL else CGATE9
 CGATE9: store.v [STK:T4+1v]k, T6 | store.v [STK:T4]k, #NEXT
         wsr _, #SSTK ; after
         mov.k SP, T4 | mov.d T1, T9 | mov.d T2, T5

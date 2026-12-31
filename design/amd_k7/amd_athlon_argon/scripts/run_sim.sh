@@ -3,6 +3,7 @@
 # with load/store unit, caches, write buffers, L2 and translation (test_l1.py; `l1-real` and `l1-tables` are its parts with
 # these names; `small`: with an L2 of 16 sets), and of the memory types and write buffers alone (test_types.py).
 # `rm-*`: test_real.py, the microcode in real mode; `bus-rm-*`: the same with the bus.
+# `prot-*`: test_prot.py, protected mode, tasks, V86 mode and fast system calls; `bus-prot-*`: the same with the bus.
 # `bus-*`: test_l1.py again, with the bus unit and a model of the system at its pins (bus.h), one simulator for both programs.
 # SEED and COUNT (random programs) may be set. PART: only these parts.
 set -eu
@@ -24,18 +25,20 @@ TYPES="registers page combine commands check"              # memory types, write
 BUS="bus-flat bus-share bus-order bus-types bus-paging bus-pae bus-code bus-aliases bus-small bus-real"
 REAL="rm-rules rm-speed rm-mixed rm-vector rm-strings rm-faults rm-ports"
 BUS_REAL="bus-rm-rules bus-rm-mixed bus-rm-vector bus-rm-strings bus-rm-faults bus-rm-ports"
-PART=${PART:-$CORE $DECODE $TYPES $L1 small l1-tables l1-real $REAL $BUS $BUS_REAL}
+PROT="prot-cases prot-calls prot-segments prot-switch prot-levels prot-tasks"
+BUS_PROT="bus-prot-cases bus-prot-calls bus-prot-switch bus-prot-levels bus-prot-tasks bus-small-prot-cases bus-small-prot-calls bus-small-prot-switch"
+PART=${PART:-$CORE $DECODE $TYPES $L1 small l1-tables l1-real $REAL $BUS $BUS_REAL $PROT $BUS_PROT}
 list=
 for p in $PART; do
     bench=decode
     case " $CORE " in *" $p "*) bench=core ;; esac
     case " $L1 " in *" $p "*) bench=l1 ;; esac
     case " $TYPES " in *" $p "*) bench=types ;; esac
-    case $p in l1-*|rm-*) bench=l1 ;; small) bench=l1-small ;; bus-small) bench=bus-small ;; bus-*) bench=bus ;; esac
-    p=${p#bus-}
+    case $p in l1-*|rm-*|prot-*) bench=l1 ;; small) bench=l1-small ;; bus-small*) bench=bus-small ;; bus-*) bench=bus ;; esac
+    p=${p#bus-}; [ "$p" = small ] || p=${p#small-}
     test=${bench%-small}
     [ $test != bus ] || test=l1
-    case $p in rm-*) test=real p=${p#rm-} ;; esac
+    case $p in rm-*) test=real p=${p#rm-} ;; prot-*) test=prot p=${p#prot-} ;; esac
     list="$list$bench $test ${p#l1-}
 "
 done
@@ -44,4 +47,4 @@ $list" in *"
 $bench "*) build $bench ;; esac; done
 export PYTHON SEED=${SEED:-1} COUNT=${COUNT:-2000}
 printf '%s' "$list" | xargs -P "$JOBS" -L1 \
-    sh -c 'b=${1%-small}; [ $b != bus ] || b=l1; "$PYTHON" "tb/test_$2.py" "work/$1/Vtb_$b" "$SEED" "$COUNT" "$3"' -
+    sh -c 'b=${1%-small}; [ $b != bus ] || b=l1; JOBS=1 "$PYTHON" "tb/test_$2.py" "work/$1/Vtb_$b" "$SEED" "$COUNT" "$3"' -

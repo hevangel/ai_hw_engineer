@@ -21,7 +21,7 @@ import types
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = pathlib.Path(__file__).resolve().parent
-K6 = HERE.parents[2] / "amd_k6/amd_k6/tb"
+K6 = pathlib.Path(os.environ.get("K6_TB", HERE.parents[2] / "amd_k6/amd_k6/tb"))
 SIM, SEED, COUNT = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 FILES = {"cases": "test_protect.py", "calls": "test_protect.py", "segments": "test_segments.py", "switch": "test_switch.py", "levels": "test_levels.py", "tasks": "test_tasks.py"}
 BUS = pathlib.Path(SIM).parent.name[:3] == "bus"
@@ -33,6 +33,7 @@ os.environ["GEN"] = "2"                         # CR4 has the bits of the K6-2 o
 # Not here yet: debugging, time stamps and INVD come with step 7c, the coprocessor with step 8
 LATER_CASES = re.compile(r"dbg\.|x87\.|task\.(t-bit|dr7)|p5\.(rdtsc|dr4)|sys\.cache")
 LATER_RULES = re.compile(r"T bit|^RF |loads RF$|INT: RF|RF comes from the frame")
+stopped = []
 total = [0, 0]                                  # instructions, exceptions
 
 
@@ -134,8 +135,9 @@ def run(jobs):
     assert out.returncode == 0 and len(parts) == len(jobs), (out.returncode, out.stderr[-300:], len(parts), len(jobs))
     for x in parts:
         for w in x:
-            if w[0] == "!":
+            if w[0] == "!":                     # only a random program may be an endless loop; QEMU does not end it either then
                 print("the bench says:", *w[1:])
+                stopped.append(w)
     return [translate(t, x) for (_, t), x in zip(jobs, parts)]
 
 
@@ -256,10 +258,13 @@ def main():
             importlib.import_module = {"cases": shared, "calls": own}.get(part, load)
             runpy.run_path(str(K6 / FILES[part]), run_name="__main__")
         except SystemExit as e:
+            if any(part not in ("levels", "tasks") or "end" not in w for w in stopped):
+                e.code = 1
+            stopped.clear()
             print("%s: %s, %d instructions, %d exceptions" % ("Error" if e.code else "PASS", part, *total))
             bad |= bool(e.code)
-    return int(bad)
+    assert not bad, "differences"
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

@@ -273,7 +273,9 @@ module k7_tlb
             for (int p = 0; p < P; p++) begin
                 for (int i = 0; i < SMALL; i++) f_ps[i] = s_v[i] && small_hit(s[i], lin[p]);
                 for (int i = 0; i < 8; i++) f_pb[i] = b_v[i] && 3'(i / WAYS) == big_set(lin[p]) && big_hit(b[i], lin[p]);
-                if (ok[p]) assert ((f_ps != '0 || f_pb != '0) && (!mode.user || t[p].u));
+                if (ok[p]) assert ((f_ps != '0 || f_pb != '0) && (!mode.user || sup[p] || t[p].u));
+                // A write of a user needs the right; one of the supervisor needs it if CR0.WP is set
+                if (ok[p] && wr[p]) assert (t[p].w || ((!mode.user || sup[p]) && !mode.wp));
             end
         end
     end

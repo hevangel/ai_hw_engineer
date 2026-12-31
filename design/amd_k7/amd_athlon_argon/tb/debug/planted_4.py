@@ -28,8 +28,8 @@ planted_2.FAULTS = [
     # Translation
     ("k7_tlb", "(flush && !s[i].t.g) || flush_all", "flush || flush_all", "sizes"),
     ("k7_tlb", "(inv && big_hit(b[i], inv_lin))", "(inv && b[i].vpn == inv_lin[31:21])", "prove tlb-1"),
-    ("k7_tlb", "(!w || t.w || (!mode.user && !mode.wp))", "(!w || t.w || !mode.user)", "paging"),
-    ("k7_tlb", "return (t.u || !mode.user)", "return 1'b1", "prove tlb-3"),
+    ("k7_tlb", "(!w || t.w || (!u && !mode.wp))", "(!w || t.w || !u)", "paging"),
+    ("k7_tlb", "return (t.u || !u)", "return 1'b1", "prove tlb-3"),
     ("k7_lru", "n[j][i] = 1'b0;", "", "prove ^lru[|]"),
     # Code that changes
     ("k7_ls2", "if (r[p].sync) q[r[p].i].sync <= 1'b1;", "", "code"),
