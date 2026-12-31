@@ -25,12 +25,16 @@ module p6_bus #(parameter int IOQ = 4) (
     output logic [2:0] id,
     output logic [35:3] pa,
     input  logic grant,
-    // Read response. 0 = data, 1 = retry, 2 = deferred. Four data beats
+    // Read response. 0 = data, 1 = retry, 2 = deferred, 3 = hard
+    // error before the first beat. Four data beats
     // in critical-word-first XOR order, with a shared indication on each.
     input  logic rsp, shared_line,
     input  logic [1:0] response,
     input  logic [2:0] rid,
     input  logic [63:0] data_in,
+    output logic bus_error,
+    output logic [35:3] bus_error_pa,
+    output logic [5:0] bus_error_type,
     // Incoming snoop and hit status. HITM and writebacks share data out.
     input  logic snoop, invalidate,
     input  logic [35:5] snoop_pa,
@@ -40,12 +44,12 @@ module p6_bus #(parameter int IOQ = 4) (
     output logic [63:0] data_out,
     input  logic data_ready
 );
-    typedef enum logic [2:0] {FREE, QUEUED, SENT, DEFERRED, RETURNING} phase_t;
+    typedef enum logic [2:0] {FREE, QUEUED, SENT, DEFERRED, RETURNING, REISSUE} phase_t;
     phase_t phase [5];
     logic [35:3] address [5];
     logic [4:0] exclusive;
     logic [1:0] count [5];
-    logic [2:0] credits, pick;
+    logic [2:0] credits, pick, retry;
     logic wb, sending, probing;
     logic [35:5] victim;
     logic [255:0] line;
@@ -54,8 +58,9 @@ module p6_bus #(parameter int IOQ = 4) (
 
     always_comb begin
         credits = 3'(wb);
-        pick = 7;
+        pick = 7; retry = 7;
         for (int i = 4; i >= 0; i--) begin
+            if (phase[i] == REISSUE) retry = 3'(i);
             if (phase[i] == QUEUED) pick = 3'(i);
             if (phase[i] inside {QUEUED, SENT}) credits++;
         end
@@ -67,10 +72,16 @@ module p6_bus #(parameter int IOQ = 4) (
     assign pa = write_line ? {victim, 2'b00} : address[active];
     assign own = write_line || exclusive[active];
     assign wb_idle = !wb;
-    assign bwb_ready = !wb && !probing && !sending && !(snoop && bsn_ready) && credits < 3'(IOQ);
-    assign brq_ready = credits < 3'(IOQ) && !(bwb_v && bwb_ready) &&
+    assign bwb_ready = retry == 7 && !wb && !probing && !sending && !(snoop && bsn_ready) && credits < 3'(IOQ);
+    assign brq_ready = retry == 7 && credits < 3'(IOQ) && !(bwb_v && bwb_ready) &&
                        phase[brq_id] == FREE && !(wb && victim == brq_pa[35:5]);
-    assign brs_v = rsp && response == 0 && phase[rid] inside {SENT, DEFERRED, RETURNING};
+    assign brs_v = rsp && rid < 5 && response == 0 && phase[rid] inside {SENT, DEFERRED, RETURNING};
+    // V3 table 16-7. The miss slot retains the original address and
+    // ownership request even after the agent has deferred the line.
+    assign bus_error = rsp && rid < 5 && response == 3 && count[rid] == 0 &&
+                       phase[rid] inside {SENT, DEFERRED};
+    assign bus_error_pa = address[rid];
+    assign bus_error_type = rid == 4 ? 6'd2 : exclusive[rid] ? 6'd4 : 6'd0;
     assign brs_chunk = address[rid][4:3] ^ count[rid];
     assign brs_id = rid;
     assign brs_d = data_in;
@@ -105,7 +116,12 @@ module p6_bus #(parameter int IOQ = 4) (
             if (write_line) begin sending <= 1; beat <= 0; end
             else phase[active] <= SENT;
         end
-        if (rsp && phase[rid] == SENT) begin
+        // Discard the failed response. Retry the entire line so that a
+        // fill cannot leave the core waiting on a dead tag. A deferred
+        // line has already returned its credit and must reacquire one.
+        if (retry != 7 && credits < 3'(IOQ)) phase[retry] <= QUEUED;
+        if (bus_error) phase[rid] <= phase[rid] == SENT ? QUEUED : REISSUE;
+        if (rsp && rid < 5 && phase[rid] == SENT && count[rid] == 0) begin
             if (response == 1) phase[rid] <= QUEUED;
             if (response == 2) phase[rid] <= DEFERRED;
         end

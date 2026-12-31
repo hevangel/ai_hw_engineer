@@ -8,6 +8,7 @@ always_comb begin
     assert (q_pop <= q_n && 7'(q_pop) <= room);
     if (clear || restart || wait_clear || !adv) assert (q_pop == 0);
     for (int i = 0; i < 3; i++) if (2'(i) < q_pop) begin
+        if (q[i].port == P_NONE && q[i].fault) assert (q_pop == 2'(i+1));
         loads += 3'(q[i].port == P_LD);
         stores += 3'(q[i].port == P_STA);
         assert (ra[i].ok && rb[i].ok && rf[i].ok);

@@ -124,6 +124,10 @@ module p6_rat
             if (2'(i) >= q_n || room <= 7'(i) || !ra[i].ok || !rb[i].ok || !rf[i].ok) stop = 1;
             if (!stop) begin
                 q_pop = 2'(i) + 2'd1;
+                // System operations execute at the head and clear the ROB.
+                // A younger load must not use pre-WRMSR memory attributes
+                // or bus controls, even within this rename group.
+                if (q[i].port == P_NONE && q[i].fault) stop = 1;
                 if (q[i].d.v) begin
                     if (q[i].d.r[4:3] == 0 && q[i].d.hi) begin
                         hin[g] = '{in: 1'b1, tag: t, full: 1'b0};
@@ -176,6 +180,8 @@ module p6_rat
         end
         // The waiting group is younger than any branch that has executed
         if (restart || clear) begin s_v <= 0; left <= 0; end
+        for (int i = 0; i < 3; i++)
+            if (2'(i) < q_pop && q[i].port == P_NONE && q[i].fault) wait_clear <= 1;
         if (restart) wait_clear <= 1;
         if (clear) begin
             wait_clear <= 0; cin <= 0; oin <= 0; uz <= 0;

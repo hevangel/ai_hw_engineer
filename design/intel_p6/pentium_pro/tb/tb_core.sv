@@ -105,6 +105,7 @@ module tb_core
         .bsp(1'b1), .apic_rst_n(core_rst_n), .apic_id(4'd0), .tx_ready(1'b1), .tx_status(2'd2), .rr_valid(1'b0), .rr_data(0),
         .rx_valid(1'b0), .rx_msg('0), .tx_valid(), .tx_msg(), .rx_hit(), .rx_retry(), .rx_focus(),
         .apr(), .rx_rdata(), .apic_smi(), .apic_init(),
+        .bus_error(1'b0), .bus_error_pa('0), .bus_error_type('0),
         // A test-device write supplies one machine-check event.
         .mc_valid(io_v && io_ready && io_write && io_port == 16'h501),
         .mc_bank(io_wdata[18:16]), .mc_uc(io_wdata[19]), .mc_pcc(io_wdata[20]),
@@ -143,6 +144,7 @@ module tb_core
             logic [191:0] first_three;
             p6_bus #(.IOQ(IOQ)) bus (.*, .grant(write_line || rq_ready),
                 .id(rq_id), .pa(rq_pa[35:3]), .own(rq_own), .rsp(rs_v), .rid(rs_id),
+                .bus_error(), .bus_error_pa(), .bus_error_type(),
                 .response(2'd0), .data_in(rs_d), .shared_line(1'b0),
                 .snoop(sn_v), .invalidate(sn_inv), .snoop_pa(sn_pa[35:5]),
                 .snoop_ready(sn_ready), .hit(), .data_ready(intervention || beat != 3 || ev_ready));

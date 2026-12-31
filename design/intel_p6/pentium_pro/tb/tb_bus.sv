@@ -1,5 +1,8 @@
 module tb_bus #(parameter int IOQ = 4);
     logic clk = 0, rst_n = 0;
+    logic bus_error;
+    logic [35:3] bus_error_pa;
+    logic [5:0] bus_error_type;
     logic wb_idle, brq_v, brq_own, brq_ready, brs_v, brs_shared, bwb_v, bwb_ready;
     logic [2:0] brq_id, brs_id, rid, id;
     logic [35:3] brq_pa, pa;
@@ -33,6 +36,9 @@ module tb_bus #(parameter int IOQ = 4);
         rid = tag; rsp = 1; response = status; shared_line = !tag[0];
         for (int i = 0; i < (status == 0 ? 4 : 1); i++) begin
             data_in = 64'h12340000 + 64'(i); #1;
+            if (bus_error != (status == 3)) $fatal(1, "wrong hard error indication");
+            if (bus_error && (bus_error_pa != 33'h123 + 33'(tag) ||
+                bus_error_type != (tag == 4 ? 2 : tag[0] ? 4 : 0))) $fatal(1, "wrong bus error record");
             if (brs_v != (status == 0)) $fatal(1, "wrong data phase");
             if (brs_v && (brs_id != tag || brs_chunk != ((2'd3 + tag[1:0]) ^ i[1:0]) ||
                 brs_d != data_in || brs_shared != shared_line)) $fatal(1, "bad data %d", tag);
@@ -61,6 +67,22 @@ module tb_bus #(parameter int IOQ = 4);
         reply(4, 0);
         for (int i = IOQ-1; i > 0; i--) reply(i[2:0], 0);
 
+        // A deferred failure cannot exceed IOQ even with all credits
+        // occupied. Return a credit and check the retained read address.
+        enqueue(1); issue(1); reply(1, 2);
+        for (int i = 0; i < IOQ; i++) begin
+            enqueue(i == 0 ? 0 : 3'(i+1)); issue(i == 0 ? 0 : 3'(i+1));
+        end
+        reply(1, 3);
+        rid = 1; rsp = 1; response = 0; #1;
+        if (brs_v) $fatal(1, "accepted stale data before reissue");
+        rsp = 0;
+        repeat (4) begin tick(); if (req || brq_ready || bwb_ready) $fatal(1, "credit overrun"); end
+        reply(0, 0); tick();  // deferred retry reacquires the returned credit
+        issue(1); reply(1, 0);
+        for (int i = 1; i < IOQ; i++) reply(3'(i+1), 0);
+        enqueue(4); issue(4); reply(4, 3); issue(4); reply(4, 0);
+        enqueue(0); issue(0); reply(0, 3); issue(0); reply(0, 0);
         bwb_pa = 31'h4567; bwb_d = {64'd4,64'd3,64'd2,64'd1};
         bwb_v = 1; #1; if (!bwb_ready) $fatal;
         tick(); bwb_v = 0; tick();
@@ -75,7 +97,7 @@ module tb_bus #(parameter int IOQ = 4);
         #1; if (!snoop_done || !hit || !hitm) $fatal;
         tick(); bsr_v = 0;
         drain(1, bsr_d);
-        $display("PASS: bus IOQ=%0d retry, defer, reordered data, writeback and HITM", IOQ);
+        $display("PASS: bus IOQ=%0d retry, defer, hard errors, reordered data, writeback and HITM", IOQ);
         $finish;
     end
 endmodule

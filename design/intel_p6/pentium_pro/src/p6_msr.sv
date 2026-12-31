@@ -4,6 +4,9 @@ module p6_msr
     import p6_pkg::*;
 #(parameter bit POWER_ON = 0) (
     output mtrr_t mtrr,
+    input  logic bus_error,
+    input  logic [35:3] bus_error_pa,
+    input  logic [5:0] bus_error_type,
     input  logic mc_valid, mc_uc, mc_pcc,
     input  logic [2:0] mc_bank,
     input  logic [35:0] mc_addr,
@@ -71,7 +74,7 @@ module p6_msr
     logic mc_selected, mc_invalid;
     logic [63:0] mc_value;
     p6_mca mca (.clk, .rst_n, .mce, .mc_take, .mc_pending, .mc_shutdown,
-        .mc_valid, .mc_uc, .mc_pcc, .mc_bank, .mc_addr, .mc_code,
+        .bus_error, .bus_error_pa, .bus_error_type, .mc_valid, .mc_uc, .mc_pcc, .mc_bank, .mc_addr, .mc_code,
         .index(ecx), .data({edx, eax}), .writing(op == V_WRMSR), .commit_wr(wr),
         .selected(mc_selected), .invalid(mc_invalid), .value(mc_value));
     assign wr = execute && op == V_WRMSR && !gp;

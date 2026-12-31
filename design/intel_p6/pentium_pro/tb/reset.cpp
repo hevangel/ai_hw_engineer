@@ -11,12 +11,17 @@
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     static std::array<char, 1 << 20> rom;
+    bool deferred = argc > 1 && !std::strcmp(argv[1], "+deferred-hard");
+    bool hard = deferred || (argc > 1 && !std::strcmp(argv[1], "+hard"));
+    unsigned error_reads = 0;
+    bool error_sent = false;
     bool extint = argc > 1 && !std::strcmp(argv[1], "+extint");
     bool irq = extint || (argc > 1 && !std::strcmp(argv[1], "+inta"));
     unsigned irq_at = 0, ack_at = 0, acks = 0;
     bool init_io = argc > 1 && !std::strcmp(argv[1], "+init-io");
     bool init_lock = argc > 1 && !std::strcmp(argv[1], "+init-lock");
-    bool pin = init_io || init_lock || (argc > 1 && !std::strcmp(argv[1], "+init-pin"));
+    bool init_fault = argc > 1 && !std::strcmp(argv[1], "+init-fault");
+    bool pin = init_fault || init_io || init_lock || (argc > 1 && !std::strcmp(argv[1], "+init-pin"));
     bool warm = pin || (argc > 1 && !std::strcmp(argv[1], "+init-ipi"));
     unsigned init_at = 0;
     bool restarted = false;
@@ -28,7 +33,8 @@ int main(int argc, char **argv) {
     unsigned start = early ? 24 : 2200;
     bool atomic = argc > 1 && !std::strcmp(argv[1], "+atomic");
     bool dos = argc == 3 && !std::strcmp(argv[1], "+freedos");
-    const char *file = extint ? "work/reset_extint.bin" : irq ? "work/reset_inta.bin" :
+    const char *file = hard ? "work/reset_hard.bin" : extint ? "work/reset_extint.bin" : irq ? "work/reset_inta.bin" :
+                       init_fault ? "work/reset_init_fault.bin" :
                        init_lock ? "work/reset_init_lock.bin" : warm ? "work/reset_init.bin" : pair ? "work/reset_pair.bin" : dos ? "work/dos_reset.bin" : atomic ? "work/reset_atomic.bin" : "work/reset.bin";
     if (!std::ifstream(file, std::ios::binary).read(rom.data(), rom.size())) return 1;
     const auto success = dos ? std::strtoul(argv[2], nullptr, 16) : 0;
@@ -126,12 +132,27 @@ int main(int argc, char **argv) {
             t.rx_msg = peer->tx_msg;
         }
         t.grant = c % 5 != 0;
+        t.response = 0;
         t.rsp = !reads.empty() && c >= reads.front().due;
         if (t.rsp) {
             auto &r = reads.front();
             t.rid = r.id;
-            std::memcpy(&t.data_in, &rom[(r.addr ^ (8 * r.beat)) & (rom.size()-1)], 8);
-            if (++r.beat == 4) reads.pop_front();
+            if (hard && r.addr == 0x9018 && !error_sent) {
+                // Fail the address phase once. No data belongs to this
+                // response. A reissued read receives the real line.
+                if (deferred && !r.beat) {
+                    t.response = 2;
+                    r.beat = 1;
+                    r.due = c + 12;
+                } else {
+                    t.response = 3;
+                    error_sent = true;
+                    reads.pop_front();
+                }
+            } else {
+                std::memcpy(&t.data_in, &rom[(r.addr ^ (8 * r.beat)) & (rom.size()-1)], 8);
+                if (++r.beat == 4) reads.pop_front();
+            }
         }
         // Drop the request after acceptance and poison the vector
         // until the response. Queue a second event halfway through.
@@ -245,8 +266,15 @@ int main(int argc, char **argv) {
                 write_addr = unsigned(t.pa << 3);
                 write_beat = 0;
             } else {
+                if (hard && t.pa == (0x9018 >> 3)) ++error_reads;
                 ++requests;
-                reads.push_back({t.id, unsigned(t.pa << 3), c+6, 0});
+                // Hold the #UD descriptor until the INIT pulse has ended.
+                bool gate = init_fault && (t.pa >> 2) == (0x1030 >> 5);
+                if (gate) {
+                    if (init_at || step != 2) return 1;
+                    init_at = c + 1;
+                }
+                reads.push_back({t.id, unsigned(t.pa << 3), c + (gate ? 64 : 6), 0});
             }
         }
         if (t.data_v && t.data_ready) {
@@ -272,7 +300,7 @@ int main(int argc, char **argv) {
             if (!ok) { std::printf("FAIL: I/O %u at port %x\n", step, t.io_port); return 1; }
             ++step;
             if (irq && step == 2) irq_at = c + 96;
-            if (warm && !init_io && !init_lock && step == 2) init_at = c + 40;
+            if (warm && !init_fault && !init_io && !init_lock && step == 2) init_at = c + 40;
         }
         if (reinit && t.halted && !init_at && step == 1) init_at = c + 2;
         if (t.halted && ap && !(reinit && init_at && c <= init_at + 8)) {
@@ -289,6 +317,11 @@ int main(int argc, char **argv) {
             return !ok;
         }
         if (t.halted && !ap) {
+            if (hard) {
+                std::printf("%s hard response, %u requests for 9018h\n",
+                            deferred ? "Deferred" : "Immediate", error_reads);
+                if (!error_sent || error_reads != 2) return 1;
+            }
             if (warm) {
                 std::printf("INIT via %s at %u, reset fetch %u\n", pin ? "pin" : "IPI", init_at, restarted);
             }

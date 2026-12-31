@@ -801,3 +801,40 @@ latency from zero to 16 clocks. The BUS=1 core passed 200 exception
 programs with 1,907 interrupts and 954 NMIs, all 299 directed programs
 and the ten unchanged C benchmark logs. Lint and generic synthesis of
 the system unit, core and package passed.
+
+### Hard bus responses, system ordering and INIT
+
+The first machine-check ROM exposed a serialization defect. A load of
+9018h sent a request before the preceding WRMSR changed EBL_CR_POWERON.
+The hard response arrived 24 clocks before reporting was enabled. The
+ROM reached UD2 and double faulted. The alias table now ends the rename
+group at the system micro-op and holds allocation until recovery. Both
+the single-cycle and transition SAT checks passed, as did generic
+synthesis of the engine.
+
+The unmodified instruction sequence now reaches vector 18. Its handler
+checks MCG_STATUS, bank zero and the two legacy machine-check aliases.
+The package issued two reads at 9018h in each case. The immediate hard
+response test finished at 2,670 clocks and the deferred one at 2,682.
+Separate IOQ depth 1 and 4 tests check reacquisition of credit and
+rejection of stale data. Reissue drains a fill under the assumption of
+a successful subsequent response. The error record marks the processor
+context corrupt.
+
+The INIT fixture delays the invalid-opcode gate read for 64 clocks,
+asserting INIT for 12 clocks starting one clock after the request.
+Firmware after restart reads the preserved #UD frame and checks IP,
+CS and RF. The handler would generate unexpected I/O if allowed to run.
+This fixture finished at 2,769 clocks. All 16 package fixtures passed.
+
+A competing memory agent can now change a byte after invalidating a line
+between the two halves of an unaligned access. Eight tests pair UC, WC,
+WT or WP on the low page with UC on the high page. The traces check
+whether the processor repeats the low read, and that it writes each
+half only once. The programs check both the split result and the new
+value at the peer address.
+
+With BUS=1 all 313 directed programs passed. The ten C benchmark logs
+matched the previous instruction counts, clock counts and miss counts.
+Lint and synthesis of the bus, machine-check unit, MSRs, system unit,
+core and package passed.

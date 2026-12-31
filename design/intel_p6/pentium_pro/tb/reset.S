@@ -20,6 +20,22 @@ idtr:
 .org 0x1200
     .quad 0x000f8e0000080340   # local vector 40h
 .endif
+.ifdef INIT_FAULT
+.org 0x600
+idtr:
+    .word 0x37
+    .long 0x1000
+.org 0x1030
+    .quad 0x000f8e0000080300   # invalid opcode
+.endif
+.ifdef HARD_TEST
+.org 0x600
+idtr:
+    .word 0x97
+    .long 0x1000
+.org 0x1090
+    .quad 0x000f8e0000080300   # machine check
+.endif
 # Secondary processor startup vector 81h. Check the visible selector,
 # processor signature and APIC_BASE.BSP before signalling the agent.
 .org 0x81000
@@ -131,6 +147,50 @@ protected:
 .endif
     mov dx, 0x1234
     out dx, eax
+.ifdef HARD_TEST
+    lidt [idtr]
+    mov eax, 0x40
+    mov cr4, eax
+    mov ecx, 0x17b
+    mov eax, -1
+    mov edx, -1
+    wrmsr
+    mov ecx, 0x2a
+    rdmsr
+    and eax, ~0x10
+    wrmsr
+    mov eax, [0x9018]
+    ud2
+.org 0xf0300
+    # A hard response is fatal. Log it instead of retrying the instruction.
+    mov ecx, 0x17a
+    rdmsr
+    cmp eax, 4
+    jne hard_fail
+    mov ecx, 0x401
+    rdmsr
+    cmp eax, 0x810
+    jne hard_fail
+    cmp edx, 0xb6000400
+    jne hard_fail
+    mov ecx, 1
+    rdmsr
+    cmp eax, 0x810
+    jne hard_fail
+    cmp edx, 0xb6000400
+    jne hard_fail
+    xor ecx, ecx
+    rdmsr
+    cmp eax, 0x9018
+    jne hard_fail
+    test edx, edx
+    jnz hard_fail
+    mov dx, 0x1234
+    jmp hard_ok
+hard_fail:
+    ud2
+hard_ok:
+.endif
 .ifdef INTA_TEST
     sti
     hlt
@@ -155,12 +215,27 @@ resume:
     mov eax, 0xcafef00d
     xchg dword ptr [0x601e], eax
 .endif
+.ifdef INIT_FAULT
+    lidt [idtr]
+fault_site:
+    ud2
+.endif
     # The ordinary INIT cases interrupt this loop.
 spin:
     inc edi
     jmp spin
 .code16
 warm_entry:
+.ifdef INIT_FAULT
+    # INIT arrived during the IDT read. Require the entire #UD
+    # frame in the preserved cache, including the faulting IP.
+    cmp dword ptr [0x7ff4], offset fault_site
+    jne warm_fail
+    cmp word ptr [0x7ff8], 8
+    jne warm_fail
+    test dword ptr [0x7ffc], 0x10000
+    jz warm_fail
+.endif
     test ebx, ebx
     jnz warm_fail
     test edi, edi
@@ -233,6 +308,13 @@ irq_fail:
     jnz irq_fail
     inc esi
     iretd
+.endif
+.ifdef INIT_FAULT
+.org 0xf0300
+.code32
+    # A pending INIT must restart the processor before handler I/O.
+    out 0x80, al
+    hlt
 .endif
 .org 0xffff0
 .code16

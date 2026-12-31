@@ -13,7 +13,7 @@ or equivalence of the full processor to the ISA.
 
 | Unit | Properties |
 | --- | --- |
-| [Alias table](../formal/p6_rat.svh) | The accepted prefix fits the input, ROB and memory buffers. All operands are available for renaming. A preceding full write supplies the next dependent operand's tag. Recovery and stalls block allocation. |
+| [Alias table](../formal/p6_rat.svh) | The accepted prefix fits the input, ROB and memory buffers. All operands are available for renaming. A preceding full write supplies the next dependent operand's tag. A fault-marked portless operation ends the accepted prefix. Recovery and stalls block allocation. |
 | [Reservation station](../formal/p6_rs.svh) | Simultaneously allocated slots are free, distinct and in range. No entry issues twice, while unready or during clear. |
 | [Reorder buffer](../formal/p6_rob.svh) | Retirement is a prefix of occupied slots. Faults and replays exclude retirement. With a valid head, retired slots are complete and fault-free, taken branches retire first, and guarded updates wait for successful target checks. |
 
@@ -30,7 +30,7 @@ sequence or assumed input traffic is required. The combined regression
 runs both modes.
 
 - The [RAT](../formal/p6_rat_seq.svh) drops mappings on clear, blocks new
-  allocation after restart until clear, and retains the waiting group's
+  allocation after restart or admission of a system operation until clear, and retains the waiting group's
   valid bits and tags under backpressure.
 - The [RS](../formal/p6_rs_seq.svh) has no valid slots after reset or clear.
   Issued entries leave the station before their slots can be reused.

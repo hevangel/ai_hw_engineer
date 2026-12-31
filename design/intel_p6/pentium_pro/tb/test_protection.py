@@ -17,7 +17,7 @@ out.mkdir(parents=True, exist_ok=True)
 
 
 def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000, transfers=None, patches=None,
-          snoop_read=None):
+          snoop_read=None, snoop_write=None, peer_byte=None):
     mem = bytearray(0x10000)
     struct.pack_into("<IIII", mem, 0xffe0, 0x3000, 32, 0, 32)
     # Flat code and data, bounded 32-bit code, user data, 16-bit code.
@@ -193,6 +193,10 @@ def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000, transfe
     command = [sys.argv[1], "-free", "-n", "20000", *watchdog]
     if snoop_read is not None:
         command.extend(["-snoop-read", hex(snoop_read)])
+    if snoop_write is not None:
+        command.extend(["-snoop-write", hex(snoop_write)])
+    if peer_byte is not None:
+        command.extend(["-peer-byte", *map(hex, peer_byte)])
     if name == "ferr_wait":
         command.append("-ferr")
     if name == "mf_ignne":
@@ -803,6 +807,22 @@ for name, address, error, saved_ip, pte, value in [
 # is asynchronous. The return point must still be restartable.
 mc_enable = ("mov eax,0x40; mov cr4,eax; mov ecx,0x17b; mov eax,-1; mov edx,-1; wrmsr; "
              "mov ecx,0x408; wrmsr; mov edx,0x501; ")
+# V3 16.3.2.1 and 16.3.3. The two legacy P5 aliases read bank zero.
+# Writing MC0_CTL updates only the implemented POWERON fields.
+image("mc_poweron", "mov ecx,0x2a; rdmsr; cmp eax,0xde; jne bad; "
+      "mov eax,0x41; wrmsr; mov ecx,0x400; rdmsr; cmp eax,0x41; jne bad; "
+      "mov eax,-1; mov edx,-1; wrmsr; mov ecx,0x2a; rdmsr; cmp eax,0xdf; jne bad; "
+      "test edx,edx; jnz bad; hlt; bad: ud2", 13, "ud2")
+image("mc_legacy", "mov edx,0x501; mov eax,0x810; out dx,eax; "
+      "mov ecx,1; rdmsr; cmp eax,0x810; jne bad; cmp edx,0x84000000; jne bad; "
+      "xor ecx,ecx; rdmsr; cmp eax,0x23456789; jne bad; cmp edx,1; jne bad; "
+      "mov ecx,0x401; xor eax,eax; xor edx,edx; wrmsr; mov ecx,1; rdmsr; "
+      "or eax,edx; jnz bad; hlt; bad: ud2", 13, "ud2")
+for index, value in [(0, 0), (1, 0), (0x2a, 0x20), (0x400, 1)]:
+    prefix = f"mov ecx,{index}; mov eax,{value}; xor edx,edx; "
+    ip = 0x4000 + len(ks.asm(prefix, 0x4000)[0])
+    image(f"mc_reserved_{index:x}", prefix + "wrmsr", 13,
+          f"cmp dword ptr [esp],0; jne bad; cmp dword ptr [esp+4],{ip}; jne bad; hlt; bad: ud2")
 image("mc_cap", "mov eax,1; cpuid; and edx,0x4080; cmp edx,0x4080; jne bad; "
       "mov ecx,0x179; rdmsr; cmp eax,0x105; jne bad; test edx,edx; jnz bad; "
       "mov ecx,0x411; rdmsr; or eax,edx; jnz bad; hlt; bad: ud2", 13, "ud2")
@@ -951,6 +971,15 @@ for kind in (0, 1, 4, 5):
           "cmp eax,0x98765432; jne bad; hlt; bad: ud2", 14, "ud2",
           transfers=[low] * (1 if kind < 4 else 2) + ["direct 0 R 7000 00000003"],
           patches=pte, snoop_read=0x6fe0)
+    # The competing agent changes a byte while it owns the line. A
+    # completed device read must keep the original value. A subsequent
+    # independent access must see the new byte in either case.
+    expected = "98765432" if kind < 4 else "987654ac"
+    image(f"mt_split_peer_read_{kind}", setup + split +
+          f"cmp eax,0x{expected}; jne bad; cmp byte ptr [0x6ffe],0xac; jne bad; hlt; bad: ud2",
+          14, "ud2", patches=pte, snoop_read=0x6fe0, peer_byte=(0x6ffe, 0xac),
+          transfers=[low] * (1 if kind < 4 else 2) + ["direct 0 R 7000 00000003"] +
+                    ([f"direct {kind} R 6fe0 40000000"] if kind < 4 else []))
     image(f"mt_split_{kind}_fault", setup + split + "ud2", 14,
           "cmp dword ptr [esp],0; jne bad; mov eax,cr2; cmp eax,0x7000; jne bad; hlt; bad: ud2",
           transfers=[], patches=pte)
@@ -974,6 +1003,13 @@ for kind in (0, 1, 4, 5, 6):
         image(f"mt_split_store_{page}_{kind}", store +
               "mov eax,[0x6ffe]; cmp eax,0xabcdef01; jne bad; hlt; bad: ud2",
               14, "ud2", transfers=trace, patches=pte)
+        if page == 6 and kind != 6:
+            # The low write completes before the peer takes the line.
+            # Replaying it would clobber the peer byte.
+            image(f"mt_split_peer_store_{kind}", store +
+                  "mov eax,[0x6ffe]; cmp eax,0xabcdefac; jne bad; hlt; bad: ud2",
+                  14, "ud2", transfers=trace, patches=pte, snoop_write=0x6fe0,
+                  peer_byte=(0x6ffe, 0xac))
         if page == 6:
             read_mask = "ffffffff" if kind in (4, 5) else "c0000000"
             image(f"mt_split_store_{kind}_fault", store + "ud2", 14,

@@ -285,10 +285,18 @@ waits for the L2 reply and sends a modified line over the same output as
 writebacks. While the bus owns a dirty victim, reads of that address and
 incoming snoops wait for the final beat.
 
-The interface represents phases with core-clock handshakes. Pin encoding,
-bus clock ratios, error signaling and interrupt acknowledge cycles are open.
-Memory types are also open. The direct line bench remains the default for
-comparison with earlier results.
+The interface represents phases with core-clock handshakes. A read response
+of 0 carries data, 1 requests a retry, 2 defers and 3 reports a hard error
+before any data beat. A hard error records the original physical address
+and request type in the machine-check unit. The bus discards the failed
+response and reissues the line to let the outstanding cache fill drain.
+A deferred request must reacquire queue credit before reissue. This drain
+policy assumes that a subsequent request can succeed. It does not promise
+architectural recovery from a hard error.
+
+The package uses separate handshakes for interrupt acknowledge and for
+non-WB transfers. Pin encoding, bus clock ratios, ECC and parity remain
+open. The direct line bench remains the default for comparison.
 
 ## Task switches
 
@@ -355,7 +363,10 @@ Not present: MMX, SYSENTER, FXSAVE and SSE. These belong to later members.
 1. Loads may run speculatively and in any order.
 2. Loads may pass buffered stores, with the result of program order.
 3. Stores become visible in program order. No store is speculative.
-4. Loads do not pass I/O, locked or serializing instructions.
+4. Loads do not pass I/O, locked or serializing instructions. A fault-marked
+   portless micro-op ends the rename group. Allocation waits for the ROB
+   clear, including when an older branch cancels the system operation.
+   This protects data accesses from speculative use of old MSR settings.
 5. Another agent sees processor ordering. A snoop or eviction that hits a completed but unretired load replays that load.
 
 ## Assumption ledger
@@ -431,11 +442,21 @@ mc_pcc a corrupt execution context. These inputs model reports from
 hardware units. The caches and bus do not generate ECC or parity events yet.
 
 The global and per-bank enables reset clear. The implementation accepts
-all-zero or all-one control writes and treats other masks as #GP. MC0_CTL
-does not yet alias the platform power-on register. Corrected errors can be
-polled. Enabled uncorrected errors cause #MC at an instruction boundary,
+all-zero or all-one MCi_CTL writes and treats other masks as #GP. MC0_CTL
+aliases the implemented writable bits of EBL_CR_POWERON (MSR 2Ah, V3
+16.3.2.1 and table C-1). The platform model resets these bits to DEh and
+uses bit 4, active low, to enable initiator hard-error reporting. Other
+platform fields do not yet drive physical signals. Legacy MSRs 0 and 1
+read the bank-zero address and status (V3 16.3.3).
+
+Bus hard responses set status bit 42, code 0810h and the request type
+in bits 24 through 19 (V3 table 16-7). The model treats these errors as
+uncorrected with a corrupt context. A simultaneous report in a different
+bank retains its own record. Two enabled uncorrected reports cause
+shutdown. Corrected errors can be polled. Enabled uncorrected errors cause
+#MC at an instruction boundary,
 or shutdown when CR4.MCE is clear or a machine check is already active.
-As events are asynchronous, EIPV is clear. RIPV depends on mc_pcc.
+As events are asynchronous, EIPV is clear. RIPV is clear for a hard response and otherwise depends on mc_pcc.
 
 ### Bounds, overflow and alignment
 

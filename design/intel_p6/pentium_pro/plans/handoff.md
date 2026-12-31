@@ -30,15 +30,17 @@ The core runs 16- and 32-bit integer programs in lockstep with Unicorn, also wit
 units, all passed. The current nine-program comparison at `1d737460` measured geometric mean
 clock ratios of 1.34 for K5/P6 and 1.52 for Pentium/P6 before cleanup.
 See the report for measurement windows and the two slower workloads.
-Both memory configurations passed 299 directed system programs. The package passed 13 reset and startup tests, including INIT under stalled I/O and locked writes.
+The BUS=1 build passed 313 directed programs, including conflicting peer writes during mixed-type split accesses.
+The package passed 16 reset and startup tests, including INIT during stalled I/O,
+locked writes and exception delivery, and immediate and deferred hard errors.
 The package booted FreeDOS and returned to FreeCOM after VER in 5,876,881 clocks.
 
 ## Remaining work
 
-1. Exercise conflicting external writes during mixed-type loads and stores.
+1. Exercise competing bus agents during locked WB accesses and measure the cost of global exclusion.
 2. Verify x87 exception combinations, serial assists and latency against original P6 hardware. FXCH takes a sequencer clock.
 3. External pin timing and error signaling. The package accepts delayed INTR and ExtINT vectors.
-4. INIT coincident with exception delivery, hardware error sources for machine check and remaining PMU events.
+4. Cache and bus ECC, parity and remaining PMU events.
 5. Extend transition proofs to interactions across the engine. Repeat speed comparisons, exercise more DOS software and run final synthesis.
 
 Open points in what exists:
@@ -48,7 +50,6 @@ Open points in what exists:
 - SORT and VM are slower than on the K5 in clocks (0.82 and 0.67), because they mispredict much and the pipeline is long.
 - The alias table is reset when a mispredicted branch retires, as in the P6. The directed loop loses 13 clocks per misprediction; the minimum is 9.
 - Check the write fault code for read-modify-write operations on original hardware (P20).
-  Exercise competing bus agents during locked operations and measure the cost of global exclusion on WB lines.
 - ASSUMPTION P17: the stages BTB1 and IFU0 share a clock. No source says so; it makes Intel's three penalties come out right.
 
 ## Where the missing parts connect
