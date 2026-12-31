@@ -222,19 +222,21 @@ lgdt gdt1; movl $hk,HOOK; %s; jmp 4f; gdt1: .word 0x4ff; .long 0x80000
 hk: movl %%ss:0x504,%%eax; shll $16,%%eax; orl %%ss:0x508,%%eax; movl $0,%%ss:0x500; movl %%ebx,(%%esp); iret
 4:
 """
-SKIP = "".join("cmpb $%#x,%%dl; je 6f; " % x for x in (1, 4, 5, 9, 12))     # JMP: no gates and task state segments
+# JMP to gates and task state segments: only those that level 3 may not use; the others would lead somewhere else
+SKIP = "".join("cmpb $%#x,%%dl; je 6f; " % x for x in (1, 4, 5, 9, 12))
 for op, code in OPS.items():
     for cpl in 0, 3:
         exp = dict(vec=None, mark=1) if cpl == 0 else dict(vec=0x30, mark=1)
         for i in range(512):
             access, rpl = 0x80 | i >> 4 | (i >> 2 & 3) << 5, i & 3
-            if op == "jmp" and access & 31 in (1, 4, 5, 9, 12):
+            if op == "jmp" and access & 31 in (1, 4, 5, 9, 12) and (cpl == 0 or access >> 5 & 3 == 3):
                 access &= 0xE0
             x = right(op, access, rpl, cpl)
             if op in ("ds", "ss", "jmp"):
                 x = 0 if x else 0xD << 16 | 0x100 + (i >> 2 << 3)
             exp["m%x" % (0x12800 + 4 * i)] = x
-        setup = TABLE % ("movb %al,%dl; andb $0x1f,%dl; " + SKIP + "jmp 7f; 6: andb $0xe0,%al; 7:" if op == "jmp" else "",
+        setup = TABLE % ("movb %al,%dl; andb $0x1f,%dl; " + SKIP + "jmp 7f; 6: "
+                         + ("movb %al,%dl; andb $0x60,%dl; cmpb $0x60,%dl; jne 7f; " if cpl else "") + "andb $0xe0,%al; 7:" if op == "jmp" else "",
                          "movl $there,0x560; movl $back,0x568; movw $%#x,0x56c" % (0x1B if cpl else 8) if op == "jmp" else "nop")
         loop = "body: movl %ss,%ebp; movl $0x100,%esi; movl $0x12800,%edi\n1: " + code + "\nmovl %eax,%ss:(%edi); addl $4,%edi; incl %esi; " \
             "testl $4,%esi; jz 2f; addl $4,%esi; 2: cmpl $0x500,%esi; jb 1b; movl $0,%ss:HOOK\n"
@@ -245,3 +247,8 @@ r3("gate.call-to-conforming-code", "PRM 4.8.4: conforming code runs at the level
 r3("gate.conforming-code-stays-level-3", "PRM 4.8.4", "movw $conf3,0x10b8; movw $0x88,0x10ba", "lcall $0xb8,$0", tail="conf3: movl %cr0,%eax; done3\n", alone=QUIRK, **GP, m510=0x8B)
 v86("gate.int-from-v86-to-conforming-code", "PRM 16.3.1.1: #GP(selector) if the handler is not level 0 or is conforming", "movw $0x88,0x1982", "int $0x30", efl=0x23002,
     vec=0xD, err=0x88, mark=0, m510=0)
+for what, access in ("tss32", 0x89), ("tss16", 0x81), ("task-gate", 0x85), ("call-gate", 0x8C):
+    for op in "ljmp", "lcall":
+        for dpl, rpl in (0, 3), (1, 2):
+            r0("level.%s-to-%s-dpl-%d-rpl-%d" % (op, what, dpl, rpl), "PRM 4.8, 6.3: the DPL must not be below CPL or RPL",
+               "movl $0x67,0x10b8; movl $%#x,0x10bc; %s $%#x,$0" % (access << 8 | dpl << 13, op, 0xB8 | rpl), vec=0xD, err=0xB8, mark=0)
