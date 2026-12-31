@@ -207,15 +207,16 @@ class Oracle:
         try:
             self.uc.emu_start((s[3][1] << 4) + s[0], FULL, count=1)
             now = self.state()
-            if now == s and self.number is None and self.writes:
+            if now[0] == s[0] and now[1] == s[1] and self.number is None and self.writes:       # flags may have changed
                 # It has changed code of the block that Unicorn translated with it, and Unicorn would begin again
                 for a, b in reversed(self.undo):
                     self.poke(a, b)
+                self.restore(s)
                 self.access, self.undo, self.writes = [], [], []
                 at = (s[3][1] << 4) + s[0]
                 self.uc.ctl_remove_cache(at, at + 64)
                 self.uc.emu_start(at, at + i.size, count=1)
-                if self.state() == s and self.number is None and self.writes:   # it changes itself: this never ends
+                if self.state()[:2] == now[:2] and self.number is None and self.writes:   # it changes itself: this never ends
                     raise Stop
         except unicorn.UcError as e:
             error = e

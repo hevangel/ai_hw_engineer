@@ -424,6 +424,7 @@ int main() {
             const int patience = 6000;
 #endif
 #ifdef BUS
+            if (t.part) after_end = 0;                          // a long string goes on
             if (ending && ++after_end > 60000)
                 FAIL("does not come to an end: %d quiet %d buffers empty %d bus idle %d; %zu commands, %zu + %zu probes, %zu buffers with data, %d acknowledges, %zu + %zu transfers", ending,
                     t.quiet, t.wc_empty, t.bus_idle, sys.pend.size(), sys.ops.size(), sys.out.size(), sys.move.size() + sys.rel.size(), sys.acks, sys.dout.size(), sys.expect.size());
