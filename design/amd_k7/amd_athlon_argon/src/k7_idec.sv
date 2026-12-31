@@ -47,6 +47,7 @@ module k7_idec
             {e.op, e.sz, e.ssz, e.ah, e.bh, e.dh, e.bi, e.ma, e.mb} = {m.op, m.sz, m.ssz, m.ah, m.bh, m.dh, m.bi, m.ma, m.mb};
             {e.agu, e.push, e.st, e.cc, e.fw, e.dv, e.d} = {m.agu, m.push, m.st, m.cc, m.fw, m.dv, m.d};
             {e.seg, e.scale, e.basev, e.idxv, e.a32, e.disp, e.imm} = {m.seg, m.scale, m.basev, m.idxv, m.a32, m.disp, m.imm};
+            e.msz = m.msz;
             // Registers
             rv    = {m.basev, m.agu ? m.idxv : m.bv, m.av || (m.agu && m.bv)};
             e.nx  = m.push ? 4'b0100 : m.agu ? {m.ma || m.mb, 2'b00, rv[0]} : {1'b0, rv};
@@ -71,11 +72,11 @@ module k7_idec
                 e.op = I_ADD; e.sz = m.a32 ? 2'd2 : 2'd1; e.dv = 1'b1; e.d = R_SP; {e.ah, e.dh} = '0;
             end
             // Place 1 tells where the second result goes
-            if (k == 0 && m.op inside {I_MUL, I_IMUL})
+            if (k == 0 && is_long(m.op))
                 {e.dv2, e.hi2, e.d2, e.fw2} = {mop[1].dv, mop[1].cc[0], mop[1].d, mop[1].fw};
             ent[k]   = e;
             queue[k] = e.x || e.a || e.s;
-            ls[k]    = '{v: ok[k] && m.agu && m.op != I_LEA, ld: m.ld, st: m.st, pref: m.op == I_PREF, lock: m.lock, own: !fast,
+            ls[k]    = '{v: ok[k] && m.agu && m.op != I_LEA, ld: m.ld, st: m.st, pref: m.op == I_PREF, lock: m.lock, own: !fast, io: m.io,
                          hb: move && m.bh && !m.bi,
                          tag: e.tag, d: m.d, msz: m.msz, kind: m.cc,
                          nt: m.fp && m.st && m.fc == FC_MMX && m.fop == 8'he7};

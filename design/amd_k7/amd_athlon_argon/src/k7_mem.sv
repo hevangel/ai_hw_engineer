@@ -5,7 +5,7 @@ module k7_mem
     input  logic               clk, rst_n,
     input  pmode_t             mode,
     input  logic               d32,
-    input  logic [31:0]        cs_base,
+    input  logic [31:0]        cs_base, cs_limit,
     input  logic               tlb_flush, tlb_flush_all, tlb_inv,
     input  logic [31:12]       tlb_lin,
     input  logic               go,

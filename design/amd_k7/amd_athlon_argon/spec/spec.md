@@ -16,6 +16,7 @@ Scope: the processor chip, CPUID 61Xh, with its system bus and its port to the e
 | DIV | [Russinoff, proof of the K7's multiplication, division and square root, 28 January 1998](https://pages.mtu.edu/~struther/Courses/OLD/Other/Older/4610/CodeETC/k7-div-sqrt.pdf): register-transfer description by AMD's verifier |
 | MPR | [*Microprocessor Report* 12-14, 26 October 1998](https://www.cecs.uci.edu/~papers/mpr/MPR/19981026/121401.pdf), from AMD's Forum talk |
 | PAT | [US 5,872,951](https://patents.google.com/patent/US5872951A/en) and [US 5,968,163](https://patents.google.com/patent/US5968163A/en), AMD: start, end and functional bits; scanning and checking them. Patents show embodiments, not necessarily this chip |
+| KOP | [Koppe and others, Reverse Engineering x86 Processor Microcode, 2017](https://arxiv.org/abs/1910.00948): K8 and K10, sections 4.1 and 4.2. The K7 is only mentioned |
 | FOG | [Agner Fog, Instruction tables](https://www.agner.org/optimize/instruction_tables.pdf), chapter "AMD K7": measured on a K7; [Microarchitecture](https://www.agner.org/optimize/microarchitecture.pdf), ch. 20: K8 with remarks on the K7 |
 | SP | [sandpile.org, AMD K7, 1999](https://datasheets.chipdb.org/AMD/Amd-NexGen/Athlon/sandpile.org/k7.htm) (secondary) |
 
@@ -480,6 +481,77 @@ architectural file. Stores may write the cache after that.
 - **Exception.** Noted in the ICU. When its line is the oldest and the places in front of it are complete, these retire, the exception
   is reported with the address of its instruction, and everything else is removed. The same copy follows.
 
+### 8.5 Microcode
+
+Every instruction of the vector path is a program of **words**. A word has three MacroOp templates and a sequence field, which
+is what KOP describes for K8 and K10 ("triads of three 64-bit microinstructions and one 32-bit sequence word"). Nobody has
+published the K7's own format, so fields, operations and addresses are ours (A63). `ucode/k7.uc` is the source, `ucode/uasm.py` the
+assembler, `src/k7_urom.sv` its output.
+
+| Clock | Stage (OPT p. 209) | Work |
+| --- | --- | --- |
+| 3 | MECTL | Entry point of the instruction |
+| 4 | MEROM | The ROM of 1024 words is read |
+| 5 | MEDEC | The templates get the instruction's registers, address, sizes and constants. From here on one word per clock |
+
+- **Sequence field.** Go on at an address; choose by a mode that is known at decode; wait for a test or a counter that a MacroOp
+  computes, then choose; repeat until the counter is used up; end. Microcode does not predict: a test costs the way to the IEU and back (A64).
+- **Exits are ordinary branches.** What ends an instruction early (LOOP, JCXZ, the end of a repeated SCAS or CMPS) is a branch to another
+  address than the one the fetch follows, found and corrected as in 8.4.
+- **A line of microcode retires as a whole or not at all.** An exception in any of its places removes all three. Together with a rule for the source,
+  "nothing visible changes before the last operation that can fault", each fault leaves registers, flags and memory as they
+  were. Exceptions to that rule: 8.8 and A67.
+- **Registers.** 8 to 15 are temporary. 16 to 21 hold the selectors ES, CS, SS, DS, FS, GS; 22 holds EFLAGS without the arithmetic flags; 23
+  holds 1, or -1 while DF is set. So these are renamed like EAX, and CLD, STI or `PUSH DS` need not wait for anything (A65).
+- **Restart after a store into code (9.5)** happens at the end of the instruction, not behind the line with the store.
+
+### 8.6 Special registers and segments
+
+Segment bases, limits and attributes, CR0, CR2 to CR4, debug registers, GDTR and IDTR are not renamed. A MacroOp reads one in the
+IEU; one per line is written when its line retires. Behind such a write the next line leaves D only when the ICU is empty.
+
+- **Limit.** The AGU compares the last byte of each access with the limit of its segment. Beyond it nothing goes to the load/store unit; the
+  MacroOp gets #SS for the stack segment and #GP for the others, error code 0. An access that runs over FFFF_FFFFh is
+  beyond every limit (A66). LEA is not checked.
+- **CS limit.** The IEU compares the target of each branch that is taken: the branch itself gets #GP, and nothing has changed.
+  The fetch does not deliver bytes behind the limit. An instruction that needs one gets #GP.
+- **Real mode.** Loading a segment register sets the selector and the base (16 times the selector). Limit and attributes stay as they are. After
+  reset the limits are FFFFh and the base of CS is FFFF_0000h.
+
+### 8.7 Exceptions
+
+| Source | Vector |
+| --- | --- |
+| Division by 0, quotient too large | 0 |
+| INT3, INTO (behind the instruction), BOUND | 3, 4, 5 |
+| Undefined opcode, unit not available | 6, 7 |
+| #SS, #GP, more than 15 bytes, CS limit | 12, 13, 13, 13 |
+| Page fault | 14, after the confirmation of 9.4 |
+
+When an instruction traps, decoders and fetch stop, and the sequencer starts at one fixed address. In real mode it reads offset and segment from
+IDT base + 4 times the vector, pushes FLAGS, CS and IP in one line, clears IF, TF and AC and jumps. INT n ends in the same
+words. A vector behind the IDT limit is #GP. A second fault while the first is delivered follows the usual table: two of the
+contributory class (0, 10 to 13), or anything of these or a page fault on top of a page fault, give vector 8; one more while 8 is delivered is a shutdown: the
+sequencer stops. The special cycle on the bus follows with the rest of the system functions in step 7c.
+
+### 8.8 Strings and I/O
+
+- A repeated string instruction takes its count into a counter of the sequencer. Each element is a unit: count, index registers, memory and
+  flags belong together, so an exception finds the state between two elements, as the architecture demands. For the flags of
+  SCAS and CMPS: A68.
+- Words per element and what OPT table 1 has for long repetitions: LODS 1 (2 clocks), STOS 1 (1 clock), SCAS 2 (5/2), CMPS 2 (10/3), MOVS 4/3 (4/3) if DF is 0
+  and source and destination are apart, else 2. Ours are not slowed down to the printed numbers (A69).
+- **MOVS** in groups of three: three loads in one line, three stores in the next, then the registers, with one more line. A fault anywhere in
+  a group starts the instruction again element by element, and the fault comes at the right one.
+- **I/O.** IN and OUT are uncached masked accesses to 1_FC00_0000h + port (5.5), strictly in order. No segment, no
+  translation. INS reads its destination first, so that no value is taken from a port and then lost to a limit (A70).
+
+### 8.9 Division
+
+`k7_idiv` at pipe 0: one quotient bit per clock, one division at a time. Quotient and remainder leave on the buses of pipes 0 and 1 like the
+halves of a product. With the line that writes the registers DIV takes 17, 24 and 40 clocks for 8, 16 and 32 bits, IDIV two more, as in OPT
+table 19. #DE comes from the unit.
+
 ## 9. Load/store unit, caches and translation
 
 Sources beyond section 3: LSP is [US 6473832](https://patents.google.com/patent/US6473832B1/en), AMD's patent on a load/store unit with the
@@ -753,6 +825,17 @@ Each gets an `ASSUMPTION:` comment where it is built.
 | A60 | The system returns credits and fetches victims and written data without waiting for the answer to a probe | Not stated. Else full buffers could stop the probe that would free them |
 | A61 | A line that is not kept (A54, code without L2) but arrives M or O goes back to memory with WrVictimBlk. One that answers SharedToDirty for a line that has gone is taken into the L2; without the L2 there is no SharedToDirty (9.8) | Follows from the states; no source describes the cases |
 | A62 | PA[35:34] do not leave the processor. Software must not set TOP_MEM or MTRRs for memory above 16 GB; there the addresses repeat | EV6 has more address bits on this bus, but the packets of DS and NB have no place for them |
+| A63 | Words of three MacroOps with a sequence field; everything else about the microcode is ours | [KOP](https://arxiv.org/abs/1910.00948) found this in K8 and K10 and did not look at K7, which was AMD's first with loadable microcode. OPT p. 219 speaks of "microcode lines", too |
+| A64 | The sequencer waits for tests and does not guess | No source. OPT's 15 clocks before the first element of a string leave time for it |
+| A65 | Selectors, EFLAGS and the direction are renamed as microcode registers | OPT gives CLD 1 clock and STD 2, so they do not wait for retirement. Which registers hold them is not known |
+| A66 | An access over FFFF_FFFFh faults even in a segment of 4 GB | AMD leaves it open |
+| A67 | ENTER with a nesting level can leave written words below the stack pointer when it faults. PUSHA cannot: its first line has both ends of the 16 or 32 bytes | The registers are unchanged, so the instruction can start again; memory below the pointer is free |
+| A68 | A fault in a repeated SCAS or CMPS leaves the flags of the last complete element | Both orders exist in practice; the instruction does not read these flags when it goes on |
+| A69 | Vector-path instructions can be faster than in OPT table 19, never by a rule that a program can see | The number of MacroOps AMD used is only printed for a few |
+| A70 | INS tests its destination only by reading it. With paging a write-protected page is found after the port has been read | To be closed in step 7b, together with paging in protected mode |
+| A71 | PUSH of a segment register with 32 bits writes a doubleword with 0 above the selector | As the 386 manual says; later processors differ, Unicorn does this |
+| A72 | CMPXCHG and CMPXCHG8B always write memory, the old value if the comparison fails | Documented for the locked bus cycle; also done without LOCK |
+| A73 | Flags that the architecture leaves undefined: division leaves all as they were; BSF and BSR change only Z; SHLD and SHRD behave as SHL and SHR | Not stated |
 
 A11 and A26 are the only ones that can change a computed result.
 

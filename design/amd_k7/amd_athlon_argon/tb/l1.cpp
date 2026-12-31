@@ -1,5 +1,5 @@
-// Memory and the little that is still missing (predictor, microcode) around tb_l1.sv. Commands, one per line:
-//   P flags eip seed count modes cr3 six-bases   a new program; FLAGS below; modes as in tb_l1.sv
+// Memory and the predictor around tb_l1.sv. Commands, one per line:
+//   P flags eip seed count modes cr3 six-bases   a new program (REAL: selectors, limits of 64K, exceptions start handlers); FLAGS below; modes as in tb_l1.sv
 //   B at target          a predicted branch: linear address of its last byte, target
 //   H eip                where the next exception goes; without one the program ends
 //   T register value      a memory type register
@@ -14,6 +14,9 @@
 //   U address bytes       an uncached read by a load that has to be in order; u address bytes data: such a write
 //   E exception eip cr2 code
 //   V cr3 | I linear       MOV CR3, INVLPG
+//   S six-selectors eflags df    with REAL, behind each R
+//   r r0..r7 flags         with REAL: some elements of a string are done
+//   Z                      shutdown
 //   . clocks situations situations-of-the-bus    the end
 //
 // Memory has a fixed pattern where nothing was written; test_l1.py makes the same. A second copy (`ref`) takes the writes in
@@ -35,10 +38,16 @@
 typedef unsigned u32;
 typedef unsigned long long u64;
 enum { M32 = 1, SLOW = 2, PROBES = 4, TRACE = 8, SHARED = 16, WARM = 32, CALM = 64, L2_OFF = 128, NO_CACHE = 1024, FLIPS = 2048, CLOSE = 4096,   // bits 9:8: clock of the L2
-    DISCON = 8192, OWN = 16384 };                       // with BUS: the bus is disconnected; the second processor writes its own bytes
+    DISCON = 8192, OWN = 16384, REAL = 32768 };                       // with BUS: the bus is disconnected; the second processor writes its own bytes
 
 static Vtb_l1 t;
 static unsigned char blob[65536];
+// Ports: each byte has a value that depends on how often it has been read
+static const u64 PORTS = 0x1fc000000ull;
+static bool is_port(u64 a) { return a >> 17 == PORTS >> 17; }
+static std::map<u32, unsigned> port_reads;
+static unsigned char port_byte(u32 p) { unsigned k = port_reads[p]++; return (p * 167 + k * 59 + (k >> 3) * 13) ^ 0x5a; }
+static u64 port_read(u64 a, unsigned be) { u64 d = 0; for (int i = 0; i < 8; i++) if (be >> i & 1) d |= (u64)port_byte(a + i & 0xffffffffull) << 8 * i; return d; }
 struct Mem {
     std::unordered_map<u64, std::vector<unsigned char>> pages;
     unsigned char *at(u64 a) {
@@ -61,7 +70,7 @@ int main() {
     std::vector<std::pair<u32, u64>> types;
     struct Dev { u64 from, to; int kind; };
     std::vector<Dev> devs;
-    auto device = [&](u64 line, int kind) { for (auto &d : devs) if (line >= d.from && line < d.to && d.kind & kind) return 1; return 0; };
+    auto device = [&](u64 line, int kind) { if (is_port(line << 6)) return 1; for (auto &d : devs) if (line >= d.from && line < d.to && d.kind & kind) return 1; return 0; };
     std::deque<u32> handlers;
     int litmus = 0; u64 lx = 0, ly = 0;
     unsigned flags = 0, eip = 0, seed = 0, count = 0, modes = 0, cr3 = 0;
@@ -91,12 +100,14 @@ int main() {
         std::unordered_set<u64> lines;                  // that the processor has asked for
         std::vector<u64> recent;
         std::unordered_set<u64> owned;                  // lines that it may have changed
+        port_reads.clear();
+        t.deliver = !!(flags & REAL); t.limit = flags & REAL ? 0xffff : 0xffffffff;
+        for (int i = 0; i < 6; i++) ((unsigned short *)&t.sels)[i] = flags & REAL ? t.seg_base[i] >> 4 : 0;
         t.d32 = flags & 1; t.modes = modes; t.tell = 0; t.stop = 0; t.rst_n = 0; t.go = 0; t.go_eip = eip; t.bp_taken = 0;
-        t.tlb_flush = t.tlb_inv = 0;
         t.wc_close = 0; t.ty_we = 0; t.flip = 0;
         t.l2_on = !(flags & L2_OFF); t.l2_ratio = flags >> 8 & 3; t.cd = flags & NO_CACHE ? 1 : 0;
         auto load_cr3 = [&](u32 v) {
-            cr3 = v; t.cr3 = v; t.pdpte_v = 0; t.pdpte_t = 0;
+            cr3 = v; t.pdpte_v = 0; t.pdpte_t = 0;
             for (int i = 0; i < 3; i++) t.pdpte[i] = 0;
             if (modes >> 2 & 1) for (int i = 0; i < 4; i++) {
                 u64 e; memcpy(&e, ref.at((v & ~31u) + 8 * i), 8);
@@ -104,7 +115,7 @@ int main() {
                 for (int b = 0; b < 24; b++) if (e >> (12 + b) & 1) t.pdpte[(24 * i + b) / 32] |= 1u << (24 * i + b) % 32;
             }
         };
-        load_cr3(cr3);
+        load_cr3(cr3); t.cr3 = cr3;
 #ifdef BUS
         Sys sys(t, mem, ref, seed);
         sys.slow = sys.gaps = flags & SLOW; sys.share = flags & SHARED; sys.other = flags & PROBES; sys.flips = flags & FLIPS;
@@ -129,13 +140,13 @@ int main() {
         struct Part { u64 a; unsigned be; u64 d; };
         std::deque<Part> single;                        // stores that nothing may be combined with
         int ua = 0;                           // the uncached read is answered in so many clocks
-        u64 ua_a = 0;
+        u64 ua_a = 0; unsigned ua_be = 0;
         bool cmd_on = false; u64 cmd_a = 0; unsigned cmd_mask = 0;
         t.tell = flags & TRACE ? 1 : 0; t.calm = flags & CALM ? 1 : 0;
-        int c = 1, idle = 0, micro = 0, probing = 0, ending = 0, calm = 0;
+        int c = 1, idle = 0, probing = 0, ending = 0, calm = 0;
         u64 seen = 0;
         unsigned done = 0, after = 0;
-        bool state = false, fresh = false, quit = false, bad = false;
+        bool state = false, partial = false, fresh = false, quit = false, bad = false;
         u32 next = eip;
         u64 mw_got = 0; unsigned char mw_buf[64];
         std::vector<u64> flush;                         // at the end
@@ -144,15 +155,9 @@ int main() {
         #define FAIL(...) { printf("! "); printf(__VA_ARGS__); printf(" in clock %d\n", c); bad = true; break; }
         for (;; c++) {
             t.clock = c;
-            t.go = 0; t.tlb_flush = t.tlb_inv = 0;
+            t.go = 0;
             if (waiting && --waiting == 0) { t.go = 1; t.go_eip = next; }
-            // ---- Microcode of MOV CR3 and INVLPG: when everything before is written ----
-            t.wc_close = micro || ending || (flags & CLOSE && rng() % 200 == 0);
-            if (micro && t.quiet && t.wc_empty) {
-                if (micro == 1) { t.tlb_inv = 1; t.tlb_lin = (u32)t.temp >> 12; printf("I %u\n", (u32)t.temp); }
-                else { load_cr3(t.temp); t.tlb_flush = 1; printf("V %u\n", (u32)t.temp); }
-                micro = 0; waiting = 1;
-            }
+            t.wc_close = ending || (flags & CLOSE && rng() % 200 == 0);
             t.flip = flags & FLIPS && rng() % 8 == 0; t.flip_n = rng() % 72;
 #ifdef BUS
             t.wake = flags & DISCON && rng() % 500 == 0;
@@ -160,7 +165,7 @@ int main() {
             // ---- Memory: past the caches ----
             t.ur_ready = !(flags & SLOW) || rng() % 3; t.pw_ready = !(flags & SLOW) || rng() % 3;
             t.ua_v = 0;
-            if (ua && --ua == 0) { t.ua_v = 1; memcpy(&t.ua_d, mem.at(ua_a), 8); }
+            if (ua && --ua == 0) { t.ua_v = 1; u64 d; if (is_port(ua_a)) d = port_read(ua_a, ua_be); else memcpy(&d, mem.at(ua_a), 8); t.ua_d = d; }
             // ---- Memory: lines ----
             t.sa_v = 0;
             if (mb < 0 || (flags & SLOW && rng() % 3 == 0)) {       // answers in any order, also mixed
@@ -204,7 +209,7 @@ int main() {
             t.stop = ending != 0;
             // ---- Prediction ----
             t.clk = 0; t.eval();
-            u32 pc = t.bp_eip + t.seg_base[1];
+            u32 pc = t.bp_eip + t.cs_now;
             auto p = pred.lower_bound(pc);
             bool taken = p != pred.end() && (p->first ^ pc) < 16;
             // Nothing to settle if these pins stay as they are
@@ -229,7 +234,18 @@ int main() {
                     printf("R %u %u", done, after);
                     for (int i = 0; i < 8; i++) printf(" %u", (u32)t.arch[i]);
                     printf(" %u\n", t.arch_f);
+                    if (flags & REAL) {
+                        printf("S");
+                        for (int i = 0; i < 6; i++) printf(" %u", ((unsigned short *)&t.arch_s)[i]);
+                        printf(" %u %u\n", (u32)t.arch_ef, (u32)t.arch_df);
+                    }
                 }
+                if (!ending && partial && !fresh) {
+                    printf("r"); for (int i = 0; i < 8; i++) printf(" %u", (u32)t.arch[i]);
+                    printf(" %u\n", t.arch_f);
+                }
+                partial = false;
+                if (t.shutdown && !ending) { printf("Z\n"); quit = true; }
                 state = fresh = false;
                 if (!ending && (quit || done >= count)) { ending = 1; t.calm = 1; }
             }
@@ -299,7 +315,7 @@ int main() {
                 u64 a = t.ur_a << 3; int q = -1; unsigned be = 0;
                 for (int i = 0; i < 8; i++) if (unsigned x = bytes(t.ur_cmd, a, t.ur_mask, i)) { if (q >= 0) FAIL("read of two quadwords"); q = i; be = x; }
                 if (q < 0) FAIL("bad uncached read");
-                ua_a = (a & ~63ull) | q << 3;
+                ua_a = (a & ~63ull) | q << 3; ua_be = be;
 #ifndef BUS
                 if (ua) FAIL("two uncached reads");
                 ua = flags & SLOW ? 2 + rng() % 30 : 6;
@@ -382,19 +398,22 @@ int main() {
                 if (t.sp_data) { probing = t.sp_inv ? 2 : 1; owned.insert(t.sp_line); }
             }
 #endif
+            if (t.part) { idle = 0; if (flags & REAL) state = partial = true; }
             if (t.ret_v && t.instructions) { done += t.instructions; state = fresh = true; after = t.ret_eip; idle = 0; }
+            if (t.inv_w && !ending) printf("I %u\n", (u32)t.temp);
+            if (t.cr3_w) { load_cr3(t.temp); if (!ending) printf("V %u\n", (u32)t.temp); }
             if (t.exc_v && !ending) {
                 u32 e = t.trap_eip;
                 state = true;
-                if (t.exc == 2 || t.exc == 3) { micro = t.exc == 2 ? 1 : 2; next = e; }
-                else {
+                {
                     printf("E %u %u %u %u\n", t.exc, e, (u32)t.exc_cr2, t.exc_code);
-                    if (t.exc == 1 || handlers.empty()) quit = true;
+                    if (flags & REAL) idle = 0;
+                    else if (t.exc == 1 || handlers.empty()) quit = true;
                     else { next = handlers.front(); handlers.pop_front(); waiting = 1 + rng() % 4; }
                 }
             }
             if (t.redo) {
-                u32 a = t.redo_eip + t.seg_base[1];
+                u32 a = t.redo_eip + t.cs_now;
                 pred.erase(pred.lower_bound(a), pred.lower_bound(a + 15));
             }
             t.clk = 1; t.eval();

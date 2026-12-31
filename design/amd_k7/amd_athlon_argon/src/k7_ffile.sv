@@ -5,6 +5,7 @@ module k7_ffile
     import k7_pkg::*;
 (
     input  logic              clk, rst_n,
+    input  logic [REGS-1:0][31:0] init,         // registers after reset
     input  reg_t [2:0][2:0]   rd,
     output src_t [2:0][2:0]   rs,
     output fsrc_t             fs,
@@ -69,9 +70,9 @@ module k7_ffile
             ff_f.pend <= '0; ff_f.val <= arch_f;
         end
         if (!rst_n) begin
-            for (int r = 0; r < REGS; r++) begin ff[r].pend <= 1'b0; ff[r].val <= '0; end
+            for (int r = 0; r < REGS; r++) begin ff[r].pend <= 1'b0; ff[r].val <= init[r]; end
             ff_f.pend <= '0; ff_f.val <= '0;
-            arch <= '0; arch_f <= '0;
+            arch <= init; arch_f <= '0;
         end
     end
 

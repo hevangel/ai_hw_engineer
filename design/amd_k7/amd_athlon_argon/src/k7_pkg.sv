@@ -8,7 +8,7 @@ package k7_pkg;
     localparam reg_t R_AX = 5'd0, R_CX = 5'd1, R_DX = 5'd2, R_SP = 5'd4, R_BP = 5'd5;
 
     // Operations of the integer units. 0 to 15 follow the opcodes of the arithmetic and shift groups
-    typedef enum logic [5:0] {
+    typedef enum logic [6:0] {
         I_ADD, I_OR, I_ADC, I_SBB, I_AND, I_SUB, I_XOR, I_CMP,
         I_ROL, I_ROR, I_RCL, I_RCR, I_SHL, I_SHR, I_NONE, I_SAR,
         I_MOV, I_INC, I_DEC, I_NOT, I_NEG, I_TEST, I_MOVZX, I_MOVSX,
@@ -17,15 +17,32 @@ package k7_pkg;
         I_JCC, I_JMP, I_JMPR,                   // JMPR: to the address in B
         I_LEA, I_PREF, I_WAIT,
         // Only from microcode. A multiplication is in place 0; MULR behind it receives the high half (cc = 1) or the low one
-        I_MUL, I_IMUL, I_MULR
+        I_MUL, I_IMUL, I_MULR,
+        I_DIV, I_IDIV,                          // place 0; the remainder goes to MULR behind it. A low half, B divisor, C high half
+        I_BTS, I_BTR, I_BTC, I_BTO,             // BTO: the operand of a bit string that has bit B
+        I_BSF, I_BSR, I_SHLD, I_SHRD,           // count: C, or with `ssz` the constant
+        I_DAA, I_DAS, I_AAA, I_AAS,
+        I_SETZ, I_SEL, I_STEP,                  // Z = B is 0; C is 0 ? B : A; A + B * scale (constant)
+        I_RDF, I_WRF, I_DFS,                    // B with the flags; flags from B; direction from B
+        I_RSR, I_WSR,                           // special register `imm`
+        I_TSTS, I_TSTA, I_TSTF, I_CTR,          // for the sequencer: condition of A - B, of A & B, of the flags; a number
+        I_TRPS, I_TRPF,                         // exception `imm` if the condition of A - B, or of the flags, is true
+        I_JCX, I_JCCR, I_JMPF                   // branch if A is 0 (cc); conditional to B; to B, always a new fetch
     } iop_t;
+    function automatic logic is_long(iop_t o);  // two results on the buses of pipes 0 and 1
+        return o inside {I_MUL, I_IMUL, I_DIV, I_IDIV};
+    endfunction
+    function automatic logic to_seq(iop_t o);
+        return o inside {I_TSTS, I_TSTA, I_TSTF, I_CTR};
+    endfunction
 
     // What stops an instruction. A MacroOp with one does nothing and traps when it retires
-    typedef enum logic [2:0] {
+    typedef enum logic [3:0] {
         X_NONE, X_UD, X_NM, X_LONG,             // X_LONG: more than 15 bytes
         X_LIMIT, X_PAGE,                        // of the fetch
         X_DPAGE,                                // page fault of a load or store
-        X_SYNC                                  // no exception: a store changed code in flight (specification 9.5)
+        X_SYNC,                                 // no exception: a store changed code in flight (specification 9.5)
+        X_GP, X_SS, X_DE, X_BR                  // with error code 0
     } exc_t;
 
     // Flags, as masks
@@ -60,7 +77,8 @@ package k7_pkg;
         flags_t      fr, fw;                    // flags read and written
         // Memory
         logic        agu, ld, st, push, lock;   // push: the address is written to ESP
-        logic [2:0]  seg;
+        logic        io;                        // a port, not memory
+        logic [2:0]  seg;                       // 6: none, no limit
         logic        basev, idxv;
         reg_t        base, idx;
         logic [1:0]  scale;
@@ -93,12 +111,19 @@ package k7_pkg;
         logic             redo;                 // fetch again, with new predecode bits
         logic [31:0]      redo_eip;
         cl_t              redo_cl;
+        // Lines of microcode (specification 8.5)
+        logic             ser;                  // any line: waits until the ICU is empty
+        logic             atom;                 // retires as a whole
+        logic             mid;                  // the instruction, or its element, does not end here
+        logic             drain;                // it waits until all stores have left the processor (serializing instructions)
+        logic             multi;                 // a fault: again, element by element
+        logic             start;                // the start of a handler: no instruction
     } info_t;
 
     // Modes that the decoder depends on. They change only together with a flush
     typedef struct packed {
         logic d32, ss32;                        // CS.D, SS.B
-        logic em, ts, mp;                       // CR0
+        logic em, ts, mp, pe;                   // CR0
     } mode_t;
 
     // ---- Fetch ----
@@ -207,7 +232,7 @@ package k7_pkg;
         flags_t           fw;
         logic             dv;
         reg_t             d;
-        logic [2:0]       seg;
+        logic [2:0]       seg, msz;
         logic [1:0]       scale;
         logic             basev, idxv, a32;
         logic [31:0]      disp, imm;
@@ -243,6 +268,7 @@ package k7_pkg;
         logic [2:0]  seg;
         logic [1:0]  scale;
         logic        a32;
+        logic [2:0]  msz;
         logic [31:0] base, idx, disp;
     } aop_t;
 
@@ -251,7 +277,7 @@ package k7_pkg;
 
     // To the load/store unit: a place in LS1, in program order
     typedef struct packed {
-        logic       v, ld, st, pref, lock, own;
+        logic       v, ld, st, pref, lock, own, io;
         logic       nt;                         // MOVNTQ
         logic       hb;                         // store data from AH, BH, CH or DH
         tag_t       tag;
@@ -261,6 +287,84 @@ package k7_pkg;
     } lsd_t;
     typedef struct packed {logic v; tag_t tag; logic [31:0] lin;} lsa_t;    // an address
     typedef struct packed {logic v; tag_t tag; logic [31:0] data;} lss_t;   // store data
+
+    typedef struct packed {logic v; tag_t tag; exc_t exc;} flt_t;           // this MacroOp cannot complete
+
+    // ---- Microcode (specification 8.5). ucode/uasm.py reads these definitions ----
+
+    localparam reg_t R_T0 = 5'd8, R_ES = 5'd16, R_CS = 5'd17, R_EF = 5'd22, R_DF = 5'd23;
+    // Special registers: 0 to 7 bases, 8 to 15 limits, 16 to 23 attributes of the segments
+    localparam logic [5:0] S_BASE = 6'd0, S_LIM = 6'd8, S_ATTR = 6'd16, S_CR0 = 6'd24, S_CR2 = 6'd26, S_CR3 = 6'd27, S_CR4 = 6'd28,
+        S_INVLPG = 6'd29, S_GDTB = 6'd32, S_GDTL = 6'd33, S_IDTB = 6'd34, S_IDTL = 6'd35, S_DR0 = 6'd40;
+    // Registers in a template: 0 to 23, or from the instruction: REG and RM of mod r/m, register in the opcode, segment register in
+    // mod r/m, in PUSH and POP, in LDS and its like; AH
+    typedef logic [5:0] ureg_t;
+    localparam ureg_t U_REG = 6'd32, U_RM = 6'd33, U_OPR = 6'd34, U_SEGR = 6'd35, U_SEGO = 6'd36, U_SEGL = 6'd37, U_AH = 6'd38,
+        U_CRN = 6'd39, U_NONE = 6'd63;
+    // Sizes: of the operand, the same if it is not a byte, 1, 2, 4 bytes, of an address, of the stack pointer
+    typedef enum logic [2:0] {Z_O, Z_V, Z_B, Z_W, Z_D, Z_A, Z_S} usz_t;
+    // Constants: 0; immediate with its sign, 16 or 8 bits of it without; nesting level; selector; EIP behind the instruction; vector;
+    // of the word; of the template; bytes of the operand, negative; their logarithm; special register for a segment
+    typedef enum logic [4:0] {C_NONE, C_IMM, C_IMZ, C_IMB, C_LVL, C_IMM2, C_NEXT, C_VEC, C_K, C_K8, C_PS, C_MS, C_LOG, C_SRR, C_SRO,
+                              C_SRL, C_SRM, C_CRN, C_DRN} ucon_t;
+    typedef enum logic [1:0] {M_NONE, M_OP, M_EXP, M_IO} umem_t;            // no memory; the instruction's operand; as written; port
+    typedef enum logic [1:0] {Y_LIT, Y_REP, Y_OPC} ucc_t;                   // as written; ends REPE or REPNE; of the opcode
+    typedef struct packed {
+        logic       v;
+        iop_t       op;
+        usz_t       sz;
+        logic       ssz;
+        ureg_t      d, a, b, c;                 // c: in place of the base
+        ucon_t      kb;                         // B is this constant
+        logic       ma, mb;
+        logic [3:0] cc;
+        ucc_t       ccs;
+        logic [2:0] fr, fw;                     // flag groups: O, SZAP, C
+        umem_t      mem;
+        logic       ld, st, push, lock;
+        logic [2:0] seg;                        // 7: DS, or the prefix
+        ureg_t      idx;
+        logic [2:0] scale;                      // 4: size of the operand
+        usz_t       asz, msz;
+        ucon_t      kd;                         // displacement
+        logic [7:0] k8;
+        exc_t       exc;
+    } uop_t;
+    // Go on; if a mode is set; if a test is true; load the counter, or if it is 0; count, and go back unless it was the last; end
+    typedef enum logic [2:0] {Q_NEXT, Q_MODE, Q_TEST, Q_COUNT, Q_LOOP, Q_END} useq_t;
+    typedef enum logic [2:0] {N_D32, N_A32, N_S32, N_PE, N_BYTE, N_SLOW, N_THREE} umode_t;      // N_THREE: the counter is above 2
+    typedef struct packed {
+        logic        ser, after, drain, done, multi; // wait for an empty ICU: this line, the next one; drain: also for all stores.
+                                                // done: a restart may begin here
+        useq_t       q;
+        umode_t      n;
+        logic        not_;
+        logic [1:0]  dec;                       // of the counter
+        logic [9:0]  next, alt;
+        logic [31:0] k;
+    } uctl_t;
+    typedef struct packed {uctl_t c; uop_t [2:0] u;} uword_t;
+
+    // What is not renamed (specification 8.6)
+    typedef struct packed {
+        logic [7:0][31:0] base, limit;          // by segment; 6: none
+        logic [7:0][15:0] attr;
+        logic [31:0]      cr0, cr2, cr3, cr4, gdt_base, idt_base;
+        logic [15:0]      gdt_limit, idt_limit;
+        logic [7:0][31:0] dr;
+    } sreg_t;
+    function automatic sreg_t sreg_reset();
+        sreg_reset = '0;
+        for (int i = 0; i < 8; i++) begin sreg_reset.limit[i] = 32'h0000_ffff; sreg_reset.attr[i] = 16'h0093; end
+        sreg_reset.base[1] = 32'hffff_0000;
+        sreg_reset.cr0     = 32'h6000_0010;
+        sreg_reset.gdt_limit = 16'hffff; sreg_reset.idt_limit = 16'hffff;
+        sreg_reset.dr[6]   = 32'hffff_0ff0; sreg_reset.dr[7] = 32'h0000_0400;
+    endfunction
+    function automatic logic [REGS-1:0][31:0] regs_reset();
+        regs_reset = '0;
+        regs_reset[R_CS] = 32'h0000_f000; regs_reset[R_EF] = 32'd2; regs_reset[R_DF] = 32'd1;
+    endfunction
 
     // ---- Bus (specification 5) ----
     typedef logic [14:2] xfer_t;                // one transfer on SADDIN or SADDOUT, active high
@@ -328,7 +432,7 @@ package k7_pkg;
     // What waits in LS1, on its way to LS2
     typedef struct packed {
         tag_t        tag;
-        logic        ld, st, pref, own, hb, nt;
+        logic        ld, st, pref, own, hb, nt, io;
         logic        pw;                        // PREFETCHW
         reg_t        d;
         logic [2:0]  msz;
@@ -348,7 +452,7 @@ package k7_pkg;
         reg_t        d;
         logic [2:0]  msz;
         logic [31:0] lin;
-        logic        load, st, pref, pw, senior;
+        logic        load, st, pref, pw, senior, io;
         logic        pv;                        // `page` is valid, for both parts
         page_t [1:0] page;
         mem_t [1:0]  mem;                       // their types; of MOVNTQ: WC

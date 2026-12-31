@@ -1,0 +1,801 @@
+#!/usr/bin/env python3
+"""Tests of the microcode in real mode: all integer instructions, segment limits, exceptions with their handlers, strings, ports.
+
+usage: test_real.py SIMULATOR SEED COUNT [part ...]     parts: mixed vector strings faults ports show
+
+Unicorn runs the instructions one by one. What it does not do comes from the manuals and is done here: it does not compare with
+segment limits, and does not start handlers of interrupts and exceptions. A fault puts back registers and memory.
+"""
+import random
+import re
+import subprocess
+import sys
+
+import capstone
+import unicorn
+from capstone import x86 as cx
+from unicorn import x86_const as ux
+
+from test_core import AF, ALL, CF, NAMES, OF, PF, REGS, SEGS, SF, ROWS, ZF, page_bytes
+from test_decode import make
+import test_core as tc
+import test_l1 as tl
+
+SIM = sys.argv[1]
+REAL = 32768                                    # flag of l1.cpp
+PORTS = 0x1FC000000
+IF, TF, DF, NT, RF, AC = 0x200, 0x100, 0x400, 0x4000, 0x10000, 0x40000
+SYSTEM = 0x247700 | 2                           # the bits of EFLAGS that can change, besides the arithmetic ones. RF: step 7c
+FULL = 0xFFFFFFFF
+SIZE = 0x110000                                 # what real mode can reach
+STACK = set("push pop pusha pushal pushaw popa popal popaw pushf pushfd popf popfd call ret lcall retf enter leave iret iretd".split())
+PROTECTED = set("arpl lar lsl sldt str lldt ltr verr verw".split())     # no opcodes in real mode
+KNOWN = set("""aaa aad aam aas daa das add adc sub sbb and or xor cmp test inc dec not neg shl shr sar rol ror rcl rcr mul imul div idiv
+    bsf bsr bt bts btr btc shld shrd xchg xadd cmpxchg cmpxchg8b lahf sahf cld std cli sti clc stc cmc pushf popf pushfd popfd lea xlatb bound
+    push pop pusha pushal pushaw popa popal popaw leave enter call ret jmp jcxz jecxz loop loope loopne mov movsx movzx lds les lss lfs lgs
+    ljmp lcall retf int3 int int1 into iret iretd in out insb insw insd outsb outsw outsd movsb movsw movsd cmpsb cmpsw cmpsd scasb scasw scasd
+    stosb stosw stosd lodsb lodsw lodsd smsw lmsw clts sgdt sidt lgdt lidt invlpg nop cwd cdq cbw cwde bswap ud2 salc""".split())
+KNOWN |= {p + c for p in ("j", "set", "cmov") for c in "o no b ae e ne be a s ns p np l ge le g".split()} | PROTECTED
+
+
+def port_byte(port, reads):
+    k = reads[port] = reads.get(port, -1) + 1
+    return (port * 167 + k * 59 + (k >> 3) * 13 ^ 0x5A) & 255
+
+
+class Stop(Exception):
+    """Not for this comparison."""
+
+
+class Fault(Exception):
+    def __init__(self, vector):
+        self.vector = vector
+
+
+class Oracle:
+    def __init__(self):
+        self.md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
+        self.md.detail = True
+        self.uc = uc = unicorn.Uc(unicorn.UC_ARCH_X86, unicorn.UC_MODE_16)
+        uc.mem_map(0, SIZE)
+        uc.hook_add(unicorn.UC_HOOK_MEM_WRITE, self.write)
+        uc.hook_add(unicorn.UC_HOOK_MEM_READ, self.read)
+        uc.hook_add(unicorn.UC_HOOK_MEM_UNMAPPED, self.unmapped)
+        uc.hook_add(unicorn.UC_HOOK_INTR, self.interrupt)
+        uc.hook_add(unicorn.UC_HOOK_INSN, self.port_in, None, 1, 0, ux.UC_X86_INS_IN)
+        uc.hook_add(unicorn.UC_HOOK_INSN, self.port_out, None, 1, 0, ux.UC_X86_INS_OUT)
+        self.clean = uc.context_save()
+        self.image = b"".join(page_bytes(p) for p in range(SIZE >> 12))
+
+    # What an instruction does
+    def write(self, uc, kind, a, n, v, x):
+        self.access.append((True, a, n))
+        if a + n <= SIZE:
+            self.undo.append((a, bytes(uc.mem_read(a, n))))
+        self.writes.append((a, (v & (1 << 8 * n) - 1).to_bytes(n, "little")))
+
+    def read(self, uc, kind, a, n, v, x):
+        self.access.append((False, a, n))
+
+    def unmapped(self, uc, kind, a, n, v, x):
+        if kind == unicorn.UC_MEM_FETCH_UNMAPPED:       # behind the instruction
+            self.beyond = True
+            return False
+        self.access.append((kind == unicorn.UC_MEM_WRITE_UNMAPPED, a, n))
+        return False
+
+    def interrupt(self, uc, number, x):
+        self.number = number
+        uc.emu_stop()
+
+    def port_in(self, uc, port, n, x):
+        self.reads_ports = True
+        return sum(port_byte(port + i, self.ports) << 8 * i for i in range(n))
+
+    def port_out(self, uc, port, n, v, x):
+        self.out += [(port + i, v >> 8 * i & 255) for i in range(n)]
+
+    def forget(self):
+        """Unicorn remembers the last exception and would make a double fault of the next one."""
+        system = [(x, self.uc.reg_read(x)) for x in (ux.UC_X86_REG_CR0, ux.UC_X86_REG_CR2, ux.UC_X86_REG_CR3, ux.UC_X86_REG_GDTR, ux.UC_X86_REG_IDTR)]
+        self.uc.context_restore(self.clean)
+        for x, v in system:
+            self.uc.reg_write(x, v)
+
+    def state(self):
+        r = self.uc.reg_read
+        return (r(ux.UC_X86_REG_EIP), [r(x) for x in REGS], r(ux.UC_X86_REG_EFLAGS) & (ALL | SYSTEM), [r(x) for x in SEGS])
+
+    def restore(self, s):
+        w = self.uc.reg_write
+        for x, v in zip(SEGS, s[3]):
+            w(x, v)
+        for x, v in zip(REGS, s[1]):
+            w(x, v)
+        w(ux.UC_X86_REG_EFLAGS, s[2])
+        w(ux.UC_X86_REG_EIP, s[0])
+
+    def limits(self, i, name, s):
+        """Fault, if one of the accesses of the instruction is not within 64 Kbytes from its segment's base. The first one counts."""
+        seg = {cx.X86_REG_ES: 0, cx.X86_REG_CS: 1, cx.X86_REG_SS: 2, cx.X86_REG_DS: 3, cx.X86_REG_FS: 4, cx.X86_REG_GS: 5}
+        ops = []
+        for o in i.operands:
+            if o.type == cx.X86_OP_MEM:
+                default = 2 if o.mem.base in (cx.X86_REG_BP, cx.X86_REG_EBP, cx.X86_REG_ESP) else 3
+                ops.append(seg[o.mem.segment] if o.mem.segment else default)
+        for number, (wr, a, n) in enumerate(self.access):
+            if name in STACK:
+                g = ops[0] if ops and wr == (name == "pop") else 2
+            elif name[:4] in ("movs", "cmps") and len(ops) == 2 and i.opcode[0] in (0xA4, 0xA5, 0xA6, 0xA7):
+                # Source first; Unicorn compares in the other order
+                g = 0 if (wr if name[:4] == "movs" else self.dest(a, s)) else self.override(i)
+            elif name[:4] in ("scas", "stos") or name[:3] == "ins":
+                g = 0
+            elif name in ("xlatb",) or name[:4] in ("lods", "outs"):
+                g = self.override(i)
+            else:
+                g = ops[0]
+            off = (a - (s[3][g] << 4)) & FULL
+            if off + n - 1 > 0xFFFF:
+                raise Fault(12 if g == 2 else 13)
+
+    def dest(self, a, s):
+        di = s[1][7] if self.a32 else s[1][7] & 0xFFFF
+        return a == (s[3][0] << 4) + di & FULL
+
+    @staticmethod
+    def override(i):
+        return {0x26: 0, 0x2E: 1, 0x36: 2, 0x3E: 3, 0x64: 4, 0x65: 5}.get(i.prefix[1], 3)
+
+    def decode(self, s):
+        cs = s[3][1] << 4
+        room = 0x10000 - s[0]
+        if room <= 0:
+            raise Fault(13)
+        code = bytes(self.uc.mem_read(cs + s[0], 15))
+        i = next(self.md.disasm(code, s[0]), None)
+        if i is None or not re.fullmatch(rb"(?s)(?!.*([\x26\x2e\x36\x3e\x64\x65].*){2})(\x66|\x67|\xf0|\xf2|\xf3|[\x26\x2e\x36\x3e\x64\x65]){0,4}", self.prefixes(code)) or \
+                len(set(self.prefixes(code))) != len(self.prefixes(code)):
+            raise Stop
+        name = i.mnemonic.split()[-1]
+        rep = [x for x in self.prefixes(code) if x in (0xF2, 0xF3)]
+        string = i.opcode[0] in (0x6C, 0x6D, 0x6E, 0x6F, 0xA4, 0xA5, 0xA6, 0xA7, 0xAA, 0xAB, 0xAC, 0xAD, 0xAE, 0xAF) and i.opcode[0] != 0x0F
+        if name not in KNOWN or (rep and not string) or (0xF0 in self.prefixes(code) and rep):
+            raise Stop
+        if i.size > room:
+            raise Fault(13)
+        return i, name, rep and string
+
+    @staticmethod
+    def prefixes(code):
+        return re.match(rb"[\x26\x2e\x36\x3e\x64-\x67\xf0\xf2\xf3]*", code).group(0)
+
+    def one(self, i, name, s):
+        """The instruction, or one element of a string, by Unicorn."""
+        self.access, self.undo, self.writes, self.number, self.reads_ports = [], [], [], None, False
+        error, self.beyond = None, False
+        if name in ("int", "int3", "int1", "into"):     # Unicorn takes INT 6 for an undefined opcode
+            if name != "into" or s[2] & OF:
+                self.number = i.operands[0].imm & 255 if name == "int" else {"int3": 3, "int1": 1}.get(name, 4)
+                return s
+            return s[0] + i.size & 0xFFFF, *s[1:]
+        try:
+            self.uc.emu_start((s[3][1] << 4) + s[0], FULL, count=1)
+        except unicorn.UcError as e:
+            error = e
+        self.a32 = i.addr_size == 4
+        self.limits(i, name, s)
+        if error is not None and not self.beyond:
+            if error.errno == unicorn.UC_ERR_INSN_INVALID:
+                raise Fault(6)
+            raise AssertionError("%s: %s %s" % (error, i.mnemonic, i.op_str))
+        if name[:3] == "ins":                       # first a 0, to find page faults
+            del self.writes[:-1]
+        if name == "retf" and self.number is None:  # with a hook for reads its EIP is wrong
+            self.uc.reg_write(ux.UC_X86_REG_EIP, int.from_bytes(self.uc.mem_read(self.access[0][1], self.access[0][2]), "little"))
+        return self.state()
+
+    def deliver(self, vector, s, eip):
+        """Real mode: APM vol. 2, 8.6. Raises Fault without a change. Returns the state at the handler."""
+        base, limit = self.uc.reg_read(ux.UC_X86_REG_IDTR)[1:3]
+        if 4 * vector + 3 > limit:
+            raise Fault(13)
+        v = bytes(self.uc.mem_read(base + 4 * vector, 4))
+        sp, ss = s[1][4] & 0xFFFF, s[3][2] << 4
+        pushes = [(sp - 2 * k - 2 & 0xFFFF, w) for k, w in enumerate((s[2] & 0xFFFF, s[3][1], eip & 0xFFFF))]
+        if any(a == 0xFFFF for a, w in pushes):
+            raise Fault(12)
+        for a, w in pushes:
+            self.uc.mem_write(ss + a, w.to_bytes(2, "little"))
+            self.log.append((len(self.states), ss + a, w.to_bytes(2, "little")))
+        regs = list(s[1])
+        regs[4] = regs[4] & 0xFFFF0000 | sp - 6 & 0xFFFF
+        sels = list(s[3])
+        sels[1] = int.from_bytes(v[2:], "little")
+        s = (int.from_bytes(v[:2], "little"), regs, s[2] & ~(IF | TF | AC | RF), sels)
+        self.restore(s)
+        return s
+
+    def shifted(self, i, name, before, after):
+        """O after a shift by more than 1 follows the rule for 1. A is 0."""
+        o, count = i.operands[0], i.operands[-1]
+        n = 8 * o.size
+        c = (count.imm if count.type == cx.X86_OP_IMM else before[1][1]) & 31 if len(i.operands) > 1 else 1
+        if c == 0:
+            return after
+        r = int.from_bytes(self.writes[-1][1], "little") if o.type == cx.X86_OP_MEM else self.register(i, o, after)
+        high, next_, carry = r >> n - 1 & 1, r >> n - 2 & 1, after[2] & CF
+        old = int.from_bytes(self.undo[0][1], "little") if o.type == cx.X86_OP_MEM else self.register(i, o, before)
+        of = {"rol": high ^ carry, "rcl": high ^ carry, "shl": high ^ carry, "shld": high ^ carry, "sar": 0, "shr": old >> n - 1 & 1}.get(name, high ^ next_)
+        f = after[2] & ~OF | of * OF
+        if name[0] == "s":
+            f &= ~AF
+        self.uc.reg_write(ux.UC_X86_REG_EFLAGS, f)
+        return after[0], after[1], f, after[3]
+
+    @staticmethod
+    def register(i, o, s):
+        name = i.reg_name(o.reg)
+        if o.size == 1:
+            return s[1]["acdb".index(name[0])] >> 8 * (name[1] == "h") & 255
+        return s[1][NAMES.index(name[-2:])] & (1 << 8 * o.size) - 1
+
+    def exception(self, vector, s):
+        """Starts the handler; a fault on the way counts as in APM table 8-3. None: shutdown."""
+        serious = lambda v: v == 0 or 10 <= v <= 13
+        self.traps.append((vector, s[0]))
+        while True:
+            try:
+                return self.deliver(vector, s, s[0])
+            except Fault as f:
+                self.traps.append((f.vector, s[0]))
+                if vector == 8:
+                    return None
+                vector = 8 if serious(vector) and serious(f.vector) else f.vector
+
+    def run(self, p, limit):
+        """States after 0, 1, 2 ... instructions."""
+        uc = self.uc
+        uc.mem_write(0, self.image)
+        for a, b in p.memory:
+            uc.mem_write(a, b)
+        uc.ctl_flush_tb()
+        uc.context_restore(self.clean)
+        uc.reg_write(ux.UC_X86_REG_GDTR, (0, 0, 0xFFFF, 0))
+        uc.reg_write(ux.UC_X86_REG_IDTR, (0, 0, 0xFFFF, 0))
+        uc.reg_write(ux.UC_X86_REG_CR0, 0x10)
+        now = (p.eip, [0] * 8, 2, list(p.sels))
+        self.restore(now)
+        self.ports, self.out, self.log, self.traps, self.elements, self.shutdown = {}, [], [], [], {}, False
+        self.states, self.outs, self.names = [now], [0], []         # names: what ran, with the state in front of it
+        steps = 0
+        while len(self.states) <= limit and steps < 4000:
+            self.undo, self.reads_ports, name = [], False, "?"
+            outs = len(self.out)
+            steps += 1
+            before = now
+            try:
+                i, name, rep = self.decode(now)
+                self.names.append((len(self.states) - 1, now[0], "%s %s" % (i.mnemonic, i.op_str)))
+                if name in PROTECTED or name == "ud2":
+                    raise Fault(6)
+                if name == "enter" and i.operands[1].imm & 31 and 0x66 in self.prefixes(i.bytes) and now[1][4] >> 16:
+                    break                                           # ASSUMPTION A76: Unicorn is not consistent
+                while True:
+                    steps += 1
+                    before, outs = now, len(self.out)
+                    after = self.one(i, name, before)
+                    if self.number is not None and name in ("int", "int3", "int1", "into"):
+                        after = self.deliver(self.number, before, before[0] + i.size)
+                    elif self.number is not None:
+                        raise Fault(self.number)
+                    else:
+                        after = self.defined(i, name, before, after)
+                    if after[0] > 0xFFFF and after[0] != before[0] + i.size:        # the branch itself faults
+                        raise Fault(13)
+                    self.log += [(len(self.states), a, b) for a, b in self.writes]
+                    now = after
+                    if not rep or now[0] != before[0] or now[1][1] == before[1][1] or steps > 4000:
+                        break
+                    self.elements.setdefault(len(self.states) - 1, []).append((now[1], now[2] & ALL))
+                if now[2] & TF:                                     # step 7c
+                    self.log = [x for x in self.log if x[0] < len(self.states)]
+                    break
+            except Stop:
+                break
+            except Fault as f:
+                if self.reads_ports or (name in ("enter", "pusha", "pushal", "pushaw") and self.undo):
+                    break                                           # INS; ASSUMPTION A67: it may leave words below the stack
+                for a, b in reversed(self.undo):
+                    uc.mem_write(a, b)
+                del self.out[outs:]
+                self.forget()
+                self.restore(before)
+                now = self.exception(f.vector, before)
+                if now is None:
+                    self.shutdown = True
+                    break
+                continue
+            self.states.append(now)
+            self.outs.append(len(self.out))
+        return self.states
+
+    def defined(self, i, name, before, after):
+        """Flags that the architecture leaves undefined: as the specification has them (A26, A73)."""
+        if name in ("bsf", "bsr"):
+            keep = ALL & ~ZF
+        elif name in ("bt", "bts", "btr", "btc"):
+            keep = ALL & ~CF
+        elif name in ("div", "idiv"):
+            keep = ALL
+        elif name in ("aaa", "aas", "daa", "das", "aam", "aad"):    # S, Z and P of the result; the rest 0, or C and A as defined
+            ax, old = after[1][0] & 0xFFFF, before[1][0] & 0xFFFF
+            r, n, f = (ax, 16, after[2] & (CF | AF)) if name in ("aaa", "aas") else (ax & 255, 8, after[2] & (CF | AF))
+            if name == "aam":
+                f = 0
+            elif name == "aad":                                     # the flags of the addition
+                x, y = old & 255, (old >> 8) * (i.operands[0].imm & 255 if i.operands else 10) & 255
+                f = CF * (x + y > 255) | AF * ((x ^ y ^ r) >> 4 & 1) | OF * (((x ^ r) & (y ^ r)) >> 7)
+            f |= SF * (r >> n - 1) | ZF * (r == 0) | PF * (bin(r & 255).count("1") % 2 == 0)
+            after = (after[0], after[1], after[2] & ~ALL | f, after[3])
+            self.uc.reg_write(ux.UC_X86_REG_EFLAGS, after[2])
+            return after
+        elif name in ("rol", "ror", "rcl", "rcr", "shl", "shr", "sar", "shld", "shrd"):
+            return self.shifted(i, name, before, after)
+        else:
+            return after
+        after = (after[0], after[1], after[2] & ~keep | before[2] & keep, after[3])
+        self.uc.reg_write(ux.UC_X86_REG_EFLAGS, after[2])
+        return after
+
+
+# ---------------------------------------------------------------- programs
+
+INTEGER = [r for r in ROWS if r[0][:2] not in ("9B", "D8", "D9", "DA", "DB", "DC", "DD", "DE", "DF") and "mm" not in r[5].lower().split("mem")[0] and
+           not re.match(r"J\w+ |CALL|RET|JMP|LOOP|HLT|INT|IRET|CPUID|INVD|WBINVD|RD|WR|SYS|RSM|MOVNT|MASKMOV|P[A-OQ-T]|PUNPCK|PXOR|SFENCE|FEMMS|EMMS|PREFETCH|"
+                    r"LGDT|LIDT|LMSW|MOV \S*CR|MOV \S*DR|MOV CR|MOV DR|INVLPG|POPF|CLTS|CMOV|IN |INS|OUT|SMSW|S[GI]DT", r[5]) and "CR0" not in r[5] and "DR" not in r[5]]
+VECTOR = [r for r in INTEGER if r[2] == "vector"]
+STRINGS = {0xA4: "movs", 0xA6: "cmps", 0xAA: "stos", 0xAC: "lods", 0xAE: "scas"}
+
+
+class Builder:
+    """Pieces of a program: bytes, or (kind, number of a unit) for an address that is known later."""
+    def __init__(self, rng, part):
+        self.rng, self.part = rng, part
+        self.old = tc.Builder(rng, 0)
+
+    def label(self, near=6):
+        rng = self.rng
+        n = self.at + rng.randrange(1, near) if rng.random() < 0.85 else rng.randrange(max(0, self.at - 8), self.at + 1)
+        return min(n, self.units)
+
+    def insn(self, row):
+        """With prefixes, the address mostly near a register."""
+        rng = self.rng
+        p = (b"\x66" if rng.random() < 0.35 else b"") + (b"\x67" if rng.random() < 0.15 else b"")
+        if rng.random() < 0.1:
+            p += bytes([rng.choice([0x26, 0x2E, 0x36, 0x3E, 0x64, 0x65])])
+        m = None
+        if row[1][:2] == "mm" and rng.random() < 0.8:
+            reg = rng.randrange(8) if row[1][3:6] == "xxx" else int(row[1][3:6], 2)
+            m = 0x40 | reg << 3 | rng.choice([0, 1, 2, 3, 4, 5, 6, 7])
+        return make(rng, row, 0x66 in p, 0x67 in p, p, m)[0]
+
+    def reload(self):
+        rng = self.rng
+        r = rng.randrange(8)
+        v = rng.choice([rng.choice(self.near) + rng.randrange(-32, 32), rng.getrandbits(16), rng.randrange(20), 0xFFFF - rng.randrange(8)]) & 0xFFFF
+        if r == 4 and rng.random() < 0.9:
+            v = rng.randrange(0x100, 0xFF00) & ~1
+        if rng.random() < 0.4:                          # 32 bits, seldom with an upper half
+            return b"\x66" + bytes([0xB8 + r]) + (v | (rng.getrandbits(16) << 16 if rng.random() < 0.1 else 0)).to_bytes(4, "little")
+        return bytes([0xB8 + r]) + v.to_bytes(2, "little")
+
+    def string(self):
+        rng = self.rng
+        op = rng.choice([0xA4, 0xA4, 0xA4, 0xA6, 0xAA, 0xAC, 0xAE]) | rng.choice([0, 1, 1])
+        out = b""
+        if rng.random() < 0.5:
+            out += rng.choice([b"\xfc", b"\xfc", b"\xfd"])
+        if rng.random() < 0.7:                          # near each other, or at an end of the segment
+            a = rng.choice([rng.choice(self.near), rng.randrange(0xFFC0, 0x10000), rng.randrange(0x40)])
+            out += bytes([0xBE]) + a.to_bytes(2, "little") + bytes([0xBF]) + (a + rng.choice([rng.randrange(-16, 17), rng.randrange(-300, 300)]) & 0xFFFF).to_bytes(2, "little")
+        p = b"\x66" * (rng.random() < 0.3) + b"\x67" * (rng.random() < 0.1)
+        if rng.random() < 0.15:
+            p += bytes([rng.choice([0x26, 0x2E, 0x36, 0x3E, 0x64, 0x65])])
+        if rng.random() < 0.75:
+            n = rng.choice([0, 1, 2, 3, 4, 5, 6, 7, 9, 16, 33])
+            out += (b"\x66\xb9" + n.to_bytes(4, "little")) if 0x67 in p else b"\xb9" + n.to_bytes(2, "little")
+            p += bytes([rng.choice([0xF2, 0xF3])] if op & 0xFE in (0xA6, 0xAE) else [0xF3])
+        return out + p + bytes([op])
+
+    def port(self):
+        rng = self.rng
+        k = rng.random()
+        p = b"\x66" * (rng.random() < 0.35)
+        if k < 0.3:
+            return p + bytes([rng.choice([0xE4, 0xE5, 0xE6, 0xE7]), rng.randrange(256)])
+        out = b"\xba" + rng.choice([rng.getrandbits(16), rng.randrange(0x400), 0xFFF0 + rng.randrange(12)]).to_bytes(2, "little")
+        if k < 0.6:
+            return out + p + bytes([rng.choice([0xEC, 0xED, 0xEE, 0xEF])])
+        op = rng.choice([0x6C, 0x6D, 0x6E, 0x6F])
+        if rng.random() < 0.6:
+            out += b"\xb9" + rng.randrange(7).to_bytes(2, "little")
+            p += b"\xf3"
+        return out + p + bytes([op])
+
+    def transfer(self):
+        """CALL, RET, JMP, LOOP, INT, IRET with a target in the program."""
+        rng = self.rng
+        k, t = rng.randrange(16), self.label()
+        big = rng.random() < 0.25
+        o = b"\x66" if big else b""
+        near = ("abs32" if big else "abs16", t)
+        if k == 0:
+            return [o + b"\xe8", ("rel32" if big else "rel16", t)]
+        if k == 1:
+            return [o + bytes([rng.choice([0xE0, 0xE1, 0xE2, 0xE3])]), ("rel8", t)]
+        if k == 2:
+            return [b"\xb9" + rng.choice([0, 1, 2, 3]).to_bytes(2, "little") + o + bytes([rng.choice([0xE0, 0xE1, 0xE2, 0xE3])]), ("rel8", t)]
+        if k in (3, 4):
+            return [o + b"\x68", near, o + (b"\xc3" if k == 3 else b"\xc2" + rng.choice([0, 2, 4, 6]).to_bytes(2, "little"))]
+        if k == 5:
+            return [o + b"\xe8", ("rel32" if big else "rel16", self.at + 1)]       # CALL to the next instruction
+        if k == 6:
+            r = rng.choice([0, 1, 2, 3, 5, 6, 7])
+            return [o + bytes([0xB8 + r]), near, o + bytes([0xFF, rng.choice([0xD0, 0xE0]) + r])]
+        if k == 7:
+            return [o + rng.choice([b"\x9a", b"\xea"]), near, ("sel", t)]
+        if k in (8, 9):                                 # PUSH selector, offset; RETF
+            return [o + b"\x68", ("sel32" if big else "sel", t), o + b"\x68", near, o + (b"\xcb" if k == 8 else b"\xca" + rng.choice([0, 2, 6]).to_bytes(2, "little"))]
+        if k in (10, 11):                               # flags without T
+            f = rng.getrandbits(32) & ~TF & (0xFFFFFFFF if big else 0xFFFF) & ~0x3A0000
+            return [o + b"\x68" + f.to_bytes(4 if big else 2, "little"), o + b"\x68", ("sel32" if big else "sel", t), o + b"\x68", near, o + b"\xcf"]
+        if k == 12:                                     # through memory
+            a = rng.randrange(0x100, 0xFF00)
+            m = rng.choice([0x16, 0x26])
+            return [b"\xc7\x06" + a.to_bytes(2, "little"), ("abs16", t), bytes([0xFF, m]) + a.to_bytes(2, "little")]
+        if k == 13:
+            a = rng.randrange(0x100, 0xFF00)
+            return [b"\xc7\x06" + a.to_bytes(2, "little"), ("abs16", t), b"\xc7\x06" + (a + 2).to_bytes(2, "little"), ("sel", t),
+                    bytes([0xFF, rng.choice([0x1E, 0x2E])]) + a.to_bytes(2, "little")]
+        return [rng.choice([b"\xcc", b"\xf1", b"\xce", b"\x70\x01\xce", b"\xcd" + bytes([rng.randrange(256)])])]
+
+    def fault(self):
+        """What raises an exception, always or often."""
+        rng = self.rng
+        k = rng.randrange(12)
+        o = b"\x66" * (rng.random() < 0.3)
+        end = 0xFFFF - rng.randrange(1)
+        if k == 0:
+            return b"\x31\xc9" + o + bytes([rng.choice([0xF6, 0xF7]), rng.choice([0xF1, 0xF9])])       # division by 0
+        if k == 1:
+            return o + bytes([rng.choice([0xF6, 0xF7]), 0xF0 | rng.randrange(16)])
+        if k == 2:                                      # the last byte of a segment
+            return o + bytes([rng.choice([0x8B, 0x89, 0x01, 0x03, 0x87, 0xFF]), rng.choice([0x06, 0x0E, 0x16]) & 0x0F]) + end.to_bytes(2, "little")
+        if k == 3:                                      # [BP] beyond the end
+            return b"\xbd\xff\xff" + o + bytes([rng.choice([0x8B, 0x89, 0x31]), 0x46 | rng.randrange(8) << 3, 0])
+        if k == 4:
+            return b"\xbc" + rng.choice([1, 3, 5, 0xFFFF]).to_bytes(2, "little") + o + rng.choice([b"\x50", b"\x58", b"\x9c", b"\x60", b"\x61", b"\xcc", b"\x0e", b"\xc3",
+                                                                                          b"\xe8\x00\x00", b"\xc8\x04\x00\x00", b"\xcb", b"\xcf", b"\x1f"])
+        if k == 5:
+            return rng.choice([b"\x0f\x0b", b"\x63\xc0", b"\x0f\x00\xc0", b"\x0f\x02\xc1", b"\x8e\xc8", b"\x8c\xf0", b"\xc5\xc0", b"\x8d\xc0", b"\x62\xc1", b"\x0f\xc7\xc8",
+                               b"\x0f\x20\xc8", b"\xff\xd8", b"\xfe\xd0", b"\xff\xe8", b"\x0f\x01\xd0", b"\x0f\x01\xf8", b"\xc6\xc8\x00", b"\x8f\xc8", b"\x0f\xba\xc0\x00"])
+        if k == 6:                                      # a large address
+            return b"\x66" + bytes([0xB8 + 3]) + rng.choice([0x10000, 0xFFFF, 0xFFFFFFFF, 0x80000000]).to_bytes(4, "little") + o + b"\x67" + bytes([rng.choice([0x8B, 0x89, 0x11]), 0x03])
+        if k == 7:                                      # BOUND
+            a = rng.randrange(0x100, 0xFF00)
+            r = rng.randrange(4)
+            return b"\xc7\x06" + a.to_bytes(2, "little") + rng.randrange(-9, 3).to_bytes(2, "little", signed=True) + b"\xc7\x06" + (a + 2).to_bytes(2, "little") + \
+                rng.randrange(-2, 9).to_bytes(2, "little", signed=True) + bytes([0xB8 + r]) + rng.randrange(-9, 9).to_bytes(2, "little", signed=True) + bytes([0x62, 6 | r << 3]) + a.to_bytes(2, "little")
+        if k == 8:                                      # strings over the end
+            up = rng.random() < 0.7
+            n = rng.randrange(1, 20)
+            a, b = [(0xFFFF - rng.randrange(24)) if up else rng.randrange(24) for _ in range(2)]
+            if rng.random() < 0.5:
+                b = rng.choice(self.near) & 0xFFFF
+            if rng.random() < 0.3:
+                a, b = b, a
+            return (b"\xfc" if up else b"\xfd") + b"\xbe" + a.to_bytes(2, "little") + b"\xbf" + b.to_bytes(2, "little") + b"\xb9" + n.to_bytes(2, "little") + \
+                rng.choice([b"", b"", b"\x36"]) + o + bytes([rng.choice([0xF3, 0xF3, 0xF2])]) + bytes([rng.choice([0xA4, 0xA5, 0xA5, 0xA6, 0xA7, 0xAA, 0xAB, 0xAE, 0xAF])])
+        if k == 9:
+            return bytes([0xCD, rng.choice([0, 5, 6, 8, 12, 13, 14])])
+        if k == 10:                                     # LOCK where it is not allowed
+            return rng.choice([b"\xf0\x01\xc0", b"\xf0\x90", b"\xf0\x8b\x07", b"\xf0\x87\xc1"])
+        return b"\x31\xc0" + bytes([rng.choice([0xD4, 0xD5]), 0])                                      # AAM, AAD with 0
+
+    def segment(self):
+        rng = self.rng
+        s = rng.choice([0, 0, 2, 3, 3, 4, 5])
+        v = rng.choice(self.pool)
+        k = rng.random()
+        r = rng.choice([0, 1, 2, 3, 6, 7])
+        if k < 0.5:
+            return bytes([0xB8 + r]) + v.to_bytes(2, "little") + bytes([0x8E, 0xC0 | s << 3 | r])
+        a = rng.randrange(0x100, 0xFF00)
+        if k < 0.75:
+            return b"\x68" + v.to_bytes(2, "little") + {0: b"\x07", 2: b"\x17", 3: b"\x1f", 4: b"\x0f\xa1", 5: b"\x0f\xa9"}[s]
+        return b"\xc7\x06" + (a + 2).to_bytes(2, "little") + v.to_bytes(2, "little") + {0: b"\xc4", 2: b"\x0f\xb2", 3: b"\xc5", 4: b"\x0f\xb4", 5: b"\x0f\xb5"}[s] + \
+            bytes([6 | r << 3]) + a.to_bytes(2, "little")
+
+    def system(self):
+        rng = self.rng
+        r = rng.choice([0, 1, 2, 3, 5, 6, 7])
+        k = rng.randrange(9)
+        a = rng.randrange(0x100, 0xFF00).to_bytes(2, "little")
+        if k == 0:
+            return b"\x66\x68" + (rng.getrandbits(32) & 0x244CD7).to_bytes(4, "little") + b"\x66\x9d"
+        if k == 1:
+            return b"\x68" + (rng.getrandbits(16) & ~TF).to_bytes(2, "little") + b"\x9d"
+        if k == 2:
+            return b"\x0f\x20" + bytes([0xC0 | rng.choice([0, 2, 3]) << 3 | r])
+        if k == 3:                                      # MOV CR2, CR3 and back
+            n = rng.choice([2, 3])
+            return b"\x0f\x22" + bytes([0xC0 | n << 3 | r]) + b"\x0f\x20" + bytes([0xC0 | n << 3 | rng.choice([0, 1, 2])])
+        if k == 4:                                      # LMSW with MP, EM, TS
+            return bytes([0xB8 + r]) + (rng.randrange(8) << 1).to_bytes(2, "little") + b"\x0f\x01" + bytes([0xF0 | r]) + b"\x0f\x01" + bytes([0xE0 | rng.choice([0, 1])]) + b"\x0f\x06"
+        if k == 5:
+            return b"\x0f\x01" + bytes([rng.choice([0x06, 0x0E])]) + a                                  # SGDT, SIDT
+        if k == 6:
+            return b"\x0f\x01" + bytes([rng.choice([0xE0 | r, 0x3E, 0x26])]) + a if rng.random() < 0 else b"\x0f\x01\x3e" + a       # INVLPG
+        if k == 7:                                      # LGDT, SGDT
+            return b"\x0f\x01\x16" + a + b"\x0f\x01\x06" + a
+        return rng.choice([b"\xfa", b"\xfb", b"\xfc", b"\xfd", b"\x9c", b"\x9f", b"\x9e"])
+
+    def unit(self):
+        rng = self.rng
+        w = {"mixed": (30, 12, 25, 6, 3, 10, 3, 4, 3), "vector": (8, 14, 70, 2, 0, 4, 1, 2, 1), "strings": (8, 6, 6, 60, 0, 3, 3, 6, 1),
+             "faults": (10, 10, 15, 5, 1, 8, 30, 5, 2), "ports": (10, 8, 8, 6, 50, 3, 1, 3, 1)}[self.part]
+        k = rng.choices(range(9), w)[0]
+        if k == 0:
+            while True:
+                u = self.old.unit()
+                if isinstance(u, bytes):
+                    return u
+        if k == 2:
+            row = rng.choice(VECTOR)
+            b = self.insn(row)
+            if (b[0] == 0xF0) or "mem" not in row[5] or rng.random() > 0.1 or not re.match(r"XADD|CMPXCHG|XCHG|BT[SRC]", row[5]):
+                return b
+            return b"\xf0" + b
+        if k == 5 and rng.random() < 0.3:               # a branch that can be predicted
+            return [bytes([0x70 + rng.randrange(16)]), ("rel8", self.label())]
+        return [None, self.reload, None, self.string, self.port, self.transfer, self.fault, self.segment, self.system][k]()
+
+
+WIDTH = {"rel8": 1, "rel16": 2, "rel32": 4, "abs16": 2, "abs32": 4, "sel": 2, "sel32": 4}
+
+
+def program(rng, part):
+    b = Builder(rng, part)
+    # Selectors: areas of 64 Kbytes without overlap, some of them more than once, and any others
+    slots = [0x1000 + 0x1011 * i + rng.randrange(0x10) for i in range(13)]
+    rng.shuffle(slots)
+    cs = slots[0]
+    b.pool = slots[1:4] + [rng.randrange(0x1000, 0xE000)]
+    sels = [rng.choice(b.pool), cs, rng.choice(b.pool), rng.choice(b.pool), rng.choice(b.pool), rng.choice(b.pool)]
+    b.near = [rng.randrange(0x40, 0xFFC0) for _ in range(2)]
+    b.units = rng.randrange(20, 90)
+    start = b"".join(bytes([0xB8 + r]) + ((rng.randrange(0x200, 0xFF00) & ~1) if r == 4 else rng.choice(b.near) + rng.randrange(-32, 32)).to_bytes(2, "little")
+                     for r in rng.sample(range(8), 8))
+    units = [[start]]
+    # Handlers that go on with the program, and handlers that return
+    for h in range(8):
+        b.at = b.units
+        if h < 4:
+            body = [b"\xb8" + sels[2].to_bytes(2, "little") + b"\x8e\xd0\xbc" + (rng.randrange(0x200, 0xFF00) & ~1).to_bytes(2, "little")] if rng.random() < 0.9 else [b""]
+            t = rng.randrange(1, b.units + 1)
+            body += [b"\x50" * rng.randrange(3), b"\xea", ("abs16", t), ("sel", t)]
+        else:
+            body = [rng.choice([b"", b"\x40", b"\x50\x58", b"\xb8\x34\x12", b"\x55\x89\xe5\x8b\x46\x02\x5d", b"\xfb\xfc"]), b"\xcf"]
+        units.append(body)
+    handlers, units = units[1:], units[:1]
+    for b.at in range(1, b.units + 1):
+        u = b.unit()
+        units.append(u if isinstance(u, list) else [u])
+    units[-1].append(b"\x0f\x0b")
+    units += handlers
+    size = lambda x: len(x) if isinstance(x, bytes) else WIDTH[x[0]]
+    at = [0]
+    for u in units:
+        at.append(at[-1] + sum(map(size, u)))
+    eip = rng.randrange(0x40, 0xFFF0 - at[-1]) if rng.random() < 0.96 or part == "ports" else 0x10000 - rng.randrange(20, at[-1])
+    p = tl.Program(1 & 0 | REAL | rng.choice([0, 0, tl.SLOW]) | (tl.CALM if rng.random() < 0.7 else 0) | rng.choice([0, 1, 2, 3]) << 8, eip, rng.randrange(1 << 30))
+    code = b""
+    for u in units:
+        for x in u:
+            if isinstance(x, bytes):
+                code += x
+                continue
+            kind, t = x
+            n = WIDTH[kind]
+            goal = at[t]
+            if kind.startswith("rel"):
+                end = len(code) + n
+                off = goal - end
+                if not -1 << 8 * n - 1 <= off < 1 << 8 * n - 1:
+                    off, goal = 0, end
+                if rng.random() < 0.5:
+                    p.pred[(cs << 4) + eip + end - 1] = eip + goal & 0xFFFF
+                code += off.to_bytes(n, "little", signed=True)
+            elif kind.startswith("abs"):
+                code += (eip + goal & 0xFFFF).to_bytes(n, "little")
+            else:
+                code += cs.to_bytes(n, "little")
+    if rng.random() < 0.3:                              # any prediction behind any instruction
+        for _ in range(6):
+            p.pred[(cs << 4) + eip + rng.randrange(len(code))] = eip + at[rng.randrange(len(units))] & 0xFFFF
+    p.sels, p.bases = sels, [s << 4 for s in sels]
+    vectors = [rng.randrange(4) if v in (0, 5, 6, 7, 8, 12, 13) else rng.randrange(4, 8) if rng.random() < 0.9 else rng.randrange(8) for v in range(256)]
+    where = [eip + at[b.units + 1 + h] & 0xFFFF for h in range(8)]
+    p.memory = [(0, b"".join(where[h].to_bytes(2, "little") + cs.to_bytes(2, "little") for h in vectors)), ((cs << 4) + eip, code)]
+    return p
+
+
+# ---------------------------------------------------------------- comparison
+
+def codes():
+    """exc_t to vector."""
+    import pathlib
+    text = (pathlib.Path(__file__).resolve().parent.parent / "src/k7_pkg.sv").read_text()
+    names = re.findall(r"X_\w+", re.sub(r"//.*", "", re.search(r"typedef enum logic \[3:0\] \{([^}]*)\} exc_t", text).group(1)))
+    v = {"X_UD": 6, "X_NM": 7, "X_LONG": 13, "X_LIMIT": 13, "X_PAGE": 14, "X_DPAGE": 14, "X_GP": 13, "X_SS": 12, "X_DE": 0, "X_BR": 5}
+    return {i: v[n] for i, n in enumerate(names) if n in v}
+
+
+def compare(p, o, r):
+    """Raises AssertionError. o: copy of what the oracle found; r: what the simulator printed."""
+    table = codes()
+    ids = lambda n: "\n" + "\n".join("%5d %04x:%04x %-28s %s f %x" % (k, o.states[k][3][1], e, t, " ".join("%x" % v for v in o.states[k][1]), o.states[k][2])
+                                    for k, e, t in o.names if n - 8 <= k <= n + 1)
+    assert r.error is None, "%s%s" % (r.error, ids(r.states[-1][0] if r.states else 0))
+    last, part, end = 0, 0, False
+    lines = iter([x for x in r.lines if x[0] in "RSr"])
+    for x in lines:
+        if x[0] == "r":
+            have = (list(x[1:9]), tc.flags_of(x[9]))
+            assert last >= len(o.states) - 1 or have in o.elements.get(last, []), "state between two elements %s, not in %s%s" % (
+                have, o.elements.get(last), ids(last + 1))
+            part += 1
+            continue
+        s = next(lines)
+        assert s[0] == "S"
+        n, eip, regs = x[1], x[2], list(x[3:11])
+        if n >= len(o.states):
+            end = True
+            break
+        flags = tc.flags_of(x[11]) | s[7] & ~RF | (DF if s[8] == FULL else 0)
+        want = o.states[n]
+        assert s[8] in (1, FULL) and (s[7] >> 10 & 1) == (s[8] == FULL), "DF" + ids(n)
+        assert (eip, regs, list(s[1:7])) == (want[0], want[1], want[3]), "after %d instructions: %x %s %s\nexpected %x %s %s%s" % (
+            n, eip, ["%x" % v for v in regs], ["%x" % v for v in s[1:7]], want[0], ["%x" % v for v in want[1]], ["%x" % v for v in want[3]], ids(n))
+        assert flags == want[2], "after %d instructions: flags %x, expected %x%s" % (n, flags, want[2], ids(n))
+        last = n
+    traps = [(table[e], a) for e, a, *_ in r.traps]
+    done = len(o.states) - 1
+    k = min(len(traps), len(o.traps))
+    assert traps[:k] == o.traps[:k] and (k == len(o.traps) or last < done or not o.shutdown), "exceptions %s, expected %s%s" % (traps, o.traps, ids(last + 1))
+    assert end or last >= min(p.count, done), "only %d of %d instructions, exceptions %s, expected %s%s" % (last, done, traps, o.traps, ids(last + 1))
+    if o.shutdown and p.count > done:
+        assert any(x[0] == "Z" for x in r.lines), "no shutdown" + ids(last)
+    # Writes: for each byte the values in their order
+    want, need = {}, {}
+    for n, a, b in o.log:
+        for i, v in enumerate(b):
+            want.setdefault(a + i, []).append(v)
+            if n <= last:
+                need[a + i] = len(want[a + i])
+    have, outs = {}, []
+    for a, be, d, *_ in r.writes:
+        if a >> 17 == PORTS >> 17:
+            continue
+        for i in range(8):
+            if be >> i & 1:
+                have.setdefault(a + i, []).append(d >> 8 * i & 255)
+    for a, n in need.items():
+        x = have.get(a, [])
+        k = min(len(x), len(want[a]))
+        assert len(x) >= n and x[:k] == want[a][:k], "byte %x: written %s, expected %s (%d)%s" % (a, x, want[a], n, ids(last))
+    if done > last + 90 or o.shutdown:
+        for a, x in have.items():
+            assert x == want.get(a, [])[:len(x)], "byte %x: written %s, expected %s%s" % (a, x, want.get(a), ids(last))
+    for kind, a, be, *d in (x for x in r.lines if x[0] == "u"):
+        if a >> 17 == PORTS >> 17:
+            outs += [(a + i & 0x1FFFF, d[0] >> 8 * i & 255) for i in range(8) if be >> i & 1]
+    k = min(len(outs), len(o.out))
+    assert k >= o.outs[last] and outs[:k] == o.out[:k], "ports %s, expected %s%s" % (outs, o.out, ids(last))
+    return last, len(traps), part
+
+
+class Found:
+    pass
+
+
+def simulate(programs):
+    p = subprocess.run([SIM], input="".join(p.text() for p in programs), capture_output=True, text=True)
+    out, r = [], tl.Run()
+    r.lines = []
+    for line in p.stdout.splitlines():
+        kind, *w = line.split()
+        if kind == "!":
+            r.error = r.error or line
+            continue
+        w = tuple(int(x) if x.lstrip("-").isdigit() else x for x in w)
+        if kind == ".":
+            r.clocks, r.seen = w[0], w[1]
+            out.append(r)
+            r = tl.Run()
+            r.lines = []
+        else:
+            r.lines.append((kind,) + w)
+            if kind == "E":
+                r.traps.append(w)
+            elif kind == "W":
+                r.writes.append(w)
+    assert p.returncode == 0 and len(out) == len(programs), "simulator stopped in program %d: %s" % (len(out), p.stderr[-300:])
+    return out
+
+
+def programs(rng, part, count):
+    oracle = Oracle()
+    while count:
+        p = program(rng, part)
+        states = oracle.run(p, 400)
+        if len(states) < 25:
+            continue
+        n = len(states) - 1
+        p.count = 100000 if oracle.shutdown else n - 100 if n > 200 else n
+        o = Found()
+        for x in "states elements names traps log out outs shutdown".split():
+            setattr(o, x, getattr(oracle, x))
+        yield p, o
+        count -= 1
+
+
+SEEN = {}
+
+
+def part_(rng, count, name):
+    found = list(programs(rng, name, count))
+    instructions = traps = parts = clocks = 0
+    used = {}
+    for k, ((p, o), r) in enumerate(zip(found, simulate([p for p, o in found]))):
+        try:
+            a, b, c = compare(p, o, r)
+        except AssertionError as e:
+            raise AssertionError("program %d of %s: %s" % (k, name, e)) from None
+        instructions += a
+        traps += b
+        parts += c
+        clocks += r.clocks
+        for n, _, t in o.names:
+            if n < a:
+                used[t.split()[0] if t.split()[0] not in ("rep", "repne", "repe", "lock") else " ".join(t.split()[:2])] = 1
+    print("PASS: %s, %d programs, %d instructions, %d kinds, %d exceptions, %d parts of strings, %.2f clocks per instruction" % (
+        name, count, instructions, len(used), traps, parts, clocks / instructions))
+    return used
+
+
+def show(seed, name, number):
+    """One program, with all events."""
+    found = list(programs(random.Random("%d %s" % (seed, name)), name, number + 1))
+    p, o = found[number]
+    p.flags |= tl.TRACE
+    text = p.text()
+    for x in o.names:
+        print("# %d %x %s" % x)
+    print("# %s\n# %s" % (o.traps, [(n, "%x" % a, b.hex()) for n, a, b in o.log]))
+    print(text)
+    print(subprocess.run([SIM], input=text, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout)
+
+
+def main():
+    seed, count = int(sys.argv[2]), int(sys.argv[3])
+    if sys.argv[4:5] == ["show"]:
+        return show(seed, sys.argv[5], int(sys.argv[6]))
+    for name in sys.argv[4:] or "mixed vector strings faults ports".split():
+        part_(random.Random("%d %s" % (seed, name)), count, name)
+
+
+if __name__ == "__main__":
+    main()

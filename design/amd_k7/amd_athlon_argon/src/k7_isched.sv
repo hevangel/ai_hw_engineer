@@ -17,6 +17,7 @@ module k7_isched
     // Result buses that are taken 1 to 5 clocks from now, of this pipe and of pipe 1
     input  logic [5:1]  taken, taken1,
     input  logic        busy,                   // the IEU works on something longer
+    input  logic        div_busy,
     // Leaves at the end of the clock. `*_void`: what left one clock ago has to start again
     output logic        x_v, a_v, s_v,
     output xop_t        x,
@@ -84,7 +85,8 @@ module k7_isched
             logic mul, bus;
             mul = q[i].op inside {I_MUL, I_IMUL};
             // The result needs a bus
-            if (mul) bus = q[i].sz == 2'd2 ? !(taken[4] && q[i].dv) && !taken1[4] : !(taken[3] && q[i].dv) && !taken1[3];
+            if (q[i].op inside {I_DIV, I_IDIV}) bus = !div_busy;     // it reserves its buses itself
+            else if (mul) bus = q[i].sz == 2'd2 ? !(taken[4] && q[i].dv) && !taken1[4] : !(taken[3] && q[i].dv) && !taken1[3];
             else if (q[i].ssz && q[i].op inside {I_RCL, I_RCR}) bus = !taken[5];
             else bus = !taken[1];
             rx[i] = v[i] && tx[i] && (have[i] | ~q[i].nx) == '1 && (have_f[i] | ~q[i].nf) == '1 && bus && !busy;
@@ -108,7 +110,7 @@ module k7_isched
                 for (int o = 0; o < 4; o++) if (e.nx[o]) wx = wx | spec[i][o];
             end
             if (ga[i]) begin
-                a.tag = e.tag; a.lea = e.op == I_LEA; a.d = e.d; a.seg = e.seg; a.scale = e.scale; a.a32 = e.a32;
+                a.tag = e.tag; a.lea = e.op == I_LEA; a.d = e.d; a.seg = e.seg; a.scale = e.scale; a.a32 = e.a32; a.msz = e.msz;
                 a.base = e.basev ? value[i][2] : 32'd0;
                 a.idx  = e.idxv ? value[i][1] : 32'd0;
                 a.disp = e.disp;

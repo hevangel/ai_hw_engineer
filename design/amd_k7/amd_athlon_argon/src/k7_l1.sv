@@ -6,7 +6,7 @@ module k7_l1
     input  logic               clk, rst_n,
     input  pmode_t             mode,
     input  logic               d32,
-    input  logic [31:0]        cs_base,
+    input  logic [31:0]        cs_base, cs_limit,
     input  logic               tlb_flush, tlb_flush_all, tlb_inv,
     input  logic [31:12]       tlb_lin,
     // Fetch: start, windows, predictions, redo
@@ -164,7 +164,7 @@ module k7_l1
     assign tw_wr[1] = 1'b0;
     assign tw_dirty[1] = 1'b0;
 
-    k7_fetch u_fetch (.clk, .rst_n, .mode, .d32, .cs_base, .tlb_flush, .tlb_flush_all(flush_all), .tlb_inv, .tlb_lin, .go, .go_eip, .flush,
+    k7_fetch u_fetch (.clk, .rst_n, .mode, .d32, .cs_base, .cs_limit, .tlb_flush, .tlb_flush_all(flush_all), .tlb_inv, .tlb_lin, .go, .go_eip, .flush,
         .out_v(win_v), .out(win), .out_ready(win_ready), .bp_eip, .bp_taken, .bp_last, .bp_target, .redo, .redo_eip, .redo_cl,
         .redirect, .redirect_eip, .kill_cl, .trap, .trap_exc, .trap_eip, .ret, .ret_cl, .exc_v, .exc, .exc_pf, .ls_pf, .ls_empty,
         .cl_line, .cl_v, .cl_hit, .cs_line, .cs_busy, .cs_wait, .tw_v(tw_v[1]), .tw_lin(tw_lin[1]), .tw_done(tw_done[1]), .tw_fault, .tw_code,

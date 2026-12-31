@@ -6,7 +6,7 @@ module k7_fetch
     input  logic               clk, rst_n,
     input  pmode_t             mode,
     input  logic               d32,
-    input  logic [31:0]        cs_base,
+    input  logic [31:0]        cs_base, cs_limit,
     input  logic               tlb_flush, tlb_flush_all, tlb_inv,
     input  logic [31:12]       tlb_lin,
     // Start, after reset and after a trap
@@ -62,7 +62,7 @@ module k7_fetch
     input  logic               ic_inv,
     input  pline_t             ic_line
 );
-    typedef enum logic [2:0] {STOP, DRAIN, RUN, FAULT, WAIT_} st_t;     // FAULT: the page fault goes to the decoders
+    typedef enum logic [2:0] {STOP, DRAIN, RUN, FAULT, WAIT_} st_t;     // FAULT: a fault goes to the decoders
     st_t         st;
     logic [31:0] pc;
     logic        confirm;                       // the instruction runs alone, to see if the page fault is real
@@ -71,6 +71,9 @@ module k7_fetch
     logic        again, real_;
     logic [31:0] pc_n;
     pf_t         pf;                            // of the fetch
+    exc_t        why;                           // of FAULT
+    logic        over;                          // `pc` is behind the limit
+    assign over = pc > cs_limit;
     always_comb begin
         again = trap && (trap_exc == X_SYNC || (trap_exc inside {X_PAGE, X_DPAGE} && !(confirm && !ret)));
         real_ = trap && !again;
@@ -118,10 +121,10 @@ module k7_fetch
     logic [31:12] iq_lin;
     logic [3:0]   t_code;
     k7_tlb #(.P(1), .SMALL(16), .SETS(1)) u_tlb (.clk, .rst_n, .mode, .flush(tlb_flush), .flush_all(tlb_flush_all), .inv(tlb_inv),
-        .inv_lin(tlb_lin), .v(st == RUN && !pick_v), .lin(lin[31:12]), .wr(1'b0), .ok(t_ok), .clean(), .page, .mem,
+        .inv_lin(tlb_lin),   .v(st == RUN && !pick_v && !over), .lin(lin[31:12]), .wr(1'b0), .ok(t_ok), .clean(), .page, .mem,
         .mq_v(iq_v), .mq_lin(iq_lin), .mq_wr(1'b0), .mq_dirty(1'b0), .done(t_done), .fault(t_fault), .code(t_code),
         .wk_v(tw_v), .wk_lin(tw_lin), .wk_wr(), .wk_dirty(), .wk_done(tw_done), .wk_fault(tw_fault), .wk_code(tw_code), .wk_t(tw_t));
-    assign ok = t_ok && !pick_v;
+    assign ok = t_ok && !pick_v && !over;
 
     // ---- Lines in flight. ASSUMPTION A37 ----
     pline_t [15:0] cl;
@@ -152,7 +155,11 @@ module k7_fetch
         out    = '{exc: X_NONE, cl: cl_new, eip: pc - 32'(lin[3:0]), first: lin[3:0], last: 4'd15, taken: 1'b0, target: bp_target,
                    b: ib, s: is, e: ie, f: if_};
         if (bp_taken && bp_last >= lin[3:0]) begin out.taken = 1'b1; out.last = bp_last; end
-        if (st == FAULT) begin out.exc = X_PAGE; out.last = lin[3:0]; out.taken = 1'b0; end
+        // The limit lies in this window
+        if (cs_limit - pc < 32'(out.last - lin[3:0])) begin
+            out.exc = X_LIMIT; out.last = lin[3:0] + 4'(cs_limit - pc) + 4'd1; out.taken = 1'b0;
+        end
+        if (st == FAULT) begin out.exc = why; out.last = lin[3:0]; out.taken = 1'b0; end
         out_v  = (give || (st == FAULT && !pick_v)) && !flush;
     end
 
@@ -225,6 +232,7 @@ module k7_fetch
         if (redirect && 5'(4'(kill_cl - ch)) + 5'd2 < cn) cn = 5'(4'(kill_cl - ch)) + 5'd2;
         else if (redo && !redirect && 5'(4'(redo_cl - ch)) + 5'd1 < cn) cn = 5'(4'(redo_cl - ch)) + 5'd1;
         if (trap || go) cn = '0;
+        if (real_) ch = '0;                     // the lines that start a handler have the number 0
     end
     always_ff @(posedge clk) begin
         // Misses
@@ -273,7 +281,7 @@ module k7_fetch
         end
 
         // Translation
-        if (!iq_v) begin iq_v <= st == RUN && idle && !t_ok && !pick_v && !flush; iq_lin <= lin[31:12]; end
+        if (!iq_v) begin iq_v <= st == RUN && idle && !t_ok && !pick_v && !flush && !over; iq_lin <= lin[31:12]; end
         else if (t_done || t_fault || flush || st != RUN) iq_v <= 1'b0;
 
         // Lines that are not cacheable
@@ -296,14 +304,15 @@ module k7_fetch
         // The window leaves
         cs_wait <= cs_busy && ((there && !same) || (st == RUN && idle && ok && !here && nc));
         if (out_v && out_ready) begin
-            if (st == FAULT) st <= WAIT_;
+            if (out.exc != X_NONE) st <= WAIT_;
             else begin
                 pc <= out.taken ? out.target : out.eip + 32'd16;
                 cur_v <= 1'b1; cur <= cs_line;
                 if (!same) cl[cl_new] <= cs_line;
             end
         end
-        if (t_fault && iq_v && st == RUN) begin st <= FAULT; pf <= '{cr2: cs_base + pc, code: t_code}; end
+        if (t_fault && iq_v && st == RUN) begin st <= FAULT; why <= X_PAGE; pf <= '{cr2: cs_base + pc, code: t_code}; end
+        if (st == RUN && over) begin st <= FAULT; why <= X_LIMIT; end
         if (st == DRAIN && ls_empty) st <= RUN;
         if (ret) confirm <= 1'b0;
         if (flush) begin

@@ -62,6 +62,7 @@ module k7_edec
             end
             if (in.segv) mop.seg = in.seg;
         end
+        if (in.vec && !mem) mop.seg = in.segv ? in.seg : 3'd3;      // strings, XLAT
         mop.msz = 3'(mop.sz);
 
         // ---- Registers of the usual formats; also what microcode gets ----
@@ -386,6 +387,9 @@ module k7_edec
                 if (mode.em || (op == 8'h0f && !known_3dnow(in.imm[7:0]))) mop.exc = X_UD;
                 else if (mode.ts) mop.exc = X_NM;
             end else if (!in.two && op == 8'h9b && mode.mp && mode.ts) mop.exc = X_NM;
+            // Segment and control registers that do not exist
+            if (!in.two && ((op == 8'h8c && x > 3'd5) || (op == 8'h8e && (x > 3'd5 || x == 3'd1)))) mop.exc = X_UD;
+            if (in.two && op inside {8'h20, 8'h22} && !(x inside {3'd0, 3'd2, 3'd3, 3'd4})) mop.exc = X_UD;
         end
         if (mop.exc != X_NONE) begin
             mop.nop = 1'b1; mop.fp = 1'b0;

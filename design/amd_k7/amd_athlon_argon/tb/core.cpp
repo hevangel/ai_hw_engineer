@@ -109,7 +109,7 @@ int main() {
             t.ld_miss = 0; t.ld_exc = 0;
             for (int p = 0; p < 2; p++) if (resp[p]) {
                 if (resp_miss[p]) t.ld_miss |= 1 << p;
-                t.ld_exc |= resp_exc[p] << 3 * p;
+                t.ld_exc |= resp_exc[p] << 4 * p;
                 for (size_t i = 0; i < q.size(); i++) if (q[i].tag == resp_tag[p] && q[i].ld) {
                     if (resp_miss[p]) q[i].when = c + (rng() % 8 ? rng() % 12 : rng() % 100);
                     else { q[i].ld = false; q[i].when = c; if (!q[i].st) q.erase(q.begin() + i); }
@@ -141,7 +141,7 @@ int main() {
                     a.when = 1 << 30;
                     port++;
                 } else if (!a.ld && (!a.st || a.dv) && !a.told && sport < 2 && a.when != 1 << 30 && !((flags & 2) && rng() % 4 == 0)) {
-                    t.st_v |= 1 << sport; t.st_tag |= a.tag << 7 * sport; t.st_exc |= (a.st && bad ? 5 : 0) << 3 * sport;
+                    t.st_v |= 1 << sport; t.st_tag |= a.tag << 7 * sport; t.st_exc |= (a.st && bad ? 5 : 0) << 4 * sport;
                     a.told = true;
                     sport++;
                 }
@@ -196,7 +196,7 @@ int main() {
                     for (size_t i = 0; i < q.size(); i++)       // prefetches
                         if (q[i].tag == (unsigned(t.ret_line) << 2 | k)) { q.erase(q.begin() + i); break; }
                 }
-                state = true; after = t.ret_eip; if (t.instructions) idle = 0;
+                if (t.instructions) { state = true; after = t.ret_eip; idle = 0; }
             }
             if (t.trap) { printf("E %u %u\n", t.trap_exc, (u32)t.trap_eip); trapped = true; state = true; }
             if (t.kill_v) {

@@ -37,7 +37,8 @@ module tb_decode
     k7_predecode u_pre (.clk, .rst_n, .en(p_en), .start(p_start), .pos(p_pos), .d32, .b(p_b), .s(p_s), .e(p_e), .f(p_f),
                         .kind);
     for (genvar i = 0; i < 8; i++) assign p_kind[i] = kind[i];
-    k7_decode u_dec (.clk, .rst_n, .flush, .mode, .in_v, .in, .in_ready, .out_v, .out, .info, .out_ready);
+    k7_decode #(.MICRO(1'b0)) u_dec (.clk, .rst_n, .flush, .mode, .in_v, .in, .in_ready, .out_v, .out, .info, .out_ready, .xc_v(1'b0), .xc(X_NONE),
+                                     .xc_eip('0), .slow(1'b0), .seq_v(1'b0), .seq_yes(1'b0), .seq_d('0), .shutdown());
 
     int clock;
     assign redo = info.redo;

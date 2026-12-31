@@ -24,15 +24,15 @@ module tb_l1
     input  logic              tell,                 // print each clock's events
     input  logic              stop,                 // no new instructions
     input  int                clock,
-    input  logic              d32,
+    input  logic              d32, deliver,         // deliver: the processor itself starts handlers
+    input  logic [31:0]       limit,
+    input  logic [5:0][15:0]  sels,
     input  logic [5:0]        modes,                // pg, wp, pse, pae, pge, user
     input  logic [31:0]       cr3,
     input  logic [3:0][23:0]  pdpte,
     input  logic [3:0]        pdpte_v,
     input  logic [3:0][1:0]   pdpte_t,
     input  logic [7:0][31:0]  seg_base,
-    input  logic              tlb_flush, tlb_inv,
-    input  logic [19:0]       tlb_lin,
     input  logic              go,
     input  logic [31:0]       go_eip,
     output logic [31:0]       bp_eip,
@@ -42,7 +42,9 @@ module tb_l1
     output logic              redo,
     output logic [31:0]       redo_eip,
     output logic              exc_v,
-    output logic [2:0]        exc,
+    output logic [3:0]        exc,
+    output logic              shutdown,
+    output logic              cr3_w, inv_w,         // MOV CR3 and INVLPG take effect; `temp` has the operand
     output logic [31:0]       exc_cr2, trap_eip,
     output logic [3:0]        exc_code,
     output logic              quiet,                // nothing is in flight
@@ -50,7 +52,11 @@ module tb_l1
     output logic [1:0]        instructions,
     output logic [31:0]       ret_eip,
     output logic [7:0][31:0]  arch,
-    output logic [31:0]       temp,                 // register 8
+    output logic [31:0]       temp,
+    output logic [5:0][15:0]  arch_s,               // selectors
+    output logic [31:0]       arch_ef, arch_df,
+    output logic [31:0]       cs_now,               // base of CS
+    output logic              part,                 // elements of a string, but not the last
     output logic [5:0]        arch_f,
     // Writes to the D-cache: of stores and of the walker
     output logic [1:0]        w_v, w_walk,
@@ -125,10 +131,15 @@ module tb_l1
 );
     cmd_t        cmd;
     pmode_t      mode;
-    mode_t       dmode;
     win_t        win;
-    mop_t [2:0]  dec, line;
-    info_t       info, path;
+    mop_t [2:0]  line;
+    info_t       info;
+    sreg_t       init, sreg;
+    logic [REGS-1:0][31:0] init_r;
+    logic        tlb_flush, tlb_flush_all, tlb_inv, drain, ret_end;
+    logic [31:12] tlb_lin;
+    cl_t         redo_cl;
+    mode_t       cmode;
     logic        flush, win_v, win_ready, v, ready, redirect, trap, old_v, ls_empty;
     logic [31:0] redirect_eip;
     cl_t         kill_cl, ret_cl;
@@ -149,9 +160,14 @@ module tb_l1
     tag_t        old;
     logic [4:0]  ret_line;
     logic [REGS-1:0][31:0] file;
-    assign mode = '{pg: modes[5], wp: modes[4], pse: modes[3], pae: modes[2], pge: modes[1], user: modes[0], cr3: cr3[31:5], pdpte: pdpte,
-                    pdpte_v: pdpte_v, cr3_t: cr3[4:3], pdpte_t: pdpte_t};
-    assign dmode = '{d32: d32, ss32: d32, default: '0};
+    assign mode = '{pg: modes[5], wp: modes[4], pse: modes[3], pae: modes[2], pge: modes[1], user: modes[0], cr3: sreg.cr3[31:5], pdpte: pdpte,
+                    pdpte_v: pdpte_v, cr3_t: sreg.cr3[4:3], pdpte_t: pdpte_t};
+    always_comb begin
+        init = sreg_reset(); init_r = regs_reset();
+        init.base = seg_base; init.limit = {8{limit}}; init.cr0 = 32'h10; init.cr3 = cr3;
+        init.attr[1][14] = d32; init.attr[2][14] = d32;
+        for (int i = 0; i < 6; i++) init_r[16 + i] = 32'(sels[i]);
+    end
     assign {exc, exc_cr2, exc_code} = {exc_, pf};
     part_t ur, pw;
     assign sr_cmd = cmd;
@@ -220,10 +236,16 @@ module tb_l1
         if (ram_we) ram[ram_a] <= ram_d;
         else ram_q <= ram[ram_a] ^ (flip ? 72'd1 << (flip_n < 7'd72 ? flip_n : 7'd0) : 72'd0);
     end
-    assign redo = v && ready && info.redo;
-    assign redo_eip = info.redo_eip;
     always_comb for (int i = 0; i < 8; i++) arch[i] = file[i];
-    assign temp = file[8];
+    assign temp  = inv_w ? {tlb_lin, 12'd0} : sreg.cr3;
+    assign cs_now = sreg.base[1];
+    assign cr3_w = tlb_flush;
+    assign inv_w = tlb_inv;
+    assign part  = ret_end && instructions == '0 && !u_core.u_int.u_icu.hw.start;
+    always_comb begin
+        for (int i = 0; i < 6; i++) arch_s[i] = file[16 + i][15:0];
+        arch_ef = file[R_EF]; arch_df = file[R_DF];
+    end
 
     // Now and then all TLBs are emptied. With the small L2 or tables behind a slow bus one instruction can need more than 1024 clocks
     // for its walks
@@ -234,32 +256,27 @@ module tb_l1
 `else
     localparam int EMPTY = 1023;
 `endif
-    k7_mem u_mem (.clk, .rst_n, .mode, .d32, .cs_base(seg_base[1]), .tlb_flush, .tlb_flush_all(!calm && (clock & EMPTY) == 77), .tlb_inv, .tlb_lin, .go, .go_eip,
+    k7_mem u_mem (.clk, .rst_n, .mode, .d32(cmode.d32), .cs_base(sreg.base[1]), .cs_limit(sreg.limit[1]), .tlb_flush, .tlb_flush_all(tlb_flush_all || (!calm && (clock & EMPTY) == 77)), .tlb_inv, .tlb_lin, .go, .go_eip,
         .flush, .win_v, .win, .win_ready(win_ready && !stop), .bp_eip, .bp_taken, .bp_last, .bp_target, .redo, .redo_eip,
-        .redo_cl(info.redo_cl), .redirect, .redirect_eip, .kill_cl, .ret_cl, .trap, .ret(ret != 3'd0), .trap_exc, .trap_eip, .exc_v,
+        .redo_cl, .redirect, .redirect_eip, .kill_cl, .ret_cl, .trap, .ret(ret_end), .trap_exc, .trap_eip, .exc_v,
         .exc(exc_), .exc_pf(pf), .ls_free, .lsd, .lsa, .lss, .lsf, .ldr, .ldq, .ld_miss, .ld_exc, .st_v, .st_sync, .st_tag, .re_v, .re_tag,
-        .st_exc, .kill, .safe, .old_v, .old, .ls_empty, .cd, .ty_we, .ty_a, .ty_d, .ty_q(), .ty_known(), .ty_bad, .wc_close, .wc_empty,
+        .st_exc, .kill, .safe, .old_v, .old, .ls_empty, .cd, .ty_we, .ty_a, .ty_d, .ty_q(), .ty_known(), .ty_bad, .wc_close(wc_close || drain), .wc_empty,
         .l2_on, .l2_ratio, .l2_one, .l2_two, .ram_tick, .ram_ce, .ram_we, .ram_a, .ram_d, .ram_q, .ur_v, .ur, .ur_ready, .ua_v, .ua_d,
         .pw_v, .pw, .pw_n, .pw_be, .pw_d, .pw_last, .pw_ready, .pw_strict, .bh_v, .bh_line, .bh_strict, .sr_v, .sr_cmd(cmd), .sr_id, .sr_line, .sr_io, .sr_ready, .sa_v, .sa_id,
         .sa_n, .sa_d, .sa_st(moesi_t'(sa_st)), .sa_all, .sw_sh, .sw_v, .sw_probe, .sw_line, .sw_n, .sw_d, .sw_ready, .sp_v, .sp_want, .sp_next, .sp_line, .sp_done,
         .sp_hit, .sp_data, .sp_st);
-    k7_decode u_dec (.clk, .rst_n, .flush, .mode(dmode), .in_v(win_v && !stop), .in(win), .in_ready(win_ready), .out_v(v), .out(dec),
-        .info, .out_ready(ready));
-    tb_micro u_micro (.dec, .info, .line, .path);
-    k7_int u_int (.clk, .rst_n, .in_v(v), .in(line), .info(path), .in_ready(ready), .seg_base, .redirect, .redirect_eip, .kill_cl,
-        .trap, .trap_exc, .trap_eip, .ls_free, .lsd, .lsa, .lss, .ldr, .ld_miss, .ld_exc, .st_v, .st_sync, .re_v, .re_tag, .st_tag, .st_exc, .kill,
-        .ret_v, .ret, .ret_st, .ret_eip, .ret_line, .ret_cl, .safe, .old_v, .old, .arch(file), .arch_f);
+    k7_core u_core (.clk, .rst_n, .init, .init_r, .flush, .win_v(win_v && !stop), .win, .win_ready, .redo, .redo_eip, .redo_cl, .redirect,
+        .redirect_eip, .kill_cl, .ret_cl, .trap, .ret_end, .trap_exc, .trap_eip, .exc_v(exc_v && deliver), .exc(exc_), .exc_pf(pf), .ls_free, .lsd,
+        .lsa, .lss, .ldr, .ld_miss, .ld_exc, .st_v, .st_sync, .st_tag, .st_exc, .re_v, .re_tag, .kill, .safe, .old_v, .old,
+        .ls_quiet(ls_empty && wc_empty), .drain, .mode(cmode), .sreg, .tlb_flush, .tlb_flush_all, .tlb_inv, .tlb_lin, .shutdown, .v, .ready, .line, .info,
+        .ret_v, .ret, .ret_st, .ret_n(instructions), .ret_eip, .ret_line, .arch(file), .arch_f);
 
     lsf_t             lsf;
     logic [1:0][63:0] ldq;
-    tb_fpu u_fpu (.clk, .rst_n, .disp(u_int.disp), .line(u_int.line), .mop(line), .ldr, .ldq, .ld_miss, .kill, .ret, .ret_line,
+    tb_fpu u_fpu (.clk, .rst_n, .disp(u_core.u_int.disp), .line(u_core.u_int.line), .mop(line), .ldr, .ldq, .ld_miss, .kill, .ret, .ret_line,
         .hold(clock[1:0] == 2'd3), .lsf);
 
-    // MULR is not an instruction of its own
-    logic [LINES-1:0] pair;
-    always_comb instructions = 2'(ret[0]) + 2'(ret[1] && !pair[ret_line]) + 2'(ret[2]);
-    always_ff @(posedge clk) if (u_int.disp) pair[u_int.line] <= info.vec;
-    assign quiet = u_int.u_icu.count == '0 && ls_empty && !v;
+    assign quiet = u_core.u_int.u_icu.count == '0 && ls_empty && !v;
 
     // Writes. w_kind: 0: to the cache alone, 1: WT, 2: WC, 3: UC, CD, WP
     always_comb
@@ -382,7 +399,7 @@ module tb_l1
             bad[0] = bad[0] || (`TG.state[`TG.set[n]][0] != L_I && `TG.state[`TG.set[n]][1] != L_I && `TG.tag[0][`TG.set[n]] == `TG.tag[1][`TG.set[n]]);
             // A store writes only when the ICU has permitted it
             bad[1] = bad[1] || (`LS.c[n].v && `LS.c[n].k == K_WRITE && !`LS.c[n].t.senior);
-            bad[2] = bad[2] || (st_v[n] && 5'(age(st_tag[n], kill.head) >> 2) >= u_int.u_icu.count && !killed(st_tag[n], kill));
+            bad[2] = bad[2] || (st_v[n] && 5'(age(st_tag[n], kill.head) >> 2) >= u_core.u_int.u_icu.count && !killed(st_tag[n], kill));
         end
         bad[3] = `MU.vc > 4'd8;
         // The right of way (A38): a buffer is left for the oldest access and the walker, and it does not wait long for a port
@@ -406,15 +423,15 @@ module tb_l1
                 bad[6] = bad[6] || (`TG.state[{3'(c), `DC.line.set[5:0]}][w] != L_I && `TG.stag[w][c][`DC.line.set[5:0]] == `DC.line.page);
         end
         // ICU and integer core, as in tb_core.sv
-        bad[7] = (kill.v && !kill.all && 5'(age(kill.tag, kill.head) >> 2) >= u_int.u_icu.count) || (u_int.disp && u_int.restore) ||
+        bad[7] = (kill.v && !kill.all && 5'(age(kill.tag, kill.head) >> 2) >= u_core.u_int.u_icu.count) || (u_core.u_int.disp && u_core.u_int.restore) ||
                  (ldr[0].v && ldr[1].v && ldr[0].tag == ldr[1].tag) || (st_v == 2'b11 && st_tag[0] == st_tag[1]);
         for (int i = 0; i < 8; i++) begin
             for (int j = 0; j < i; j++)
-                bad[7] = bad[7] || (u_int.res[i].v && u_int.res[j].v && u_int.res[i].tag == u_int.res[j].tag && u_int.res[i].own == u_int.res[j].own);
-            if (u_int.res[i].v && !killed(u_int.res[i].tag, kill))
-                bad[7] = bad[7] || (i < 6 ? !u_int.u_icu.rob[u_int.res[i].tag.line][u_int.res[i].tag.place].wx
-                                          : !u_int.u_icu.rob[u_int.res[i].tag.line][u_int.res[i].tag.place].wm) ||
-                         5'(age(u_int.res[i].tag, kill.head) >> 2) >= u_int.u_icu.count;
+                bad[7] = bad[7] || (u_core.u_int.res[i].v && u_core.u_int.res[j].v && u_core.u_int.res[i].tag == u_core.u_int.res[j].tag && u_core.u_int.res[i].own == u_core.u_int.res[j].own);
+            if (u_core.u_int.res[i].v && !killed(u_core.u_int.res[i].tag, kill))
+                bad[7] = bad[7] || (i < 6 ? !u_core.u_int.u_icu.rob[u_core.u_int.res[i].tag.line][u_core.u_int.res[i].tag.place].wx
+                                          : !u_core.u_int.u_icu.rob[u_core.u_int.res[i].tag.line][u_core.u_int.res[i].tag.place].wm) ||
+                         5'(age(u_core.u_int.res[i].tag, kill.head) >> 2) >= u_core.u_int.u_icu.count;
         end
     end
 
@@ -429,15 +446,15 @@ module tb_l1
         if (`MU.mr_v && `MU.mr_ready) $write("Q %0d %0d %0d %0d\n", clock, `MU.mr_id, `MU.mr_cmd, {`MU.mr_line, 6'd0});
         if (`LS.u_tlb.done && `LS.u_tlb.st != 2'd0) $write("K %0d 0 %0d %0d\n", clock, `LS.u_tlb.st, {`LS.u_tlb.mq_lin, 12'd0});
         if (`FE.u_tlb.done && `FE.u_tlb.st != 2'd0) $write("K %0d 1 %0d %0d\n", clock, `FE.u_tlb.st, {`FE.u_tlb.mq_lin, 12'd0});
-        if (u_int.disp) for (int k = 0; k < 3; k++) if (line[k].v && line[k].op != I_MULR)
-            $write("D %0d %0d %0d\n", clock, {u_int.line, 2'(k)}, info.eip[k]);
+        if (u_core.u_int.disp) for (int k = 0; k < 3; k++) if (line[k].v && line[k].op != I_MULR)
+            $write("D %0d %0d %0d\n", clock, {u_core.u_int.line, 2'(k)}, info.eip[k]);
         for (int p = 0; p < 3; p++) begin
-            if (u_int.x_v[p]) $write("I %0d %0d\n", clock, u_int.x[p].tag);
-            if (u_int.a_v[p]) $write("G %0d %0d\n", clock, u_int.a[p].tag);
+            if (u_core.u_int.x_v[p]) $write("I %0d %0d\n", clock, u_core.u_int.x[p].tag);
+            if (u_core.u_int.a_v[p]) $write("G %0d %0d\n", clock, u_core.u_int.a[p].tag);
             if (lsa[p].v) $write("A %0d %0d\n", clock, lsa[p].tag);
             if (lss[p].v) $write("T %0d %0d\n", clock, lss[p].tag);
-            if (u_int.res[3 + p].v) $write("X %0d %0d\n", clock, u_int.res[3 + p].tag);
-            if (u_int.res[p].v) $write("X %0d %0d\n", clock, u_int.res[p].tag);
+            if (u_core.u_int.res[3 + p].v) $write("X %0d %0d\n", clock, u_core.u_int.res[3 + p].tag);
+            if (u_core.u_int.res[p].v) $write("X %0d %0d\n", clock, u_core.u_int.res[p].tag);
         end
         for (int i = 0; i < 2; i++) begin
             if (`LS.x[i].v && `LS.x[i].k != K_WALK) $write("%s %0d %0d\n", `LS.x[i].k == K_WRITE ? "C" : "S", clock, `LS.x[i].t.tag);

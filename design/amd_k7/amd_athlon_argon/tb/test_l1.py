@@ -352,6 +352,9 @@ class Oracle:
                 if not self.d and any(o.type == capstone.x86.X86_OP_MEM for o in i.operands) and tc.Oracle.wraps(self, i):
                     limit = len(states) - 1
                     break
+                if name != "invlpg" and self.over(i):       # behind the limit (specification 8.6): test_real.py
+                    limit = len(states) - 1
+                    break
                 if name == "invlpg":
                     eip += i.size
                     self.globals.pop(self.address(i) >> 12, None)
@@ -405,6 +408,11 @@ class Oracle:
             limit = len(states) - 1
         self.ended = len(states) - 1 < limit
         return states, writes, traps
+
+    def over(self, i):
+        """An operand that goes on behind FFFF_FFFFh of its segment."""
+        size = [o.size for o in i.operands if o.type == capstone.x86.X86_OP_MEM] if i.mnemonic != "lea" else [1]
+        return self.address(i) + (size[0] if size else 2 if i.prefix[2] == 0x66 and self.d else 4 if self.d else 2) - 1 > FULL
 
     def address(self, i):
         """Linear address of the memory operand, or of what a PUSH writes."""

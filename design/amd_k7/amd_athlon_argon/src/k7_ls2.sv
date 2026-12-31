@@ -133,7 +133,7 @@ module k7_ls2
     endfunction
     function automatic try_t what(ent_t2 e);
         return '{tag: e.a.tag, own: e.a.own, d: e.a.d, msz: e.a.msz, lin: e.a.lin, load: e.a.ld && !e.loaded, st: e.a.st, pref: e.a.pref,
-                 pw: e.a.pw, senior: e.senior, pv: e.pv, page: e.page, mem: e.mem, nt: e.a.nt, bad: e.bad, half: e.half, sd: e.a.sd};
+                 pw: e.a.pw, senior: e.senior, pv: e.pv, page: e.page, mem: e.mem, nt: e.a.nt, io: e.a.io, bad: e.bad, half: e.half, sd: e.a.sd};
     endfunction
 
     // Uncached as a whole if one part is

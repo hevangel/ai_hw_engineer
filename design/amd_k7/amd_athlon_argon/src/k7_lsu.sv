@@ -124,9 +124,14 @@ module k7_lsu
         if (k == K_WRITE && t.half) o.part = 1'b1;
         return o;
     endfunction
+    // Ports have a place of their own in the address space (specification 5.5, 8.8), and no translation
+    function automatic page_t port_page(logic [16:0] p);
+        return 24'h1fc000 + 24'(p[16:12]);
+    endfunction
     function automatic try_t fresh(lsq_t a);
         return '{tag: a.tag, own: a.own, d: a.d, msz: a.msz, lin: a.lin, load: a.ld, st: a.st, pref: a.pref, pw: a.pw, senior: 1'b0,
-                 pv: 1'b0, page: '0, mem: '0, nt: a.nt, bad: 1'b0, half: 1'b0, sd: a.sd};
+                 io: a.io, pv: a.io, page: {port_page(17'(a.lin[15:0]) + 17'd8), port_page(17'(a.lin[15:0]))},
+                 mem: {2{mem_t'{t: T_UC, rd: 1'b0, wr: 1'b0}}}, nt: a.nt, bad: 1'b0, half: 1'b0, sd: a.sd};
     endfunction
 
     // ---- S: who gets the ports ----
@@ -219,15 +224,15 @@ module k7_lsu
     always_comb
         for (int n = 0; n < 2; n++) begin
             t_lin[n] = 20'(where(a[n]) >> 12);
-            t_v[n]   = a[n].v && a[n].k inside {K_LOAD, K_PROBE};
+            t_v[n]   = a[n].v && a[n].k inside {K_LOAD, K_PROBE} && !a[n].t.io;
             t_wr[n]  = a[n].t.st;
             a_page[n]  = a[n].t.pv ? a[n].t.page[a[n].part] : t_page[n];
             a_mem[n]   = a[n].t.pv ? a[n].t.mem[a[n].part] : t_mem[n];
             // ASSUMPTION A45: MOVNTQ
             if (!a[n].t.pv && a[n].t.nt && t_mem[n].t inside {T_WB, T_WT}) a_mem[n].t = T_WC;
             a_ok[n]    = a[n].t.pv || t_ok[n];
-            a_clean[n] = t_clean[n] || !t_ok[n];   // saved pages do not tell if the dirty bit is set
-            tr_v[n]  = t_v[n] && a_ok[n];
+            a_clean[n] = (t_clean[n] || !t_ok[n]) && !a[n].t.io;   // saved pages do not tell if the dirty bit is set
+            tr_v[n]  = a[n].v && a[n].k inside {K_LOAD, K_PROBE} && a_ok[n];
             tr_ok[n] = !a[n].split || (a[n].part && c_ok[n]);
             a_i[n]   = a[n].i;
             c_i[n]   = c[n].i;
