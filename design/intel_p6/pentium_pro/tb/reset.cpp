@@ -8,18 +8,29 @@
 #include <deque>
 #include <fstream>
 #include <memory>
+#include <string_view>
 
-// Single-line competitor for the WB lock tests. The first snoop, if
-// requested, takes a dirty line before grant. Queue the next request
-// during ownership and present it on the first clock after release.
+// A competitor takes one or both dirty WB lines before grant.
+// The next request waits for the first clock after release.
 struct WbPeer {
     enum Phase { Idle, Probe, Reply, Data, Owned, Done } phase = Idle;
-    unsigned fills = 0;
+    bool split = false;
+    unsigned fills[2] = {};
+    unsigned part = 0;
     bool injected = false;
     unsigned requested = 0, granted = 0, released = 0, beat = 0;
     bool stalled = false;
     uint64_t held = 0;
-    std::array<uint32_t, 8> line{};
+    std::array<uint32_t, 16> line{};
+
+    // Probe the high half first after release to catch premature unlock.
+    unsigned slot() const { return split && released ? 1 - part : part; }
+    unsigned offset() const { return split ? 30 : 20; }
+    uint32_t operand() const {
+        uint32_t value;
+        std::memcpy(&value, reinterpret_cast<const char *>(line.data()) + offset(), 4);
+        return value;
+    }
 
     void drive(Vp6_chip &t, unsigned c, bool contend) {
         if (phase == Idle && t.lock_req) {
@@ -34,15 +45,16 @@ struct WbPeer {
         t.lock_grant = phase == Owned;
         t.snoop = phase == Probe;
         t.invalidate = 1;
-        t.snoop_pa = 0x6000 >> 5;
+        t.snoop_pa = (0x6000 >> 5) + slot();
         t.data_ready = c % 3 != 0;
     }
 
     bool sample(Vp6_chip &t, char *mem, bool contend) {
         if (requested && !released && !t.lock_req) return false;
-        if (requested && !released && t.req && t.grant && (t.pa >> 2) == (0x6000 >> 5)) {
+        auto index = (t.pa >> 2) - (0x6000 >> 5);
+        if (requested && !released && t.req && t.grant && index <= unsigned(split)) {
             if (phase != Owned || !t.lock_grant || t.write_line) return false;
-            ++fills;
+            ++fills[index];
         }
         if (t.snoop && t.snoop_ready) phase = Reply;
         if (t.snoop_done) {
@@ -56,13 +68,21 @@ struct WbPeer {
         if (t.data_v) {
             if (phase != Data || !t.intervention || t.beat != beat) return false;
             if (t.data_ready) {
-                std::memcpy(&line[2 * beat], &t.data_out, 8);
+                std::memcpy(&line[8 * slot() + 2 * beat], &t.data_out, 8);
                 if (++beat == 4) {
+                    if (split && part == 0) {
+                        part = 1;
+                        phase = Probe;
+                        return true;
+                    }
+                    part = 0;
                     uint32_t expected = !released ? 0x01234567u :
                                         contend ? 0x98770000u : 0x01234568u;
-                    if (line[5] != expected || line[0] != 0x12345678u) return false;
-                    line[5] = released ? 0x89abcdefu : 0x9876ffffu;
-                    std::memcpy(mem + 0x6000, line.data(), 32);
+                    if (operand() != expected || line[0] != 0x12345678u ||
+                        (split && line[15] != 0x76543210u)) return false;
+                    uint32_t update = released ? 0x89abcdefu : 0x9876ffffu;
+                    std::memcpy(mem + 0x6000, line.data(), split ? 64 : 32);
+                    std::memcpy(mem + 0x6000 + offset(), &update, 4);
                     phase = released ? Done : Owned;
                 }
             }
@@ -94,14 +114,17 @@ int main(int argc, char **argv) {
     bool reinit = argc > 1 && !std::strcmp(argv[1], "+ap-reinit");
     bool ap = reinit || early || (argc > 1 && !std::strcmp(argv[1], "+ap"));
     unsigned start = early ? 24 : 2200;
-    bool wb_retry = argc > 1 && !std::strcmp(argv[1], "+wb-retry");
-    bool wb_defer = argc > 1 && !std::strcmp(argv[1], "+wb-defer");
-    bool contend = wb_retry || wb_defer || (argc > 1 && !std::strcmp(argv[1], "+wb-contend"));
-    bool wb_lock = contend || (argc > 1 && !std::strcmp(argv[1], "+wb-lock"));
+    std::string_view mode = argc > 1 ? argv[1] : "";
     WbPeer wb_peer;
+    bool wb_retry = mode == "+wb-retry" || mode == "+wb-split-retry";
+    bool wb_defer = mode == "+wb-defer" || mode == "+wb-split-defer";
+    bool contend = wb_retry || wb_defer || mode == "+wb-contend" || mode == "+wb-split-contend";
+    bool wb_lock = contend || mode == "+wb-lock" || mode == "+wb-split-lock";
+    wb_peer.split = wb_lock && mode.starts_with("+wb-split-");
     bool atomic = argc > 1 && !std::strcmp(argv[1], "+atomic");
     bool dos = argc == 3 && !std::strcmp(argv[1], "+freedos");
-    const char *file = wb_lock ? "work/reset_wb.bin" : hard ? "work/reset_hard.bin" : extint ? "work/reset_extint.bin" : irq ? "work/reset_inta.bin" :
+    const char *file = wb_peer.split ? "work/reset_split.bin" : wb_lock ? "work/reset_wb.bin" :
+                       hard ? "work/reset_hard.bin" : extint ? "work/reset_extint.bin" : irq ? "work/reset_inta.bin" :
                        init_fault ? "work/reset_init_fault.bin" :
                        init_lock ? "work/reset_init_lock.bin" : warm ? "work/reset_init.bin" : pair ? "work/reset_pair.bin" : dos ? "work/dos_reset.bin" : atomic ? "work/reset_atomic.bin" : "work/reset.bin";
     if (!std::ifstream(file, std::ios::binary).read(rom.data(), rom.size())) return 1;
@@ -206,7 +229,7 @@ int main(int argc, char **argv) {
             auto &r = reads.front();
             t.rid = r.id;
             if ((wb_retry || wb_defer) && !wb_peer.injected && wb_peer.phase == WbPeer::Owned &&
-                (r.addr >> 5) == (0x6000 >> 5)) {
+                (r.addr >> 5) == (0x6000 >> 5) + unsigned(wb_peer.split)) {
                 // Retry requires a new address. Deferral retains the ID
                 // and returns the first word twelve clocks later.
                 wb_peer.injected = true;
@@ -248,7 +271,7 @@ int main(int argc, char **argv) {
         t.eval();
         if (wb_lock && t.rst_n && !wb_peer.sample(t, rom.data(), contend)) {
             std::printf("FAIL: WB peer clock %u phase %u beat %u words %08x %08x\n",
-                        c, unsigned(wb_peer.phase), wb_peer.beat, wb_peer.line[0], wb_peer.line[5]);
+                        c, unsigned(wb_peer.phase), wb_peer.beat, wb_peer.line[0], wb_peer.operand());
             return 1;
         }
         if (t.rst_n && (t.binit || t.berr != (t.rsp && t.response == 3))) {
@@ -410,9 +433,13 @@ int main(int argc, char **argv) {
                 if (wb_peer.phase != WbPeer::Done || wb_peer.released <= wb_peer.granted) return 1;
                 std::printf("WB lock: %u clocks waiting, %u clocks exclusive, %u fill requests\n",
                             wb_peer.granted - wb_peer.requested, wb_peer.released - wb_peer.granted,
-                            wb_peer.fills);
-                if (wb_peer.injected != (wb_retry || wb_defer) ||
-                    wb_peer.fills != (wb_retry ? 2u : contend ? 1u : 0u)) return 1;
+                            wb_peer.fills[0] + wb_peer.fills[1]);
+                if (wb_peer.injected != (wb_retry || wb_defer)) return 1;
+                for (unsigned i = 0; i <= unsigned(wb_peer.split); ++i) {
+                    // Only the last line receives a retry.
+                    bool retry_line = wb_retry && i == unsigned(wb_peer.split);
+                    if (wb_peer.fills[i] != unsigned(contend) + unsigned(retry_line)) return 1;
+                }
             }
             if (hard) {
                 std::printf("%s hard response, %u requests for 9018h\n",

@@ -33,6 +33,8 @@ as --32 --defsym INTA_TEST=1 --defsym EXTINT_TEST=1 tb/reset.S -o work/firmware_
 ld -melf_i386 -Ttext=0 -e 0 --oformat binary work/firmware_extint.o -o work/reset_extint.bin
 as --32 --defsym WB_LOCK=1 tb/reset.S -o work/firmware_wb.o
 ld -melf_i386 -Ttext=0 -e 0 --oformat binary work/firmware_wb.o -o work/reset_wb.bin
+as --32 --defsym WB_LOCK=1 --defsym WB_SPLIT=1 tb/reset.S -o work/firmware_split.o
+ld -melf_i386 -Ttext=0 -e 0 --oformat binary work/firmware_split.o -o work/reset_split.bin
 as --32 --defsym HARD_TEST=1 tb/reset.S -o work/firmware_hard.o
 ld -melf_i386 -Ttext=0 -e 0 --oformat binary work/firmware_hard.o -o work/reset_hard.bin
 verilator --cc --exe --build -j "${JOBS:-2}" --top-module p6_chip --Mdir work/reset \
@@ -58,3 +60,7 @@ work/reset/Vp6_chip +wb-lock
 work/reset/Vp6_chip +wb-contend
 work/reset/Vp6_chip +wb-retry
 work/reset/Vp6_chip +wb-defer
+work/reset/Vp6_chip +wb-split-lock
+work/reset/Vp6_chip +wb-split-contend
+work/reset/Vp6_chip +wb-split-retry
+work/reset/Vp6_chip +wb-split-defer

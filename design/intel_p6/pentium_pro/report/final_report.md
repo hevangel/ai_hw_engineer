@@ -921,3 +921,28 @@ caught overcommitted retry credit, loss of a stalled beat, withdrawal
 of a pending address and reuse of a deferred tag. The L2 test caught
 a missing clean L1 hit with seed 1. These five additions were checked
 separately from the historical deliberate-error suite.
+
+### Write-back lock across two lines
+
+Four additional ROM cases move the dword operand to 601Eh. The competing
+agent invalidates the low line and then the high line before grant.
+It writes 9876FFFFh so that the locked ADD must propagate a carry into
+the second line. At release the peer probes the high line first and
+checks for 98770000h across both returned lines. The peer then writes
+89ABCDEFh. Firmware checks that value and a guard word on each line.
+Retry and deferral target the upper line. The bench counts accepted
+requests separately per line and requires 0, 2, 3 and 2 fills in total
+for the four cases.
+
+Each cell gives **clocks waiting for the grant + clocks holding it**.
+
+| L2 KiB | IOQ | Uncontended | Contended | With retry | With deferral |
+| --- | --- | --- | --- | --- | --- |
+| 256 | 1 | 0 + 18 | 19 + 48 | 19 + 56 | 19 + 60 |
+| 256 | 4 | 0 + 18 | 18 + 49 | 18 + 57 | 18 + 61 |
+| 512 | 1 | 0 + 18 | 18 + 49 | 18 + 57 | 18 + 61 |
+| 512 | 4 | 0 + 18 | 20 + 48 | 20 + 56 | 20 + 60 |
+
+All 24 fixtures passed in each of the four configurations, for 96
+package runs. These tests use an external agent that honors the grant.
+They do not exercise concurrent writeback pressure from a third agent.
