@@ -606,7 +606,7 @@ A switch comes from JMP or CALL to a task state segment or task gate, an excepti
 3. Registers, EFLAGS, TR, the selector of the LDT and CR3 are loaded, CR0.TS is set. From here on an exception belongs to the new task: the sequencer
    takes over the new EIP, and nothing starts the instruction again. So each line waits until the one before has retired and has at most one load, which
    no probe can then send back (9.10).
-4. LDT, CS, SS, ES, DS, FS and GS are checked: #TS with the selector, #NP or #SS if not present. Then EIP against the limit, and the error code of an event goes to the new stack.
+4. LDT, CS, SS, ES, DS, FS and GS are checked: #TS with the selector, #NP or #SS if not present. Then EIP against the limit, and the error code of an event goes to the new stack, with the rights of the new level (A99).
 
 The T bit of a task and the local breakpoints of DR7 come with debugging in step 7c. Assumptions: A87 to A91.
 
@@ -942,6 +942,7 @@ Each gets an `ASSUMPTION:` comment where it is built.
 | A96 | RPL of CS after SYSRET is 3 | SYS only names that of SS |
 | A97 | LAR with 32 bits gives bits 8 to 15 and 20 to 23 of the descriptor, the others 0 | As in the K6 |
 | A98 | Microcode that lost a load to the order of loads runs line by line the next time | Ours. Something must make sure that it ends (9.10) |
+| A99 | The error code of an event that starts a task is pushed with the rights of the new task: at level 3 a page fault there has U = 1, and a supervisor page is one | Not stated. QEMU writes it as supervisor |
 
 A11 and A26 are the only ones that can change a computed result.
 

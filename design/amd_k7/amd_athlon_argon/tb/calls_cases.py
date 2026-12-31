@@ -252,3 +252,10 @@ for what, access in ("tss32", 0x89), ("tss16", 0x81), ("task-gate", 0x85), ("cal
         for dpl, rpl in (0, 3), (1, 2):
             r0("level.%s-to-%s-dpl-%d-rpl-%d" % (op, what, dpl, rpl), "PRM 4.8, 6.3: the DPL must not be below CPL or RPL",
                "movl $0x67,0x10b8; movl $%#x,0x10bc; %s $%#x,$0" % (access << 8 | dpl << 13, op, 0xB8 | rpl), vec=0xD, err=0xB8, mark=0)
+
+# ---- A fault after a task switch, when the old task can no longer be started again (specification 8.11). The error code goes to the new stack ----
+TO_TASK = "movl $0xc000,0x241c; movl $0x380000,0x1868; movl $0x8500,0x186c; movl $%#x,0x2438; "
+r3("task.error-code-on-its-stack", "PRM 6.4, 7.12", ON + TO_TASK % 0x92800, "movl $0x10,%eax; movw %ax,%ds",
+   tail="task_b: popl %eax; movl %eax,%ss:0x540; movl %esp,%ss:0x544; done3\n", **OK3, m540=0x10, m544=0x92800)
+r3("task.error-code-on-an-absent-page", "PRM 6.3: the fault belongs to the new task; A99", ON + TO_TASK % 0x91800, "movl $0x10,%eax; movw %ax,%ds", tail="task_b: done3\n",
+   vec=0xE, err=6, mark=0, m528=0x917FC, m50c="task_b", m510=0x1B, alone="A99: QEMU pushes as supervisor")

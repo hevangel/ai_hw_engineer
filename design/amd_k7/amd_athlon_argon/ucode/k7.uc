@@ -763,6 +763,7 @@ TVM:    wsr T1, #RSEG+1
         rsr T1, #SEL+5 | wsr T1, #RSEG+5
 TEND:   rsr T7, #LIM+1 | mov.d T0, #NEXT | trps.d?2 T7, T0, #GP ; if !err TGO
         rsr T7, #ATTR+7 | shr.d T5, T9, #16 | tsta.d?4 T7, #8 ; o32 test TERR16
+        // With the rights of the new level (ASSUMPTION A99)
         push.v T5 ; goto TGO
 TERR16: ; o16
         push.v T5
