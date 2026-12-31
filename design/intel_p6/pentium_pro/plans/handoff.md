@@ -31,13 +31,13 @@ units, all passed. The current nine-program comparison at `1d737460` measured ge
 clock ratios of 1.34 for K5/P6 and 1.52 for Pentium/P6 before cleanup.
 See the report for measurement windows and the two slower workloads.
 Both the default and BUS=1 builds passed 313 directed programs each, including conflicting peer writes during mixed-type split accesses.
-The package passed 16 reset and startup tests, including INIT during stalled I/O,
+The package passed 20 reset and startup tests, including INIT during stalled I/O,
 locked writes and exception delivery, and immediate and deferred hard errors.
 The package booted FreeDOS and returned to FreeCOM after VER in 5,894,097 clocks.
 
 ## Remaining work
 
-1. Exercise competing bus agents during locked WB accesses and measure the cost of global exclusion.
+1. Extend single-line WB contention to locked operands spanning two WB lines and simultaneous writeback pressure.
 2. Verify x87 exception combinations, serial assists and latency against original P6 hardware. FXCH takes a sequencer clock.
 3. External pin timing and error signaling. The package accepts delayed INTR and ExtINT vectors and pulses BERR and BINIT. External bus reinitialization remains open.
 4. Cache and bus ECC, parity and remaining PMU events.
@@ -74,6 +74,8 @@ The manuals are linked in the specification; keep them out of the repository.
 |---|---|---|
 | `scripts/run_freedos.sh work/bus/lockstep` | Loader, kernel and FreeCOM VER command | varies |
 | `scripts/run_freedos.sh --package` | FreeCOM VER from hardware reset after building the package | varies |
+| `scripts/prove_bus.sh` | Queue credits, hard errors and held bus transfers at both IOQ depths | seconds |
+| `scripts/run_reset.sh --matrix` | All package tests at both L2 sizes and IOQ depths | four builds |
 | `scripts/run_reset.sh` | Protected-mode I/O, locked accesses and two-package AP startup | varies |
 | `scripts/prove_engine.sh` | Coupled rename, retirement and issue across one clock edge | minutes |
 | `scripts/run_lint.sh` | Lint with `-Wall` | seconds |
@@ -89,7 +91,7 @@ The manuals are linked in the specification; keep them out of the repository.
 | `scripts/compare.sh` | Clocks against K5 and Pentium | seconds after `run_core.sh` |
 | `scripts/depth.sh UNIT` | Size and longest path in gates | seconds to 5 min (`p6_rs`) |
 | `scripts/prof.sh PROGRAM` | Clocks per instruction of a C program | seconds |
-| `python tb/deliberate_errors.py` | Breaks the newest logic; 61 entries: all must be caught but the control | 8 min |
+| `python tb/deliberate_errors.py` | 139 deliberate errors and one unchanged control | 8 min |
 
 `run_all.sh` runs lint, control proofs, block tests, core tests and synthesis. Results are only in the ignored folder `work/`.
 

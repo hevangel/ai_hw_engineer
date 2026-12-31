@@ -249,8 +249,7 @@ for the twelve-stage pipeline 6 in the selection of the reservation station
 and 19 in paging.
 Errors that escaped at first led to stronger tests or to the removal of logic that did nothing.
 
-`tb/deliberate_errors.py` now holds 134 errors and a control that changes nothing. All errors are caught and the control
-passes. With the second-level cache, two of its conditions turned out to do nothing and were removed, and one x87 error
+The earlier run of `tb/deliberate_errors.py` caught 134 errors and passed the unchanged control. With the second-level cache, two of its conditions turned out to do nothing and were removed, and one x87 error
 needed more integer multiplies in the x87 programs to be caught again.
 
 In the front end they also led to a flaw in the design. The return stack repaired only its position after a misprediction,
@@ -878,3 +877,47 @@ The coupled alias table, reorder buffer and reservation station proof
 passed with six reorder entries and three reservation slots. Yosys used
 4,709 MB peak memory. The [formal plan](../plans/formal_plan.md) gives
 the exact initial-state conditions and scope of this two-sample proof.
+
+### Write-back lock contention and bus control
+
+Run `bash scripts/run_reset.sh --matrix` to build the four combinations
+of L2 capacity and bus queue depth. All 20 tests passed in each of the
+four configurations. The same protected-mode ROM dirties
+a line, executes a locked dword ADD at 6014h and reads the line after a
+device handshake. The uncontended case grants ownership immediately.
+In the other three cases a competing agent first invalidates the dirty
+line, checks the two words it receives, replaces 01234567h with 9876FFFFh
+and then grants ownership. It withholds the data handshake every third
+clock and checks that a stalled intervention keeps its beat and data.
+
+The peer presents its next invalidation on release. It must receive
+01234568h without contention or 98770000h with contention. It then
+writes 89ABCDEFh and allows the port read to finish. Firmware verifies
+the peer's update and a second, unchanged word in the same line.
+The four cases require zero, one, two and one granted fill requests
+during ownership, respectively. Deferral keeps the ID for a response
+twelve clocks later. Retry requires a second address grant.
+
+Each cell below gives **clocks with exclusive ownership / total package
+clocks from reset**. Waiting for the grant takes zero clocks in the
+first column and ten clocks in the other three. The absolute totals
+include cache initialization and the bench's periodic grants.
+
+| L2 KiB | IOQ | Uncontended | Contended | Contended with retry | Contended with deferral |
+| --- | --- | --- | --- | --- | --- |
+| 256 | 1 | 14 / 2,472 | 29 / 2,499 | 37 / 2,505 | 41 / 2,514 |
+| 256 | 4 | 14 / 2,460 | 30 / 2,484 | 38 / 2,493 | 42 / 2,499 |
+| 512 | 1 | 14 / 4,524 | 29 / 4,554 | 37 / 4,557 | 41 / 4,563 |
+| 512 | 4 | 14 / 4,509 | 29 / 4,530 | 37 / 4,539 | 41 / 4,542 |
+
+The measurement bounds how long the modeled global grant blocks the
+waiting peer for this workload. It does not measure an alternative
+cache-local locking implementation or hardware pin timing.
+
+The [bus proof](../plans/formal_plan.md) passed at IOQ depths 1 and 4.
+Verilator lint and generic synthesis of the bus passed. In
+`python tb/deliberate_errors.py 1 134 135 136 137 138`, the proof
+caught overcommitted retry credit, loss of a stalled beat, withdrawal
+of a pending address and reuse of a deferred tag. The L2 test caught
+a missing clean L1 hit with seed 1. These five additions were checked
+separately from the historical deliberate-error suite.

@@ -13,7 +13,7 @@ from pathlib import Path
 P = Path(__file__).resolve().parent.parent
 VB = "verilator --binary -j 1 -O3 --timing -Wno-fatal -Wno-lint -Wno-style --timescale 1ns/1ps "
 ENGINE = "src/p6_pkg.sv src/p6_rat.sv src/p6_rob.sv src/p6_rs.sv src/p6_ooo.sv tb/tb_ooo.sv"
-# Tests: B tb_mob; F tb_fetch; O tb_ooo, then the core; S tb_ooo with five station entries; C the core; M tb_mmu; P programs with paging; E programs with exceptions; R real-mode segment programs; X x87 programs; T tb_fpx; L tb_l2.  File, old text, new text, meaning
+# Tests: B tb_mob; F tb_fetch; O tb_ooo, then the core; S tb_ooo with five station entries; C the core; M tb_mmu; P programs with paging; E programs with exceptions; R real-mode segment programs; X x87 programs; T tb_fpx; L tb_l2; Q bus proof.  File, old text, new text, meaning
 ERRORS = [
     ('F', 'p6_fetch', '(!v2 || go3);', "1'b1;", 'chunk overwritten in IFU1'),
     ('F', 'p6_fetch', 'v1 && !go2 ? la1 : pc', 'pc', 'predictor answers for the next chunk while waiting'),
@@ -149,6 +149,11 @@ ERRORS = [
     ('L', 'p6_l2', 'RDV: if (!stall && !clash_way)', 'RDV: if (!clash_way)', 'victim read over a waiting chunk'),
     ('L', 'p6_l2', 'assign rs_shared = fdata ? brs_shared && !mh[brs_id].own : sv_shared;', "assign rs_shared = fdata ? 1'b0 : sv_shared;", 'shared line filled as exclusive'),
     ('B', 'p6_mob', 'if (sn_v && ew && ewa == sn_pa) ew <= 0;', 'if (sn_v && sn_inv && ew && ewa == sn_pa) ew <= 0;', 'eviction stays after a snoop took its data'),
+    ("Q", "p6_bus", "if (retry != 7 && credits < 3'(IOQ))", "if (retry != 7)", "deferred failure exceeds queue depth"),
+    ("Q", "p6_bus", "if (data_v && data_ready)", "if (data_v)", "data beat lost on stall"),
+    ("Q", "p6_bus", "else if (grant) begin", "else begin", "address withdrawn before grant"),
+    ("Q", "p6_bus", "phase[brq_id] == FREE", "phase[brq_id] inside {FREE, DEFERRED}", "deferred tag reused"),
+    ("L", "p6_l2", "hit || l1_hit || merge", "hit || merge", "clean L1 snoop reports a miss"),
     ("C", "p6_core", "module p6_core", "module p6_core", "CONTROL, nothing changed"),
 ]
 
@@ -191,6 +196,13 @@ def one(i):
         return None
 
     r = None
+    if unit == "Q":
+        shutil.copytree(P / "formal", d / "formal")
+        proof = sh("bash scripts/prove_bus.sh")
+        if proof.returncode:
+            # A broken toolchain or syntax error is not a counterexample.
+            logs = (d / "work" / "formal").glob("bus-*.log")
+            r = "caught by bus proof" if any("proof did fail" in log.read_text() for log in logs) else "PROOF ERROR"
     if unit == "F":
         r = block("--top-module tb_fetch --Mdir work/fetch src/p6_pkg.sv src/p6_len.sv src/p6_predec.sv src/p6_fetch.sv tb/p6_predec_ref.sv tb/tb_fetch.sv",
                   "timeout 60 work/fetch/Vtb_fetch +seed={}", 4)

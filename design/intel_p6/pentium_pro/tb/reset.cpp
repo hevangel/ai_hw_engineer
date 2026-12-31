@@ -8,6 +8,69 @@
 #include <deque>
 #include <fstream>
 #include <memory>
+
+// Single-line competitor for the WB lock tests. The first snoop, if
+// requested, takes a dirty line before grant. Queue the next request
+// during ownership and present it on the first clock after release.
+struct WbPeer {
+    enum Phase { Idle, Probe, Reply, Data, Owned, Done } phase = Idle;
+    unsigned fills = 0;
+    bool injected = false;
+    unsigned requested = 0, granted = 0, released = 0, beat = 0;
+    bool stalled = false;
+    uint64_t held = 0;
+    std::array<uint32_t, 8> line{};
+
+    void drive(Vp6_chip &t, unsigned c, bool contend) {
+        if (phase == Idle && t.lock_req) {
+            requested = c;
+            phase = contend ? Probe : Owned;
+        }
+        if (phase == Owned && !granted) granted = c;
+        if (phase == Owned && !t.lock_req) {
+            released = c;
+            phase = Probe;
+        }
+        t.lock_grant = phase == Owned;
+        t.snoop = phase == Probe;
+        t.invalidate = 1;
+        t.snoop_pa = 0x6000 >> 5;
+        t.data_ready = c % 3 != 0;
+    }
+
+    bool sample(Vp6_chip &t, char *mem, bool contend) {
+        if (requested && !released && !t.lock_req) return false;
+        if (requested && !released && t.req && t.grant && (t.pa >> 2) == (0x6000 >> 5)) {
+            if (phase != Owned || !t.lock_grant || t.write_line) return false;
+            ++fills;
+        }
+        if (t.snoop && t.snoop_ready) phase = Reply;
+        if (t.snoop_done) {
+            if (phase != Reply || !t.hit || !t.hitm) return false;
+            phase = Data;
+            beat = 0;
+        }
+        if (stalled && (!t.data_v || held != t.data_out)) return false;
+        stalled = t.data_v && !t.data_ready;
+        if (stalled) held = t.data_out;
+        if (t.data_v) {
+            if (phase != Data || !t.intervention || t.beat != beat) return false;
+            if (t.data_ready) {
+                std::memcpy(&line[2 * beat], &t.data_out, 8);
+                if (++beat == 4) {
+                    uint32_t expected = !released ? 0x01234567u :
+                                        contend ? 0x98770000u : 0x01234568u;
+                    if (line[5] != expected || line[0] != 0x12345678u) return false;
+                    line[5] = released ? 0x89abcdefu : 0x9876ffffu;
+                    std::memcpy(mem + 0x6000, line.data(), 32);
+                    phase = released ? Done : Owned;
+                }
+            }
+        }
+        return true;
+    }
+};
+
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     static std::array<char, 1 << 20> rom;
@@ -31,9 +94,14 @@ int main(int argc, char **argv) {
     bool reinit = argc > 1 && !std::strcmp(argv[1], "+ap-reinit");
     bool ap = reinit || early || (argc > 1 && !std::strcmp(argv[1], "+ap"));
     unsigned start = early ? 24 : 2200;
+    bool wb_retry = argc > 1 && !std::strcmp(argv[1], "+wb-retry");
+    bool wb_defer = argc > 1 && !std::strcmp(argv[1], "+wb-defer");
+    bool contend = wb_retry || wb_defer || (argc > 1 && !std::strcmp(argv[1], "+wb-contend"));
+    bool wb_lock = contend || (argc > 1 && !std::strcmp(argv[1], "+wb-lock"));
+    WbPeer wb_peer;
     bool atomic = argc > 1 && !std::strcmp(argv[1], "+atomic");
     bool dos = argc == 3 && !std::strcmp(argv[1], "+freedos");
-    const char *file = hard ? "work/reset_hard.bin" : extint ? "work/reset_extint.bin" : irq ? "work/reset_inta.bin" :
+    const char *file = wb_lock ? "work/reset_wb.bin" : hard ? "work/reset_hard.bin" : extint ? "work/reset_extint.bin" : irq ? "work/reset_inta.bin" :
                        init_fault ? "work/reset_init_fault.bin" :
                        init_lock ? "work/reset_init_lock.bin" : warm ? "work/reset_init.bin" : pair ? "work/reset_pair.bin" : dos ? "work/dos_reset.bin" : atomic ? "work/reset_atomic.bin" : "work/reset.bin";
     if (!std::ifstream(file, std::ios::binary).read(rom.data(), rom.size())) return 1;
@@ -42,7 +110,7 @@ int main(int argc, char **argv) {
     // The other agent can update the UC operand until ownership passes
     // to the processor. Check the entire dword at each release.
     unsigned age = 0, releases = 0, transfers = 0, blocked = 0;
-    const unsigned expected_locks = atomic ? 2 : init_lock ? 1 : 0;
+    const unsigned expected_locks = atomic ? 2 : (init_lock || wb_lock) ? 1 : 0;
     Vp6_chip t;
     std::unique_ptr<Vp6_chip> peer;
     unsigned messages = 0;
@@ -79,14 +147,14 @@ int main(int argc, char **argv) {
         t.clk = 0;
         if (c >= 4 && t.lock_req) {
             if (!dos && releases == expected_locks) return 1;
-            if (++age == 9 && !dos) {
+            if (++age == 9 && !dos && !wb_lock) {
                 uint32_t value = releases ? 0x9876ffff : 0x01234567;
                 std::memcpy(&rom[0x601e], &value, 4);
             }
         } else if (age) {
             uint32_t value;
             std::memcpy(&value, &rom[0x601e], 4);
-            if (!dos && (transfers != 4 || value != (releases ? 0x98770000u : 0xcafef00du))) {
+            if (!dos && !wb_lock && (transfers != 4 || value != (releases ? 0x98770000u : 0xcafef00du))) {
                 std::printf("FAIL: lock %u released after %u transfers, value %08x\n", releases, transfers, value);
                 return 1;
             }
@@ -137,7 +205,15 @@ int main(int argc, char **argv) {
         if (t.rsp) {
             auto &r = reads.front();
             t.rid = r.id;
-            if (hard && r.addr == 0x9018 && !error_sent) {
+            if ((wb_retry || wb_defer) && !wb_peer.injected && wb_peer.phase == WbPeer::Owned &&
+                (r.addr >> 5) == (0x6000 >> 5)) {
+                // Retry requires a new address. Deferral retains the ID
+                // and returns the first word twelve clocks later.
+                wb_peer.injected = true;
+                t.response = wb_retry ? 1 : 2;
+                if (wb_retry) reads.pop_front();
+                else r.due = c + 12;
+            } else if (hard && r.addr == 0x9018 && !error_sent) {
                 // Fail the address phase once. No data belongs to this
                 // response. A reissued read receives the real line.
                 if (deferred && !r.beat) {
@@ -165,7 +241,16 @@ int main(int argc, char **argv) {
             t.nmi = !extint && ack_at && c == ack_at + 16;
         }
         t.nc_grant = !(stall && init_lock) && c % 3 != 0;
+        if (wb_lock && t.rst_n) {
+            wb_peer.drive(t, c, contend);
+            if (step == 2 && wb_peer.phase != WbPeer::Done) t.io_ready = 0;
+        }
         t.eval();
+        if (wb_lock && t.rst_n && !wb_peer.sample(t, rom.data(), contend)) {
+            std::printf("FAIL: WB peer clock %u phase %u beat %u words %08x %08x\n",
+                        c, unsigned(wb_peer.phase), wb_peer.beat, wb_peer.line[0], wb_peer.line[5]);
+            return 1;
+        }
         if (t.rst_n && (t.binit || t.berr != (t.rsp && t.response == 3))) {
             std::printf("FAIL: BINIT=%u BERR=%u at clock %u\n", t.binit, t.berr, c);
             return 1;
@@ -281,7 +366,7 @@ int main(int argc, char **argv) {
                 reads.push_back({t.id, unsigned(t.pa << 3), c + (gate ? 64 : 6), 0});
             }
         }
-        if (t.data_v && t.data_ready) {
+        if (!wb_lock && t.data_v && t.data_ready) {
             if (t.intervention || write_beat != t.beat) return 1;
             std::memcpy(&rom[write_addr + 8 * write_beat], &t.data_out, 8);
             if (++write_beat == 4) ++writes;
@@ -321,6 +406,14 @@ int main(int argc, char **argv) {
             return !ok;
         }
         if (t.halted && !ap) {
+            if (wb_lock) {
+                if (wb_peer.phase != WbPeer::Done || wb_peer.released <= wb_peer.granted) return 1;
+                std::printf("WB lock: %u clocks waiting, %u clocks exclusive, %u fill requests\n",
+                            wb_peer.granted - wb_peer.requested, wb_peer.released - wb_peer.granted,
+                            wb_peer.fills);
+                if (wb_peer.injected != (wb_retry || wb_defer) ||
+                    wb_peer.fills != (wb_retry ? 2u : contend ? 1u : 0u)) return 1;
+            }
             if (hard) {
                 std::printf("%s hard response, %u requests for 9018h\n",
                             deferred ? "Deferred" : "Immediate", error_reads);

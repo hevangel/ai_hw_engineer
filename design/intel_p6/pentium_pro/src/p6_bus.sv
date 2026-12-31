@@ -144,4 +144,7 @@ module p6_bus #(parameter int IOQ = 4) (
             for (int i = 0; i < 5; i++) phase[i] <= FREE;
         end
     end
+`ifdef FORMAL_BUS
+    `include "p6_bus_seq.svh"
+`endif
 endmodule

@@ -1,6 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Exercise both L2 sizes and queue depths. Finish with the default
+# package so run_freedos.sh --package uses the usual configuration.
+if [[ ${1:-} == --matrix ]]; then
+    shift
+    for size in 512 256; do
+        for depth in 1 4; do
+            echo "L2 $size KiB, IOQ $depth"
+            bash scripts/run_reset.sh "$@" -GL2_KB="$size" -GIOQ="$depth"
+        done
+    done
+    exit 0
+fi
 mkdir -p work
 . scripts/core_sources.sh
 as --32 tb/reset.S -o work/firmware.o
@@ -19,6 +31,8 @@ as --32 --defsym INTA_TEST=1 tb/reset.S -o work/firmware_inta.o
 ld -melf_i386 -Ttext=0 -e 0 --oformat binary work/firmware_inta.o -o work/reset_inta.bin
 as --32 --defsym INTA_TEST=1 --defsym EXTINT_TEST=1 tb/reset.S -o work/firmware_extint.o
 ld -melf_i386 -Ttext=0 -e 0 --oformat binary work/firmware_extint.o -o work/reset_extint.bin
+as --32 --defsym WB_LOCK=1 tb/reset.S -o work/firmware_wb.o
+ld -melf_i386 -Ttext=0 -e 0 --oformat binary work/firmware_wb.o -o work/reset_wb.bin
 as --32 --defsym HARD_TEST=1 tb/reset.S -o work/firmware_hard.o
 ld -melf_i386 -Ttext=0 -e 0 --oformat binary work/firmware_hard.o -o work/reset_hard.bin
 verilator --cc --exe --build -j "${JOBS:-2}" --top-module p6_chip --Mdir work/reset \
@@ -40,3 +54,7 @@ work/reset/Vp6_chip +extint
 work/reset/Vp6_chip +hard
 work/reset/Vp6_chip +deferred-hard
 work/reset/Vp6_chip +init-fault
+work/reset/Vp6_chip +wb-lock
+work/reset/Vp6_chip +wb-contend
+work/reset/Vp6_chip +wb-retry
+work/reset/Vp6_chip +wb-defer

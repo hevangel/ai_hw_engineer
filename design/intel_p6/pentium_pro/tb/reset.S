@@ -147,6 +147,13 @@ protected:
 .endif
     mov dx, 0x1234
     out dx, eax
+.ifdef WB_LOCK
+    # Dirty two words in the same WB line. A competing agent may take
+    # the line before grant. Its second access waits for lock release.
+    mov dword ptr [0x6000], 0x12345678
+    mov dword ptr [0x6014], 0x01234567
+    lock add dword ptr [0x6014], 1
+.endif
 .ifdef HARD_TEST
     lidt [idtr]
     mov eax, 0x40
@@ -268,6 +275,13 @@ warm_entry:
     in eax, dx
     cmp eax, 0x89abcdef
     jne stop
+.ifdef WB_LOCK
+    # The port response follows the peer's post-release write.
+    cmp dword ptr [0x6014], 0x89abcdef
+    jne stop
+    cmp dword ptr [0x6000], 0x12345678
+    jne stop
+.endif
     mov al, 0xa5
     out 0x80, al
 stop:

@@ -78,3 +78,25 @@ reset the integer state, issue the EDX signature and empty the ROB.
 Hardware reset clears the x87 operands and status. INIT preserves them.
 The script restricts optimization to combinational logic so that tying
 reset active cannot erase the arbitrary state before the first edge.
+
+## Split-transaction bus
+
+Run `bash scripts/prove_bus.sh` for the [bus assertions](../formal/p6_bus_seq.svh)
+at IOQ depths one and four. The first sample captures arbitrary state.
+The second checks reset and the preservation of the following properties
+from a legal state.
+
+- Credits count queued and sent reads plus the writeback slot. Deferral
+  releases one credit. Finishing a deferred reply releases no additional
+  credit. A completed writeback and a read may free credits together.
+- A pending request keeps its ID, address and ownership bit until grant.
+  A stalled data beat keeps its position, payload and intervention flag.
+- Deferral preserves the miss slot until its response. A hard error
+  retains the physical address and ownership request. A deferred error
+  goes through credit reacquisition before new data can be accepted.
+
+The transition check requires a valid L2 request ID when a read is
+presented, and only permits snoop replies to outstanding probes. It
+allows arbitrary grants, delays and read response codes. It proves
+safety across one edge. It does not bound response time or prove that
+an external arbiter eventually grants ownership.
