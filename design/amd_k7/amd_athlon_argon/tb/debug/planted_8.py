@@ -20,7 +20,7 @@ planted_2.FAULTS = [
     ("k7_prot", "dpl == cpl && rpl <= cpl", "dpl == cpl", CALLS),
     ("k7_prot", "if (!conf) next = dpl;", "next = dpl;", CALLS),
     ("k7_prot", "ok = code && !conf && dpl == 2'd0;", "ok = code && dpl == 2'd0;", CALLS),
-    ("k7_prot", "4'd1, 4'd9} && outer;", "4'd1, 4'd9};", SWITCH),
+    ("k7_prot", "4'd1, 4'd9} && outer;", "4'd1, 4'd9};", CALLS),
     ("k7_prot", "if (tss) exc = X_TS;", "", SWITCH),
     ("k7_prot", "[4'd1:4'd5], 4'd9, 4'd11, 4'd12}", "[4'd1:4'd7], 4'd9, 4'd11, 4'd12}", CALLS),
     # Accesses
