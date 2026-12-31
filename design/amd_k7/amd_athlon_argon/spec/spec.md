@@ -20,6 +20,10 @@ Scope: the processor chip, CPUID 61Xh, with its system bus and its port to the e
 | FOG | [Agner Fog, Instruction tables](https://www.agner.org/optimize/instruction_tables.pdf), chapter "AMD K7": measured on a K7; [Microarchitecture](https://www.agner.org/optimize/microarchitecture.pdf), ch. 20: K8 with remarks on the K7 |
 | SP | [sandpile.org, AMD K7, 1999](https://datasheets.chipdb.org/AMD/Amd-NexGen/Athlon/sandpile.org/k7.htm) (secondary) |
 
+| SYS | [21086C](https://www.ardent-tool.com/CPU/docs/AMD/21086.pdf), SYSCALL and SYSRET, May 1998 |
+| PRM | Intel 243191 and 243192, Intel Architecture Software Developer's Manual, volumes 2 and 3, 1999: protection, tasks, V86 mode. The rules drawn from it are those of the [K6](../../../amd_k6/amd_k6/spec/spec.md), which names the chapters |
+| SEI | Intel's pages for [SYSENTER](https://www.felixcloutier.com/x86/sysenter) and [SYSEXIT](https://www.felixcloutier.com/x86/sysexit) (copies of the manual of 2023; only the 32-bit case is used) |
+
 If they disagree, AMD's documents of 1999 to 2001 win over MPR and SP; EV6 is used where AMD publishes nothing.
 
 Not found: 21656 (BIOS, Software and Debug Developers Guide: MSRs, SMM layout, L2 set-up), 22557 (revision guide),
@@ -502,13 +506,15 @@ assembler, `src/k7_urom.sv` its output.
   "nothing visible changes before the last operation that can fault", each fault leaves registers, flags and memory as they
   were. Exceptions to that rule: 8.8 and A67.
 - **ENTER** writes ESP and EBP with the size of the stack, the frame pointer on the stack with the size of the operand (Intel's pseudocode, which AMD does not contradict).
-- **Registers.** 8 to 15 are temporary. 16 to 21 hold the selectors ES, CS, SS, DS, FS, GS; 22 holds EFLAGS without the arithmetic flags; 23
-  holds 1, or -1 while DF is set. So these are renamed like EAX, and CLD, STI or `PUSH DS` need not wait for anything (A65).
+- **Registers.** 8 to 21 are temporary. 22 holds EFLAGS without the arithmetic flags; 23 holds 1, or -1 while DF is set. So these are renamed like
+  EAX, and CLD or STI need not wait for anything. The selectors lie with the other parts of the segment registers (8.6; A65).
+- **Subroutines.** The sequencer keeps three return addresses. A word can also set the operand size for the rest of the instruction (gates and
+  task state segments have their own), stop the processor (HLT), or name the EIP that belongs to an exception from now on (8.11).
 - **Restart after a store into code (9.5)** happens at the end of the instruction, not behind the line with the store.
 
 ### 8.6 Special registers and segments
 
-Segment bases, limits and attributes, CR0, CR2 to CR4, debug registers, GDTR and IDTR are not renamed. A MacroOp reads one in the
+Selectors, segment bases, limits and attributes, LDTR, TR, the level, CR0, CR2 to CR4, debug registers, GDTR and IDTR are not renamed. A MacroOp reads one in the
 IEU; one per line is written when its line retires. Behind such a write the next line leaves D only when the ICU is empty.
 
 - **Limit.** The AGU compares the last byte of each access with the limit of its segment. Beyond it nothing goes to the load/store unit; the
@@ -522,7 +528,8 @@ IEU; one per line is written when its line retires. Behind such a write the next
   effect before step 7c.
 - **CS limit.** The IEU compares the target of each branch that is taken: the branch itself gets #GP, and nothing has changed.
   The fetch does not deliver bytes behind the limit. An instruction that needs one gets #GP.
-- **Real mode.** Loading a segment register sets the selector and the base (16 times the selector). Limit and attributes stay as they are. After
+- **Real mode.** Loading a segment register sets the selector and the base (16 times the selector). Limit and attributes stay as they are, but CS
+  becomes a writable data segment; only the limit counts (A78). After
   reset the limits are FFFFh and the base of CS is FFFF_0000h.
 
 ### 8.7 Exceptions
@@ -553,13 +560,77 @@ sequencer stops. The special cycle on the bus follows with the rest of the syste
   a group starts the instruction again element by element, and the fault comes at the right one. The destination must not begin 1 to 11 bytes behind the source; with
   16-bit addresses this distance is taken modulo 64K, because the index registers wrap.
 - **I/O.** IN and OUT are uncached masked accesses to 1_FC00_0000h + port (5.5), strictly in order. No segment, no
-  translation. INS reads its destination first, so that no value is taken from a port and then lost to a limit (A70).
+  translation. INS first reads its destination with an access that
+  needs the right to write, so that no value is taken from a port and then lost to a limit or a page fault.
 
 ### 8.9 Division
 
 `k7_idiv` at pipe 0: one quotient bit per clock, one division at a time. Quotient and remainder leave on the buses of pipes 0 and 1 like the
 halves of a product. With the line that writes the registers DIV takes 17, 24 and 40 clocks for 8, 16 and 32 bits, IDIV two more, as in OPT
 table 19. #DE comes from the unit.
+
+### 8.10 Protected mode
+
+- **Level.** CPL is a register of its own. EFLAGS.VM and AC count from the architectural file; what changes them is followed by a line that waits.
+- **Access check.** Besides the limit the AGU looks at the attributes of the segment: presence (0 after a null selector, A79), read
+  and write rights, expand-down segments (valid above the limit, up to FFFFh or FFFF_FFFFh by bit B). A violation is #SS for the
+  stack segment and #GP for the others, code 0. With CR0.AM, EFLAGS.AC and CPL 3 an operand that is not aligned to its size
+  is #AC, code 0 (A80).
+- **Two segments without a register.** 6 is the whole linear space, without a limit; 7 holds the stack of an inner level while a frame is
+  written to it. Both are accessed with the rights of the supervisor at any CPL, by microcode only: descriptors, task state segments, inner stacks.
+- **Descriptors.** Microcode reads them after a check against the limit of the GDT or LDT, checks them, sets the accessed bit if it is 0, and
+  loads base, limit and attributes with one write. The checks and their order are Intel's (PRM, instruction pages): null, table limit, type, level, presence;
+  for a transfer then the limit of the new code segment. All of them come before the first visible change.
+- **Error codes.** Exceptions that name a selector take it from a temporary register, which an earlier line of the instruction has written. #PF brings the code of 9.4. Bit
+  EXT is set if the exception came while another one was delivered (A83).
+- **Privileged instructions.** Outside level 0, and in V86 mode, HLT, CLTS, LMSW, MOV with control and debug registers, LGDT, LIDT, LLDT, LTR, INVLPG,
+  INVD, WBINVD, RDMSR, WRMSR, SYSRET and SYSEXIT are #GP(0); the decoder decides it. In real and V86 mode SLDT, STR, LLDT, LTR, VERR, VERW, LAR,
+  LSL and ARPL are invalid opcodes.
+- **Transfers.** JMP, CALL, RETF, IRET, INT and exceptions between levels follow PRM: JMP and CALL to conforming or equal code and through call gates, which copy
+  up to 31 parameters to the stack of the inner level; RETF and IRET to the same or an outer level, where data segments that the
+  new level may not use become null.
+- **CLI, STI, POPF, IRET, IN and OUT** obey IOPL; the ports also the permission map of a 32-bit task state segment, of which always two bytes are read.
+- **LAR, LSL, VERR, VERW** clear ZF for selectors that are null, beyond their table, of a type without that property or not visible.
+- **Control registers.** In every mode #GP(0) for PG without PE, NW without CD and reserved bits of CR4. Reserved bits of CR0 are ignored (A74).
+- **PAE.** While paging with PAE is on or goes on, a write of CR0, CR3 or CR4 loads the four PDPTEs, physically and in one go;
+  a present one with reserved bits is #GP(0) and nothing changes (A95).
+
+### 8.11 Tasks
+
+A switch comes from JMP or CALL to a task state segment or task gate, an exception or INT n through a task gate, or IRET with NT.
+
+1. In the old task: rights, type (available; for IRET busy), presence and limit of the new segment (67h; 16 bits 2Bh). Then everything that will be read or written in both
+   segments and the GDT is touched with the rights that it will need. A fault up to here changes nothing.
+2. EIP, EFLAGS, general and segment registers go to the old segment. JMP and IRET clear its busy bit; CALL and events leave it and write the link into the
+   new segment. All but IRET set the new one's busy bit.
+3. Registers, EFLAGS, TR, the selector of the LDT and CR3 are loaded, CR0.TS is set. From here on an exception belongs to the new task: the sequencer
+   takes over the new EIP, and nothing starts the instruction again. So each line waits until the one before has retired and has at most one load, which
+   no probe can then send back (9.10).
+4. LDT, CS, SS, ES, DS, FS and GS are checked: #TS with the selector, #NP or #SS if not present. Then EIP against the limit, and the error code of an event goes to the new stack.
+
+The T bit of a task and the local breakpoints of DR7 come with debugging in step 7c. Assumptions: A87 to A91.
+
+### 8.12 V86 mode, VME and PVI
+
+- Entered by IRETD at level 0 or a task switch to a 32-bit segment, with VM in the image. CPL is 3, segments as in real mode with limit FFFFh.
+- Exceptions and INT n leave it only to nonconforming code of level 0, else #GP with the selector. GS, FS, DS and ES are pushed first and become null.
+- CLI, STI, PUSHF, POPF, INT n and IRET need IOPL 3, else #GP(0). IN and OUT look only at the permission map.
+- **VME**, IOPL below 3: CLI, STI and the 16-bit forms of PUSHF, POPF and IRET use VIF in place of IF; the 32-bit forms are #GP(0). TF in the image, or enabling interrupts while VIP is
+  set, is #GP(0). INT n takes the 8086 way if its bit in the redirection map is 0 (A93, A94).
+- **PVI**, level 3, IOPL below 3: CLI and STI change VIF; STI with VIP is #GP(0).
+
+### 8.13 SYSCALL and SYSENTER
+
+| Instruction | Rule | Source |
+| --- | --- | --- |
+| EFER (C000_0080h), STAR (C000_0081h) | EFER.SCE is bit 0, the other bits are 0. Writing 1 to one of them is #GP | SYS |
+| SYSCALL | #UD if SCE is 0. ECX gets the next EIP, EIP gets STAR[31:0]; IF and VM are cleared; CPL is 0. CS gets STAR[47:32], SS that plus 8, both flat with 4 GB and 32 bits. No checks, in any mode | SYS |
+| SYSRET | #UD if SCE is 0, #GP(0) if CPL is not 0. EIP gets ECX, IF is set, CPL is 3. CS gets STAR[63:48] with a flat code segment, SS that plus 8 with RPL 3; the rest of SS stays | SYS, A96 |
+| MSRs 174h, 175h, 176h | CS, ESP and EIP of SYSENTER | SEI, A8 |
+| SYSENTER | #GP(0) in real mode, or if bits 15:2 of 174h are 0. VM and IF are cleared, CPL is 0. CS gets 174h with RPL 0, SS that plus 8, both flat; ESP and EIP from the MSRs | SEI |
+| SYSEXIT | #GP(0) in real mode, if CPL is not 0, or if bits 15:2 of 174h are 0. CS gets 174h plus 16, SS that plus 24, with RPL 3, both flat for level 3; ESP gets ECX, EIP gets EDX | SEI |
+
+RDMSR and WRMSR know only these five registers until step 7c.
 
 ## 9. Load/store unit, caches and translation
 
@@ -642,7 +713,7 @@ A prefetch waits for a store in the same 64 bytes (OPT p. 84).
 All LRU (SP). An L1 miss looks into L2, then the page walker reads the tables through the D-cache, one walk at a time.
 
 - **Tables**: 32-bit entries with 4 KB, and 4 MB if CR4.PSE; 64-bit entries with 4 KB and 2 MB if CR4.PAE, from four PDPTEs in registers.
-- **Rights**: user and write must be allowed at both levels. Supervisor writes ignore the write bit if CR0.WP is 0.
+- **Rights**: user and write must be allowed at both levels. The accesses of 8.10 through segments 6 and 7 count as supervisor at any CPL. Supervisor writes ignore the write bit if CR0.WP is 0.
 - **Accessed** is set by any walk that ends in a translation, even if the instruction is removed later. **Dirty** is set only when the store is the oldest
   incomplete MacroOp, and for a store across two pages only when both are translated, as the second may fault. Reading, checking and setting is one access to the cache (locked; OPT table 9).
 - **Reserved bits** that are 1 give a page fault with bit 3 of the code: bits 21:13 of a 4 MB and 20:13 of a 2 MB entry, bits 63:36 of
@@ -836,19 +907,38 @@ Each gets an `ASSUMPTION:` comment where it is built.
 | A62 | PA[35:34] do not leave the processor. Software must not set TOP_MEM or MTRRs for memory above 16 GB; there the addresses repeat. No memory can be at 1_FC00_0000h to 1_FDFF_FFFFh, where the bus has the ports | EV6 has more address bits on this bus, but the packets of DS and NB have no place for them |
 | A63 | Words of three MacroOps with a sequence field; everything else about the microcode is ours | [KOP](https://arxiv.org/abs/1910.00948) found this in K8 and K10 and did not look at K7, which was AMD's first with loadable microcode. OPT p. 219 speaks of "microcode lines", too |
 | A64 | The sequencer waits for tests and does not guess | No source. OPT's 15 clocks before the first element of a string leave time for it |
-| A65 | Selectors, EFLAGS and the direction are renamed as microcode registers | OPT gives CLD 1 clock and STD 2, so they do not wait for retirement. Which registers hold them is not known |
+| A65 | EFLAGS and the direction are renamed as microcode registers, the selectors are not | OPT gives CLD 1 clock and STD 2, so they do not wait for retirement. Which registers hold them is not known. SP has 16 registers for microcode, and an interrupt through a gate needs 14 temporary ones |
 | A66 | An access over FFFF_FFFFh faults even in a segment of 4 GB | AMD leaves it open |
 | A67 | ENTER with a nesting level can leave written words below the stack pointer when it faults. PUSHA can only with an odd SP whose frame wraps at 64K: its first line has both ends of the 16 or 32 bytes, but not the word that lies across the limit | The registers are unchanged, so the instruction can start again; memory below the pointer is free |
 | A68 | A fault in a repeated SCAS or CMPS leaves the flags of the last complete element | Both orders exist in practice; the instruction does not read these flags when it goes on |
 | A69 | Vector-path instructions can be faster than in OPT table 19, never by a rule that a program can see | The number of MacroOps AMD used is only printed for a few |
-| A70 | INS tests its destination only by reading it. With paging a write-protected page is found after the port has been read | To be closed in step 7b, together with paging in protected mode |
 | A71 | PUSH of a segment register with 32 bits writes a doubleword with 0 above the selector | As the 386 manual says; later processors differ, Unicorn does this |
 | A72 | CMPXCHG and CMPXCHG8B always write memory, the old value if the comparison fails | Documented for the locked bus cycle; also done without LOCK |
 | A73 | Flags that the architecture leaves undefined: division leaves all as they were; BSF and BSR change only Z; SHLD and SHRD behave as SHL and SHR, but O of SHRD is the exclusive or of the two highest bits of the result, as for ROR. Decimal instructions: S, Z and P follow the result (AAA and AAS: AX as 16 bits) and O is 0; AAM clears C, A and O; AAD has the flags of its addition | Not stated |
-| A74 | Outside protected mode a write of a bit that CR0 or CR4 does not have is ignored | APM names #GP(0) for reserved bits and does not speak of real mode. Decided with protected mode in step 7b |
+| A74 | Writes of bits that CR0 does not have are ignored. Reserved bits of CR4, PG without PE, and NW without CD are #GP(0) in real mode, too | Intel says that CR0's reserved bits are ignored. AMD names the faults without an exception for real mode |
 | A75 | SGDT and SIDT store all 32 bits of the base also with 16-bit operands | The manuals say the high byte is undefined or 0; the 386 and its successors store it |
 | A76 | A prefetch whose address is behind the limit of its segment is carried out like any other | AMD says only that prefetches do not fault. No program can see it |
 | A77 | If both operands of CMPS fault, the fault of the source is reported | The manuals name the source first but do not speak of the order of faults |
+| A78 | In real mode the attributes of a segment do not count, only the limit. A load of CS sets them to writable data; the other registers keep theirs | As in the K6. Not stated how a segment loaded in protected mode behaves afterwards |
+| A79 | A null selector leaves base and limit in the register and only makes it unusable | AMD's processors up to the first Zen do that ([Linux names it](https://github.com/torvalds/linux/blob/master/arch/x86/kernel/cpu/common.c), `X86_BUG_NULL_SEG`). A program sees it only after it has gone back to real mode |
+| A80 | Alignment is checked before translation, so #AC comes before a page fault. An operand of two parts is checked part by part | The order inside one access is not published |
+| A81 | RF in the saved flags is 1 for faults and 0 for INT n, INT3, INTO, INT1, JMP, CALL and IRET to a task | As in the K6, after PRM 17.3 |
+| A82 | No room on an inner stack is #SS with code 0. Of a 32-bit task state segment bytes 4 + 8n to 11 + 8n must be inside for level n. SP = 0 on a 16-bit inner stack counts as 10000h | As in the K6 |
+| A83 | EXT is 1 for every exception with a code during the delivery of another one, except #PF and #DF; INT n does not count as delivery | As in the K6 |
+| A84 | INT1 (F1h), INT3 and INTO check the DPL of the gate as INT n does | PRM names INT3 and INTO; F1h is undocumented |
+| A85 | RPL of CS behind a call gate to conforming code is the level that goes on | As in the K6 |
+| A86 | Null selectors with an RPL in ES, DS, FS and GS become 0 on a return to an outer level | As in the K6 |
+| A87 | A switch to a 16-bit task: upper halves of the general registers are FFFFh, those of EFLAGS 0, FS and GS null | As in the K6, from the 80386 |
+| A88 | NT is 0 after JMP to a task, whatever its image says | PRM table 7-2 |
+| A89 | A bad selector, a busy or a wrong segment behind a task gate is #GP with the selector | Later manuals of Intel and AMD |
+| A90 | An old task state segment that is too small to save in is #TS with its selector, before anything changes | Not stated |
+| A91 | A switch loads CR3 only with paging on and from a 32-bit segment | Not stated for paging off |
+| A92 | POPFD leaves VIF and VIP; IRETD at level 0 and a task switch load them | As in the K6 |
+| A93 | The redirection map needs a 32-bit task state segment with a limit of 67h or more; a byte beyond the limit is #GP(0). The table at address 0 is read as supervisor. The port map has the same condition | As in the K6 |
+| A94 | INT n on the 8086 way clears TF, RF and IF (IOPL 3) or VIF; NT and AC stay | As in the K6 |
+| A95 | PDPTEs are loaded by every write of CR0, CR3 or CR4 after which PG and PAE are 1, and by a task switch. Bits 1, 2, 5 to 8 and those above 35 are reserved | Intel names fewer cases for CR0 and CR4. Loading more often is only seen by a program that has changed the table and not said so |
+| A96 | RPL of CS after SYSRET is 3 | SYS only names that of SS |
+| A97 | LAR with 32 bits gives bits 8 to 15 and 20 to 23 of the descriptor, the others 0 | As in the K6 |
 
 A11 and A26 are the only ones that can change a computed result.
 
