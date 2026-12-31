@@ -205,7 +205,7 @@ class Oracle:
         try:
             self.uc.emu_start((s[3][1] << 4) + s[0], FULL, count=1)
             now = self.state()
-            if now == s and self.number is None and self.writes and i.bytes[0] not in (0xF2, 0xF3):
+            if now == s and self.number is None and self.writes:
                 # It has changed code of the block that Unicorn translated with it, and Unicorn would begin again
                 for a, b in reversed(self.undo):
                     self.poke(a, b)
@@ -213,6 +213,8 @@ class Oracle:
                 at = (s[3][1] << 4) + s[0]
                 self.uc.ctl_remove_cache(at, at + 64)
                 self.uc.emu_start(at, at + i.size, count=1)
+                if self.state() == s and self.number is None and self.writes:   # it changes itself: this never ends
+                    raise Stop
         except unicorn.UcError as e:
             error = e
         if alias:
@@ -304,7 +306,7 @@ class Oracle:
         self.states, self.outs, self.names = [now], [0], []         # names: what ran, with the state in front of it
         steps = 0
         while len(self.states) <= limit and steps < 10 * limit and (now[3][1] << 4) + now[0] != p.stop:
-            self.undo, self.reads_ports, name = [], False, "?"
+            self.undo, self.reads_ports, name, rep = [], False, "?", False
             outs = len(self.out)
             steps += 1
             before = now
@@ -328,7 +330,6 @@ class Oracle:
                     self.log += [(len(self.states), a, b) for a, b in self.writes]
                     now = after
                     if steps > 10 * limit:
-                        self.elements[len(self.states) - 1] = None
                         raise Stop
                     if not rep or now[0] != before[0] or now[1][1] == before[1][1]:
                         break
@@ -337,6 +338,8 @@ class Oracle:
                     self.log = [x for x in self.log if x[0] < len(self.states)]
                     break
             except Stop:
+                if rep:
+                    self.elements[len(self.states) - 1] = None      # in the middle of a string: what follows is not known
                 break
             except Fault as f:
                 if self.reads_ports or (name in ("enter", "pusha", "pushal", "pushaw") and self.undo):
