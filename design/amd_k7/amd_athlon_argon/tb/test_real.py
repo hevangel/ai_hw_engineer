@@ -197,7 +197,7 @@ class Oracle:
             if name != "into" or s[2] & OF:
                 self.number = i.operands[0].imm & 255 if name == "int" else {"int3": 3, "int1": 1}.get(name, 4)
                 return s
-            return s[0] + i.size & 0xFFFF, *s[1:]
+            return s[0] + i.size, *s[1:]
         if name == "retf":
             return self.far_return(i, s)
         alias = i.opcode[0] in (0xF6, 0xF7) and i.modrm & 0x38 == 8                     # TEST (A16): Unicorn knows /0 only
