@@ -251,6 +251,8 @@ def assemble(text):
     for i, (n, ops, seq, code) in enumerate(words):
         try:
             u = [operation(x) for x in (ops.split("|") + ["", ""])[:3]] if ops.strip() else [operation("")] * 3
+            if any(re.match(r"\s*rsr\b", x) for x in ops.split("|")[1:]):
+                raise Error("only pipe 0 reads special registers")
             c, jumps = {}, True
             c["next"] = place.get(i + 1, 0)
             k = 0

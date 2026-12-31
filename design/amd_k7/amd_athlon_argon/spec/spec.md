@@ -584,7 +584,7 @@ table 19. #DE comes from the unit.
 - **Error codes.** Exceptions that name a selector take it from a temporary register, which an earlier line of the instruction has written. #PF brings the code of 9.4. Bit
   EXT is set if the exception came while another one was delivered (A83).
 - **Privileged instructions.** Outside level 0, and in V86 mode, HLT, CLTS, LMSW, MOV with control and debug registers, LGDT, LIDT, LLDT, LTR, INVLPG,
-  INVD, WBINVD, RDMSR, WRMSR, SYSRET and SYSEXIT are #GP(0); the decoder decides it. In real and V86 mode SLDT, STR, LLDT, LTR, VERR, VERW, LAR,
+  INVD, WBINVD, RDMSR and WRMSR are #GP(0); the decoder decides it. SYSRET and SYSEXIT check their other condition first (8.13). In real and V86 mode SLDT, STR, LLDT, LTR, VERR, VERW, LAR,
   LSL and ARPL are invalid opcodes.
 - **Transfers.** JMP, CALL, RETF, IRET, INT and exceptions between levels follow PRM: JMP and CALL to conforming or equal code and through call gates, which copy
   up to 31 parameters to the stack of the inner level; RETF and IRET to the same or an outer level, where data segments that the

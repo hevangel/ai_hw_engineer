@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Protected mode: the suites that the K6 of this repository uses, on this processor.
 
-usage: test_prot.py SIMULATOR SEED COUNT [part ...]     parts: cases segments switch levels tasks
+usage: test_prot.py SIMULATOR SEED COUNT [part ...]     parts: cases calls segments switch levels tasks
 
 cases: the cases that all x86 cores of the repository share (design/i486_reference/tb/privilege). segments, switch: rules from
 Intel's manuals (243191, 243192). levels, tasks: COUNT random programs against QEMU, which runs the same bytes. The expected
+calls: calls_cases.py, what this processor has beyond them; QEMU runs the same bytes and has to agree. The expected
 results do not come from a processor of this repository. The programs and checks are those of design/amd_k6/amd_k6/tb; here is
 what lets them run on tb_l1.sv: `simulate` takes the input of the K6 bench and gives the output lines that it has.
 """
@@ -15,13 +16,14 @@ import re
 import runpy
 import subprocess
 import sys
+import tempfile
 import types
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = pathlib.Path(__file__).resolve().parent
 K6 = HERE.parents[2] / "amd_k6/amd_k6/tb"
 SIM, SEED, COUNT = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
-FILES = {"cases": "test_protect.py", "segments": "test_segments.py", "switch": "test_switch.py", "levels": "test_levels.py", "tasks": "test_tasks.py"}
+FILES = {"cases": "test_protect.py", "calls": "test_protect.py", "segments": "test_segments.py", "switch": "test_switch.py", "levels": "test_levels.py", "tasks": "test_tasks.py"}
 BUS = pathlib.Path(SIM).parent.name[:3] == "bus"
 REAL_HALT, CALM = 32768 + 65536, 64
 PORTS = 0x1FC000000
@@ -166,6 +168,44 @@ def shared(name):
     return m
 
 
+def own(name):
+    """For test_protect.py: calls_cases.py takes the place of all cases"""
+    if name not in ("cases32", "casesp5", "cases_debug", "cases16"):
+        return load(name)
+    return load("calls_cases") if name == "cases32" else types.SimpleNamespace(C=[])
+
+
+def in_qemu():
+    """QEMU has to end the cases of calls_cases.py in the same way. HLT with a jump behind it becomes a write to its exit port"""
+    protect = {"__name__": "protect", "__file__": str(K6 / FILES["calls"])}
+    exec((K6 / FILES["calls"]).read_text().replace("\nsys.exit(main())\n", "\n"), protect)
+    todo = [c for c in load("calls_cases").C if not c["alone"]]
+
+    def one(work, i, case):
+        image, names = protect["build"](work, "base32", case)
+        path = os.path.join(work, "ram%d" % i)
+        image = image.replace(b"\xf4\xeb\xfe", b"\xe6\xf4\xf4").replace(b"\xf4\xe9\xfd\xff\xff\xff", b"\xe6\xf4\xf4\xf4\xf4\xf4")
+        pathlib.Path(path).write_bytes(image.ljust(1 << 20, b"\0"))
+        bios = os.path.join(work, "bios%d" % i)
+        pathlib.Path(bios).write_bytes((bytes(0xFFF0) + b"\xea\x00\x80\x00\x00").ljust(1 << 16, b"\0"))
+        try:
+            subprocess.run(["qemu-system-x86_64", "-M", "isapc,memory-backend=m", "-cpu", "athlon,+syscall", "-accel", "tcg", "-m", "1M", "-object",
+                            "memory-backend-file,id=m,size=1M,share=on,mem-path=" + path, "-bios", bios, "-nodefaults", "-display", "none",
+                            "-no-reboot", "-device", "isa-debug-exit,iobase=0xf4,iosize=1"], capture_output=True, timeout=20)
+        except subprocess.TimeoutExpired:
+            return "it did not end"
+        after = pathlib.Path(path).read_bytes()
+        lines = [["v"]] + [["m", "%x" % a, after[a:a + 32].hex()] for a in range(0, protect["SIZE"], 32)]
+        return protect["verify"](case, image, names, lines)
+    with tempfile.TemporaryDirectory() as work, ThreadPoolExecutor(4) as pool:
+        done = list(pool.map(lambda x: one(work, *x), enumerate(todo)))
+    for case, bad in zip(todo, done):
+        if bad:
+            print("QEMU, %s: %s" % (case["name"], bad))
+    print("QEMU: %d cases, %d wrong" % (len(todo), sum(map(bool, done))))
+    return any(done)
+
+
 def compare(image, lines, memory, *more):
     """For test_levels.py. A page fault while a frame is written: this processor writes nothing of a line of microcode that faults, so
     less of the frame can be there than QEMU leaves. Below the stack pointer of the task that is not defined"""
@@ -211,7 +251,9 @@ def main():
                 sys.exit(rules(part))
             if part in ("levels", "tasks"):
                 sys.exit(random_programs(part))
-            importlib.import_module = shared if part == "cases" else load
+            if part == "calls":
+                bad |= in_qemu()
+            importlib.import_module = {"cases": shared, "calls": own}.get(part, load)
             runpy.run_path(str(K6 / FILES[part]), run_name="__main__")
         except SystemExit as e:
             print("%s: %s, %d instructions, %d exceptions" % ("Error" if e.code else "PASS", part, *total))
