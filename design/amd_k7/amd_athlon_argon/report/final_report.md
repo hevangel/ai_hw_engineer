@@ -403,7 +403,8 @@ instructions has never run.
 
 Ten seeds (101 to 110) with 700 programs each ran in all five random parts, once with the memory of step 4 behind the caches and once through the bus: 70,000 runs with 19.2 million instructions, 1.44 million exceptions and
 3.3 million parts of strings. The same ten seeds ran in the older parts: decoders, integer core, memory types and everything through the bus, and three of them in the parts without the bus: 12.8 million instructions. All pass
-with the final design. Some first stopped, for ten different causes: one defect of the design (the prefetches) and nine errors of the tests, both listed below; those runs were repeated. The simulators had the final
+with the final design. Some first stopped, for ten different causes: one defect of the design (the prefetches) and nine errors of the tests, both listed below; those runs were repeated. Runs that had
+passed before a correction of the tests were not. The simulators had the final
 design from the start of this series.
 
 **Real software.** `vgabios.bin` (package `vgabios` 0.8a, 16-bit code): the whole run agrees, 210,980 instructions, 45 calls of INT 10h, 4,918 bytes to ports, 3.7 clocks per instruction. `vgabios-isavga.bin` (package `seabios`, compiled C with 32-bit
@@ -426,7 +427,7 @@ dropped, because they change nothing: the address to come back to is taken again
 ## Lint and synthesis of step 7a
 
 Lint gives no warnings, and `k7_urom.sv` is what the assembler makes of the source. `scripts/run_synth.sh` has 40 entries, without latches or loops.
-Mapped to gates: `k7_useq` 12,154 cells, `k7_urom` 6,151, `k7_sreg` 6,561, `k7_idiv` 1,937. Only mapped to generic cells: `k7_core` with everything in it 41,138. No timing was looked at.
+Mapped to gates: `k7_useq` 12,154 cells, `k7_urom` 6,151, `k7_sreg` 6,561, `k7_idiv` 1,937. Only mapped to generic cells: `k7_core` with everything in it 41,138, and `k7_l1` in the reduced build (16 sets in each L1 cache) 50,865. No timing was looked at.
 
 ## Defects found on the way in step 7a
 
@@ -445,7 +446,7 @@ generator gave up too early on a rare prefix.
 
 ## Limits of step 7a
 
-- Unicorn is QEMU's code. Where it and the manuals say nothing or differ, assumptions A67 to A76 hold.
+- Unicorn is QEMU's code. Where it and the manuals say nothing or differ, assumptions A67 to A77 hold.
 - MOVS needs 1.5 clocks per element from the first-level cache, OPT prints 4/3.
 - The special cycle on the bus at a shutdown and the ways out of it follow in step 7c.
 - No interrupts from outside yet, so a repeated string instruction was only interrupted by faults.
