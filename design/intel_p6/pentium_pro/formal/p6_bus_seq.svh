@@ -5,7 +5,9 @@ logic legal, check_step, was_reset, held_req, held_data, failed;
 logic [2:0] expected_credits, old_id, error_id;
 logic [35:3] old_pa, error_pa;
 logic old_own, old_intervention, deferred_failure, error_own;
-logic [4:0] deferred_slot;
+logic [4:0] track_read;
+phase_t next_phase [5];
+logic [1:0] next_count [5];
 logic [35:3] saved_pa [5];
 logic [4:0] saved_own;
 logic [1:0] old_beat;
@@ -33,6 +35,7 @@ always_comb begin
                           active < 5 && phase[active] == QUEUED;
     for (int i = 0; i < 5; i++) begin
         legal &= phase[i] inside {FREE, QUEUED, SENT, DEFERRED, RETURNING, REISSUE};
+        if (phase[i] == RETURNING) legal &= count[i] != 0;
         if (phase[i] inside {QUEUED, DEFERRED, REISSUE}) legal &= count[i] == 0;
     end
 end
@@ -60,8 +63,31 @@ always_ff @(posedge clk) begin
     held_data <= data_v && !data_ready;
     old_data <= data_out; old_beat <= beat; old_intervention <= intervention;
     for (int i = 0; i < 5; i++) begin
-        deferred_slot[i] <= phase[i] == DEFERRED && !(rsp && rid == 3'(i));
-        saved_pa[i] <= address[i]; saved_own[i] <= exclusive[i];
+        // Follow each request from admission through its last beat.
+        // Other tags and invalid responses must leave this slot alone.
+        track_read[i] <= phase[i] != FREE || (brq_v && brq_ready && brq_id == 3'(i));
+        saved_pa[i] <= phase[i] == FREE ? brq_pa : address[i];
+        saved_own[i] <= phase[i] == FREE ? brq_own : exclusive[i];
+        next_phase[i] <= phase[i];
+        next_count[i] <= count[i];
+        case (phase[i])
+            FREE: begin
+                next_phase[i] <= QUEUED;
+                next_count[i] <= 0;
+            end
+            QUEUED: if (req && grant && id == 3'(i)) next_phase[i] <= SENT;
+            REISSUE: if (retry == 3'(i) && credits < 3'(IOQ)) next_phase[i] <= QUEUED;
+            default: if (rsp && rid == 3'(i)) begin
+                if (response == 0) begin
+                    next_count[i] <= count[i] + 1;
+                    if (count[i] == 3) next_phase[i] <= FREE;
+                    else if (phase[i] == DEFERRED) next_phase[i] <= RETURNING;
+                end else if (count[i] == 0) begin
+                    if (phase[i] == SENT) next_phase[i] <= response == 2 ? DEFERRED : QUEUED;
+                    else if (response == 3) next_phase[i] <= REISSUE;
+                end
+            end
+        endcase
     end
     failed <= bus_error;
     error_own <= exclusive[rid];
@@ -76,7 +102,16 @@ always_comb begin
     end
     if (legal) begin
         assert (!(brs_v && bus_error));
-        if (brs_v) assert (rid < 5 && response == 0);
+        assert (brs_v == (rsp && rid < 5 && response == 0 &&
+                          phase[rid] inside {SENT, DEFERRED, RETURNING}));
+        if (req && !write_line) begin
+            assert (id < 5 && phase[id] == QUEUED);
+            assert (pa == address[id] && own == exclusive[id]);
+        end
+        if (brs_v) begin
+            assert (brs_id == rid && brs_d == data_in && brs_shared == shared_line);
+            assert (brs_chunk == (address[rid][4:3] ^ count[rid]));
+        end
         if (wb || probing || sending) assert (!snoop_ready);
         if (wb) begin
             assert (!bwb_ready && !bsn_v);
@@ -100,9 +135,13 @@ always_comb begin
         if (held_req) assert (req && id == old_id && pa == old_pa && own == old_own);
         if (held_data) assert (data_v && beat == old_beat && data_out == old_data &&
                                intervention == old_intervention);
-        for (int i = 0; i < 5; i++) if (deferred_slot[i]) begin
-            assert (phase[i] == DEFERRED);
-            assert (address[i] == saved_pa[i] && exclusive[i] == saved_own[i]);
+        for (int i = 0; i < 5; i++) begin
+            if (track_read[i]) begin
+                assert (phase[i] == next_phase[i] && count[i] == next_count[i]);
+                assert (address[i] == saved_pa[i] && exclusive[i] == saved_own[i]);
+            end else begin
+                assert (phase[i] == FREE);
+            end
         end
         if (failed) begin
             assert (phase[error_id] == (deferred_failure ? REISSUE : QUEUED));

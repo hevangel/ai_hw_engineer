@@ -18,6 +18,20 @@ if [[ ${1:-} == --matrix ]]; then
                 echo "Expected $overlap concurrent stall clocks in all eight mixed eviction cases" >&2
                 exit 1
             fi
+            # A long deferral lets the victim drain even at depth four.
+            for fault in retry defer late; do
+                expected=$overlap
+                case "$fault" in
+                    retry) clocks='1[78]' ;;
+                    defer) clocks=12 ;;
+                    late) clocks=96; expected=0 ;;
+                esac
+                pattern="Mixed $fault: $clocks clocks to first data, $expected concurrent stalls"
+                if [[ $(grep -Exc "$pattern" "$log") != 8 ]]; then
+                    echo "Unexpected $fault timing at L2=$size IOQ=$depth" >&2
+                    exit 1
+                fi
+            done
         done
     done
     exit 0
@@ -86,6 +100,9 @@ for kind in 0 1 4 5; do
     for high in 0 1; do
         work/reset/Vp6_chip +mixed "$kind" "$high"
         work/reset/Vp6_chip +mixed-pressure "$kind" "$high"
+        for fault in retry defer late; do
+            work/reset/Vp6_chip +mixed-pressure "$kind" "$high" "$fault"
+        done
     done
 done
 work/reset/Vp6_chip +wb-pressure

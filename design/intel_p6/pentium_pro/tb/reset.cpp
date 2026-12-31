@@ -21,16 +21,22 @@ struct WbPeer {
     unsigned fills[2] = {};
     unsigned part = 0;
     bool injected = false;
+    unsigned injected_at = 0, refill_at = 0, fill_id = 0;
+    uint64_t fill_pa = 0;
+    bool fill_own = false, retry_waiting = false;
+    unsigned retry_stalls = 0;
     unsigned requested = 0, granted = 0, released = 0, beat = 0;
     bool stalled = false;
     uint64_t held = 0;
     std::array<uint32_t, 16> line{};
 
     unsigned base() const { return mixed ? 0x9fe0 : 0x6000; }
+    unsigned response_slot() const { return mixed ? 1 - direct_slot : unsigned(split); }
+    unsigned response_line() const { return (base() >> 5) + response_slot(); }
     unsigned direct_line() const { return (base() >> 5) + direct_slot; }
     // Probe the high half first after release to catch premature unlock.
     unsigned slot() const {
-        if (mixed) return 1 - direct_slot;
+        if (mixed) return response_slot();
         return split && released ? 1 - part : part;
     }
     unsigned offset() const { return split ? 30 : 20; }
@@ -103,9 +109,22 @@ struct WbPeer {
         }
         if (mixed && released && direct_count < 2) return false;
         auto index = (t.pa >> 2) - (base() >> 5);
-        if (requested && !released && t.req && t.grant && index <= unsigned(split)) {
+        if (retry_waiting && (!t.req || t.id != fill_id || t.pa != fill_pa ||
+                              t.own != fill_own || t.write_line)) return false;
+        if (requested && !released && t.req && index <= unsigned(split)) {
             if (phase != Owned || !t.lock_grant || t.write_line) return false;
-            ++fills[index];
+            if (index == response_slot()) {
+                if (!fills[index] && t.grant) {
+                    fill_id = t.id;
+                    fill_pa = t.pa;
+                    fill_own = t.own;
+                } else if (fills[index]) {
+                    if (!injected || t.id != fill_id || t.pa != fill_pa || t.own != fill_own) return false;
+                    retry_waiting = !t.grant;
+                    if (retry_waiting) ++retry_stalls;
+                }
+            }
+            if (t.grant) ++fills[index];
         }
         if (t.snoop && t.snoop_ready) phase = Reply;
         if (t.snoop_done) {
@@ -182,9 +201,12 @@ int main(int argc, char **argv) {
     std::string_view mode = argc > 1 ? argv[1] : "";
     WbPeer wb_peer;
     wb_peer.pressure = mode == "+wb-pressure" || mode == "+mixed-pressure";
+    std::string_view fault = argc == 5 && mode == "+mixed-pressure" ? argv[4] : "";
+    bool late = fault == "late";
     std::string mixed_rom;
     if (mode == "+mixed" || mode == "+mixed-pressure") {
-        if (argc != 4 || std::strlen(argv[2]) != 1 || !std::strchr("0145", argv[2][0]) ||
+        if (argc != 4 && fault != "retry" && fault != "defer" && !late) return 2;
+        if (std::strlen(argv[2]) != 1 || !std::strchr("0145", argv[2][0]) ||
             std::strlen(argv[3]) != 1 || !std::strchr("01", argv[3][0])) return 2;
         wb_peer.mixed = true;
         wb_peer.kind = argv[2][0] - '0';
@@ -192,9 +214,10 @@ int main(int argc, char **argv) {
         mixed_rom = std::string(wb_peer.pressure ? "work/reset_pressure_" : "work/reset_mixed_") +
                     argv[2] + "_" + argv[3] + ".bin";
     }
-    bool wb_retry = mode == "+wb-retry" || mode == "+wb-split-retry";
-    bool wb_defer = mode == "+wb-defer" || mode == "+wb-split-defer";
-    bool contend = (wb_peer.mixed && !wb_peer.pressure) || wb_retry || wb_defer || mode == "+wb-contend" || mode == "+wb-split-contend";
+    bool wb_retry = fault == "retry" || mode == "+wb-retry" || mode == "+wb-split-retry";
+    bool wb_defer = late || fault == "defer" || mode == "+wb-defer" || mode == "+wb-split-defer";
+    bool contend = wb_peer.mixed ? !wb_peer.pressure :
+                   wb_retry || wb_defer || mode == "+wb-contend" || mode == "+wb-split-contend";
     bool wb_lock = wb_peer.pressure || contend || mode == "+wb-lock" || mode == "+wb-split-lock";
     wb_peer.split = wb_peer.mixed || mode.starts_with("+wb-split-");
     bool atomic = argc > 1 && !std::strcmp(argv[1], "+atomic");
@@ -299,20 +322,24 @@ int main(int argc, char **argv) {
             t.rx_valid = c == 2123;
             t.rx_msg = peer->tx_msg;
         }
-        t.grant = c % 5 != 0;
+        // Delay re-arbitration after a mixed retry. A deferred response
+        // instead returns on the original tag without a new request.
+        t.grant = c % 5 != 0 && !(fault == "retry" && wb_peer.injected && c < wb_peer.injected_at + 11);
         t.response = 0;
         t.rsp = !reads.empty() && c >= reads.front().due;
         if (t.rsp) {
             auto &r = reads.front();
             t.rid = r.id;
             if ((wb_retry || wb_defer) && !wb_peer.injected && wb_peer.phase == WbPeer::Owned &&
-                (r.addr >> 5) == (0x6000 >> 5) + unsigned(wb_peer.split)) {
+                (r.addr >> 5) == wb_peer.response_line()) {
                 // Retry requires a new address. Deferral retains the ID
-                // and returns the first word twelve clocks later.
+                // and returns the first word before or after victim drain.
+                if (r.id != wb_peer.fill_id || r.beat) return 1;
+                wb_peer.injected_at = c;
                 wb_peer.injected = true;
                 t.response = wb_retry ? 1 : 2;
                 if (wb_retry) reads.pop_front();
-                else r.due = c + 12;
+                else r.due = c + (late ? 96 : 12);
             } else if (hard && r.addr == 0x9018 && !error_sent) {
                 // Fail the address phase once. No data belongs to this
                 // response. A reissued read receives the real line.
@@ -326,6 +353,11 @@ int main(int argc, char **argv) {
                     reads.pop_front();
                 }
             } else {
+                if (wb_peer.injected && !wb_peer.refill_at && (r.addr >> 5) == wb_peer.response_line()) {
+                    if (wb_peer.phase != WbPeer::Owned || r.id != wb_peer.fill_id || r.beat ||
+                        (late && wb_peer.wb_beats != 4)) return 1;
+                    wb_peer.refill_at = c;
+                }
                 std::memcpy(&t.data_in, &rom[(r.addr ^ (8 * r.beat)) & (rom.size()-1)], 8);
                 if (++r.beat == 4) reads.pop_front();
             }
@@ -524,7 +556,11 @@ int main(int argc, char **argv) {
                     std::printf("WB victim %x, %u beats, %u clocks of snoop backpressure\n",
                                 wb_peer.victim, wb_peer.wb_beats, wb_peer.probe_wait);
                     if (wb_peer.wb_beats != 4) return 1;
-                    if (wb_peer.mixed)
+                    if (fault == "retry" && !wb_peer.retry_stalls) return 1;
+                    if (!fault.empty()) {
+                        std::printf("Mixed %s: %u clocks to first data, %u concurrent stalls\n",
+                                    argv[4], wb_peer.refill_at - wb_peer.injected_at, wb_peer.overlap);
+                    } else if (wb_peer.mixed)
                         std::printf("Concurrent direct and writeback stalls: %u clocks\n", wb_peer.overlap);
                 }
                 if (wb_peer.mixed) {
@@ -533,9 +569,9 @@ int main(int argc, char **argv) {
                     if (wb_peer.direct_count != 3) return 1;
                 }
                 if (wb_peer.injected != (wb_retry || wb_defer)) return 1;
+                if (wb_peer.injected && (!wb_peer.refill_at || wb_peer.refill_at + 3 >= wb_peer.released)) return 1;
                 for (unsigned i = 0; i <= unsigned(wb_peer.split); ++i) {
-                    // Only the last line receives a retry.
-                    bool retry_line = wb_retry && i == unsigned(wb_peer.split);
+                    bool retry_line = wb_retry && i == wb_peer.response_slot();
                     bool cached = !wb_peer.mixed || i != wb_peer.direct_slot;
                     if (wb_peer.fills[i] != unsigned(cached && (contend || wb_peer.pressure)) + unsigned(retry_line)) return 1;
                 }

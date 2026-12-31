@@ -154,6 +154,11 @@ ERRORS = [
     ("Q", "p6_bus", "else if (grant) begin", "else begin", "address withdrawn before grant"),
     ("Q", "p6_bus", "phase[brq_id] == FREE", "phase[brq_id] inside {FREE, DEFERRED}", "deferred tag reused"),
     ("L", "p6_l2", "hit || l1_hit || merge", "hit || merge", "clean L1 snoop reports a miss"),
+    ("Q", "p6_bus", "if (response == 1) phase[rid] <= QUEUED;", "", "retry left waiting for data"),
+    ("Q", "p6_bus", "address[rid][4:3] ^ count[rid]", "count[rid]", "critical word offset ignored"),
+    ("Q", "p6_bus", "assign brs_shared = shared_line;", "assign brs_shared = 0;", "shared fill becomes exclusive"),
+    ("Q", "p6_bus", "count[rid] <= count[rid] + 1;", "count[rid] <= count[rid] + 2;", "skipped fill beat"),
+    ("Q", "p6_bus", "assign brs_id = rid;", "assign brs_id = active;", "response sent to issuing tag"),
     ("C", "p6_core", "module p6_core", "module p6_core", "CONTROL, nothing changed"),
 ]
 

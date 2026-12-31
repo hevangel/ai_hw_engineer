@@ -1028,3 +1028,46 @@ unchanged. Five separate changes to the eviction firmware were rejected
 in both layouts. They changed the starting low word to FFFEh, changed
 the high word to 9875h, flipped the high guard's low bit, incremented
 the dirty victim data and programmed WP while the peer expected WT.
+
+### Retry and deferral during a mixed locked miss
+
+The package suite now runs 65 cases at each of four configurations.
+All 260 passed. I relinked the updated bench against four Verilated
+package models and replayed the matrix timing checks on their logs.
+The production RTL and ROMs were unchanged. To build from source, run
+`bash scripts/run_reset.sh --matrix`.
+
+The 24 additional cases per build use the eight mixed eviction layouts
+above. Each injects one response on the WB half of the ADD. Retrying
+requires a second request with the same ID, physical address and
+ownership bit. The bench withholds grant for the following ten clocks
+and checks that the request stays stable. The first replacement word
+arrived 17 or 18 clocks after retry. Deferral keeps the original request
+and supplies its first word 12 or 96 clocks later. All four beats must
+return before lock release. The peer still checks exactly three direct
+transfers, including a single write, and verifies the carry and reload.
+
+Each cell gives **exclusive clocks / subsequent snoop wait clocks**
+across the eight layouts. Both intervals use simulated core clocks.
+
+| L2 KiB | IOQ | Retry | Defer 12 | Defer 96 |
+| --- | --- | --- | --- | --- |
+| 256 | 1 | 145–151 / 0 | 139–146 / 0 | 223–230 / 0 |
+| 256 | 4 | 76–80 / 8–16 | 70–75 / 14–22 | 154–159 / 0 |
+| 512 | 1 | 146–153 / 0 | 140–148 / 0 | 224–232 / 0 |
+| 512 | 4 | 75–82 / 8–16 | 69–76 / 14–22 | 153–160 / 0 |
+
+At depth four the retry and short deferral preserved all 16 clocks of
+simultaneous direct write and dirty writeback stalls. The long deferral
+allowed the victim to drain before the first word arrived, leaving no
+overlap and no snoop wait. At depth one both transfers serialized in
+all three cases. These checks cover one injected response per miss.
+They do not establish forward progress under arbitrary retry sequences.
+
+The bus transition proof and Verilator lint with assertions enabled
+passed at depths one and four. The proof checks all five tags through
+admission, retry, deferred return and completion. Nine bus mutations
+were detected by `python tb/deliberate_errors.py 1 134 135 136 137 139 140 141 142 143`.
+The five new cases leave a retry waiting for data, ignore the critical
+word offset, drop the shared indication, skip a beat or use the current
+address tag for a returning response.

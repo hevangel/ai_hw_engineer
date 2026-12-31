@@ -100,6 +100,12 @@ from a legal state.
   and granting its address take two more, then four beats drain the line.
   Each clock decrements the count unless the required address grant or
   data acceptance is withheld. Reset cancels the obligation.
+- All five read tags retain their accepted address and ownership bit
+  through their final beat. A grant changes the selected queued tag to
+  sent. A retry before data returns that tag to the queue. Each accepted
+  word advances only its own count. The fourth word frees the slot.
+  Data carries the response tag, shared bit and payload. The word index
+  is the critical word offset XOR the number of earlier beats.
 - Deferral preserves the miss slot until its response. A hard error
   retains the physical address and ownership request. A deferred error
   goes through credit reacquisition before new data can be accepted.
