@@ -12,12 +12,15 @@ module k7_int
     input  logic             ls_quiet,          // all stores have left
     output logic             drain,             // a line waits for that
     input  logic [7:0][31:0] seg_base, seg_limit,
+    input  logic [7:0][15:0] seg_attr,
+    input  logic             pe, ac,            // protected mode; alignment counts
+    input  logic [1:0]       cpl,
     input  logic [REGS-1:0][31:0] init,         // registers after reset
     // Special registers: a MacroOp in place 0 reads, a line that retires writes
-    output logic [5:0]       sr_i,
+    output sr_t              sr_i,
     input  logic [31:0]      sr_q,
     output logic             sr_we,
-    output logic [5:0]       sr_wi,
+    output sr_t              sr_wi,
     output logic [31:0]      sr_d,
     // Sequencer: a test or a counter is ready
     output logic             seq_v, seq_yes,
@@ -127,8 +130,8 @@ module k7_int
         exc_t exc;
         k7_ieu u_ieu (.clk, .rst_n, .v(x_vq[p] && !is_mul[p]), .cancel((first && x_void[p]) || killed(x_q[p].tag, kill)), .x(x_q[p]),
                       .pred(pred_q[p]), .more(more[p]), .data(data[p]), .f(f[p]), .wrong(wrong[p]), .goal(goal[p]),
-                      .yes(yes[p]), .exc, .cs_limit(seg_limit[1]), .sreg(p == 0 ? sr_q : '0));
-        k7_agu u_agu (.clk, .rst_n, .v(a_vq[p]), .void_(a_void[p]), .a(a_q[p]), .base(seg_base), .limit(seg_limit), .kill, .lin(lsa[p]),
+                      .yes(yes[p]), .exc, .cs_limit(seg_limit[1]), .sreg(p == 0 ? sr_q : '0), .cpl);
+        k7_agu u_agu (.clk, .rst_n, .v(a_vq[p]), .void_(a_void[p]), .a(a_q[p]), .base(seg_base), .limit(seg_limit), .attr(seg_attr), .pe, .ac, .kill, .lin(lsa[p]),
                       .lea(res[3 + p]), .flt(flt[3 + p]));
         assign hold  = more[p] && !(first && x_void[p]) && !killed(x_q[p].tag, kill);
         assign long_ = more[p];
@@ -171,7 +174,7 @@ module k7_int
                    .lo(mul_lo), .hi(mul_hi));
     k7_idiv u_div (.clk, .rst_n, .v(x_vq[0] && x_q[0].op inside {I_DIV, I_IDIV}), .void_(x_void[0]), .x(x_q[0]), .kill, .busy(div_busy),
                    .soon(div_soon), .done(div_done), .lo(div_lo), .hi(div_hi), .flt(div_flt));
-    assign sr_i = x_q[0].imm[5:0];
+    assign sr_i = x_q[0].imm[6:0];
     always_comb begin
         seq_v = 1'b0; seq_yes = 1'b0; seq_d = '0;
         for (int p = 0; p < 3; p++) if (ends[p] && to_seq(x_q[p].op) && !killed(x_q[p].tag, kill)) begin

@@ -110,7 +110,7 @@ module k7_isched
                 for (int o = 0; o < 4; o++) if (e.nx[o]) wx = wx | spec[i][o];
             end
             if (ga[i]) begin
-                a.tag = e.tag; a.lea = e.op == I_LEA; a.pref = e.op == I_PREF; a.d = e.d; a.seg = e.seg; a.scale = e.scale; a.a32 = e.a32; a.msz = e.msz;
+                a.tag = e.tag; a.lea = e.op == I_LEA; a.pref = e.op == I_PREF; a.rd = e.ld; a.wr = e.st || e.push || e.wchk; a.d = e.d; a.seg = e.seg; a.scale = e.scale; a.a32 = e.a32; a.msz = e.msz;
                 a.base = e.basev ? value[i][2] : 32'd0;
                 a.idx  = e.idxv ? value[i][1] : 32'd0;
                 a.disp = e.disp;

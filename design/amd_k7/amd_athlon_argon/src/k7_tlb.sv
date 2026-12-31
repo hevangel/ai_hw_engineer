@@ -18,20 +18,20 @@ module k7_tlb
     // Look up
     input  logic [P-1:0]       v,
     input  logic [P-1:0][31:12] lin,
-    input  logic [P-1:0]       wr,
+    input  logic [P-1:0]       wr, sup,         // sup: with the rights of the supervisor
     output logic [P-1:0]       ok, clean,       // clean: it may write, but the dirty bit is not set yet
     output page_t [P-1:0]      page,
     output mem_t [P-1:0]       mem,
     // A miss: `mq_v` stays until `done` or `fault`, or falls if nobody needs it any more
     input  logic               mq_v,
     input  logic [31:12]       mq_lin,
-    input  logic               mq_wr, mq_dirty, // for a write; with setting the dirty bit
+    input  logic               mq_wr, mq_sup, mq_dirty, // for a write; with setting the dirty bit
     output logic               done, fault,
     output logic [3:0]         code,
     // Page walker
     output logic               wk_v,
     output logic [31:12]       wk_lin,
-    output logic               wk_wr, wk_dirty,
+    output logic               wk_wr, wk_sup, wk_dirty,
     input  logic               wk_done, wk_fault,
     input  logic [3:0]         wk_code,
     input  trans_t             wk_t
@@ -54,8 +54,8 @@ module k7_tlb
     function automatic page_t big_page(big_t e, logic [31:12] a);
         return {e.t.page[35:22], e.four ? a[21] : e.t.page[21], a[20:12]};
     endfunction
-    function automatic logic allowed(trans_t t, logic w);
-        return (t.u || !mode.user) && (!w || t.w || (!mode.user && !mode.wp));
+    function automatic logic allowed(trans_t t, logic w, logic u);      // u: with the rights of a user
+        return (t.u || !u) && (!w || t.w || (!u && !mode.wp));
     endfunction
     function automatic logic [2:0] big_set(logic [31:12] a);
         return SETS == 1 ? 3'd0 : 3'(mode.pae ? a[21] : a[22]);
@@ -85,7 +85,7 @@ module k7_tlb
             any[p] = sh[p] != '0 || bh[p] != '0;
         end
         for (int p = 0; p < P; p++) begin
-            ok[p]    = any[p] && allowed(t[p], wr[p]);
+            ok[p]    = any[p] && allowed(t[p], wr[p], mode.user && !sup[p]);
             clean[p] = !t[p].d;
             page[p]  = t[p].page;
             mem[p]   = t[p].mem;
@@ -139,7 +139,7 @@ module k7_tlb
     logic   fill, fill2;                        // into L1, into L2
     trans_t n;
     function automatic logic enough(trans_t x);
-        return allowed(x, mq_wr) && (!mq_dirty || x.d);
+        return allowed(x, mq_wr, mode.user && !mq_sup) && (!mq_dirty || x.d);
     endfunction
     always_comb begin
         fill = 1'b0; fill2 = 1'b0; n = wk_t; done = 1'b0; fault = 1'b0; code = wk_code;
@@ -154,7 +154,7 @@ module k7_tlb
             endcase
     end
     assign wk_v = st == WALK && mq_v && !flush && !flush_all && !inv;
-    assign {wk_lin, wk_wr, wk_dirty} = {mq_lin, mq_wr, mq_dirty};
+    assign {wk_lin, wk_wr, wk_sup, wk_dirty} = {mq_lin, mq_wr, mq_sup, mq_dirty};
     always_ff @(posedge clk) begin
         if (!rst_n || !mq_v || done || fault || flush || flush_all || inv) st <= IDLE;
         else if (st == IDLE) st <= any[P] ? WALK : FAR;

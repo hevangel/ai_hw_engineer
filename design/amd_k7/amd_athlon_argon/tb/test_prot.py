@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""Protected mode: the suites that the K6 of this repository uses, on this processor.
+
+usage: test_prot.py SIMULATOR SEED COUNT [part ...]     parts: cases segments switch levels tasks
+
+cases: the cases that all x86 cores of the repository share (design/i486_reference/tb/privilege). segments, switch: rules from
+Intel's manuals (243191, 243192). levels, tasks: COUNT random programs against QEMU, which runs the same bytes. The expected
+results do not come from a processor of this repository. The programs and checks are those of design/amd_k6/amd_k6/tb; here is
+what lets them run on tb_l1.sv: `simulate` takes the input of the K6 bench and gives the output lines that it has.
+"""
+import importlib
+import os
+import pathlib
+import re
+import runpy
+import subprocess
+import sys
+import types
+from concurrent.futures import ThreadPoolExecutor
+
+HERE = pathlib.Path(__file__).resolve().parent
+K6 = HERE.parents[2] / "amd_k6/amd_k6/tb"
+SIM, SEED, COUNT = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+FILES = {"cases": "test_protect.py", "segments": "test_segments.py", "switch": "test_switch.py", "levels": "test_levels.py", "tasks": "test_tasks.py"}
+BUS = pathlib.Path(SIM).parent.name[:3] == "bus"
+REAL_HALT, CALM = 32768 + 65536, 64
+PORTS = 0x1FC000000
+VECTOR = {"X_UD": 6, "X_NM": 7, "X_LONG": 13, "X_GP": 13, "X_SS": 12, "X_DE": 0, "X_BR": 5, "X_AC": 17, "X_GPS": 13, "X_SSS": 12, "X_NPS": 11, "X_TS": 10}
+NAMES = re.findall(r"X_\w+", re.sub(r"//.*", "", re.search(r"typedef enum logic \[4:0\] \{([^}]*)\} exc_t", (HERE.parent / "src/k7_pkg.sv").read_text()).group(1)))
+os.environ["GEN"] = "2"                         # CR4 has the bits of the K6-2 of that kind, and more
+# Not here yet: debugging, time stamps and INVD come with step 7c, the coprocessor with step 8
+LATER_CASES = re.compile(r"dbg\.|x87\.|task\.(t-bit|dr7)|p5\.(rdtsc|dr4)|sys\.cache")
+LATER_RULES = re.compile(r"T bit|^RF |loads RF$|INT: RF|RF comes from the frame")
+total = [0, 0]                                  # instructions, exceptions
+
+
+def command(number, text):
+    """One program for l1.cpp"""
+    lines = text.splitlines()
+    p = lines[0][1:].split()
+    count = int(p[3], 16)
+    out = ["P %d %s %d %d 0 0 0 0 0 0 0 0" % (REAL_HALT | (CALM if number % 2 else 0) | (2 if number % 3 == 0 else 0), p[2], int(p[1], 16) + 1, count)]
+    for x in lines:
+        if x[0] == "M":
+            a, data = x[1:].split()
+            for i in range(0, len(data), 8192):         # empty memory is 0
+                if data[i:i + 8192].strip("0"):
+                    out.append("M %x %s" % (int(a, 16) + i // 2, data[i:i + 8192]))
+    return "\n".join(out + ["T c0010010 1c0000", "T c001001a %x" % (0x3FF800000 if BUS else 0xFFF800000), *["T %x 1e1e1e1e1e1e1e1e" % x for x in (0x250, 0x258, 0x259, *range(0x268, 0x270))], "T 2ff c06", "X", ""])           # all memory is WB
+
+
+def translate(text, output):
+    """The lines of the K6 bench: see its core.cpp"""
+    memory, lines, k, regs = {}, [], None, [0] * 8
+    for x in text.splitlines():
+        if x[0] == "M":
+            a, data = x[1:].split()
+            memory = {"at": int(a, 16), "data": bytearray.fromhex(data)}
+    base, now = memory["at"], bytearray(memory["data"])
+
+    def store(a, data):
+        for i, v in data:
+            if 0 <= a + i - base < len(now):
+                now[a + i - base] = v
+    ended, start = False, None
+    pcs = []
+    for w in output:
+        if w[0] == "C":
+            pcs = [int(x) for x in w[2:]]
+        elif w[0] == "R":
+            regs, total[0] = [int(x) for x in w[3:11]], total[0] + len(pcs)
+        elif w[0] == "r":
+            start = regs = [int(x) for x in w[1:9]]     # c: the state after the instruction, but before the first one of a handler
+        elif w[0] == "S":
+            sels, ef = [int(x) for x in w[1:7]], int(w[7])
+            if (ef, sels) != k:
+                k = ef, sels
+                lines.append(["k"] + ["%x" % x for x in [ef] + sels])
+            for pc in pcs:
+                lines.append(["c", "%x" % len(pcs), "%x" % pc, "0"] + ["%x" % x for x in start or regs])
+                start = None
+        elif w[0] == "E":
+            name, eip, cr2, code, by, what = NAMES[int(w[1])], *map(int, w[2:7])
+            total[1] += 1
+            if name == "X_PAGE":
+                lines.append(["f", "%x" % cr2, "%x" % code])
+            elif name == "X_DPAGE":
+                lines.append(["x", "%x" % eip, "%x" % cr2, "%x" % code])
+            elif name == "X_LIMIT" or by and name in ("X_GP", "X_SS"):
+                lines.append(["x", "%x" % eip, "%x" % what, "10" if name == "X_SS" else "8"])
+            else:
+                lines.append(["x", "%x" % eip, "%x" % VECTOR[name], "20"])
+        elif w[0] == "W":
+            a, be, v = int(w[1]), int(w[2]), int(w[3])
+            if a < PORTS:
+                store(a, [(i, v >> 8 * i & 255) for i in range(8) if be >> i & 1])
+            else:
+                port = a + (be & -be).bit_length() - 1 - PORTS & 0xFFFF
+                lines.append(["o", "%x" % port, "%x" % be, "%x" % v])
+        elif w[0] == "O":
+            a, v = int(w[1]), int(w[2])
+            store(a, [(i, now[a + i - base] | v >> 8 * i & 255) for i in range(8) if 0 <= a + i - base < len(now)])
+        elif w[0] == "U" and int(w[1]) >= PORTS:
+            lines.append(["i", "%x" % (int(w[1]) - PORTS & 0xFFFF), "%x" % int(w[2])])
+        elif w[0] == "H":
+            lines.append(["v", "%x" % pcs[-1]])
+            ended = True
+        elif w[0] == "Z":
+            lines += [["d"], ["z", "1", "0"]]
+            ended = True
+        elif w[0] == "!":
+            lines.append(["error:"] + w[1:])
+            ended = True
+        elif w[0] == ".":
+            if not ended:
+                lines.append(["limit"])
+            for a in range(0, len(now), 32):
+                if now[a:a + 32] != memory["data"][a:a + 32]:
+                    lines.append(["m", "%x" % (base + a), now[a:a + 32].ljust(32, b"\0").hex()])
+            lines.append([".", "0", "0", "0"] + ["%x" % x for x in regs])
+    return lines
+
+
+def run(jobs):
+    out = subprocess.run([SIM], input="".join(command(i, t) for i, t in jobs), capture_output=True, text=True)
+    parts, one = [], []
+    for line in out.stdout.splitlines():
+        one.append(line.split())
+        if line[0] == ".":
+            parts.append(one)
+            one = []
+    assert out.returncode == 0 and len(parts) == len(jobs), (out.returncode, out.stderr[-300:], len(parts), len(jobs))
+    for x in parts:
+        for w in x:
+            if w[0] == "!":
+                print("the bench says:", *w[1:])
+    return [translate(t, x) for (_, t), x in zip(jobs, parts)]
+
+
+def simulate(programs, fill=None):
+    jobs = list(enumerate(programs))
+    with ThreadPoolExecutor(4) as pool:
+        done = list(pool.map(run, [jobs[i::4] for i in range(4) if jobs[i::4]]))
+    result = [None] * len(jobs)
+    for i, x in enumerate(done):
+        result[i::4] = x
+    return result, []
+
+
+def random_programs(part):
+    global compare_k6
+    levels = load("test_levels")
+    compare_k6 = getattr(levels.compare, "k6", levels.compare)
+    compare.k6 = compare_k6
+    levels.compare = compare
+    return levels.main(load("test_tasks").Tasks if part == "tasks" else levels.Program, part)
+
+
+load = importlib.import_module
+
+
+def shared(name):
+    """For test_protect.py: without the cases that are for later steps"""
+    m = load(name)
+    m.C[:] = [c for c in m.C if not LATER_CASES.match(c["name"])]
+    return m
+
+
+def compare(image, lines, memory, *more):
+    """For test_levels.py. A page fault while a frame is written: this processor writes nothing of a line of microcode that faults, so
+    less of the frame can be there than QEMU leaves. Below the stack pointer of the task that is not defined"""
+    for w in lines:                             # INVD and WBINVD come with step 7c
+        if w[0] == "x" and w[2] == "6" and image[int(w[1], 16) % len(image):][:4].lstrip(b"\x66\x67")[:2] in (b"\x0f\x08", b"\x0f\x09"):
+            return "left"
+    message = compare_k6(image, lines, memory, *more)
+    if message and message.startswith("memory"):
+        mine, theirs = bytearray(image), bytearray(memory)
+        for w in lines:
+            if w[0] == "m":
+                mine[int(w[1], 16):int(w[1], 16) + 32] = bytes.fromhex(w[2])
+        for w in lines:
+            if w[0] == "x" and int(w[3], 16) in (2, 3):
+                for a in range(int(w[2], 16), min(int(w[2], 16) + 40, len(image))):
+                    theirs[a] = mine[a]
+        message = compare_k6(image, lines, bytes(theirs), *more)
+    return message
+
+
+def rules(part):
+    """Those of the K6 are its choice where the manual is silent, except"""
+    t = load(FILES[part][:-3])
+    todo = [r for r in t.rules if not LATER_RULES.search(r[0])]
+    for r in todo:
+        if r[0] == "stack: far RET needs six bytes; the selector is null":      # PRM, RET: the second doubleword has to be within the limit
+            r[-1].update(v=12)
+    return sys.modules["test_segments"].main(todo, part)
+
+
+def main():
+    core = types.ModuleType("test_core")
+    core.simulate, core.SPACE, core.PINS, core.SMM = simulate, 0, 0, ""
+    core.poke = lambda memory: "".join("M%x %s\n" % (a, data.hex()) for a, data in memory)
+    sys.modules["test_core"] = core
+    sys.path.insert(0, str(K6))
+    bad = False
+    for part in sys.argv[4:] or FILES:
+        sys.argv[1:] = [SIM, str(SEED), str(COUNT)]
+        total[:] = [0, 0]
+        try:
+            if part in ("segments", "switch"):
+                sys.exit(rules(part))
+            if part in ("levels", "tasks"):
+                sys.exit(random_programs(part))
+            importlib.import_module = shared if part == "cases" else load
+            runpy.run_path(str(K6 / FILES[part]), run_name="__main__")
+        except SystemExit as e:
+            print("%s: %s, %d instructions, %d exceptions" % ("Error" if e.code else "PASS", part, *total))
+            bad |= bool(e.code)
+    return int(bad)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

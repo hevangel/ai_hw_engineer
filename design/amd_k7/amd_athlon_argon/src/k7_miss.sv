@@ -98,7 +98,7 @@ module k7_miss
     mab_t [5:0]         m;
     logic [5:0][511:0]  md;
     // The state of the misses of the I-cache
-    typedef enum logic [1:0] {G_LOOK, G_ASK, G_WAIT, G_DATA} ist_t;
+    typedef enum logic [1:0] {IM_LOOK, IM_ASK, IM_WAIT, IM_DATA} ist_t;
     ist_t [1:0]         is;
 
     // ---- New misses ----
@@ -174,7 +174,7 @@ module k7_miss
     logic code_ok, probe_ok;
     logic [1:0] im_on;                          // this miss of the I-cache is under way
     always_comb begin
-        code_ok = im_v[ic] && is[ic] == G_LOOK && !im_busy && !(fl_v && fl_line == im_line[ic]);
+        code_ok = im_v[ic] && is[ic] == IM_LOOK && !im_busy && !(fl_v && fl_line == im_line[ic]);
         fl_ok   = fl_v && rs == R_IDLE;
         probe_ok = pb_v && !waits(pb_line);
         for (int i = 0; i < 6; i++) begin
@@ -182,7 +182,7 @@ module k7_miss
             if (m[i].v && m[i].line == fl_line) fl_ok = 1'b0;
             if (m[i].v && m[i].line == pb_line && (m[i].s == M_FILL || m[i].got != '0)) probe_ok = 1'b0;
         end
-        for (int i = 0; i < 2; i++) if (im_v[i] && im_line[i] == pb_line && is[i] == G_DATA) probe_ok = 1'b0;
+        for (int i = 0; i < 2; i++) if (im_v[i] && im_line[i] == pb_line && is[i] == IM_DATA) probe_ok = 1'b0;
         for (int i = 0; i < 2; i++) if (im_on[i] && im_line[i] == fl_line) fl_ok = 1'b0;
     end
 
@@ -206,7 +206,7 @@ module k7_miss
     end
 
     // Before that, the I-cache waits for the D-cache
-    always_comb for (int i = 0; i < 2; i++) im_on[i] = im_v[i] && (is[i] != G_LOOK || (ns != N_IDLE && nf == F_CODE && ni[0] == 1'(i)));
+    always_comb for (int i = 0; i < 2; i++) im_on[i] = im_v[i] && (is[i] != IM_LOOK || (ns != N_IDLE && nf == F_CODE && ni[0] == 1'(i)));
     always_comb for (int i = 0; i < 2; i++)
         im_go[i] = im_on[i] || (im_v[i] && (ns == N_IDLE && code_ok && !fl_ok && ic == 1'(i)));
 
@@ -248,7 +248,7 @@ module k7_miss
             pline_t     l;
             i = c_last + 3'(k);
             l = i[2:1] == 2'b11 ? im_line[i[0]] : m[i].line;
-            if (i[2:1] == 2'b11 ? im_v[i[0]] && is[i[0]] == G_ASK : m[i].v && m[i].s == M_ASK) begin
+            if (i[2:1] == 2'b11 ? im_v[i[0]] && is[i[0]] == IM_ASK : m[i].v && m[i].s == M_ASK) begin
                 if (wb_open && wb_last == l) wb_close = 1'b1;
                 if (!waits(l) && !held(l)) begin c_v = 1'b1; c_id = {1'b0, i}; end
             end
@@ -291,12 +291,12 @@ module k7_miss
         if (mr_v && mr_ready) begin
             if (!mr_id[3]) c_last <= mr_id[2:0];
             if (mr_id[3]) rs <= R_WAIT;
-            else if (mr_id[2:1] == 2'b11) is[mr_id[0]] <= G_WAIT;
+            else if (mr_id[2:1] == 2'b11) is[mr_id[0]] <= IM_WAIT;
             else m[mr_id[2:0]].s <= M_WAIT;
         end
         if (ma_v) begin
             if (ma_id[3]) rs <= R_DONE;
-            else if (ma_id[2:1] == 2'b11) is[ma_id[0]] <= G_DATA;
+            else if (ma_id[2:1] == 2'b11) is[ma_id[0]] <= IM_DATA;
             else begin
                 md[ma_id[2:0]][64 * ma_n +: 64] <= ma_d;
                 m[ma_id[2:0]].got[ma_n] <= 1'b1;
@@ -307,7 +307,7 @@ module k7_miss
                 end else if ((m[ma_id[2:0]].got | 8'd1 << ma_n) == 8'hff) m[ma_id[2:0]].s <= M_FILL;
             end
         end
-        for (int i = 0; i < 2; i++) if (!im_v[i]) is[i] <= G_LOOK;
+        for (int i = 0; i < 2; i++) if (!im_v[i]) is[i] <= IM_LOOK;
 
         // Whole lines
         if (!l_act) begin
@@ -365,7 +365,7 @@ module k7_miss
             N_DONE: begin
                 ns <= N_IDLE;
                 if (nf == F_DATA) m[ni].s <= M_ASK;
-                if (nf == F_CODE) is[ni[0]] <= G_ASK;
+                if (nf == F_CODE) is[ni[0]] <= IM_ASK;
                 if (nf == F_FLUSH) rs <= R_WRITE;
                 // If the line has just left, the probe is answered when memory has it
                 if (nf == F_PROBE && (n_hit || !waits(nl))) begin pb_done <= 1'b1; pb_hit <= n_hit; pb_data <= n_data; pb_st <= n_st; end
@@ -373,7 +373,7 @@ module k7_miss
         endcase
         if (!rst_n) begin
             for (int i = 0; i < 6; i++) m[i].v <= 1'b0;
-            is <= {G_LOOK, G_LOOK}; ns <= N_IDLE; vh <= '0; vc <= '0; vn <= '0; l_act <= 1'b0; l_fly <= 1'b0; c_hold <= 1'b0; ic <= 1'b0;
+            is <= {IM_LOOK, IM_LOOK}; ns <= N_IDLE; vh <= '0; vc <= '0; vn <= '0; l_act <= 1'b0; l_fly <= 1'b0; c_hold <= 1'b0; ic <= 1'b0;
             pb_done <= 1'b0; last <= '0; rs <= R_IDLE; c_last <= '1;
         end
     end

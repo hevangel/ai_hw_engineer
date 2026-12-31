@@ -28,7 +28,7 @@ module k7_lsu
     // Page walker: translations, and its accesses
     output logic               tw_v,
     output logic [31:12]       tw_lin,
-    output logic               tw_wr, tw_dirty,
+    output logic               tw_wr, tw_sup, tw_dirty,
     input  logic               tw_done, tw_fault,
     input  logic [3:0]         tw_code,
     input  trans_t             tw_t,
@@ -129,7 +129,7 @@ module k7_lsu
         return 24'h1fc000 + 24'(p[16:12]);
     endfunction
     function automatic try_t fresh(lsq_t a);
-        return '{tag: a.tag, own: a.own, d: a.d, msz: a.msz, lin: a.lin, load: a.ld, st: a.st, pref: a.pref, pw: a.pw, senior: 1'b0,
+        return '{tag: a.tag, own: a.own, d: a.d, msz: a.msz, lin: a.lin, load: a.ld, st: a.st, pref: a.pref, pw: a.pw, wr: a.wr, sup: a.sup, senior: 1'b0,
                  io: a.io, pv: a.io, page: {port_page(17'(a.lin[15:0]) + 17'd8), port_page(17'(a.lin[15:0]))},
                  mem: {2{mem_t'{t: T_UC, rd: 1'b0, wr: 1'b0}}}, nt: a.nt, bad: 1'b0, half: 1'b0, sd: a.sd};
     endfunction
@@ -214,7 +214,7 @@ module k7_lsu
     end
 
     // ---- A: translation ----
-    logic [1:0]        t_v, t_wr, t_ok, t_clean, a_ok, a_clean;
+    logic [1:0]        t_v, t_wr, t_sup, t_ok, t_clean, a_ok, a_clean;
     logic [1:0][31:12] t_lin;
     page_t [1:0]       t_page, a_page;
     mem_t [1:0]        t_mem, a_mem, c_mem;
@@ -225,7 +225,8 @@ module k7_lsu
         for (int n = 0; n < 2; n++) begin
             t_lin[n] = 20'(where(a[n]) >> 12);
             t_v[n]   = a[n].v && a[n].k inside {K_LOAD, K_PROBE} && !a[n].t.io;
-            t_wr[n]  = a[n].t.st;
+            t_wr[n]  = a[n].t.wr;
+            t_sup[n] = a[n].t.sup;
             a_page[n]  = a[n].t.pv ? a[n].t.page[a[n].part] : t_page[n];
             a_mem[n]   = a[n].t.pv ? a[n].t.mem[a[n].part] : t_mem[n];
             // ASSUMPTION A45: MOVNTQ
@@ -445,7 +446,7 @@ module k7_lsu
     end
 
     // ---- Translation of what missed ----
-    typedef struct packed {logic v; logic [31:0] lin; logic wr, dirty, pref; tag_t tag;} tm_t;
+    typedef struct packed {logic v; logic [31:0] lin; logic wr, sup, dirty, pref; tag_t tag;} tm_t;
     tm_t        tq, tn;
     logic       td, tf, pf_v;
     logic [3:0] t_code;
@@ -459,9 +460,9 @@ module k7_lsu
         if (!rst_n) begin tq.v <= 1'b0; pf_v <= 1'b0; end
     end
     k7_tlb #(.P(2), .SMALL(24), .SETS(2)) u_tlb (.clk, .rst_n, .mode, .flush(tlb_flush), .flush_all(tlb_flush_all), .inv(tlb_inv),
-        .inv_lin(tlb_lin), .v(t_v), .lin(t_lin), .wr(t_wr), .ok(t_ok), .clean(t_clean), .page(t_page), .mem(t_mem),
-        .mq_v(tq.v), .mq_lin(tq.lin[31:12]), .mq_wr(tq.wr), .mq_dirty(tq.dirty), .done(td), .fault(tf), .code(t_code),
-        .wk_v(tw_v), .wk_lin(tw_lin), .wk_wr(tw_wr), .wk_dirty(tw_dirty), .wk_done(tw_done), .wk_fault(tw_fault), .wk_code(tw_code),
+        .inv_lin(tlb_lin), .v(t_v), .lin(t_lin), .wr(t_wr), .sup(t_sup), .ok(t_ok), .clean(t_clean), .page(t_page), .mem(t_mem),
+        .mq_v(tq.v), .mq_lin(tq.lin[31:12]), .mq_wr(tq.wr), .mq_sup(tq.sup), .mq_dirty(tq.dirty), .done(td), .fault(tf), .code(t_code),
+        .wk_v(tw_v), .wk_lin(tw_lin), .wk_wr(tw_wr), .wk_sup(tw_sup), .wk_dirty(tw_dirty), .wk_done(tw_done), .wk_fault(tw_fault), .wk_code(tw_code),
         .wk_t(tw_t));
 
     // ---- Queues and cache ----
@@ -476,8 +477,8 @@ module k7_lsu
                   .un_v, .un_strict, .un_i, .un, .uh_v, .uh_st, .uh_i, .un_keep, .wb_strict, .wb_room,
                   .s_i(c_i), .s_take, .s_wait, .s_data, .s_on, .s_d, .s_line(cl_line),
                   .w_v, .w_part, .w_i(c_i), .w_here, .w_fail, .r_v, .r, .ready(mab_ready), .free(mab_free), .gave_up,
-                  .tm_v(tn.v), .tm_lin(tn.lin), .tm_wr(tn.wr), .tm_dirty(tn.dirty), .tm_pref(tn.pref), .tm_tag(tn.tag),
-                  .td_done(td), .td_fault(tf), .td_lin(tq.lin), .td_wr(tq.wr), .td_tag(tq.tag),
+                  .tm_v(tn.v), .tm_lin(tn.lin), .tm_wr(tn.wr), .tm_sup(tn.sup), .tm_dirty(tn.dirty), .tm_pref(tn.pref), .tm_tag(tn.tag),
+                  .td_done(td), .td_fault(tf), .td_lin(tq.lin), .td_wr(tq.wr), .td_sup(tq.sup), .td_tag(tq.tag),
                   .st_v, .st_fault, .st_sync, .st_tag, .cs_line, .cb_line, .cs_busy, .cb_busy, .cs_wait, .sn_v, .sn_line, .re_v, .re_tag, .empty(empty2),
                   .first_v, .first_i, .first_hold, .first_line);
     k7_dcache u_dc (.clk, .rst_n, .in(dp), .stop(w_here & {wb_strict, c_mem[0].t == T_WB ? wb_strict : !wb_v}), .hit, .wrote, .st, .q(q64), .line(dl), .line_hit(ln_hit), .line_m(ln_m), .line_st(ln_st), .line_a(ln_a),

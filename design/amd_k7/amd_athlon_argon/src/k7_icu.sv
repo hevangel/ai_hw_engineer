@@ -45,7 +45,7 @@ module k7_icu
     output logic              ret_end,          // an instruction, or an element of a string, is complete
     output logic [1:0]        ret_n,            // instructions that are complete; an element of a string is none, except the last
     output logic              ret_sr,           // special register
-    output logic [5:0]        ret_sr_i,
+    output sr_t               ret_sr_i,
     output logic [31:0]       ret_sr_d,
     output cl_t               ret_cl,           // line of code of the last one that retires
     output logic              restore,
@@ -70,7 +70,7 @@ module k7_icu
         logic [2:0]       taken;
         logic [31:0]      target;
         logic             atom, mid, multi, start;       // microcode
-        logic [5:0]       sr_i;
+        sr_t              sr_i;
     } path_t;
     place_t [LINES-1:0][2:0]       rob;
     logic   [LINES-1:0][2:0][31:0] val;
@@ -163,7 +163,7 @@ module k7_icu
             end
             way[line] <= '{eip: info.eip, len: info.len, cl: info.cl, taken: info.taken, target: info.target,
                            atom: info.atom, mid: info.mid, multi: info.multi, start: info.start, sr_i: '0};
-            for (int k = 0; k < 3; k++) if (mop[k].v && mop[k].op == I_WSR) way[line].sr_i <= mop[k].imm[5:0];
+            for (int k = 0; k < 3; k++) if (mop[k].v && mop[k].op == I_WSR) way[line].sr_i <= mop[k].imm[6:0];
         end
         for (int i = 0; i < 8; i++) if (res[i].v) begin
             if (i < 6) rob[res[i].tag.line][res[i].tag.place].wx <= 1'b0;
