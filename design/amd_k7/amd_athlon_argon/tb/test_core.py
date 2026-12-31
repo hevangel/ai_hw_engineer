@@ -253,7 +253,7 @@ class Builder:
 
     def insn(self, row):
         rng = self.rng
-        for _ in range(100):
+        for _ in range(1000):
             pfx = b""
             if rng.random() < 0.15:
                 pfx += b"\x66"
