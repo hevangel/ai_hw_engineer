@@ -193,6 +193,7 @@ int main(int argc, char **argv) {
     const bool irq_image = ctl & 64, real_image = mode == 16;
     if (real_image) { uint32_t cnt = 0; memcpy(&cnt, &mem[0x300000], 4); if (cnt < 100000) { expected.resize(cnt); memcpy(expected.data(), &mem[0x300004], 16 * cnt); } }
     uint32_t resume_flag = 0;
+    unsigned ack_delay = 0;
     bool irq_on = false, intr = false, nmi = false, in_nmi = false, sti_shadow = false; int vec = 0, acked = -1, waited = 0, waited_nmi = 0; size_t ints = 0, nmis = 0;
     std::mt19937 irng(seed + 7);
     auto if_set = [&] { uint32_t f = 0; uc_reg_read(uc, UC_X86_REG_EFLAGS, &f); return (f & 0x200) != 0; };
@@ -281,14 +282,14 @@ int main(int argc, char **argv) {
         }
     };
     auto edge = [&] { t->clk = 1; t->eval(); clk++; };
-    t->rst_n = 0; t->mode32 = mode == 32; t->base = base; t->rst_eip = upc; t->sn_v = 0; t->cr3 = cr3; t->paging = ctl & 63; t->intr = 0; t->nmi = 0;
+    t->rst_n = 0; t->mode32 = mode == 32; t->base = base; t->rst_eip = upc; t->sn_v = 0; t->cr3 = cr3; t->paging = ctl & 63; t->intr = 0; t->nmi = 0; t->inta_ready = 1;
     for (int i = 0; i < 3; i++) { tick(); edge(); }
     t->rst_n = 1; t->eval();
     while (!t->l2_ready) { tick(); edge(); }     // the second-level cache clears its tags first
     clk = 0;
     while (!t->halted && clk < limit && !bad) {
         if (irq_on) {
-            if (!intr && irng() % 300 == 0) { intr = true; vec = irng() % 6 == 0 ? (irng() % 2 ? 10 : 17) : 0x20 + irng() % 8; waited = 0; }
+            if (!intr && irng() % 300 == 0) { intr = true; vec = irng() % 6 == 0 ? (irng() % 2 ? 10 : 17) : 0x20 + irng() % 8; waited = 0; ack_delay = rnd ? (ints * 7 + seed) % 17 : 0; }
             // ... but none at the end, where it would wake the final HLT and go on behind it
             if (!nmi && !t->nmi && events + 1 < expected.size() && irng() % (in_nmi ? 60 : 2000) == 0) { nmi = true; waited_nmi = 0; }      // also a second one inside the handler
             // A request that may be taken is taken before long
@@ -296,14 +297,20 @@ int main(int argc, char **argv) {
             if (nmi && !in_nmi && !sti_shadow) { if (++waited_nmi > 3000) { printf("NMI not taken\n"); bad = true; } }
         }
         if (legacy_service) t->ignne_n = ferr_clocks < 64;
-        t->intr = intr; t->nmi = nmi; t->intr_vec = vec;
+        // Vary the response delay without perturbing the RNG used for
+        // memory. Supply an invalid vector until the transfer completes.
+        t->intr = intr; t->nmi = nmi;
+        t->inta_ready = ack_delay == 0;
+        t->intr_vec = t->inta_ready ? vec : 0xff;
         tick();
         if (legacy_service && !t->ferr_n) {
             // Give the waiting instruction time to reach retirement.
             // Assert the pin on the next falling edge.
             ++ferr_clocks;
         }
-        const bool ack = t->rst_n && t->inta;
+        if (t->rst_n && t->inta && !intr) { puts("FAIL: unsolicited INTA"); bad = true; }
+        const bool ack = t->rst_n && t->inta && t->inta_ready;
+        if (t->inta && ack_delay) --ack_delay;
         if (ack) acked = t->intr_vec;
         // Writes of the system unit
         if (t->rst_n && t->s_we && t->s_r < 8) gpr[t->s_r] = t->s_w16 ? (gpr[t->s_r] & ~0xffffu) | (t->s_d & 0xffff) : t->s_d;

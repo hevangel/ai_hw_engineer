@@ -15,8 +15,8 @@
 // Hardware interrupts: INTR with its vector, taken between instructions while
 // IF is set, and NMI. `hold` makes retirement stop at the next instruction
 // boundary, and `take` says it has. HLT waits here for one.
-// ASSUMPTION P22: the vector is on `intr_vec` in the clock of `inta`; the
-// bus cycles of the acknowledge come with the bus unit.
+// The acknowledge starts once. If the vector is delayed, wait for it
+// without resampling the request or counting a second interrupt.
 //
 // Hardware task switches use the same ordered memory interface as gates.
 module p6_sys
@@ -43,7 +43,8 @@ module p6_sys
     input  logic          intr,
     input  logic [7:0]    intr_vec,
     input  logic          nmi,
-    output logic          inta,
+    input  logic          intr_ready,
+    output logic          inta, inta_wait,
     output logic          hold,                  // stop at the next instruction boundary
     input  logic [31:0]   head_eip, branch_target,
     input  logic          branch_taken,
@@ -148,7 +149,7 @@ module p6_sys
         SEG, SEGD, SEGC, FAR, FARD, FARP, FARC, RINT, RPUSH, RDONE,
         FTAG, FENV, FENVD, FREG, FREGD, FREGH, FEND, VMSP, VMDS, VMGS, VMPUSH, MATH, IO_MAP, IO_BITS, IO_ACCESS, IO_MEM, IO_INDEX, IO_COUNT, VM_MAP, VM_ROUTE,
         T_BACK, T_LOOKUP, T_CHECK, T_READ, T_NEXT, T_SAVE, T_LINK, T_BUSY,
-        T_INSTALL, T_REGS, T_LDT, T_LDTC, T_SEG, T_SEGC, T_ADV, T_LIMIT, T_END, QUERY, CACHE_WAIT, BOUNDS
+        T_INSTALL, T_REGS, T_LDT, T_LDTC, T_SEG, T_SEGC, T_ADV, T_LIMIT, T_END, QUERY, CACHE_WAIT, BOUNDS, INTA_WAIT
     } st_t;
     st_t st, ret;
 
@@ -293,6 +294,7 @@ module p6_sys
     assign received_irq = accept && !mc_pending && !task_trap && !step_pending &&
                           !(|data_pending) && (intr_req || nmi_req);
     assign inta = accept && !mc_pending && !nmi_req && !task_trap && !step_pending && !(|data_pending) && (st == HALT || intr_req);
+    assign inta_wait = st == INTA_WAIT;
     assign halted_if0 = st == HALT && !ifl;
 
     // ------------------------------------------------------------------
@@ -726,7 +728,10 @@ module p6_sys
                     if (step_pending) dr6[14] <= 1;
                 end
                 else if (nmi_req) begin vec <= 8'd2; nmi_pend <= 0; nmi_blk <= 1; end
-                else if (intr_req) vec <= intr_vec;
+                else if (intr_req) begin
+                    if (intr_ready) vec <= intr_vec;
+                    else st <= INTA_WAIT;
+                end
                 // Instruction breakpoints are faults. Use the exception
                 // path so RF is set in the saved flags for the retry.
                 else begin rcode <= 10'd1; hw <= 0; dr6[3:0] <= debug_match; end
@@ -951,7 +956,12 @@ module p6_sys
                     if (step_pending) dr6[14] <= 1;
                 end
                 else if (nmi_req) begin vec <= 8'd2; nmi_pend <= 0; nmi_blk <= 1; end
-                else vec <= intr_vec;
+                else if (intr_ready) vec <= intr_vec;
+                else st <= INTA_WAIT;
+            end
+            INTA_WAIT: if (intr_ready) begin
+                vec <= intr_vec;
+                st <= DRAIN;
             end
 
             // --------------------------------------------------------------

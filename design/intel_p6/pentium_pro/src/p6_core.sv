@@ -47,6 +47,7 @@ module p6_core
     input  logic          io_ready,
     input  logic [31:0]   io_rdata,
     input  logic          intr,
+    input  logic          inta_ready,            // intr_vec valid on inta && inta_ready
     input  logic [7:0]    intr_vec,
     input  logic          nmi,
     output logic          inta,
@@ -336,7 +337,7 @@ module p6_core
     logic [1:0] t_v; logic [1:0][31:0] t_la;
     assign ready[4] = 1;
     logic apic_en, apic_ready, apic_req, apic_write, apic_dword, pmi;
-    logic apic_intr, apic_nmi, extint, sw_enabled, apic_ack, cpu_ack, local_irq;
+    logic apic_intr, apic_nmi, extint, sw_enabled, apic_ack, cpu_ack, local_irq, inta_wait;
     logic [7:0] apic_vec;
     logic [35:12] apic_page;
     logic [11:0] apic_addr;
@@ -345,7 +346,9 @@ module p6_core
     // the APIC. ExtINT alone needs a vector from the external controller.
     assign local_irq = apic_en && sw_enabled && apic_intr && !extint;
     assign apic_ack = cpu_ack && local_irq;
-    assign inta = cpu_ack && !local_irq;
+    // Once accepted, an external request owns the response even if
+    // INTR falls or the local APIC raises a higher-priority interrupt.
+    assign inta = inta_wait || (cpu_ack && !local_irq);
     p6_apic lapic (.clk, .rst_n(apic_rst_n && apic_en), .pmi, .sw_enabled, .init(init_pin), .id_pins(apic_id),
         .req(apic_req), .we(apic_write), .dword(apic_dword), .addr(apic_addr),
         .wdata(apic_wdata), .rdata(apic_rdata), .ready(apic_ready), .lint0(intr), .lint1(nmi),
@@ -417,7 +420,8 @@ module p6_core
     p6_sys #(.POWER_ON(POWER_ON)) u_sys (
         .bsp, .warm, .init_safe, .decoded, .baclear(dgo), .resource_stall, .partial_stall, .branch_miss, .taken_miss,
         .mtrr, .cache_disabled, .check_alignment, .mc_valid, .mc_uc, .mc_pcc, .mc_bank, .mc_addr, .mc_code, .clk, .rst_n, .cache_req, .cache_wb, .cache_done, .rst_sys, .sys, .apic_en, .apic_page, .pmi,
-        .intr(apic_en && sw_enabled ? extint || apic_intr : intr), .intr_vec(local_irq ? apic_vec : intr_vec),
+        .intr(apic_en && sw_enabled ? extint || apic_intr : intr), .intr_vec(local_irq && !inta_wait ? apic_vec : intr_vec),
+        .inta_wait, .intr_ready(inta_ready || (local_irq && !inta_wait)),
         .nmi(apic_en && sw_enabled ? apic_nmi : nmi), .inta(cpu_ack), .hold, .head_eip, .branch_taken, .branch_target, .dr, .data_ctrl, .data_enabled, .data_match, .io_v, .io_write, .io_port, .io_size, .io_wdata, .io_ready, .io_rdata, .port_imm(rt_u[0].imm[17:10]), .take(at_boundary && !draining), .retired, .rep_more, .shadow, .halted_if0, .fault, .code, .f_err(ferr), .f_cr2(fcr2), .eip(rt_u[0].eip), .next(rt_u[0].next), .dst(rt_u[0].d.r), .oseg(rt_u[0].seg), .osz(rt_u[0].d.sz), .t1(st1), .reg_w16(sw16),
         .sb_empty, .fp_ip_we, .fp_dp_we, .fp_ip, .fp_dp, .fp_op, .fp_seg, .fsw, .fps, .a16(rt_u[0].a16), .fsel, .fpwe, .fpd, .frd, .fsw_we, .fsw_d, .fps_we, .fps_top, .fps_empty, .fsw_clex, .fsw_init, .df, .eax(sy_eax), .ecx(sy_ecx), .edx(sy_edx), .esi(sy_esi), .edi(sy_edi), .ebx(sy_ebx), .ebp(sy_ebp), .insns, .uops, .branches, .esp(sesp), .t0(st0), .af(saf), .reg_we(swe), .reg_r(sreg_r), .reg_d(sreg_d), .fl_we(sfl), .fl(sfl_d), .df_d(sdf),
         .descriptor_lock, .lock_grant, .busy(sbusy), .m_v(sm_v), .m_wr(sm_wr), .m_sup(sm_sup), .m_la(sm_la), .m_hit(sm_wr ? mm_hit[1] : mm_hit[0]),

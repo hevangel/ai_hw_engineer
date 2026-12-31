@@ -160,8 +160,12 @@ The protected-mode sequencer handles
 It is a state machine that takes over when the oldest micro-op faults or is a system instruction, not microcode
 (ASSUMPTION P21). Its clock counts do not follow the P6.
 
-Hardware interrupts: INTR with its vector on `intr_vec`, acknowledged on `inta`, taken between instructions while
-IF is set; NMI on its rising edge, blocked until IRET. `p6_ooo` stops retirement at the next instruction boundary,
+The core takes INTR between instructions with IF set. It captures NMI
+on the rising edge and blocks further NMIs until IRET. For legacy INTR
+and APIC ExtINT the package holds `inta` until `inta_ready` and samples
+`intr_vec` only on that transfer. Tie `inta_ready` high for a controller
+that responds immediately. Deasserting INTR after acceptance does not
+cancel the acknowledge. A local APIC vector needs no external transfer. `p6_ooo` stops retirement at the next instruction boundary,
 also between the iterations of a repeated string instruction, and `p6_sys` delivers from there. STI holds
 interrupts off for one instruction. HLT waits for one.
 
@@ -380,7 +384,7 @@ The RTL marks each with `ASSUMPTION Pn`.
 | P19 | A PDPTE register is loaded at its first use after CR3 was written | V3 3.8 loads all four with CR3; to change with MOV CR3 |
 | P20 | An integer read-modify-write checks write permission on its operand load and reports W/R = 1 on #PF | A missing-page ADD produced error 6 in user mode on AMD EPYC 9V74. Original Pentium Pro unverified |
 | P21 | Delivery, IRET and the system instructions are sequenced by `p6_sys` and not by microcode | A design choice; only the clock counts differ |
-| P22 | The interrupt vector is on `intr_vec` in the clock of `inta` | The bus agent does not model interrupt acknowledge cycles |
+| P22 | One handshake models the external acknowledge transaction | Delayed vectors tested for INTR and ExtINT. Electrical bus phases remain outside the model |
 | P27 | The second-level cache replaces by a tree of three bits per set | Not published for the second level |
 | P26 | A fault in the middle of FRSTOR leaves the registers already read; the environment is taken over at the end | V2 does not describe the partial state |
 | P25 | FCMOVcc is one micro-op with two registers and the flags | The P6 takes two. Only the count differs |

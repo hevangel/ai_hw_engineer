@@ -779,3 +779,25 @@ of the arithmetic unit, port 0 and out-of-order engine passed.
 The combinational and transition proofs for retirement and the dedicated
 INIT proof passed. All eleven package fixtures passed. FreeDOS booted
 from reset, executed VER and returned to the prompt in 5,876,881 clocks.
+
+### External interrupt acknowledge
+
+The reset bench starts a protected-mode ROM, sets IF and halts. The
+controller raises INTR, withdraws it after acceptance and supplies FFh
+until the vector 20h response 32 clocks later. The bench requires one
+continuous acknowledge and exactly one transfer. The handler checks the
+saved CS, IF and return address after HLT. Firmware checks the restored
+stack and delivery of a second event injected during the wait.
+
+With legacy INTR the NMI nested at the first instruction of the handler.
+Its frame pointed to F0300h with IF clear. The program finished at clock
+2,850. With LINT0 in ExtINT mode, a fixed vector 40h arrived during
+the wait and ran after the external handler returned. It needed no
+additional external acknowledge. This case finished at clock 2,817.
+All thirteen package tests passed.
+
+With randomized memory timing the lockstep controller also varies vector
+latency from zero to 16 clocks. The BUS=1 core passed 200 exception
+programs with 1,907 interrupts and 954 NMIs, all 299 directed programs
+and the ten unchanged C benchmark logs. Lint and generic synthesis of
+the system unit, core and package passed.

@@ -32,6 +32,7 @@ module p6_chip
     input  logic [15:0] mc_code,
     input  logic clk, rst_n,
     input  logic intr, nmi, init_pin,
+    input  logic          inta_ready,            // intr_vec valid on inta && inta_ready
     input  logic [7:0] intr_vec,
     input  logic ignne_n,
     output logic inta, ferr_n, halted,

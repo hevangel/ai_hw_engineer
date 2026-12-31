@@ -11,6 +11,9 @@
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     static std::array<char, 1 << 20> rom;
+    bool extint = argc > 1 && !std::strcmp(argv[1], "+extint");
+    bool irq = extint || (argc > 1 && !std::strcmp(argv[1], "+inta"));
+    unsigned irq_at = 0, ack_at = 0, acks = 0;
     bool init_io = argc > 1 && !std::strcmp(argv[1], "+init-io");
     bool init_lock = argc > 1 && !std::strcmp(argv[1], "+init-lock");
     bool pin = init_io || init_lock || (argc > 1 && !std::strcmp(argv[1], "+init-pin"));
@@ -25,7 +28,8 @@ int main(int argc, char **argv) {
     unsigned start = early ? 24 : 2200;
     bool atomic = argc > 1 && !std::strcmp(argv[1], "+atomic");
     bool dos = argc == 3 && !std::strcmp(argv[1], "+freedos");
-    const char *file = init_lock ? "work/reset_init_lock.bin" : warm ? "work/reset_init.bin" : pair ? "work/reset_pair.bin" : dos ? "work/dos_reset.bin" : atomic ? "work/reset_atomic.bin" : "work/reset.bin";
+    const char *file = extint ? "work/reset_extint.bin" : irq ? "work/reset_inta.bin" :
+                       init_lock ? "work/reset_init_lock.bin" : warm ? "work/reset_init.bin" : pair ? "work/reset_pair.bin" : dos ? "work/dos_reset.bin" : atomic ? "work/reset_atomic.bin" : "work/reset.bin";
     if (!std::ifstream(file, std::ios::binary).read(rom.data(), rom.size())) return 1;
     const auto success = dos ? std::strtoul(argv[2], nullptr, 16) : 0;
     unsigned write_addr = 0, write_beat = 4, writes = 0;
@@ -47,7 +51,7 @@ int main(int argc, char **argv) {
         peer->apic_id = 3;
         peer->intr = peer->nmi = peer->snoop = peer->mc_valid = peer->rr_valid = 0;
         peer->rsp = peer->grant = peer->lock_grant = 0;
-        peer->tx_ready = peer->nc_grant = peer->io_ready = peer->ignne_n = 1;
+        peer->inta_ready = peer->tx_ready = peer->nc_grant = peer->io_ready = peer->ignne_n = 1;
     }
     struct Read { unsigned id, addr, due, beat; };
     std::deque<Read> reads;
@@ -60,7 +64,7 @@ int main(int argc, char **argv) {
     t.application_processor = ap || elect;
     if (elect) t.apic_id = 8;
     if (ap) t.apic_id = 3;
-    t.tx_ready = 1;
+    t.inta_ready = t.tx_ready = 1;
     t.mc_valid = t.mc_bank = t.mc_uc = t.mc_pcc = t.mc_addr = t.mc_code = 0;
     t.shared_line = t.response = 0;
     t.data_ready = 1;
@@ -129,8 +133,27 @@ int main(int argc, char **argv) {
             std::memcpy(&t.data_in, &rom[(r.addr ^ (8 * r.beat)) & (rom.size()-1)], 8);
             if (++r.beat == 4) reads.pop_front();
         }
+        // Drop the request after acceptance and poison the vector
+        // until the response. Queue a second event halfway through.
+        if (irq) {
+            t.intr = irq_at && c >= irq_at && !ack_at;
+            t.inta_ready = ack_at && c == ack_at + 32;
+            t.intr_vec = t.inta_ready ? 0x20 : 0xff;
+            t.rx_valid = extint && ack_at && c == ack_at + 16;
+            t.rx_msg = (1u << 16) | 0x40;
+            t.nmi = !extint && ack_at && c == ack_at + 16;
+        }
         t.nc_grant = !(stall && init_lock) && c % 3 != 0;
         t.eval();
+        if (t.rst_n && irq) {
+            if (t.rx_valid && (!t.rx_hit || t.rx_retry)) return 1;
+            if (t.inta && !ack_at) ack_at = c;
+            if (t.inta != (ack_at && !acks) || (t.inta && c < irq_at)) {
+                std::printf("FAIL: INTA at %u, started at %u, completed %u\n", c, ack_at, acks);
+                return 1;
+            }
+            if (t.inta && t.inta_ready) ++acks;
+        }
         if (stall && c >= init_at) {
             if (init_io && (!t.io_v || !t.io_write || t.io_port != 0x1234 || t.io_wdata != 0x12345678)) {
                 std::printf("FAIL: INIT dropped pending OUT at %u\n", c);
@@ -248,6 +271,7 @@ int main(int argc, char **argv) {
                   ((step == 1 && t.io_write && t.io_wdata == 0x12345678) || (step == 2 && !t.io_write));
             if (!ok) { std::printf("FAIL: I/O %u at port %x\n", step, t.io_port); return 1; }
             ++step;
+            if (irq && step == 2) irq_at = c + 96;
             if (warm && !init_io && !init_lock && step == 2) init_at = c + 40;
         }
         if (reinit && t.halted && !init_at && step == 1) init_at = c + 2;
@@ -272,6 +296,10 @@ int main(int argc, char **argv) {
                 if (!signalled || messages != 2 || !peer->halted || peer->vector != 0x200) return 1;
                 if (elect) std::puts("PASS: boot election chose APIC ID 8 before APIC ID 3");
                 std::puts("PASS: BSP sent INIT and SIPI, AP 3 signalled and halted");
+            }
+            if (irq) {
+                std::printf("%s acknowledge at %u, response count %u\n", extint ? "ExtINT" : "INTR", ack_at, acks);
+                if (acks != 1) return 1;
             }
             bool ok = (!warm || restarted) && releases == expected_locks && blocked == (init_io || init_lock ? 64u : 0u) && !age && direct && requests && step == 4 && t.vector == 0x200;
             std::printf("%s: reset through protected mode, %u locks, %u transfers, %u line reads, %u direct reads, vector %x EIP %x, %u clocks\n",

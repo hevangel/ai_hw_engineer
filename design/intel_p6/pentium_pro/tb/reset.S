@@ -8,6 +8,18 @@ gdtr:
     .long gdt
 gdt:
     .quad 0, 0x00cf9b000000ffff, 0x00cf93000000ffff
+.ifdef INTA_TEST
+.org 0x600
+idtr:
+    .word 0x20f
+    .long 0x1000
+.org 0x1010
+    .quad 0x000f8e0000080380   # NMI
+.org 0x1100
+    .quad 0x000f8e0000080300   # external vector 20h
+.org 0x1200
+    .quad 0x000f8e0000080340   # local vector 40h
+.endif
 # Secondary processor startup vector 81h. Check the visible selector,
 # processor signature and APIC_BASE.BSP before signalling the agent.
 .org 0x81000
@@ -108,8 +120,27 @@ protected:
     mov dword ptr [edi+0x300], 0x4681
     # The agent holds the port read until the AP signals success.
 .endif
+.ifdef INTA_TEST
+    lidt [idtr]
+    xor esi, esi
+.ifdef EXTINT_TEST
+    mov edi, 0xfee00000
+    mov dword ptr [edi+0xf0], 0x1ff
+    mov dword ptr [edi+0x350], 0x700
+.endif
+.endif
     mov dx, 0x1234
     out dx, eax
+.ifdef INTA_TEST
+    sti
+    hlt
+resume:
+    cli
+    cmp esi, 2
+    jne stop
+    cmp esp, 0x8000
+    jne stop
+.endif
 .ifdef INIT_TEST
 .ifdef INIT_LOCK
     # Make page six UC. INIT arrives after the low half is written.
@@ -167,6 +198,42 @@ warm_entry:
 stop:
 warm_fail:
     hlt
+.ifdef INTA_TEST
+.org 0xf0300
+    cmp dword ptr [esp], offset resume
+    jne irq_fail
+    cmp word ptr [esp+4], 8
+    jne irq_fail
+    test dword ptr [esp+8], 0x200
+    jz irq_fail
+.ifdef EXTINT_TEST
+    test esi, esi
+    jnz irq_fail
+.else
+    # NMI nests at the external handler entry, before its first instruction.
+    cmp esi, 1
+    jne irq_fail
+.endif
+    inc esi
+    iretd
+irq_fail:
+    ud2
+.org 0xf0340
+    cmp esi, 1
+    jne irq_fail
+    inc esi
+    mov dword ptr [edi+0xb0], 0
+    iretd
+.org 0xf0380
+    cmp dword ptr [esp], 0xf0300
+    jne irq_fail
+    test dword ptr [esp+8], 0x200
+    jnz irq_fail
+    test esi, esi
+    jnz irq_fail
+    inc esi
+    iretd
+.endif
 .org 0xffff0
 .code16
     ljmp 0xf000, 0

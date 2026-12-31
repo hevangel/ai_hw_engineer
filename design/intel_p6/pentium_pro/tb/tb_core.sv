@@ -19,6 +19,7 @@ module tb_core
     input  logic          mode32,
     input  logic [31:0]   base, rst_eip,
     input  logic          intr, nmi,
+    input  logic          inta_ready,            // intr_vec valid on inta && inta_ready
     input  logic [7:0]    intr_vec,
     output logic          inta,
     input  logic [31:0]   cr3,

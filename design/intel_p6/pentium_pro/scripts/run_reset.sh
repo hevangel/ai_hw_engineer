@@ -13,6 +13,10 @@ as --32 --defsym INIT_TEST=1 tb/reset.S -o work/firmware_init.o
 ld -melf_i386 -Ttext=0 -e 0 --oformat binary work/firmware_init.o -o work/reset_init.bin
 as --32 --defsym INIT_TEST=1 --defsym INIT_LOCK=1 tb/reset.S -o work/firmware_init_lock.o
 ld -melf_i386 -Ttext=0 -e 0 --oformat binary work/firmware_init_lock.o -o work/reset_init_lock.bin
+as --32 --defsym INTA_TEST=1 tb/reset.S -o work/firmware_inta.o
+ld -melf_i386 -Ttext=0 -e 0 --oformat binary work/firmware_inta.o -o work/reset_inta.bin
+as --32 --defsym INTA_TEST=1 --defsym EXTINT_TEST=1 tb/reset.S -o work/firmware_extint.o
+ld -melf_i386 -Ttext=0 -e 0 --oformat binary work/firmware_extint.o -o work/reset_extint.bin
 verilator --cc --exe --build -j "${JOBS:-2}" --top-module p6_chip --Mdir work/reset \
     -O3 -Wall -Wno-UNUSEDPARAM --output-split 8000 -CFLAGS "-std=c++20 -O1" -MAKEFLAGS "OPT_FAST=-O1" \
     "$@" $src src/p6_mp.sv src/p6_chip.sv tb/reset.cpp >work/build_reset.log 2>&1 || { tail -30 work/build_reset.log; exit 1; }
@@ -27,3 +31,5 @@ work/reset/Vp6_chip +init-ipi
 work/reset/Vp6_chip +ap-reinit
 work/reset/Vp6_chip +init-io
 work/reset/Vp6_chip +init-lock
+work/reset/Vp6_chip +inta
+work/reset/Vp6_chip +extint
