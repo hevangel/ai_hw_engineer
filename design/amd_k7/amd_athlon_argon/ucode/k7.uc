@@ -1041,9 +1041,8 @@ entry SYSRET r
 entry SYSENTER r
         rsr T1, #SYSCS ; if !pe GP0
         and.d T1, T1, #K | tsta.d?4 T1, #K ; test GP0 k=0xfffc
-        rsr T0, #SYSESP | and.d EF, EF, #K ; k=0xfffdfdff
-        rsr T0, #SYSEIP | mov.d SP, T0
-        ; goto FLAT0
+        rsr T0, #SYSESP | mov.d SP, T0 | and.d EF, EF, #K ; k=0xfffdfdff
+        rsr T0, #SYSEIP ; goto FLAT0
 entry SYSEXIT r
         rsr T1, #SYSCS ; if !pe GP0
         tsta.d?4 T1, #K ; test GP0 k=0xfffc

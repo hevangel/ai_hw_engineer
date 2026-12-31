@@ -82,6 +82,7 @@ module k7_sreg
                     s.sel[w] <= wd[15:0]; s.attr[w][7] <= 1'b0;
                     if (w == 3'd6) s.limit[6] <= '0;
                 end
+                [S_SEL:S_SEL + 7'd7]: s.sel[w] <= wd[15:0];                     // SYSRET: the rest of SS stays
                 S_STK: begin s.stk_base <= desc_base(wd, s.hlo); s.stk_limit <= desc_limit(wd, s.hlo); s.stk_attr <= wd[23:8]; s.stk_sel <= s.hsel; end
                 S_SSTK: begin s.base[2] <= s.stk_base; s.limit[2] <= s.stk_limit; s.attr[2] <= s.stk_attr; s.sel[2] <= s.stk_sel; end
                 // Not usable, or not conforming code and of a level inside the new one. ASSUMPTION A86
