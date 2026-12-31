@@ -25,14 +25,14 @@ module intel_80286_at_dma (
 
     /* verilator lint_off PINMISSING */
     intel_8237 controller1 (
-        .clk(clk), .rst_n(rst_n), .cs_n(!accepted1),
+        .by_bytes(4'h0), /* verilator lint_off PINCONNECTEMPTY */ .single_byte(), /* verilator lint_on PINCONNECTEMPTY */ .preempt(1'b0), .cascade_access(1'b0), .req_hide(4'h0), /* verilator lint_off PINCONNECTEMPTY */ .req_active(), .req_pending(), /* verilator lint_on PINCONNECTEMPTY */ .clk(clk), .rst_n(rst_n), .cs_n(!accepted1),
         .ior_n(!(accepted1 && !io_write_i)), .iow_n(!(accepted1 && io_write_i)),
         .reg_addr(io_addr_i[3:0]), .data_i(io_wdata_i),
         .data_o(data1), .data_oe(oe1), .dreq(4'b0000),
         .hlda(1'b0), .ready(1'b1), .eop_n(1'b1)
     );
     intel_8237 controller2 (
-        .clk(clk), .rst_n(rst_n), .cs_n(!accepted2),
+        .by_bytes(4'h0), /* verilator lint_off PINCONNECTEMPTY */ .single_byte(), /* verilator lint_on PINCONNECTEMPTY */ .preempt(1'b0), .cascade_access(1'b0), .req_hide(4'h0), /* verilator lint_off PINCONNECTEMPTY */ .req_active(), .req_pending(), /* verilator lint_on PINCONNECTEMPTY */ .clk(clk), .rst_n(rst_n), .cs_n(!accepted2),
         .ior_n(!(accepted2 && !io_write_i)), .iow_n(!(accepted2 && io_write_i)),
         .reg_addr(io_addr_i[4:1]), .data_i(io_wdata_i),
         .data_o(data2), .data_oe(oe2), .dreq(4'b0000),

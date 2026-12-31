@@ -7,12 +7,14 @@ module pci_props (input logic clk);
     (* anyseq *) logic        req, gnt_n, frame_n_i, irdy_n_i, devsel_n_i,
                               trdy_n_i, stop_n_i;
     (* anyseq *) logic [3:0]  cmd, be;
-    (* anyseq *) logic [31:0] addr, wdata, ad_i;
+    (* anyseq *) logic [31:0] addr;
+    (* anyseq *) logic        pcidp;
+    logic        pstb_n, pw_r_n;
 
     logic        rst_n = 1'b0;
     logic        done, mabort, tabort, req_n, frame_n_o, irdy_n_o, frame_oe,
                  irdy_oe, ad_oe, cbe_oe, par_o, par_oe;
-    logic [31:0] rdata, ad_o;
+    logic [31:0] ad_o;
     logic [3:0]  cbe_n_o;
 
     cdc_pci dut (.*);
@@ -24,6 +26,6 @@ module pci_props (input logic clk);
         // A request is held until done; its data changes only after a transfer.
         if (past && $past(req && !done)) assume (req && $stable(cmd));
         if (past && $past(req && !done && !accept))
-            assume ($stable({be, addr, wdata}));
+            assume ($stable({be, addr}));
     end
 endmodule

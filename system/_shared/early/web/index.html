@@ -81,6 +81,55 @@
             Signed product<output id="product"></output>
           </div>
         </form>
+        <button id="fullDeck">Load 85 multiplier cards</button>
+        <section id="productTray" hidden>
+          <strong id="comparison"></strong>
+          <pre
+            id="productList"
+            tabindex="0"
+            aria-label="Output cards, newest first"
+          ></pre>
+        </section>
+        <details id="printerPanel">
+          <summary>Printer and IBM gang punch</summary>
+          <p>
+            Print enables five columns. Couple joins a group to the next one on
+            the right. H and L mean high and low digits. MP shows the pass
+            number.
+          </p>
+          <div id="printerSwitches"></div>
+          <button id="printerExample">Load printer exercise</button>
+          <button id="applyPrinter">Connect and clear</button>
+          <p>
+            Load sets up two broadcasts and PRINT. After changing switches,
+            connect again and Run. You can also add PRINT to your own wiring.
+          </p>
+        </details>
+        <section id="cardTray" hidden>
+          <strong id="trayCount"></strong>
+          <pre
+            id="cardRows"
+            tabindex="0"
+            aria-label="Numbered output cards, newest first"
+          ></pre>
+        </section>
+        <details id="readerPanel">
+          <summary>Card reader and constant transmitter</summary>
+          <p>
+            Enter one card per line, up to eight. Give eight signed integers of
+            at most ten digits, A through H. A dash leaves a group blank. Feed
+            deck clears the counters and wires READ then UNLOAD for each card.
+          </p>
+          <label
+            >Hopper · A through H<textarea
+              id="eniacHopper"
+              rows="8"
+              spellcheck="false"
+            ></textarea>
+          </label>
+          <button id="feedDeck">Feed deck</button>
+          <button id="testDeck">Load §2.6 test</button>
+        </details>
         <details id="dividePanel">
           <summary>Divider and square rooter</summary>
           <p>
@@ -185,9 +234,13 @@
           <p>
             Each line gives a sender, its A (add) or S (subtract) jack,
             receivers and a repetition count. Use C1 or C2 for a card and 1–20
-            for an accumulator. Separate receivers with commas or use * for all
-            twenty. A line containing only MUL multiplies accumulators 9 and 10
-            into 11 and 12.
+            for an accumulator. J and K also select C1 and C2. READ takes the
+            next card from the hopper. Use R with count 1 to replace a
+            receiver’s value. PUNCH sends the pair in 11 and 12 to the output
+            tray. Use A–H as senders or UNLOAD to replace accumulators 1–8 in
+            sequence. Separate receivers with commas or use * for all twenty. A
+            line containing only MUL multiplies accumulators 9 and 10 into 11
+            and 12.
           </p>
           <form id="wireForm">
             <label
@@ -390,6 +443,50 @@ C1 A * 18&#10;C2 A * 2</textarea>
           test and runs the first 18 transmissions. Step twice to see −1 and
           then zero.
         </p>
+        <h2>Read a punched card</h2>
+        <p>
+          To repeat a calculation with new starting conditions, operators could
+          feed another card and keep the cables in place. A column holds one
+          digit. Its hole selects the row numbered 0 through 9. Each group of
+          ten columns sets one number in the constant transmitter, which
+          remembers it until the next read.
+        </p>
+        <p>
+          Open Card reader and constant transmitter and choose Load §2.6 test.
+          Step ten times to fill A. Nine activates all four weighted channels (1
+          + 2 + 2 + 4). Punching an entire row would weaken the paper, so the
+          manual tests two groups per card. Run finishes four pairs, then
+          repeats with minus punches. Inspect accumulator 7. Its M 00000 00001
+          means −9,999,999,999.
+        </p>
+        <p>
+          Try replacing the hopper with <code>12 -3 - - - - - -</code>. Under
+          Wire the program set Passes to 1. Enter <code>READ</code>,
+          <code>A A 2 1</code> and <code>B A 2 1</code> on separate lines.
+          Connect and clear, select accumulator 2 and Run. The first A names a
+          group and the second selects addition. The answer is 9.
+        </p>
+        <h2>Why the printer punches holes</h2>
+        <p>
+          ENIAC sent results to an IBM gang punch. A card could go to another
+          machine for listing or checking. Sixteen switches choose which groups
+          of five digits reach the card. A row-11 hole over the first digit
+          marks a negative number.
+        </p>
+        <p>
+          Open Printer and IBM gang punch. Choose Load printer exercise, then
+          Run. Read groups 2 and 3 together. Accumulator 13 holds M 87655 00000.
+          Converting that counter reading to −1,234,500,000 requires a carry
+          from the five zeroes into group 2. The two groups print as −12345 and
+          00000 with just one sign hole.
+        </p>
+        <p>
+          Turn off Print in group 3. Choose Connect and clear, then Run. The
+          second half is blank but the carry still reaches group 2. Restore
+          Print and turn off Couple in group 2 to treat the halves as separate
+          five-digit fields. The exercise uses teaching values and the original
+          printer connections.
+        </p>
         <h2>Follow a trial subtraction</h2>
         <p>
           Open Divider and square rooter. Load the default problem, 0.2 ÷ 0.3.
@@ -468,6 +565,23 @@ C1 A * 18&#10;C2 A * 2</textarea>
           Enter three lines, <code>C1 A 9 1</code>, <code>C2 A 10 1</code> and
           <code>MUL</code>. Connect and clear, then Run. Keep the factors fixed
           until all eleven multiplication steps finish.
+        </p>
+        <h2>Check a whole deck</h2>
+        <p>
+          Choose Load 85 multiplier cards and Run. A single arithmetic error
+          could spoil a long calculation. The manual suggests comparing each
+          product with a second set of cards containing known answers. The
+          output tray below the controls does that comparison. Scroll down to
+          inspect earlier cards.
+        </p>
+        <p>
+          The cables stay in place for all 85 passes. READ fills the
+          transmitter. Groups A and B replace the numbers in 9 and 10. MUL
+          builds the product. PUNCH sends the high ten digits and then the low
+          ten. Card 1 tests zero. Cards 2–82 cover every pair of repeated
+          nonzero digits. Cards 83 and 84 exchange the negative factor and
+          should agree. Card 85 has two negative factors and gives a positive
+          product.
         </p>
         <h2>Wire a moving object</h2>
         <p>

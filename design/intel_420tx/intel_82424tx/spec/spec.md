@@ -96,8 +96,8 @@ hold a request, unchanged, until a one-clock done.
 | PAR even over AD and C/BE#, one clock later, when driving AD | L; A11 |
 | A granted idle master drives AD, C/BE# and PAR | A11 |
 
-The CPU clock and PCICLK are one clock here. In the chipset AD and PAR belong to
-the 82423TX data path unit; only the pins are modelled.
+The CPU clock and PCICLK are one clock here. The data on AD is the 82423TX's;
+this chip drives addresses, its own messages and PAR.
 
 ## DRAM controller
 
@@ -155,7 +155,9 @@ yet invalidated.
 
 `cdc_l2` is direct mapped with 16-byte lines, external data SRAM, a tag SRAM of
 nine tag bits and a valid bit, and a dirty bit SRAM (TA[8:0], VALID, DIRTYD and
-DIRTYQ of the chip's pin list, S).
+DIRTYQ of the chip's pin list, S). It sits in front of the memory posting buffer:
+the processor's writes update the SRAMs as they arrive, and what goes on to DRAM
+(written through, or evicted) queues in the buffer in order.
 
 | 52h SCS | Size | Index | Tag | Cacheable |
 |---|---|---|---|---|
@@ -171,7 +173,7 @@ DIRTYQ of the chip's pin list, S).
 | No allocation on a write miss | L |
 | Write-through: a hit updates the cache and DRAM | L |
 | Write-back: a processor hit updates the cache and sets dirty; a dirty line is written back before its entry is reused | L |
-| A PCI master reads a hit from the cache; its write to a hit updates the cache and DRAM, dirty unchanged | A18 |
+| A PCI master never takes data from or puts data into the SRAMs: a dirty line it hits is written back first, its write invalidates the line, and the access goes to DRAM | A18 |
 | Flush special cycle: every line is read, dirty ones written back in write-back mode, all invalidated | L |
 | SMRAM at A0000-BFFFFh is never cached | A19 |
 
@@ -204,11 +206,12 @@ cache disabled and write-through selected, which only invalidates.
 | A15 | The 82378IB's MEMCS# is asserted for its own DMA cycles too | The data book decodes it from the PCI address and does not except them; DMA has no other way to memory |
 | A16 | Nine tag bits for every size, one 32-bit data bank addressed by the CDC (the chip splits the address over a latch and bank selects) | S gives TA[8:0]; the latch and interleave wiring are not documented |
 | A17 | A fill reads the whole line into the SRAM, then serves the processor from it | Own design; no early restart |
-| A18 | PCI accesses go through the cache instead of snooping it and writing back | Coherent without a snoop sequence, which is not documented for this chip |
+| A18 | PCI accesses look the line up, write it back if dirty, invalidate it on a write, and go to DRAM | No path from the SRAMs to AD through the 82423TX is assumed; what Intel's chip did is not documented |
 | A19 | SMRAM is not cached; a flush walks whether or not the cache is enabled; bit 2 clear adds one clock to a lookup; the clock counts are not Intel's 2-1-1-1 | Own design |
 | A20 | The CPU to PCI buffer is four dwords; only memory writes are posted; a burst needs rising consecutive addresses, and ends at STOP#; an abort of a posted write only sets the status bit | L names the buffer and the enables, not these details |
-| A21 | The memory buffer is four dwords; read around write compares 16-byte lines; a master is let in only when it is empty | Own design |
+| A21 | The memory buffer is four dwords; read around write compares 16-byte lines; a master's access is never posted or read around, and waits for it to empty | Own design |
 | A22 | One line of PCI write data is buffered and invalidated once; bursts stop at the line, and at once unless AD[1:0] is 00; 54h bit 0 is taken as it was at the address phase; bit 1 does not concern the target | L for the line boundary (STOP#); the rest own design |
+| A23 | A processor write cycle drives HD and is backed off for a PCI master's write back; a read or a special cycle does not drive HD and is not | See Backing the processor off |
 
 ## Interface notes
 
@@ -216,10 +219,49 @@ cache disabled and write-through selected, which only invalidates.
 memory decoder is combinational. `CPU_TYPE` and `L2_STRAP` stand for the board
 straps. In `intel_82424tx_core`, `io_req` is a one-clock byte access.
 
+## The 82423TX
+
+This chip has no memory or cache data pins. The 82423TX holds all of it, under
+its [assumed protocol](../../intel_82423tx/spec/spec.md#assumed-protocol):
+
+| Data | Way |
+|---|---|
+| Processor write to DRAM, and a line written back | HD into the memory post buffer (HSTB#) as the write is queued or starts; to MD while MR/W# (the DRAM's WE#) is low; MSTB# removes it |
+| DRAM read for the processor or a line fill | MSTB# takes MD; HSTB# drives it on HD, where the cache SRAMs take a fill |
+| Processor to and from PCI | HD through the PCI post buffer and the read register (PSTB#, HSTB#). After an abort, PSTB# with IRDY# off drops the dead entry |
+| PCI master to and from DRAM | AD through the two PCI-side buffers (PSTB#, MSTB#); a dword without a byte enabled is not kept |
+| Cache SRAMs | On HD. They drive a hit, and hold it a clock for the processor's BRDY# |
+
+Only one of these may use HD or HSTB# in a clock. While a line is written back
+for a PCI master, no processor write data is taken and no read is finished,
+and a processor request does not start in the clock a hit's data is held.
+PCIDP is folded into PAR.
+
+### Backing the processor off
+
+A PCI master's access to a dirty line makes the SRAMs write the line back over
+HD. A processor in a write cycle drives HD itself, so BOFF# takes it off the
+bus: it floats its buses and, after BOFF# ends, runs the cycle again from ADS#.
+
+- BOFF# is driven only while a line is written back for a PCI master and the
+  processor has a write (memory or I/O) on the bus, including one whose ADS#
+  comes during the write back. Reads go on waiting for BRDY#.
+- The cache takes one clock before the SRAMs drive HD, for the processor to let
+  go.
+- From BOFF# to the ADS# that runs the cycle again there is no BRDY#, no
+  register or DRAM access is started from HD, and the posting buffers take
+  nothing from it. What was taken before BOFF# stands; the cycle is not done
+  twice.
+
+ASSUMPTION A23: special cycles leave HD floating (the repository's 486 model
+does), so a flush that writes lines back needs no BOFF#. The one-clock lead and
+the choice to back off only write cycles are this model's: the data sheet's
+BOFF# timing was not found.
+
 ## Not modelled
 
 Cache and DRAM parity, the L1 write-back mode (HITM#), burst SRAM timing, a PCI slave
 DEVSEL# faster than slow, fast back-to-back, retry and target abort as a slave,
 LOCK#, merging of byte writes, PCI read prefetch beyond one dword, parity checking
-(PERR#, SERR#), BOFF#, 8 and 16-bit bus sizing, deturbo,
+(PERR#, SERR#), 8 and 16-bit bus sizing, deturbo,
 SMI and stop grant handshakes, the features the summary adds for the 82424ZX.

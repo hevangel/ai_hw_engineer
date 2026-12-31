@@ -23,8 +23,11 @@ module cdc_target (
     output logic             trdy_n_o,
     output logic             stop_n_o,
     output logic             tgt_oe,       // drives DEVSEL#, TRDY#, STOP#
-    output logic [31:0]      ad_o,
-    output logic             ad_oe,
+    output logic             ad_oe,        // a read's data phase
+    // the 82423TX, which holds the data: PSTB# takes a written dword from AD,
+    // or has a read dword driven onto it
+    output logic             pstb_n,
+    output logic             pw_r_n,
     // decoder
     output logic [31:0]      dec_addr,
     output logic             dec_we,
@@ -36,9 +39,7 @@ module cdc_target (
     output logic [31:2]      dram_addr,
     output logic [2:0]       dram_row,
     output logic [3:0]       dram_be,
-    output logic [31:0]      dram_wdata,
     input  wire logic        dram_done,
-    input  wire logic [31:0] dram_rdata,
     // processor cache invalidation, held until done
     output logic             snoop_req,
     output logic [31:4]      snoop_addr,
@@ -56,7 +57,6 @@ module cdc_target (
     logic        we_q, linear_q;
     logic        post_q;             // the setting when the transaction began:
                                      // the processor may change it at any time
-    logic [31:0] rdata_q;
 
     // The line buffer and the engine that empties it.
     typedef enum logic [1:0] {EIdle, EWrite, ESnoop} engine_e;
@@ -64,7 +64,6 @@ module cdc_target (
     logic [31:4]      line_q;
     logic [2:0]       line_row_q;
     logic [3:0][3:0]  be_q;
-    logic [3:0][31:0] data_q;
     logic [1:0]       word_q;
     logic             held;                 // the buffer has bytes to write
 
@@ -93,7 +92,6 @@ module cdc_target (
     assign tgt_oe     = claimed || state_q == TOff;
     assign trdy_n_o   = !give;
     assign stop_n_o   = !(state_q == TStop || give && last && !frame_n_i);
-    assign ad_o       = rdata_q;
     assign ad_oe      = !we_q && state_q == TXfer;
 
     assign held = be_q != '0;
@@ -103,7 +101,12 @@ module cdc_target (
     assign dram_addr  = dram_we ? {line_q, word_q} : addr_q;
     assign dram_row   = dram_we ? line_row_q : dec_row;
     assign dram_be    = dram_we ? be_q[word_q] : 4'hF;
-    assign dram_wdata = data_q[word_q];
+    // A dword without a byte enabled is not kept: the buffer in the 82423TX
+    // holds just what will be written, in the order it will be.
+    logic capture;
+    assign capture = state_q == TData && !irdy_n_i && we_q && engine_q == EIdle;
+    assign pstb_n  = !(capture && cbe_n_i != 4'hF || state_q == TXfer && !we_q);
+    assign pw_r_n  = we_q;
 
     assign snoop_req  = engine_q == ESnoop;
     assign snoop_addr = line_q;
@@ -118,9 +121,9 @@ module cdc_target (
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             state_q <= TIdle; frame_q <= 1'b1; hit_q <= 1'b0; addr_q <= '0;
-            we_q <= 1'b0; linear_q <= 1'b0; post_q <= 1'b0; rdata_q <= '0;
+            we_q <= 1'b0; linear_q <= 1'b0; post_q <= 1'b0;
             engine_q <= EIdle; line_q <= '0; line_row_q <= '0; be_q <= '0;
-            data_q <= '0; word_q <= '0;
+            word_q <= '0;
         end else begin
             frame_q <= frame_n_i;
             unique case (engine_q)
@@ -158,7 +161,6 @@ module cdc_target (
                         line_q <= addr_q[31:4];
                         line_row_q <= dec_row;
                         be_q[addr_q[3:2]] <= ~cbe_n_i;
-                        data_q[addr_q[3:2]] <= ad_i;
                         if (!post_q) state_q <= TWait;
                         else if (frame_n_i) state_q <= TOff;
                         else if (last) state_q <= TStop;
@@ -168,7 +170,6 @@ module cdc_target (
                     end
                 end
                 TRead: if (!held && dram_done) begin
-                    rdata_q <= dram_rdata;
                     state_q <= TXfer;
                 end
                 // A write not posted: in memory and invalidated before TRDY#.
@@ -196,6 +197,7 @@ module cdc_target (
     always_comb if (rst_n) begin
         if (!trdy_n_o) assert (!devsel_n_o);
         if (ad_oe) assert (!trdy_n_o && !we_q);
+        if (ad_oe) assert (!pstb_n && !pw_r_n);
         assert (!(dram_req && snoop_req));
         if (dram_req && dram_we) assert (dram_be != 4'h0);
         if (!devsel_n_o) assert (tgt_oe);
@@ -222,11 +224,11 @@ module cdc_target (
         if ($past(devsel_n_o) && !devsel_n_o)
             assert ($past(state_q == TSel2 && dec_to_dram));
         // TRDY# and the read data stay until the master takes them
-        if ($past(!trdy_n_o && irdy_n_i)) assert (!trdy_n_o && $stable(ad_o));
+        if ($past(!trdy_n_o && irdy_n_i)) assert (!trdy_n_o);
         // bytes leave the buffer only after the line is invalidated
         if ($past(held) && !held) assert ($past(snoop_req && snoop_done));
         if ($past(dram_req && !dram_done))
-            assert (dram_req && $stable({dram_we, dram_addr, dram_be, dram_wdata}));
+            assert (dram_req && $stable({dram_we, dram_addr, dram_be}));
         cover (!trdy_n_o && we_q && state_q == TData);
         cover (!trdy_n_o && !we_q);
         cover (state_q == TStop);

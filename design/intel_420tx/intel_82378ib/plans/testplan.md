@@ -22,6 +22,16 @@ It also models the ISA bus (memory, I/O and DMA devices) and a PCI memory
 target: DMA to PCI and to ISA memory with byte swapping, retry and abort, ISA
 cycle lengths, recovery and refresh.
 
+It also covers extended mode registers and timings, 32-bit address carry and
+autoinitialize, EOP input, scatter/gather (table walk, EOP and IRQ13 endings,
+stop, byte pointer preservation), both line buffer modes, the posted write
+buffer, an ISA master (memory, registers, byte lanes, swapping), PAR, the
+MEMACK# handshake and UBUSOE#. Also retry masking and the master retry timer,
+both lock modes, the external arbiter strap, idle bus parking, guaranteed
+access time, ISA preemption and rotation, counting by bytes, an ISA master
+programming the DMA controllers and pulling REFRESH#, the encoded chip
+selects and the eight SYSCLK request delay.
+
 `run_oracle.sh` compares configuration registers, reset values, the page and
 high page registers, random DMA register programming, port 92h and the BIOS
 timer with 86Box. ISA and PCI cycles, DMA transfers, the interrupt controllers

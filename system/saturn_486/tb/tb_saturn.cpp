@@ -190,11 +190,14 @@ static void isa_after() {       // writes take effect as the command ends
 
 // What the chips did, seen from outside, whatever the software says.
 static long bursts, snoops, l2_writes;
+static long backoff_clocks, hd_clashes;
 static void watch() {
     if (!d->rst_n) return;
     // a data transfer with FRAME# held: the master meant to send more
     if (!d->pci_irdy_n && !d->pci_trdy_n && !d->pci_frame_n) bursts++;
     if (!d->snoop_n) snoops++;
+    if (d->rst_n && !d->backoff_n) backoff_clocks++;
+    if (d->rst_n && d->hd_clash) hd_clashes++;
 }
 
 static void tick() {
@@ -302,6 +305,7 @@ int main(int argc, char **argv) {
     if (ide.present())
         std::printf("disk sectors read %ld, written %ld\n", ide.sectors_read,
                     ide.sectors_written);
+    std::printf("BOFF# clocks %ld, HD clashes %ld\n", backoff_clocks, hd_clashes);
     std::printf("unmodelled ports:");
     for (auto &p : unclaimed) std::printf(" %x(%ld)", p.first, p.second);
     std::printf("\n");
@@ -311,9 +315,10 @@ int main(int argc, char **argv) {
     // +chipset: the features the set-up firmware turns on were really used
     if (chipset)
         ok = ok && bursts > 0 && snoops >= 64 && l2_writes > 1000
-             && dma_given == 0 && dma_taken == 64;
+             && dma_given == 0 && dma_taken == 64 && backoff_clocks > 0;
     // +cached: the boot stub configured the chip set and it stayed that way
     if (cached) ok = ok && l2_writes > 100000;
-    std::printf("%s\n", ok && !dram.errors ? "PASS" : "FAIL");
-    return !(ok && !dram.errors);
+    ok = ok && !dram.errors && !hd_clashes;
+    std::printf("%s\n", ok ? "PASS" : "FAIL");
+    return !ok;
 }

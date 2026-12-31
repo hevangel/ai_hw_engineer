@@ -6,11 +6,9 @@ module dram_props (input logic clk);
     (* anyseq *) logic [31:2] addr;
     (* anyseq *) logic [2:0]  row;
     (* anyseq *) logic [3:0]  be;
-    (* anyseq *) logic [31:0] wdata, md_i;
 
     logic        rst_n = 1'b0;
-    logic        done, we_n, md_oe;
-    logic [31:0] rdata, md_o;
+    logic        done, we_n, mstb_n;
     logic [4:0]  ras_n;
     logic [7:0]  cas_n;
     logic [10:0] ma;
@@ -24,7 +22,7 @@ module dram_props (input logic clk);
         rst_n <= 1'b1;
         past  <= rst_n;
         if (past && $past(req && !done))
-            assume (req && $stable({we, code, addr, row, be, wdata}));
+            assume (req && $stable({we, code, addr, row, be}));
         if (req) assume (row <= 3'd4 && (!we || be != 4'h0));
     end
 endmodule

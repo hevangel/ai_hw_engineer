@@ -3,6 +3,92 @@
 `scripts/run_all.sh` passed on 2026-12-26 (Verilator 5.020, SymbiYosys with
 Yices and Yosys 0.72).
 
+## 2026-12-29: BOFF#
+
+A line written back for a PCI master now takes a writing processor off the bus
+(spec, Backing the processor off; assumption A23).
+
+Lint, synthesis (7276 cells) and the formal blocks of both chips pass.
+Simulation: core 360, processor bus 281902 with 2051 back-offs, PCI master
+145918, end to end 16890 with 27 back-offs, DRAM controller 24014, PCI target
+790617, L2 5578772, CPU to PCI buffer 430406, arbiter, cache and memory buffer
+904975 checks; 0 failures. In saturn_486 the set-up firmware, which now keeps
+writing while a DMA reads its dirty lines, passes with BOFF# low for 148 and
+146 clocks in its two runs and no clock with both driving HD; with the
+processor's BOFF# input cut it fails, both driving HD for 32 clocks. The BIOS
+self test and the cached FreeDOS boot pass; neither runs DMA, so neither raises
+BOFF#.
+
+Injected bugs caught: no BOFF#, no lead clock, a DRAM request or a register
+access while backed off, BRDY# while backed off, and decode without the rerun.
+One is not caught: the CPU to PCI buffer taking data while backed off. It
+could only do so if the buffer were full at BOFF# and drained before the
+rerun, which it cannot while the PCI master owns the bus.
+
+Not covered: parity on HD and MD.
+
+## 2026-12-28: all data through the 82423TX
+
+The controller has no memory or cache data pins. The 82423TX holds posted
+write data, DRAM read data and PCI masters' data; the cache SRAMs sit on HD
+(spec, The 82423TX).
+
+Lint, synthesis (7243 cells; the 82423TX 2855) and the formal blocks of both
+chips pass. The cache coherence and posting buffer proofs now model HD and the
+82423TX's buffer outside the block. Simulation: core 360, processor bus 36938,
+PCI master 145918, end to end 1713, DRAM controller 24014, PCI target 790617,
+L2 5578233, CPU to PCI buffer 430406, arbiter, cache and memory buffer 905072
+checks, and the 82423TX 2000000 clocks; 0 failures. In saturn_486 the set-up
+firmware, BIOS self test and cached FreeDOS boot pass.
+
+Seven injected bugs are each caught: an unposted write's data not taken, a PCI
+post during a line written back, a request starting while a hit's data is
+held, an empty dword buffered for a PCI master, its data taken as the
+processor's, a line fill taken from the PCI read register, and a PCI write
+buffered only on TRDY#.
+
+Not covered: BOFF# for a line written back while the processor drives HD
+(A23), and parity on HD and MD.
+
+## 2026-12-28: cache in front of the memory posting buffer
+
+The path to DRAM is now arbiter, second level cache, posting buffer, DRAM
+controller; before, the buffer sat ahead of the arbiter and the cache behind it.
+PCI masters no longer read or write the SRAMs (spec A18).
+
+Lint and the seven formal blocks pass, the cache's coherence proof with the new
+PCI behaviour among them. Simulation: core 360, processor bus 36938, PCI master
+145918, end to end 1713, DRAM controller 24014, PCI target 790617, L2 459911,
+CPU to PCI buffer 428970, and the arbiter, cache and memory buffer together
+940061 checks (a new testbench: 784 posted writes, 420 reads around them, 21602
+PCI accesses); 0 failures. Synthesis passes (8886 cells). In saturn_486 the
+set-up firmware, BIOS self test and cached FreeDOS boot pass.
+
+Seven injected bugs are each caught: no write back for a PCI master, no
+invalidation on its write, a line fill after writing back for it, its write
+posted, a read passing a queued write to its own line, no hold while its data is
+not in memory, and its write reaching the SRAMs.
+
+## 2026-12-28: processor to PCI data through the 82423TX
+
+Lint, synthesis (9140 cells for this chip alone, without its PCI data
+registers), its seven formal blocks and the 82423TX's two pass. Simulation: core
+360, processor bus 36938 (with the 82423TX driving PCI read data), PCI master
+145918, end to end 1713, DRAM controller 24014, PCI target 790617, L2 445589,
+CPU to PCI buffer with the 82423TX 428970, and with the 82378IB 535408 checks;
+0 failures.
+
+Six injected bugs are each caught: no drop after an abort, a direct write
+pushed every clock, the special cycle pushed, parity ignoring PCIDP, stale data
+on an aborted read, and PW/R# inverted. The special cycle one was first missed;
+a directed test was added. During the change the tests also found the parity
+of the drop clock missing.
+
+The 86Box comparison was not rerun: it covers the registers, which did not
+change.
+
+## Earlier results
+
 | Step | Result |
 |---|---|
 | Lint (`-Wall`; DECLFILENAME, PINCONNECTEMPTY waived) | pass |

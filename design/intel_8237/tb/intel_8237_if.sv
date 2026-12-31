@@ -8,4 +8,7 @@ interface intel_8237_if(input logic clk);
     logic addr_oe, adstb, aen, memr_n, memw_n, dma_ior_n, dma_iow_n;
     logic transfer_valid;
     logic [1:0] transfer_channel;
+    logic [3:0] by_bytes = 0;
+    logic single_byte, preempt = 0, cascade_access = 0;
+    logic [3:0] req_hide = 0, req_active, req_pending;
 endinterface

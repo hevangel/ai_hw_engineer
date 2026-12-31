@@ -2,8 +2,8 @@
 // memory cycles (positive or subtractive), interrupt acknowledge. One data
 // phase per transaction. What is bound for ISA goes to sio_isa a byte or an
 // aligned byte pair at a time. While DMA owns the ISA bus, cycles other than
-// configuration are retried. Parity, posted writes and bus lock are not
-// modelled.
+// configuration are retried. A master that locks the SIO with LOCK# keeps
+// it: others are retried until it lets go.
 `default_nettype none
 module sio_pci_target (
     input  wire logic        clk,
@@ -12,6 +12,7 @@ module sio_pci_target (
     input  wire logic        idsel,
     input  wire logic        frame_n_i,
     input  wire logic        irdy_n_i,
+    input  wire logic        lock_n_i,     // LOCK#
     input  wire logic        devsel_n_i,   // other targets
     input  wire logic [31:0] ad_i,
     input  wire logic [3:0]  cbe_n_i,
@@ -48,6 +49,11 @@ module sio_pci_target (
     input  wire logic [7:0]  at_rdata,
     input  wire logic        cs_bios_timer,
     input  wire logic        cs_sg,
+    output logic             sg_we,        // scatter/gather, dword access
+    output logic [7:2]       sg_offset,
+    output logic [3:0]       sg_be,
+    output logic [31:0]      sg_wdata,
+    input  wire logic [31:0] sg_rdata,
     output logic [1:0]       timer_we,
     output logic [15:0]      timer_wdata,
     input  wire logic [15:0] timer_count,
@@ -59,7 +65,16 @@ module sio_pci_target (
     input  wire logic        own_cycle,    // the SIO's master is driving
     input  wire logic        dma_active,   // DMA owns the ISA bus
     output logic             busy,         // inside a cycle
+    output logic             retrying,     // asserting STOP# for a retry
+    output logic             locked,       // the SIO is a locked resource
+    output logic             want_isa,     // one clock: retried for DMA
+    output logic             served,       // one clock: a cycle completed
     input  wire logic        at_snoop,     // the SIO watches this ISA cycle
+
+    // posted memory writes (40h bit 2)
+    output logic             post,         // one clock
+    output logic [3:0]       post_be,
+    output logic             wrote,        // a memory or I/O write was taken
 
     // cycles for the ISA bus, held until acknowledged
     output logic             isa_req,
@@ -79,6 +94,10 @@ module sio_pci_target (
     logic [3:0]  cmd, be;
     logic [1:0]  lane, wait_cnt;
     logic        frame_q;
+    logic        lock_addr;                 // LOCK# at the address phase
+    logic        lock_new;                  // this master asks for a lock
+    logic        refused;                   // locked by someone else
+    assign refused = locked && lock_addr;
 
     logic is_cfg_cmd, is_io_cmd, is_mem_cmd, is_inta_cmd;
     assign is_cfg_cmd  = cmd[3:1] == 3'b101;
@@ -135,17 +154,24 @@ module sio_pci_target (
     assign cfg_addr  = addr[7:2];
     assign cfg_be    = be_in;
     assign cfg_wdata = ad_i;
-    assign cfg_we    = state == T_DATA && is_cfg_cmd && cmd[0] && !irdy_n_i;
+    assign cfg_we    = state == T_DATA && is_cfg_cmd && cmd[0] && !irdy_n_i
+                       && !refused;
 
     assign byte_wdata = data[8*lane +: 8];
     assign at_strobe  = is_io_cmd && be[lane]
                         && (state == T_REG || state == T_ISA && isa_ack);
     // The BIOS timer is written and read as a whole (16 bits).
     assign timer_we    = state == T_DATA && is_io_cmd && cmd[0] && !irdy_n_i
-                         && !dma_active
+                         && !dma_active && !refused
                          && addr[31:16] == 16'h0 && cs_bios_timer
                          ? be_in[1:0] : 2'b00;
     assign timer_wdata = ad_i[15:0];
+    assign sg_we     = state == T_DATA && is_io_cmd && cmd[0] && !irdy_n_i
+                       && !dma_active && !refused
+                       && addr[31:16] == 16'h0 && cs_sg;
+    assign sg_offset = addr[7:2];
+    assign sg_be     = be_in;
+    assign sg_wdata  = ad_i;
 
     assign isa_req   = state == T_ISA && be[lane];
     assign isa_we    = cmd[0];
@@ -161,6 +187,21 @@ module sio_pci_target (
     assign pair = state == T_ISA && isa_word;
     logic last_lane;
     assign last_lane = lane == 2'd3 || pair && lane == 2'd2;
+
+    logic postable;
+    assign postable = is_mem_cmd && cmd[0] && pcicon[2];
+    assign post     = state == T_DATA && !irdy_n_i && postable && !dma_active
+                      && !refused;
+    assign post_be  = be_in;
+    assign wrote    = state == T_DATA && !irdy_n_i && cmd[0] && !dma_active
+                      && !refused && (is_io_cmd || is_mem_cmd);
+    assign retrying = state == T_RETRY;
+    assign want_isa = state == T_DATA && !irdy_n_i && !is_cfg_cmd
+                      && dma_active && !refused;
+    assign served   = state == T_XFER && !irdy_n_i && !is_cfg_cmd;
+
+    logic served_any;                       // configuration cycles included
+    assign served_any = state == T_XFER && !irdy_n_i;
 
     assign busy = !is_cfg_cmd && (state == T_DATA || state == T_REG
                   || state == T_ISA || state == T_GAP || state == T_INTA
@@ -183,7 +224,13 @@ module sio_pci_target (
             state <= T_IDLE; frame_q <= 1'b1; addr <= 32'h0; data <= 32'h0;
             cmd <= 4'h0; be <= 4'h0; lane <= 2'd0; wait_cnt <= 2'd0;
             cfg_sel <= 1'b0; fresh <= 1'b0;
+            lock_addr <= 1'b0; lock_new <= 1'b0; locked <= 1'b0;
         end else begin
+            // LOCK# away at the address phase and asserted a clock later
+            // asks for a lock, which the first transfer establishes.
+            if (frame_n_i && lock_n_i) locked <= 1'b0;
+            else if (served_any && lock_new) locked <= 1'b1;
+            if (state == T_DECODE) lock_new <= !lock_addr && !lock_n_i;
             frame_q <= frame_n_i;
             fresh <= state == T_IDLE && frame_q && !frame_n_i;
             unique case (state)
@@ -192,6 +239,7 @@ module sio_pci_target (
                     cmd      <= cbe_n_i;
                     cfg_sel  <= idsel;
                     lane     <= ad_i[1:0];
+                    lock_addr <= !lock_n_i;
                     wait_cnt <= 2'd0;
                     state    <= own_cycle ? T_BUSY : T_DECODE;
                 end
@@ -205,7 +253,9 @@ module sio_pci_target (
                     be   <= be_in;
                     lane <= 2'd0;
                     if (cmd[0]) data <= ad_i;
-                    if (is_cfg_cmd) begin
+                    if (refused) begin
+                        state <= T_RETRY;
+                    end else if (is_cfg_cmd) begin
                         if (!cmd[0]) data <= cfg_rdata;
                         state <= T_XFER;
                     end else if (dma_active) begin
@@ -215,10 +265,12 @@ module sio_pci_target (
                         state <= T_INTA;
                     end else if (abort) begin
                         state <= T_ABORT;
+                    end else if (postable) begin
+                        state <= T_XFER;
                     end else if (is_io_cmd && (cs_bios_timer || cs_sg)) begin
-                        // scatter/gather is not implemented and reads zero
                         if (!cmd[0])
-                            data <= {16'h0, cs_bios_timer ? timer_count : 16'h0};
+                            data <= cs_bios_timer ? {16'h0, timer_count}
+                                                  : sg_rdata;
                         state <= T_XFER;
                     end else begin
                         if (!cmd[0]) data <= 32'hFFFF_FFFF;

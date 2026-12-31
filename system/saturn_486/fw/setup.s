@@ -220,7 +220,9 @@ scan:
 
 /* ---- ISA DMA with the caches on ----------------------------------------
  * The buffer is cached, then written by DMA: L1 must be invalidated and L2
- * updated. Then the processor changes it and DMA reads the dirty lines. */
+ * updated. Then the processor changes it and DMA reads the dirty lines, while
+ * the processor keeps dirtying them again: the write backs find it writing, and
+ * the chip backs it off (BOFF#). */
 .equ BUFFER, 0x30000
     mov $BUFFER, %edi
     mov $0xEEEEEEEE, %eax
@@ -310,7 +312,18 @@ dma:
     mov $DEVICE, %dx            /* request */
     out %al, %dx
     mov $100000, %ecx
-1:  mov $0x08, %dx
+1:  cmp $0x4A, %bl              /* reading memory: write beside it */
+    jne 4f
+    push %ecx
+    mov $512, %ebp              /* longer than the transfer */
+3:  mov $BUFFER, %esi           /* each dword onto itself */
+    mov $BUFFER, %edi
+    mov $16, %ecx
+    rep movsl
+    dec %ebp
+    jnz 3b
+    pop %ecx
+4:  mov $0x08, %dx
     in %dx, %al
     test $0x04, %al
     jnz 2f

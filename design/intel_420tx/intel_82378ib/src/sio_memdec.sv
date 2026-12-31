@@ -11,7 +11,8 @@ module sio_memdec (
     output logic               memcs,        // MEMCS# (active high here)
     output logic               bios_hit,     // BIOS chip select range
     output logic               bios_positive,// else subtractively decoded
-    output logic               isa_to_pci
+    output logic               isa_to_pci,
+    output logic               isa_bios_range  // BIOSCS# for an ISA master
 );
     `define R(o) cfg[8*(o) +: 8]
     // verilator lint_off UNUSEDSIGNAL
@@ -82,6 +83,9 @@ module sio_memdec (
             default: isa_to_pci = 1'b0;                      // BIOS stays on ISA
         endcase
     end
+    // An ISA master reaches only the 000E0000h-000FFFFFh BIOS (5.5.2.3).
+    assign isa_bios_range = isa_addr[31:16] == 16'h000F
+                            || isa_addr[31:16] == 16'h000E && ubcsa[6];
     `undef R
 endmodule
 `default_nettype wire

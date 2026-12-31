@@ -132,6 +132,7 @@ static void tick() {
     if (hold_for > 0) hold_for--;
     else if (!no_hold && std::rand() % 40 == 0) hold_for = std::rand() % 30;
     d->hold = hold_for > 0;
+    d->hd_busy = std::rand() % 8 == 0;    // cache lines written back
 }
 
 // One processor cycle. Returns the clocks until done.
@@ -232,6 +233,17 @@ int main(int argc, char **argv) {
     CHECK(how == 2 && tabort_events == 1, "and its target abort");
     cpu(7, 0x90000020, 0xF, 9);
     drain();
+    // the shutdown cycle's message is not the processor's data: nothing of it
+    // may be left for the next write
+    int how1 = 0;
+    cpu(1, NOBODY, 0x1, 0xDEAD0001, nullptr, &how1);
+    expect.clear();                          // nobody takes it
+    CHECK(how1 == 1, "special cycle ends in master abort");
+    for (uint32_t v : {0x5A5A0001u, 0x5A5A0002u}) {
+        cpu(7, 0x90000040, 0xF, v);
+        drain();
+        CHECK(target_mem[0x90000040] == v, "the write's own data");
+    }
 
     d->final();
     std::printf("%s: %d checks, %d failures, %d bursts\n", fails ? "FAIL" : "PASS",

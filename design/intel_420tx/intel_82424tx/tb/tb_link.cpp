@@ -28,6 +28,7 @@ static size_t dev_pos;
 static int ior_was = 1, iow_was = 1, eads_count;
 static uint32_t eads_addr;
 static uint8_t iow_data;
+static bool bfm_boff, bfm_drives;
 static void tick() {
     const bool dma = d->aen && d->refresh_n;
     if (dma) d->sd_i = 0xFF00 | (dev_pos < dev_out.size() ? dev_out[dev_pos] : 0xFF);
@@ -44,6 +45,8 @@ static void tick() {
         d->md_i = mem_model.clock(d->ras_n, d->cas_n, d->we_n, d->ma, d->md_o);
     l2.read(*d);
     if (d->rst_n) l2.write(*d);
+    if (bfm_drives && d->rst_n) CHECK(!d->hd_driven, "one driver of HD");
+    bfm_boff = d->rst_n && !d->boff_n;
     d->clk = 1; d->eval(); d->clk = 0; d->eval();
     if (frame_was && !d->frame_n) pci_starts++;
     frame_was = d->frame_n;
@@ -201,6 +204,48 @@ int main(int argc, char **argv) {
     dev_out = {0x9A, 0x9B}; dev_pos = 0;
     run_dma(0x20004, 2, 0x44);
     CHECK(rd(0x20004) == 0x00009B9A && rd(0x20000) == 0x44332211, "after DMA");
+    // DMA reads lines the processor keeps dirtying: each write back that forces
+    // finds the processor mid-write, and backs it off.
+    {
+        const int before = bfm_backoffs;
+        std::map<uint32_t, uint32_t> flat;
+        for (uint32_t i = 0; i < 16; i++) {          // fill, then dirty
+            rd(0x28000 + 4 * i);
+            flat[0x28000 + 4 * i] = 0x11110000 + i;
+            wr(0x28000 + 4 * i, 0x11110000 + i);
+        }
+        dev_in.clear();
+        outb(0x0D, 0); outb(0xD6, 0xC0); outb(0xD4, 0x00); outb(0x0C, 0);
+        outb(0x04, 0x00); outb(0x04, 0x80); outb(0x05, 63); outb(0x05, 0);
+        outb(0x81, 0x02); outb(0x0B, 0x4A); outb(0x0A, 2);
+        d->dreq = 1 << 2;
+        // and writes to ISA memory among them, which the posting buffer takes
+        isa_mem.clear();
+        std::vector<uint8_t> posted;
+        for (uint32_t i = 0; i < 6000 && dev_in.size() < 64; i++) {
+            const uint32_t at = 0x28000 + 4 * (i % 16);
+            flat[at] = 0x11110000 + (i % 16) + (i << 8 & 0xFF00);
+            wr(at, flat[at]);
+            if (i % 3 == 0) {
+                const uint32_t v = 0x40302010 + 0x01010101 * (posted.size() / 4);
+                wr(0xA0000, v);
+                for (int b = 0; b < 4; b++) posted.push_back(v >> 8 * b);
+            }
+        }
+        CHECK(dev_in.size() == 64, "DMA done");
+        d->dreq = 0;
+        for (int i = 0; i < 300; i++) tick();
+        for (auto &kv : flat) CHECK(rd(kv.first) == kv.second, "after the back-offs");
+        bool same = isa_mem.size() == posted.size();
+        for (size_t i = 0; same && i < posted.size(); i++)
+            same = isa_mem[i].second == posted[i];
+        CHECK(same, "writes to ISA memory, each once and in order");
+        // byte 0 of each dword never changes: the device saw it
+        for (uint32_t i = 0; i < 64 && i < dev_in.size(); i += 4)
+            CHECK(dev_in[i] == i / 4, "DMA read a dirty line");
+        CHECK(bfm_backoffs > before, "the processor was backed off");
+        std::printf("backed off %d times\n", bfm_backoffs - before);
+    }
     cycle(SPECIAL, 0x0, 0x2);                   // write the line back
     outb(0xC052, 0x02);                         // L2 off
     CHECK(rd(0x20000) == 0x44332211 && rd(0x20004) == 0x00009B9A, "in DRAM");

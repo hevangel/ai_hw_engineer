@@ -11,7 +11,8 @@ module sio_iodec (
     output logic               cs_rtc, cs_kbc, cs_ide, cs_fdc,
     output logic               cs_com_a, cs_com_b, cs_lpt, cs_port92,
     output logic               cs_cfg_page, cs_cfg_ram,
-    output logic               cs_bios_timer, cs_sg
+    output logic               cs_bios_timer, cs_sg,
+    output logic               cs_ide_alt      // cs_ide at 3F6h/376h
 );
     // verilator lint_off UNUSEDSIGNAL
     logic [7:0] a, b;
@@ -24,6 +25,7 @@ module sio_iodec (
     // 4Eh bit 5 selects the secondary ranges for both IDE and floppy.
     logic ide_alt;
     assign ide_alt = addr[15:1] == (a[5] ? 15'h01BB : 15'h01FB); // 376h/3F6h
+    assign cs_ide_alt = a[4] && ide_alt;
     assign cs_ide = a[4] && (ide_alt
                              || addr[15:3] == (a[5] ? 13'h002E : 13'h003E));
     logic fdc_page;
@@ -53,9 +55,10 @@ module sio_iodec (
     assign cs_cfg_ram  = b[7] && addr[15:8] == 8'h08;
 
     assign cs_bios_timer = timer_base[0] && addr[15:2] == timer_base[15:2];
-    // Scatter/gather command, status and descriptor pointer registers, at
-    // xx10h-xx3Fh with xx from register 57h.
+    // Scatter/gather interrupt status at xx0Ah, then command, status and
+    // descriptor pointer registers at xx10h-xx3Fh, xx from register 57h.
     assign cs_sg = addr[15:8] == cfg[8*'h57 +: 8]
-                   && addr[7:6] == 2'b00 && addr[5:4] != 2'b00;
+                   && (addr[7:0] == 8'h0A
+                       || addr[7:6] == 2'b00 && addr[5:4] != 2'b00);
 endmodule
 `default_nettype wire

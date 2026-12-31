@@ -16,6 +16,7 @@
         if (cover_cycle < 63) cover_cycle <= cover_cycle + 1'b1;
         assume(rst_n == (cover_cycle != 0));
         assume(eop_n);
+        assume(by_bytes == 0 && !preempt && !cascade_access && req_hide == 0);
         assume(hlda == hrq);
         // Cover wait states, then permit progress; verify holds READY low.
         assume(ready == (cover_case != 4 && cover_cycle >= 12));
