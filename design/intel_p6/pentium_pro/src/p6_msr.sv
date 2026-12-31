@@ -7,11 +7,12 @@ module p6_msr
     input  logic bus_error,
     input  logic [35:3] bus_error_pa,
     input  logic [5:0] bus_error_type,
+    output logic berr, binit,
     input  logic mc_valid, mc_uc, mc_pcc,
     input  logic [2:0] mc_bank,
     input  logic [35:0] mc_addr,
     input  logic [15:0] mc_code,
-    input logic clk, rst_n, execute, halted, mce, mc_take,
+    input logic clk, rst_n, watchdog_clear, execute, halted, mce, mc_take,
     output logic mc_pending, mc_shutdown,
     output logic apic_en, pmi,
     output logic [35:12] apic_page,
@@ -73,8 +74,9 @@ module p6_msr
         .value(mt_value), .cfg(mtrr));
     logic mc_selected, mc_invalid;
     logic [63:0] mc_value;
-    p6_mca mca (.clk, .rst_n, .mce, .mc_take, .mc_pending, .mc_shutdown,
-        .bus_error, .bus_error_pa, .bus_error_type, .mc_valid, .mc_uc, .mc_pcc, .mc_bank, .mc_addr, .mc_code,
+    p6_mca mca (.watchdog_clear(watchdog_clear || halted || exception || |uops),
+        .clk, .rst_n, .mce, .mc_take, .mc_pending, .mc_shutdown,
+        .bus_error, .bus_error_pa, .bus_error_type, .berr, .binit, .mc_valid, .mc_uc, .mc_pcc, .mc_bank, .mc_addr, .mc_code,
         .index(ecx), .data({edx, eax}), .writing(op == V_WRMSR), .commit_wr(wr),
         .selected(mc_selected), .invalid(mc_invalid), .value(mc_value));
     assign wr = execute && op == V_WRMSR && !gp;

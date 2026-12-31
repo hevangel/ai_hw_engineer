@@ -8,7 +8,7 @@
 module tb_l2;
     parameter int SETS = 4;
     logic clk = 0, rst_n = 0; always #0.5 clk = !clk;
-    logic ready, rq_v = 0, rq_own = 0, rq_ready, rs_v, rs_shared, ev_v = 0, ev_ready, sn_v, sn_inv, sn_hitm, irq_v = 0, irq_ready, irs_v, iinv_v;
+    logic ready, rq_v = 0, rq_own = 0, rq_ready, rs_v, rs_shared, ev_v = 0, ev_ready, sn_v, sn_inv, sn_hit, sn_hitm, irq_v = 0, irq_ready, irs_v, iinv_v;
     logic [1:0] rq_id = 0, rs_id, rs_chunk, irs_chunk; logic [35:3] rq_pa = 0, irq_pa = 0; logic [63:0] rs_d, irs_d;
     logic [35:5] ev_pa = 0, sn_pa, iinv_pa; logic [255:0] ev_d = 0, sn_d;
     logic brq_v, brq_own, brq_ready = 0, brs_v = 0, brs_shared = 0, bwb_v, bwb_ready = 0, bsn_v = 0, bsn_inv = 0, bsn_ready, bsr_v, bsr_hit, bsr_hitm;
@@ -30,7 +30,7 @@ module tb_l2;
     bit ibusy, isent; la_t il; int igot;
     typedef struct {int id; logic [35:3] pa; bit own; int due;} bq_t;
     bq_t bq [$]; bq_t cur; int beat = 0; bit cursh;
-    bit snbusy, sninv; la_t snl;
+    bit snbusy, sninv, expect_hit; la_t snl;
     int now = 0, n, seed, reads = 0, writes = 0, evs = 0, snoops = 0, hitms = 0, fetches = 0, invs = 0, upg = 0, wbs = 0;
 
     function automatic void fail(input string s);
@@ -43,6 +43,7 @@ module tb_l2;
 
     // The data cache answers snoops in the same clock
     always_comb begin
+        sn_hit = sn_v && ((ev_v && ev_pa == sn_pa) || dst_.exists(sn_pa));
         sn_hitm = 0; sn_d = '0;
         if (sn_v && ev_v && ev_pa == sn_pa) begin sn_hitm = 1; sn_d = ev_d; end
         else if (sn_v && dst_.exists(sn_pa) && dst_[sn_pa] == 3) begin sn_hitm = 1; sn_d = dd[sn_pa]; end
@@ -130,6 +131,7 @@ module tb_l2;
             if (igot == 15) begin ibusy = 0; code_[il] = 1; fetches++; end
         end
         if (sn_v) begin
+            if (snbusy && sn_pa == snl && sn_hit) expect_hit = 1;
             // (a snoop passed up reaches both first-level caches)
             if (dst_.exists(sn_pa)) begin if (sn_inv) begin dst_.delete(sn_pa); dd.delete(sn_pa); end else dst_[sn_pa] = 1; end
             if (sn_inv) code_.delete(sn_pa);
@@ -138,6 +140,8 @@ module tb_l2;
         if (iinv_v) begin code_.delete(iinv_pa); invs++; end
         if (bsr_v) begin
             if (!snbusy) fail("snoop answer without a snoop");
+            if ((expect_hit || bsr_hitm) && !bsr_hit) fail("missing HIT for L1 snoop");
+            expect_hit = 0;
             if (bsr_hitm) begin
                 if (bsr_d !== gold[snl]) fail($sformatf("snoop of line %h: %h, expected %h", snl, bsr_d, gold[snl]));
                 mem[snl] = bsr_d; hitms++;
@@ -165,6 +169,19 @@ module tb_l2;
             @(negedge clk); #0.1; while (snbusy || ev_v) @(negedge clk);
             snbusy = 1; snl = pool[i]; sninv = 0; bsn_v = 1; bsn_pa = pool[i]; bsn_inv = 0;
             while (snbusy) @(posedge clk);
+        end
+        // A clean WT or WP line can be resident solely in the L1.
+        // Its first invalidation must hit and its second must miss.
+        for (int i = 0; i < 2; i++) begin
+            @(negedge clk); #0.1;
+            snl = 31'h123456;
+            if (i == 0) begin
+                dst_[snl] = 1;
+                mem[snl] = 0; gold[snl] = 0; dd[snl] = 0;
+            end
+            snbusy = 1; sninv = 1; bsn_v = 1; bsn_pa = snl; bsn_inv = 1;
+            while (snbusy) @(posedge clk);
+            if (bsr_hit != (i == 0) || bsr_hitm) fail("clean L1-only line");
         end
         repeat (50) @(posedge clk);
         foreach (pool[i]) if (mem[pool[i]] !== gold[pool[i]]) fail($sformatf("memory of line %h is %h, expected %h", pool[i], mem[pool[i]], gold[pool[i]]));

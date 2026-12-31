@@ -259,7 +259,7 @@ Both are corrected and tested.
 
 ## Known limits
 
-- The [formal checks](../plans/formal_plan.md) prove one-cycle properties only.
+- The [formal checks](../plans/formal_plan.md) cover combinational safety and transitions across one clock edge.
 - `p6_mob` has the longest path measured inside a unit, 113 gates. Neither it nor the paths between units have been worked on.
 - Code write replay has directed coverage with L2 enabled.
 - The optional split-transaction bus uses core-clock handshakes. Its longest path is unmeasured.
@@ -838,3 +838,43 @@ With BUS=1 all 313 directed programs passed. The ten C benchmark logs
 matched the previous instruction counts, clock counts and miss counts.
 Lint and synthesis of the bus, machine-check unit, MSRs, system unit,
 core and package passed.
+
+### Clean snoop hits and error signaling
+
+The serialized BUS=1 core passed 200 randomized exception programs
+including 1,895 interrupts and 924 NMIs. The changes in the number of
+accepted events reflect the new timing of the programs.
+
+The first-level cache can hold clean WT and WP lines absent from L2.
+The package now includes the L1 hit in the snoop result. A directed
+invalidation hits once, misses on repetition and never requests modified
+data. All nine seeds at each of two and four L2 sets passed, including
+the random traffic and final comparison with memory.
+
+The package checks BERR on each hard response. Firmware checks that the
+status includes bit 29. All 16 fixtures passed. The machine-check bench
+runs the 150 MHz watchdog for two full intervals of 10,485,760 clocks.
+Progress on the first carry suppresses BINIT. The second carry reports
+a timeout with no valid address. A subsequent hard error leaves both
+sticky indications set. The bench checks the disabled initiator too.
+The outputs signal errors to the platform. The model does not implement
+electrical timing or cancellation of outstanding bus requests on BINIT.
+
+FreeDOS booted from the reset vector, executed VER and returned to the
+FreeCOM prompt in 5,894,097 clocks with 13,082 line reads and 1,579
+writebacks. The previous run needed 5,876,881 clocks. The added 17,216
+clocks amount to 0.29% over the full boot and command window.
+
+Lint passed. Generic synthesis passed for L2, the machine-check and MSR
+units, the system sequencer, core and package. As in previous runs the
+top-level checks use separately synthesized subunits as black boxes.
+
+Both the default and BUS=1 builds passed 313 directed programs each.
+The default build also passed 180 paging programs, 30 page-table editing
+programs, 50 x87 programs, 50 real-mode programs and 60 randomized
+integer programs. The ten BUS=1 C benchmark logs matched the prior run.
+
+The coupled alias table, reorder buffer and reservation station proof
+passed with six reorder entries and three reservation slots. Yosys used
+4,709 MB peak memory. The [formal plan](../plans/formal_plan.md) gives
+the exact initial-state conditions and scope of this two-sample proof.

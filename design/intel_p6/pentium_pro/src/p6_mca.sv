@@ -2,7 +2,7 @@
 // The bank number is the MSR offset divided by four. Events are asynchronous
 // to instruction execution, so a saved IP is a restart point, not an error IP.
 module p6_mca (
-    input  logic clk, rst_n, mce,
+    input  logic clk, rst_n, mce, watchdog_clear,
     input  logic [31:0] index,
     input  logic [63:0] data,
     input  logic writing, commit_wr,
@@ -11,6 +11,7 @@ module p6_mca (
     input  logic bus_error,
     input  logic [35:3] bus_error_pa,
     input  logic [5:0] bus_error_type,
+    output logic berr, binit,
     input  logic mc_valid, mc_uc, mc_pcc,
     input  logic [2:0] mc_bank,
     input  logic [35:0] mc_addr,
@@ -27,6 +28,21 @@ module p6_mca (
     // controls hard response reporting. Reset with checking disabled.
     logic [7:0] poweron;
     assign enabled = {unit_en, !poweron[4]};
+    // V3 table 16-7. At 150 MHz with a 60 MHz bus, 128 bus clocks
+    // span 320 core clocks. The timeout uses the carry of a 15-bit
+    // counter. Suppress the carry if progress coincides with expiry.
+    logic [8:0] prescale;
+    logic [14:0] stalled;
+    assign berr = rst_n && bus_error && enabled[0];
+    assign binit = rst_n && !poweron[7] && !watchdog_clear && prescale == 319 && &stalled;
+    always_ff @(posedge clk) begin
+        if (!rst_n || poweron[7] || watchdog_clear) begin
+            prescale <= 0; stalled <= 0;
+        end else if (prescale == 319) begin
+            prescale <= 0; stalled <= stalled + 1'b1;
+        end else prescale <= prescale + 1'b1;
+    end
+
     logic [63:0] status [5];
     logic [35:0] address [5];
     logic [2:0] bank;
@@ -65,36 +81,48 @@ module p6_mca (
         endcase
         if (mc_take) mc_pending <= 0;
         for (int i = 0; i < 5; i++) begin
-            logic hard, other, uncorrected, valid;
+            logic hard, timeout_event, other, uncorrected, valid, collision;
             hard = i == 0 && bus_error;
+            timeout_event = i == 0 && binit;
             other = mc_valid && mc_bank == 3'(i);
-            uncorrected = hard || mc_uc;
+            uncorrected = hard || timeout_event || mc_uc;
             valid = status[i][63] && !(commit_wr && index == 32'h401 + 4*i);
-            if (hard || other) begin
-                // Keep the first uncorrected report. A simultaneous
-                // external report to the same bank sets OVER.
+            collision = (hard && timeout_event) || (other && (hard || timeout_event));
+            if (hard || timeout_event || other) begin
+                // Preserve the first uncorrected record and accumulate
+                // sticky indications even when the bank is occupied.
                 if (!valid || (!status[i][61] &&
                     (uncorrected || (!status[i][60] && enabled[i])))) begin
-                    status[i] <= {1'b1, valid || (hard && other), uncorrected, enabled[i],
-                                  1'b0, i != 3, hard || mc_pcc, 14'b0, hard, 17'b0,
-                                  hard ? bus_error_type : 6'b0, 3'b0, hard ? 16'h0810 : mc_code};
-                    address[i] <= hard ? {bus_error_pa, 3'b0} : mc_addr;
+                    logic [63:0] record;
+                    record = 0;
+                    record[63:60] = {1'b1, valid || collision, uncorrected, timeout_event || enabled[i]};
+                    record[58] = i != 3 && !timeout_event;
+                    record[57] = hard || timeout_event || mc_pcc;
+                    record[42] = hard;
+                    record[38] = timeout_event;
+                    record[30] = timeout_event;
+                    record[29] = hard && berr;
+                    if (hard && !timeout_event) record[24:19] = bus_error_type;
+                    record[15:0] = timeout_event ? 16'h0400 : hard ? 16'h0810 : mc_code;
+                    status[i] <= record;
+                    address[i] <= timeout_event ? 0 : hard ? {bus_error_pa, 3'b0} : mc_addr;
                 end else begin
                     status[i][62] <= 1;
                     if (hard) status[i][42] <= 1;
+                    if (timeout_event) status[i][38] <= 1;
                 end
             end
         end
         if (global_en) begin
-            logic hard_enabled, other_enabled;
-            hard_enabled = bus_error && enabled[0];
+            logic other_enabled;
             other_enabled = mc_valid && mc_bank < 5 && mc_uc && enabled[mc_bank];
-            if (hard_enabled || other_enabled) begin
-                if (!mce || mstatus[2] || mc_pending || (hard_enabled && other_enabled))
+            if (berr || binit || other_enabled) begin
+                if (!mce || mstatus[2] || mc_pending || (berr && binit) ||
+                    ((berr || binit) && other_enabled))
                     mc_shutdown <= 1;
                 else begin
                     mc_pending <= 1;
-                    mstatus <= {2'b10, !(hard_enabled || mc_pcc)};
+                    mstatus <= {2'b10, !(berr || binit || mc_pcc)};
                 end
             end
         end

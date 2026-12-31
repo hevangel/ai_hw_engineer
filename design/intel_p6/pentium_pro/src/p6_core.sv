@@ -32,6 +32,7 @@ module p6_core
     input  logic bus_error,
     input  logic [35:3] bus_error_pa,
     input  logic [5:0] bus_error_type,
+    output logic berr, binit,
     input  logic mc_valid, mc_uc, mc_pcc,
     input  logic [2:0] mc_bank,
     input  logic [35:0] mc_addr,
@@ -422,7 +423,7 @@ module p6_core
     assign kind_sy = fault && (sys.pe || !sys.cs32 || (code[9:8] == 2'b01 && code[7:0] != 0));
     p6_sys #(.POWER_ON(POWER_ON)) u_sys (
         .bsp, .warm, .init_safe, .decoded, .baclear(dgo), .resource_stall, .partial_stall, .branch_miss, .taken_miss,
-        .mtrr, .cache_disabled, .check_alignment, .bus_error, .bus_error_pa, .bus_error_type, .mc_valid, .mc_uc, .mc_pcc, .mc_bank, .mc_addr, .mc_code, .clk, .rst_n, .cache_req, .cache_wb, .cache_done, .rst_sys, .sys, .apic_en, .apic_page, .pmi,
+        .mtrr, .cache_disabled, .check_alignment, .bus_error, .bus_error_pa, .bus_error_type, .berr, .binit, .mc_valid, .mc_uc, .mc_pcc, .mc_bank, .mc_addr, .mc_code, .clk, .rst_n, .cache_req, .cache_wb, .cache_done, .rst_sys, .sys, .apic_en, .apic_page, .pmi,
         .intr(apic_en && sw_enabled ? extint || apic_intr : intr), .intr_vec(local_irq && !inta_wait ? apic_vec : intr_vec),
         .inta_wait, .intr_ready(inta_ready || (local_irq && !inta_wait)),
         .nmi(apic_en && sw_enabled ? apic_nmi : nmi), .inta(cpu_ack), .hold, .head_eip, .branch_taken, .branch_target, .dr, .data_ctrl, .data_enabled, .data_match, .io_v, .io_write, .io_port, .io_size, .io_wdata, .io_ready, .io_rdata, .port_imm(rt_u[0].imm[17:10]), .take(at_boundary && !draining), .retired, .rep_more, .shadow, .halted_if0, .fault, .code, .f_err(ferr), .f_cr2(fcr2), .eip(rt_u[0].eip), .next(rt_u[0].next), .dst(rt_u[0].d.r), .oseg(rt_u[0].seg), .osz(rt_u[0].d.sz), .t1(st1), .reg_w16(sw16),

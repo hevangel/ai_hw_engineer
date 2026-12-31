@@ -72,4 +72,7 @@ module p6_ooo
     end
     p6_rs #(.RS_N(RS_N), .ROB_N(ROB_N), .INORDER(INORDER)) u_rs (.*, .in_v(s_v & {3{s_ready}}), .in_ar(s_ar), .in_br(s_br), .in_fr(s_fr),
         .in_at(s_at), .in_bt(s_bt), .in_ft(s_ft), .in_ash(s_ash), .in_bsh(s_bsh));
+`ifdef FORMAL_ENGINE
+    `include "p6_ooo_seq.svh"
+`endif
 endmodule

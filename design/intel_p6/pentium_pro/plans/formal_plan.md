@@ -41,6 +41,22 @@ runs both modes.
 These are transition properties. They do not prove eventual retirement
 or correct recovery over an arbitrary sequence of interacting units.
 
+## Coupled engine
+
+Run `bash scripts/prove_engine.sh` for the [engine checks](../formal/p6_ooo_seq.svh).
+This run uses the production interconnect and three rename lanes with six
+ROB entries and three reservation slots. The smaller arrays keep the
+two-sample SAT run within memory. Reset or clear leaves an empty engine
+with no retirement or issue. A system operation blocks subsequent rename.
+On an ordinary advance, accepted tags match the old tail modulo the ROB
+depth and free space accounts for simultaneous allocation and retirement.
+
+Initial state is arbitrary. Pointer arithmetic requires in-range starting
+pointers and the free-space check requires a valid occupancy. A clear
+preserves the advancing head, so it need not repair an invalid initial
+head. Reset must repair it. This run does not establish a full-size engine
+proof or eventual forward progress.
+
 ## Bootstrap election
 
 `bash scripts/prove_mp.sh` checks three instances of `p6_mp` over ten

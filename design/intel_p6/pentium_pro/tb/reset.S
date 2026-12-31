@@ -169,13 +169,13 @@ protected:
     jne hard_fail
     mov ecx, 0x401
     rdmsr
-    cmp eax, 0x810
+    cmp eax, 0x20000810
     jne hard_fail
     cmp edx, 0xb6000400
     jne hard_fail
     mov ecx, 1
     rdmsr
-    cmp eax, 0x810
+    cmp eax, 0x20000810
     jne hard_fail
     cmp edx, 0xb6000400
     jne hard_fail

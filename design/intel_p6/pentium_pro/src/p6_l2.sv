@@ -36,7 +36,7 @@ module p6_l2 #(parameter int SETS = 2048) (
     output logic          ev_ready,
     output logic          sn_v, sn_inv,          // answered in the same clock
     output logic [35:5]   sn_pa,
-    input  logic          sn_hitm,
+    input  logic          sn_hit, sn_hitm,
     input  logic [255:0]  sn_d,
     // Instruction cache
     input  logic          irq_v,
@@ -98,6 +98,7 @@ module p6_l2 #(parameter int SETS = 2048) (
     op_t op;
     logic [35:3]  a;                             // address of the operation
     logic [1:0]   id;
+    logic         l1_hit;                        // clean L1 lines need not be in L2
     logic         own, inv, merge;               // the data cache had it modified: write, then look again
     logic [255:0] line;                          // eviction, snoop, merge
     logic [1:0]   way, k;                        // chunk counter
@@ -361,11 +362,12 @@ module p6_l2 #(parameter int SETS = 2048) (
             // --------------------------------------------------------------
             // Bus snoop: the data cache first, then the tags
             SNL1: begin
+                l1_hit <= sn_hit;
                 merge <= sn_hitm; if (sn_hitm) line <= sn_d;
                 st <= SNLOOK;
             end
             SNLOOK: begin
-                bsr_hit <= hit || merge || (wbv && wbpa == a[35:5]);
+                bsr_hit <= hit || l1_hit || merge || (wbv && wbpa == a[35:5]);
                 bsr_hitm <= merge || (hit && hs == M) || (wbv && wbpa == a[35:5]);
                 bsr_d <= merge ? line : wbd;
                 way <= hw; k <= 0;

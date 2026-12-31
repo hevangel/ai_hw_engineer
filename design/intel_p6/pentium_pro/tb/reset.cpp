@@ -166,6 +166,10 @@ int main(int argc, char **argv) {
         }
         t.nc_grant = !(stall && init_lock) && c % 3 != 0;
         t.eval();
+        if (t.rst_n && (t.binit || t.berr != (t.rsp && t.response == 3))) {
+            std::printf("FAIL: BINIT=%u BERR=%u at clock %u\n", t.binit, t.berr, c);
+            return 1;
+        }
         if (t.rst_n && irq) {
             if (t.rx_valid && (!t.rx_hit || t.rx_retry)) return 1;
             if (t.inta && !ack_at) ack_at = c;

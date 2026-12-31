@@ -105,7 +105,7 @@ module tb_core
         .bsp(1'b1), .apic_rst_n(core_rst_n), .apic_id(4'd0), .tx_ready(1'b1), .tx_status(2'd2), .rr_valid(1'b0), .rr_data(0),
         .rx_valid(1'b0), .rx_msg('0), .tx_valid(), .tx_msg(), .rx_hit(), .rx_retry(), .rx_focus(),
         .apr(), .rx_rdata(), .apic_smi(), .apic_init(),
-        .bus_error(1'b0), .bus_error_pa('0), .bus_error_type('0),
+        .berr(), .binit(), .bus_error(1'b0), .bus_error_pa('0), .bus_error_type('0),
         // A test-device write supplies one machine-check event.
         .mc_valid(io_v && io_ready && io_write && io_port == 16'h501),
         .mc_bank(io_wdata[18:16]), .mc_uc(io_wdata[19]), .mc_pcc(io_wdata[20]),
@@ -116,8 +116,6 @@ module tb_core
         .sn_v(c_sn_v), .sn_inv(c_sn_inv), .sn_pa(c_sn_pa), .sn_hit(c_sn_hit), .sn_hitm(c_sn_hitm), .sn_d(c_sn_d),
         .irq_v(c_irq_v), .irq_pa(c_irq_pa), .irq_ready(c_irq_ready), .irs_v(c_irs_v), .irs_chunk(c_irs_chunk), .irs_d(c_irs_d),
         .iinv_v(c_iinv_v), .iinv_pa(c_iinv_pa));
-    logic unused_sn;
-    assign unused_sn = c_sn_hit;
     if (L2) begin : g_l2
         logic wb_idle, brq_v, brq_own, brq_ready, brs_v, brs_shared, bwb_v, bwb_ready;
         logic [2:0] brq_id, brs_id;
@@ -131,7 +129,7 @@ module tb_core
             .rq_v(c_rq_v), .rq_id(c_rq_id), .rq_pa(c_rq_pa), .rq_own(c_rq_own), .rq_ready(c_rq_ready),
             .rs_v(c_rs_v), .rs_id(c_rs_id), .rs_chunk(c_rs_chunk), .rs_d(c_rs_d), .rs_shared(c_rs_shared),
             .ev_v(c_ev_v), .ev_pa(c_ev_pa), .ev_d(c_ev_d), .ev_ready(c_ev_ready),
-            .sn_v(c_sn_v), .sn_inv(c_sn_inv), .sn_pa(c_sn_pa), .sn_hitm(c_sn_hitm), .sn_d(c_sn_d),
+            .sn_v(c_sn_v), .sn_inv(c_sn_inv), .sn_pa(c_sn_pa), .sn_hit(c_sn_hit), .sn_hitm(c_sn_hitm), .sn_d(c_sn_d),
             .irq_v(c_irq_v), .irq_pa(c_irq_pa), .irq_ready(c_irq_ready), .irs_v(c_irs_v), .irs_chunk(c_irs_chunk), .irs_d(c_irs_d),
             .iinv_v(c_iinv_v), .iinv_pa(c_iinv_pa),
             .*);

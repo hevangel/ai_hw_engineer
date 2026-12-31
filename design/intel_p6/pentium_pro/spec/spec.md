@@ -446,9 +446,13 @@ all-zero or all-one MCi_CTL writes and treats other masks as #GP. MC0_CTL
 aliases the implemented writable bits of EBL_CR_POWERON (MSR 2Ah, V3
 16.3.2.1 and table C-1). The platform model resets these bits to DEh and
 uses bit 4, active low, to enable initiator hard-error reporting. Other
-platform fields do not yet drive physical signals. Legacy MSRs 0 and 1
+fields include active-low BINIT driver enable in bit 7. The package exposes
+active-high transaction signals for both drivers. The model omits their
+electrical timing and external bus reinitialization. Legacy MSRs 0 and 1
 read the bank-zero address and status (V3 16.3.3).
 
+An enabled hard response pulses berr and sets bit 29. Logging of hard
+responses is independent of the global exception enable.
 Bus hard responses set status bit 42, code 0810h and the request type
 in bits 24 through 19 (V3 table 16-7). The model treats these errors as
 uncorrected with a corrupt context. A simultaneous report in a different
@@ -456,7 +460,17 @@ bank retains its own record. Two enabled uncorrected reports cause
 shutdown. Corrected errors can be polled. Enabled uncorrected errors cause
 #MC at an instruction boundary,
 or shutdown when CR4.MCE is clear or a machine check is already active.
-As events are asynchronous, EIPV is clear. RIPV is clear for a hard response and otherwise depends on mc_pcc.
+As events are asynchronous, EIPV is clear. RIPV is clear for a hard response or timeout and otherwise depends on mc_pcc.
+
+With BINIT enabled, the ROB watchdog counts intervals without retirement
+(V3 table 16-7). The 150 MHz model uses 320 core clocks per 128 bus clocks
+at 60 MHz. A carry from the 15-bit counter pulses binit after 10,485,760
+core clocks. A retirement or exception at expiry takes priority. The
+model resets both prescaler and counter on progress, reset, INIT, HLT,
+shutdown or disable. The watchdog report uses bank zero, code 0400h,
+bits 30 and 38, and no valid address. Timeout and hard-error flags remain
+set until software clears the record. The platform must still complete
+outstanding transactions before a stalled core can enter the handler.
 
 ### Bounds, overflow and alignment
 
@@ -553,7 +567,8 @@ WT and WP data reads can allocate a clean L1 way. A masked direct write
 invalidates the matching copy on grant. If both ways are modified, a
 direct read returns its data without allocating. Instruction fetches,
 page walks and system accesses outside WB bypass both caches. The design
-does not allocate WT or WP lines in L2.
+does not allocate WT or WP lines in L2. A snoop of a clean L1-only
+line reports HIT even on an L2 tag miss. Only dirty data causes HITM.
 
 For an ordinary unaligned load subject to #AC, the MOB checks the page
 translations and suppresses the data access. This preserves #PF priority.

@@ -30,18 +30,18 @@ The core runs 16- and 32-bit integer programs in lockstep with Unicorn, also wit
 units, all passed. The current nine-program comparison at `1d737460` measured geometric mean
 clock ratios of 1.34 for K5/P6 and 1.52 for Pentium/P6 before cleanup.
 See the report for measurement windows and the two slower workloads.
-The BUS=1 build passed 313 directed programs, including conflicting peer writes during mixed-type split accesses.
+Both the default and BUS=1 builds passed 313 directed programs each, including conflicting peer writes during mixed-type split accesses.
 The package passed 16 reset and startup tests, including INIT during stalled I/O,
 locked writes and exception delivery, and immediate and deferred hard errors.
-The package booted FreeDOS and returned to FreeCOM after VER in 5,876,881 clocks.
+The package booted FreeDOS and returned to FreeCOM after VER in 5,894,097 clocks.
 
 ## Remaining work
 
 1. Exercise competing bus agents during locked WB accesses and measure the cost of global exclusion.
 2. Verify x87 exception combinations, serial assists and latency against original P6 hardware. FXCH takes a sequencer clock.
-3. External pin timing and error signaling. The package accepts delayed INTR and ExtINT vectors.
+3. External pin timing and error signaling. The package accepts delayed INTR and ExtINT vectors and pulses BERR and BINIT. External bus reinitialization remains open.
 4. Cache and bus ECC, parity and remaining PMU events.
-5. Extend transition proofs to interactions across the engine. Repeat speed comparisons, exercise more DOS software and run final synthesis.
+5. Extend the reduced-size engine transition proof to longer sequences and production sizes. Repeat speed comparisons, exercise more DOS software and run final synthesis.
 
 Open points in what exists:
 
@@ -75,6 +75,7 @@ The manuals are linked in the specification; keep them out of the repository.
 | `scripts/run_freedos.sh work/bus/lockstep` | Loader, kernel and FreeCOM VER command | varies |
 | `scripts/run_freedos.sh --package` | FreeCOM VER from hardware reset after building the package | varies |
 | `scripts/run_reset.sh` | Protected-mode I/O, locked accesses and two-package AP startup | varies |
+| `scripts/prove_engine.sh` | Coupled rename, retirement and issue across one clock edge | minutes |
 | `scripts/run_lint.sh` | Lint with `-Wall` | seconds |
 | `scripts/build_core.sh core` | Lockstep bench in `work/core` | 30 s |
 | `tb/test_paging.sh work/core/lockstep 30` | Programs with paging | about 2 min |

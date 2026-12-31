@@ -26,6 +26,7 @@ module p6_chip
     input  apic_msg_t rx_msg,
     output logic [7:0] apr,
     output logic [31:0] rx_rdata,
+    output logic berr, binit,
     input  logic mc_valid, mc_uc, mc_pcc,
     input  logic [2:0] mc_bank,
     input  logic [35:0] mc_addr,
@@ -110,7 +111,7 @@ module p6_chip
     end
     logic ready;
     logic rq_v, rq_own, rq_ready, rs_v, rs_shared, ev_v, ev_ready;
-    logic sn_v, sn_inv, sn_hitm, irq_v, irq_ready, irs_v, iinv_v;
+    logic sn_v, sn_inv, sn_hit, sn_hitm, irq_v, irq_ready, irs_v, iinv_v;
     logic [1:0] rq_id, rs_id, rs_chunk, irs_chunk;
     logic [35:3] rq_pa, irq_pa;
     logic [35:5] ev_pa, sn_pa, iinv_pa;
@@ -133,7 +134,7 @@ module p6_chip
     p6_core #(.POWER_ON(1)) core (.*, .warm(warm && rst_n && !started), .apic_rst_n(rst_n && !active),
         .tx_valid(local_tx), .tx_msg(local_msg), .tx_ready(tx_ready && !active),
         .rx_valid(rx_valid && !active), .rx_hit(local_hit), .rx_retry(local_retry),
-        .rst_n(rst_n && ready && started), .rst_eip(bsp ? 32'hfff0 : 32'd0), .sn_hit());
+        .rst_n(rst_n && ready && started), .rst_eip(bsp ? 32'hfff0 : 32'd0));
     /* verilator lint_on PINCONNECTEMPTY */
     p6_l2 #(.SETS(L2_KB * 8)) l2 (.*);
     p6_bus #(.IOQ(IOQ)) bus (.*);
