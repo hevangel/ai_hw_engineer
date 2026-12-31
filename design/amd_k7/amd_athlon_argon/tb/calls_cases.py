@@ -183,3 +183,65 @@ add("task.three-lines-of-one-set", "PRM 6.3", """cld; movl $0x1000,%esi; movl $0
 movl $0x2000,%esi; movl $0x40000,%edi; movl $0x22,%ecx; rep movsl; movl $0x2400,%esi; movl $0xc0000,%edi; movl $0x1a,%ecx; rep movsl
 movw $0,0x80032; movb $4,0x80034; movb $0x89,0x80035; movw $0,0x8003a; movb $12,0x8003c; lgdt gdt1; movl $0x30,%eax; ltr %ax; jmp body
 gdt1: .word 0xcf; .long 0x80000""", "body: ljmp $0x38,$0\ntask_b: movl $7,%ss:0x540; done3", **OK3, m540=7)
+
+# ---- Every type and level of a descriptor with every level of a selector, for a program at level 0 and 3: 512 results per program.
+# GDT at 80000h; entries 20h to 9Fh: S and type, then DPL. Results at 12800h ----
+
+
+def right(op, access, rpl, cpl):
+    """What Intel's rules (PRM 4.4 to 4.10; volume 2, LAR, LSL, VERR, MOV, JMP) say: 0 or the value, or an exception as vector << 16 | code"""
+    s, kind, dpl, need = access >> 4 & 1, access & 15, access >> 5 & 3, max(rpl, cpl)
+    code, bit2, bit1 = s and kind & 8, kind & 4, kind & 2
+    conforming = code and bit2
+    visible = conforming or dpl >= need
+    if op == "verr":
+        return int(bool(s and (not code or bit1) and visible))
+    if op == "verw":
+        return int(bool(s and not code and bit1 and visible))
+    if op in ("lar", "lsl"):
+        ok = visible and (s or kind in ((1, 2, 3, 4, 5, 9, 11, 12) if op == "lar" else (1, 2, 3, 9, 11)))
+        return (0xC00000 | access << 8 if op == "lar" else 0xFFFFFFFF) if ok else 1
+    if op == "ds":
+        return bool(s and (not code or bit1) and visible)
+    if op == "ss":
+        return bool(s and not code and bit1 and dpl == rpl == cpl)
+    return bool(code and (dpl <= cpl if conforming else dpl == cpl and rpl <= cpl))       # jmp
+
+
+OPS = {"verr": "verr %si; setz %al; movzbl %al,%eax", "verw": "verw %si; setz %al; movzbl %al,%eax",
+       "lar": "movl $1,%eax; larl %esi,%ecx; jnz 3f; movl %ecx,%eax; 3:", "lsl": "movl $1,%eax; lsll %esi,%ecx; jnz 3f; movl %ecx,%eax; 3:",
+       "ds": "movl $3f,%ebx; movw %si,%ds; xorl %eax,%eax; 3:",
+       "ss": "movl $3f,%ebx; movw %si,%ss; movw %bp,%ss; xorl %eax,%eax; 3:",
+       "jmp": "movl $3f,%ebx; movw %si,%ss:0x564; ljmp *%ss:0x560; there: ljmp *%ss:0x568; back: xorl %eax,%eax; 3:"}
+TABLE = """cld; movl $0x1000,%%esi; movl $0x80000,%%edi; movl $0x34,%%ecx; rep movsl
+movl $0x80100,%%edi; xorl %%ecx,%%ecx
+1: movl $0xffff,(%%edi); movl %%ecx,%%eax; shrl $2,%%eax; movl %%ecx,%%edx; andl $3,%%edx; shll $5,%%edx; orl %%edx,%%eax; orb $0x80,%%al
+%s
+shll $8,%%eax; orl $0xcf0000,%%eax; movl %%eax,4(%%edi); addl $8,%%edi; incl %%ecx; cmpl $128,%%ecx; jb 1b
+lgdt gdt1; movl $hk,HOOK; %s; jmp 4f; gdt1: .word 0x4ff; .long 0x80000
+hk: movl %%ss:0x504,%%eax; shll $16,%%eax; orl %%ss:0x508,%%eax; movl $0,%%ss:0x500; movl %%ebx,(%%esp); iret
+4:
+"""
+SKIP = "".join("cmpb $%#x,%%dl; je 6f; " % x for x in (1, 4, 5, 9, 12))     # JMP: no gates and task state segments
+for op, code in OPS.items():
+    for cpl in 0, 3:
+        exp = dict(vec=None, mark=1) if cpl == 0 else dict(vec=0x30, mark=1)
+        for i in range(512):
+            access, rpl = 0x80 | i >> 4 | (i >> 2 & 3) << 5, i & 3
+            if op == "jmp" and access & 31 in (1, 4, 5, 9, 12):
+                access &= 0xE0
+            x = right(op, access, rpl, cpl)
+            if op in ("ds", "ss", "jmp"):
+                x = 0 if x else 0xD << 16 | 0x100 + (i >> 2 << 3)
+            exp["m%x" % (0x12800 + 4 * i)] = x
+        setup = TABLE % ("movb %al,%dl; andb $0x1f,%dl; " + SKIP + "jmp 7f; 6: andb $0xe0,%al; 7:" if op == "jmp" else "",
+                         "movl $there,0x560; movl $back,0x568; movw $%#x,0x56c" % (0x1B if cpl else 8) if op == "jmp" else "nop")
+        loop = "body: movl %ss,%ebp; movl $0x100,%esi; movl $0x12800,%edi\n1: " + code + "\nmovl %eax,%ss:(%edi); addl $4,%edi; incl %esi; " \
+            "testl $4,%esi; jz 2f; addl $4,%esi; 2: cmpl $0x500,%esi; jb 1b; movl $0,%ss:HOOK\n"
+        add("table.%s-level-%d" % (op, cpl), "PRM 4.4 to 4.10", setup + ("ring3\n" if cpl else ""), loop + ("done3" if cpl else "done0"), **exp)
+QUIRK = "QEMU leaves the level of the descriptor in CS"
+r3("gate.call-to-conforming-code", "PRM 4.8.4: conforming code runs at the level of the caller; A85", "movw $conf3,0x10b8; movw $0x88,0x10ba", "lcall $0xb8,$0",
+   tail="conf3: movl %cs,%eax; movl %eax,%ss:0x540; movl %ss,%eax; movl %eax,%ss:0x544; lret\n", alone=QUIRK, **OK3, m540=0x8B, m544=0x23)
+r3("gate.conforming-code-stays-level-3", "PRM 4.8.4", "movw $conf3,0x10b8; movw $0x88,0x10ba", "lcall $0xb8,$0", tail="conf3: movl %cr0,%eax; done3\n", alone=QUIRK, **GP, m510=0x8B)
+v86("gate.int-from-v86-to-conforming-code", "PRM 16.3.1.1: #GP(selector) if the handler is not level 0 or is conforming", "movw $0x88,0x1982", "int $0x30", efl=0x23002,
+    vec=0xD, err=0x88, mark=0, m510=0)

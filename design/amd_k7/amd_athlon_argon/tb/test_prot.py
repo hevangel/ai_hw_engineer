@@ -24,6 +24,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 K6 = pathlib.Path(os.environ.get("K6_TB", HERE.parents[2] / "amd_k6/amd_k6/tb"))
 SIM, SEED, COUNT = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 FILES = {"cases": "test_protect.py", "calls": "test_protect.py", "segments": "test_segments.py", "switch": "test_switch.py", "levels": "test_levels.py", "tasks": "test_tasks.py"}
+LONGER = 1                                      # more instructions than test_protect.py allows
 BUS = pathlib.Path(SIM).parent.name[:3] == "bus"
 REAL_HALT, CALM = 32768 + 65536, 64
 PORTS = 0x1FC000000
@@ -41,7 +42,7 @@ def command(number, text):
     """One program for l1.cpp"""
     lines = text.splitlines()
     p = lines[0][1:].split()
-    count = int(p[3], 16)
+    count = int(p[3], 16) * LONGER
     out = ["P %d %s %d %d 0 0 0 0 0 0 0 0" % (REAL_HALT | (CALM if number % 2 else 0) | (2 if number % 3 == 0 else 0), p[2], int(p[1], 16) + 1, count)]
     for x in lines:
         if x[0] == "M":
@@ -239,6 +240,7 @@ def rules(part):
 
 
 def main():
+    global LONGER
     core = types.ModuleType("test_core")
     core.simulate, core.SPACE, core.PINS, core.SMM = simulate, 0, 0, ""
     core.poke = lambda memory: "".join("M%x %s\n" % (a, data.hex()) for a, data in memory)
@@ -253,6 +255,7 @@ def main():
                 sys.exit(rules(part))
             if part in ("levels", "tasks"):
                 sys.exit(random_programs(part))
+            LONGER = 64 if part == "calls" else 1
             if part == "calls":
                 bad |= in_qemu()
             importlib.import_module = {"cases": shared, "calls": own}.get(part, load)
