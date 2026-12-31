@@ -513,7 +513,7 @@ IEU; one per line is written when its line retires. Behind such a write the next
 
 - **Limit.** The AGU compares the last byte of each access with the limit of its segment. Beyond it nothing goes to the load/store unit; the
   MacroOp gets #SS for the stack segment and #GP for the others, error code 0. An access that runs over FFFF_FFFFh is
-  beyond every limit (A66). LEA is not checked.
+  beyond every limit (A66). LEA is not checked, and a prefetch never faults (A76).
 - **Operands of two parts** (far pointers, bounds, CMPXCHG8B, the six bytes of LGDT and its kind) are two accesses. The second address is the first
   one plus the size and does not wrap at 64K with 16-bit addresses: behind the limit it is #GP or #SS.
 - **Waiting instructions.** MOV to CR and DR, CLTS, LMSW, LGDT, LIDT, INVLPG and IRET wait until everything older has retired and
@@ -847,6 +847,8 @@ Each gets an `ASSUMPTION:` comment where it is built.
 | A73 | Flags that the architecture leaves undefined: division leaves all as they were; BSF and BSR change only Z; SHLD and SHRD behave as SHL and SHR, but O of SHRD is the exclusive or of the two highest bits of the result, as for ROR. Decimal instructions: S, Z and P follow the result (AAA and AAS: AX as 16 bits) and O is 0; AAM clears C, A and O; AAD has the flags of its addition | Not stated |
 | A74 | Outside protected mode a write of a bit that CR0 or CR4 does not have is ignored | APM names #GP(0) for reserved bits and does not speak of real mode. Decided with protected mode in step 7b |
 | A75 | SGDT and SIDT store all 32 bits of the base also with 16-bit operands | The manuals say the high byte is undefined or 0; the 386 and its successors store it |
+| A76 | A prefetch whose address is behind the limit of its segment is carried out like any other | AMD says only that prefetches do not fault. No program can see it |
+| A77 | If both operands of CMPS fault, the fault of the source is reported | The manuals name the source first but do not speak of the order of faults |
 
 A11 and A26 are the only ones that can change a computed result.
 

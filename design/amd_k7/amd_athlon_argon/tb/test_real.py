@@ -140,11 +140,12 @@ class Oracle:
             if o.type == cx.X86_OP_MEM:
                 default = 2 if o.mem.base in (cx.X86_REG_BP, cx.X86_REG_EBP, cx.X86_REG_ESP) else 3
                 ops.append(seg[o.mem.segment] if o.mem.segment else default)
+        if name[:4] == "cmps" and len(self.access) == 2 and self.dest(self.access[0][1], s):       # ASSUMPTION A77: the source first
+            self.access.reverse()
         for number, (wr, a, n) in enumerate(() if name.startswith("prefetch") else self.access):       # these never fault
             if name in STACK:
                 g = ops[0] if ops and wr == (name == "pop") else 2
             elif name[:4] in ("movs", "cmps") and len(ops) == 2 and i.opcode[0] in (0xA4, 0xA5, 0xA6, 0xA7):
-                # Source first; Unicorn compares in the other order
                 g = 0 if (wr if name[:4] == "movs" else self.dest(a, s)) else self.override(i)
             elif name[:4] in ("scas", "stos") or name[:3] == "ins":
                 g = 0
