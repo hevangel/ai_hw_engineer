@@ -1,0 +1,380 @@
+# Verification report: AMD Athlon Model 1
+
+Interim report of 31 December 2026, for steps 1 to 6 of the [plan](../plans/implementation_plan.md): the decoders, from a
+window of 16 bytes with predecode bits to lines of three MacroOps (specification section 7), the integer core that
+executes these lines out of order (section 8), loads and stores with caches, translation, memory types and L2 (section 9),
+and the system bus (sections 5 and 9.10).
+
+Commands, from the design folder: `scripts/run_all.sh` (lint, proofs, simulation, synthesis), and
+`python3 tb/debug/planted_2.py` to `planted_6.py` for the planted faults. `SEED` and `COUNT` change the random programs.
+
+# Step 2: decoders
+
+## Simulation
+
+The tests drive the predecoder and the pipeline together. Seed 1, 2,000 programs:
+
+| Test | Reference | Result |
+| --- | --- | --- |
+| `table`: every row of OPT tables 19 to 24: path, floating-point pipe, length, entry point of vector-path instructions | The printed tables, read by script; misprints in specification 7.3 | PASS, 964 rows, 19,280 instructions, all 154 entry points |
+| `map`: which encodings are defined, and their length | Capstone | PASS, 128,000 encodings |
+| `integer`: the MacroOps, run by an interpreter that knows no x86: registers, flags, memory, stack | Unicorn | PASS, 7,519 instructions, 36 operations |
+| `x87`: MacroOps with values and stack | Unicorn | PASS, 1,999 instructions |
+| `x87`, second part: registers and memory operands of MMX and 3DNow! | Capstone | PASS, 1,810 instructions, 84 operations |
+| `rate`: mixes of lengths of up to 16 bytes for three instructions; orders of direct and vector path | Specification 7.2 | PASS, 560 mixes at three per clock, 28 orders |
+| `stream`: random sequences with stalls, wrong predecode bits, wrong predictions and late flushes: each instruction once, in order, as if alone | The same instruction alone | PASS, 42,767 instructions, 9,128 full lines, 1,603 redos |
+| `rules`: fetch faults, 15-byte limit, LOCK, EM, TS and MP, missing end bits | Specification | PASS, 417 fetch faults |
+
+Ten more seeds (101 to 110) of all tests with 2,000 programs each: PASS, 444,418 instructions in `stream`. Several seeds first failed in
+`stream`, all through errors of the test (section "Defects").
+
+## Proofs
+
+By induction, with all inputs free except for the stated contract. Every cover is reached.
+
+| Module | Shown | Assumed |
+| --- | --- | --- |
+| `k7_scan` | The pieces that leave are the bytes of the windows, once and in order, with at most three ends each | Windows follow each other, or a predicted target |
+| `k7_align1` | Instructions leave once and in order; each byte is the one at its address; an end bit is at the end and nowhere else; a vector-path instruction leaves alone | What `k7_scan` shows, by the same functions in `k7_pkg.sv` |
+
+After wrong end bits (`lost`) the proof of `k7_align1` says nothing until the flush. This case is covered by simulation. That the
+bits are right is not assumed: ALIGN2 checks them, and simulation shows that wrong ones give a redo and never a wrong MacroOp.
+
+## Planted faults
+
+25 of 25 found. The script first requires that the unchanged design passes.
+
+## Lint and synthesis
+
+Verilator `-Wall` without warnings (unused signals and parameters and empty pins are not reported). Yosys finds no latches or loops.
+Generic gates, one unit each: predecode 6,606, scan 3,891, align1 9,413, align2 3,376, early decode 1,686, entry points 1,650.
+The pipeline as a whole is only mapped to generic cells. No timing was looked at.
+
+## Defects found on the way
+
+| Found by | Defect |
+| --- | --- |
+| Proof | ALIGN1 accepted an instruction of more than 15 bytes when end bits were missing; its 4-bit length wrapped, so the check in ALIGN2 could have been given a wrong length |
+| `rules` | A fetch fault in a window of its own left a gap in ALIGN1's bytes and caused endless redos. The mark now travels with the bytes before it |
+| `rate` | SCAN split a quadword behind its third end even without a fourth |
+| `stream` | Constant, displacement and index fields showed bytes of the next instruction when unused |
+| Ten seeds | Two errors of the test `stream`, none of the design. It did not know that a random prediction backwards on a real branch is an endless loop, nor that a line may hold two taken branches. The rule for the second case was missing in the specification and is now in 7.2, with a test of its own |
+| Planted faults | Six were not found at first. The tests lacked: predecode bits right for every table row, predictions inside an instruction or on one that is no branch, a fault behind an instruction without its end bit, and a flush that comes late |
+
+## Limits
+
+- MMX and 3DNow! operations are compared by operands, not by results. Those follow with the units (steps 8 and 9).
+- For vector-path instructions only the entry point and the values passed on are checked. The microcode is step 7.
+- The branch kind that the predecoder reports is not tested. Its user is the branch predictor, step 10.
+- Predecode bits and the redo are visible to nobody outside, so their exact form is ours (A12).
+- Unicorn's FPREM1 leaves ST(0) unchanged if its exponent is the smaller one. A real processor gives fprem1(54, 104) = -50.
+  The test avoids such operands.
+- Paths come from OPT revision J. Revision D, which knows only Model 1, agrees in every path and pipe.
+
+# Step 3: integer core
+
+`k7_int`: dispatch, future file, a reorder buffer of 24 lines of three, three queues of six with their execution and address
+units, and the multiplier. In the bench it sits behind the real decoders. The fetch and the load/store unit are C++
+(`tb/core.cpp`): two accesses per clock, a hit in three clocks, random misses, late stores, faults, wrong predictions of every kind.
+
+## Simulation of step 3
+
+| Test | Reference | Result |
+| --- | --- | --- |
+| `tables`: OPT tables 7 and 8, each letter in its clock | The printed tables. Table 8 contradicts itself in one place (specification 8.2); tested as printed with another register, and with the printed one | PASS, 3 sequences of 8 |
+| `latency`: every direct-path integer row of OPT tables 19 to 24, with 32 and 16 bits, and the first clock of a dependent instruction | The latency column of OPT; MOV to 8 or 16 bits from memory as FOG measured | PASS, 594 forms |
+| `throughput`: lines that keep one resource busy: three operations, two loads, two addresses, chains, one multiplication per clock | Specification 8.2 | PASS, 15 kinds |
+| `random`, `misses`, `faults`, `real`: random programs with loops, branches, multiplications and addresses that overlap | Unicorn: registers, defined flags, EIP and writes, after each line that retires | PASS, seed 1, 4 times 2,000 programs, 1,034,494 instructions, 1,354 faults |
+
+Ten new seeds (301 to 310), each with 700 programs in each of the four parts and all latencies: PASS, 3,653,482 instructions, 4,726 faults.
+
+The four random parts together must reach 23 situations, or they fail: the reorder buffer, each queue and LS1 full, a wrong branch
+in each place, two in one clock, one together with a fault, each kind of operation started with the data of a miss, a removed
+multiplication, and others (`SEEN` in `tb/test_core.py`). Real mode runs with segment bases.
+
+## Proofs of step 3
+
+By induction, with three lines and three registers instead of 24. The bench checks in every clock that what the proofs assume holds.
+
+| Module | Shown |
+| --- | --- |
+| `k7_icu` | A MacroOp retires only when it is complete, in program order, once, never after its removal, and never past a fault or in the clock that removes it. A complete line does not wait |
+| `k7_ffile` | A reader gets the value of the youngest older writer, or its name; the same for each flag. After recovery the values are those of the architectural file |
+| `k7_isched` | Each operation starts once, or again after a miss; all its operands are there and are the right ones; exactly one ready operation starts, and none that is older is ready |
+
+## Planted faults of step 3
+
+28 of 28 found. The first run missed some. The reasons were gaps in the checks, since closed: no program read flags across a wrong
+branch; no store completed late; no 16-bit jump had a target register with a used upper half; and the proof did not
+mention the clock in which a wrong branch removes things.
+
+## Lint and synthesis of step 3
+
+No warnings, latches or loops. Generic gates: one queue 31,268, future file 31,834, execution unit 5,303, address unit 1,273,
+dispatch 623. The multiplier, the ICU and the whole are only mapped to generic cells.
+
+## Defects found on the way in step 3
+
+| Found by | Defect |
+| --- | --- |
+| Random programs | An 8-bit operation of AH, CH, DH or BH with a constant used bits 15 to 8 of the constant |
+| Check of the bench at retirement | An instruction that loads, computes and stores counted as complete with its load; its store could be lost |
+| Bench | Four errors of the bench or the tests, none of the design: a load that waited for a port was reported complete; Unicorn had zeros around the code instead of the pattern; `LEA r16` was taken for a direct-path instruction; a rotation by 0 was expected to write flags |
+| Proofs | Three errors in the ghost models, and an assumption that was too strong: a loaded operand and the result of the same MacroOp may come in one clock |
+
+## Limits of step 3
+
+- Loads, stores, misses and forwarding are those of the bench. LS1, LS2 and the caches are step 4.
+- Only direct-path instructions run, and multiplications, for which the bench supplies the two MacroOps. The microcode is step 7. Until
+  then every other vector-path instruction is an invalid opcode in the bench.
+- Floating-point MacroOps are not dispatched to any unit (step 8). Segment limits are not checked (step 7).
+- Independent multiplications start every clock. Measurements of real processors show 2 to 2.5 clocks (A28, open until step 7).
+- How dispatch waits after a wrong branch (A23) and what is repeated after a miss (A24) are our choices. They change timing only.
+
+# Step 4: load/store unit, caches and translation
+
+`k7_l1`: the fetch with a 64-KB I-cache and its predecoder, LS1 with 12 and LS2 with 32 entries, a 64-KB D-cache with two ports and
+eight banks, two levels of TLB for each side, the page walker, six misses at a time, and eight victim buffers. In the bench it runs with
+the decoders and the integer core. The memory behind it is C++ (`tb/l1.cpp`): answers in random order and time, rights that are refused,
+and probes at any time. `tb/tb_micro.sv` stands for the microcode of INVLPG and MOV CR3, `tb/tb_fpu.sv` for MOVD and MOVQ.
+
+## Simulation of step 4
+
+| Test | Reference | Result |
+| --- | --- | --- |
+| `tables`: OPT tables 7 and 8 again, now with the caches | The printed tables, each letter in its clock | PASS |
+| `timing`: load to use 3 clocks, one more for an access across 8 bytes, bank conflicts, two stores in one clock, and for 19 pairs of store and load whether the data are forwarded | OPT p. 8, 86 to 90 and 227; A30, A32 | PASS, 37 cases |
+| `sizes`: size, ways and replacement of both caches and of all TLBs, with 4-KB, 2-MB and 4-MB pages, and global pages, counted in misses; and stores to a page whose entry has gone while the TLB still has it | Specification 9.3 to 9.5 (SP) | PASS, 38 cases |
+| `flat`, `paging`, `pae`, `code`, `real`: random programs with addresses that overlap, prefetches, 64-bit loads and stores, synonyms, tables that the program changes, INVLPG, MOV CR3, page faults in data and code, stores into code just ahead | Unicorn for each instruction; the page walk is written again in Python from the manuals. Compared are registers, flags, EIP, each store with its physical address, exceptions with CR2 and error code, accessed and dirty bits, and all of memory at the end | PASS, seed 1, 5 times 700 programs |
+| `aliases`: up to 200 accesses each, all across two lines or pages, to a few lines through 16 linear pages | As above; and that the program ends | PASS |
+
+Ten new seeds (421 to 430), each with 700 programs in each of the six random parts: PASS, 42,000 programs, 4,559,912 instructions,
+93,032 exceptions. Ten seeds of step 3 (401 to 410) pass again, too. Earlier sets of ten found the defects below; after each change
+of the RTL a set with new seeds was run. In the last set one program broke a rule of the bench, not of the design: a finished store that is
+not urgent goes last (A31) and may wait longer than the 24 clocks that the rule allowed. It now has its own limit, 128 clocks; 35
+is the longest wait seen. All 60 parts were then run again.
+
+The random parts must reach 36 situations out of a list of 42, or they fail (`SEEN` in `tb/test_l1.py`): LS2 and all miss buffers full,
+a probe that finds a line in each state, a store that changes code in flight, a walk given up, and others. Rules that hold in
+every clock are checked too, among them everything that the proofs assume.
+
+## Proofs of step 4
+
+| Module | Shown |
+| --- | --- |
+| `k7_ls2` | One step from any state of its 32 entries: each byte that a load takes comes from the youngest older store that writes it. A load that neither takes data nor waits has no such store in front of it, not even one whose page is unknown. Stores leave in order and with permission |
+| `k7_dcache`, `k7_tags` | Induction, 16 of 512 sets: at most one way hits, only a line in E or M is written, and the only copy of changed data leaves the cache only on its way to memory |
+| `k7_tlb` | Induction, four entries and two sets: at most one entry of each kind translates an address, and a flush leaves none that it should remove |
+| `k7_lru` | Induction, four entries: always a complete order, with one victim |
+| `k7_icu` | Extended: behind a store that changes code in flight nothing retires |
+
+## Planted faults of step 4
+
+34 of 34 found, and two of step 3 again whose modules changed. The first runs missed five. One changed a bit of LS2 that turned out to be
+useless; it is gone. The permission of user code is now also proved (`tlb-3`). Three concerned the right of way (A38): `aliases` got short
+and thin programs, and the bench checks in every clock that a miss buffer is left for the oldest access and that it does not
+wait long for a port.
+
+## Lint and synthesis of step 4
+
+Lint gives no warnings. Synthesis finds no latches or loops. Generic gates: LS1 20,239, page walker 1,055, LRU 94. The miss
+unit (1,403 cells), the TLB (3,744) and the D-cache with all 512 sets (2,351) are only mapped to generic cells. So is the
+whole, `k7_l1` with fetch and LS2: 41,270 cells. Its check takes about an hour, and only for the reduced build of the proofs: 16 sets of
+tags in each L1 cache, two sets of L2 TLB, and no D-cache data array. The full `k7_l1` was not synthesised, only its parts.
+
+## Defects found on the way in step 4
+
+| Found by | Defect |
+| --- | --- |
+| Random programs | A store completed in the clock in which the next place trapped, and was removed although it had retired |
+| Random programs | A store could not write yet, and a younger one went first |
+| Random programs | The confirmation of a page fault never ended, because a trap without a retired MacroOp counted as progress |
+| Random programs | Deadlock: a code miss waited for accesses to its line, and they waited for a miss buffer |
+| Random programs | A probe looked for a line in the clock in which it became a victim, and answered that it was not there |
+| Random programs | A load across 8 bytes read its first half before a store wrote it, and the second half afterwards |
+| Random programs | A store whose translation had left the TLB counted as one with the dirty bit set |
+| Random programs | A store across two pages set the dirty bit of the first, then the second one faulted |
+| Random programs | Two differences modulo 8 and 16 were computed with one bit too many |
+| Random programs | Step 2: wrong predecode bits across exactly 15 bytes, with a prefix not marked as one, passed as an instruction that is too long. With prefetches in the programs this became an endless trap. `rules` has a test for it now |
+| Ten new seeds | Two programs in 35,000 stopped forever: accesses across two lines, through different linear addresses, took the lines from each other. Now only the oldest access may move a line (A38) |
+| Ten new seeds | The search for lines always served the lowest miss buffer first, and accesses that tried again kept the others waiting |
+| `aliases`, written because of these two | Four more ways to stop the oldest access forever: second tries came before a store that has to write; the younger of two waiting tries went first; an access joined a miss that put the line where somebody else wanted it; the port next to it was always busy with the same bank |
+| Reading, after these | Miss buffers and the ports for a line fill could be kept away in the same manner |
+| Ten more seeds | An instruction loads and then stores; its page has gone from the tables when the store wants the dirty bit. The fault was not reported, and the program stopped forever. `sizes` has a test for it now |
+| Synthesis | `k7_miss` used two signals above their declaration, which Verilator accepts. Moving the line left the generated simulation the same |
+| Proof | A flush in the same clock as INVLPG left the entry of a global page in the L2 TLB |
+| Cover of a proof | The first proof of LS2 was empty: its arbitrary variables had no driver |
+
+The others were errors of the bench and of the page walk in Python, among them: the dirty bit of an instruction that faults, reserved
+kinds of prefetch that Capstone does not know, a prefix that it forgets if LOCK and REPNE stand together, its
+opcodes of 3DNow!, global pages that a MOV CR3 rightly leaves in the TLB, and accessed bits set by a flush
+of the TLBs behind the end of a comparison.
+
+## Limits of step 4
+
+- All memory is cached (WB). Memory types, write combining and L2 are step 5; the bus with its own rules for states is step 6.
+- The right to order: loads are not checked again when a probe takes their line before they retire. LOCK does not lock yet (step 7c).
+- 64-bit accesses come from a stand-in for the FPU, which knows MOVD and MOVQ only.
+- There is no prediction: every taken branch costs a restart, so the fetch is mostly late. Step 10.
+- The limits in A29 to A38 (when stores go first, how LS2 frees places, where a second try begins) are our choices. They change timing only.
+- That the oldest access never waits forever (A38) is tested, not proved.
+
+# Step 5: memory types, write buffers and L2
+
+`k7_mem`: `k7_l1` of step 4 with the type registers (`k7_mtrr`), four write buffers of 64 bytes (`k7_wcb`), a unit for uncached
+accesses (`k7_unc`), and the L2 with tags on the die and data in simulated RAMs behind `k7_l2ram`, at 1/2, 2/5, 1/3 or 2/3 of the
+core clock and with check bits (`k7_ecc`). The memory of the bench now takes and gives single accesses, too, and knows which addresses are devices.
+
+## Simulation of step 5
+
+| Test | Reference | Result |
+| --- | --- | --- |
+| `page`: OPT tables 15 and 16, each cell; two overlapping ranges of any types; each fixed range; random settings | The printed tables, in `tb/memtypes.py` | PASS, 25 of 25 and 24 of 24 cells, 240 combinations, 2,530 questions |
+| `registers`: each bit alone, each type in each place | OPT p. 250 to 257, table 17; A40, A41 | PASS, 35,382 writes, 32,211 refused |
+| `combine`: OPT table 9 line by line, then random stores; and in which clock a buffer closes by itself | The printed table | PASS, 36 cases of table 9, 1,551 quadwords of random stores |
+| `commands`: OPT table 10 | The printed table | PASS, 672 buffers, 3,237 quadwords |
+| `check`: the check bits, with no, any one and any two of 72 bits wrong | The definition of the code's purpose | PASS, 92,015 words |
+| `sizes`: size, ways and replacement of the L2, counted in requests to the system; pages of two memory types; a store to uncached code, 240 times with another delay; loads of a line that is kept out for a store; MOVNTQ to lines that are changed in the caches | Specification 9.3 to 9.8 | PASS, 381 cases |
+| `types`: the random programs of step 4 with random MTRRs, PAT and page types for data, code and tables | Unicorn for the instructions; the types and commands from `tb/memtypes.py`. Every uncached access has to come once, in program order, with the right command | PASS |
+| `small`: all kinds of random programs, with an L2 of 16 sets, so that lines leave it all the time | As above | PASS |
+
+All other parts of step 4 run on the new memory, with each clock ratio, sometimes without L2, and with wrong bits in its RAMs.
+
+Ten new seeds (441 to 450), each with 700 programs in each of the eight random parts (`flat`, `paging`, `pae`, `code`, `aliases`, `real`, `types`,
+`small`): PASS, 56,000 programs, 6,148,980 instructions, 123,158 exceptions. The core of step 3 passes its five random parts with these seeds, too. In `types` and `small` more than 165,000 uncached accesses came in
+order; about 140 programs were left out there, because they use write-protected memory in ways without a defined result. The first run of this
+set had two failures, both of the bench (below). `small` was then run again as a whole, `paging` for the one seed. An earlier set (431 to 440)
+found the last defect of the design in the list below, and was replaced by this one.
+
+The parts must reach their situations out of a list of 60 (`SEEN` in `tb/test_l1.py`). Rules that hold in every clock are checked, among them: no store enters the
+D-cache while an older one that is not write-combining is on its way to memory, and no request to the L2 is passed over more than seven times.
+
+## Proofs of step 5
+
+| Module | Shown |
+| --- | --- |
+| `k7_wcb` | Induction, one arbitrary byte, in eight parts: each byte leaves once for each buffer that has it, the last time with its last value; the command says the same as the bytes; only the newest buffer is open |
+| `k7_ecc` | One wrong bit of 72 is corrected, two are found, for zeros. The code is linear; simulation repeats all pairs with random data |
+| `k7_dcache`, `k7_ls2`, `k7_tlb` | Those of step 4 again, as the modules have changed. The D-cache now assumes that write-through stores use port 0 only; the bench checks it |
+
+All 48 proofs and covers of `scripts/run_formal.sh` pass. That includes those of the ICU, the schedulers, the future file and the decode path.
+
+## Planted faults of step 5
+
+34 of 34 found, and 34 of 34 of step 4 again. The first run missed 14 of 37. The tests and rules named above came from that: the
+clock in which a buffer closes, the last quadword of a command, hidden bits of the fixed MTRRs, INVLPG in a page of two types, the empty way of
+the L2, uncached code at every delay, strong order, and turns at the L2. Two planted faults hit logic that nothing needed (a hold signal
+between the uncached unit and the write buffers, and a second check for a free miss buffer). It is gone, and the bench checks what it was for.
+Two more could not change what the design does (a state in the L2 tags that L1 always corrects, and an earlier exit in the fetch), and one was never
+reached (see the limits). These left the list, and one for the last defect below came in. Four that random programs had found only by luck, one of them from step 4,
+got directed tests in `sizes`.
+
+## Lint and synthesis of step 5
+
+Lint gives no warnings. Synthesis finds no latches or loops. Generic gates: write combining, uncached unit, check bits, type registers and the RAM port are
+small (`k7_ecc` 595, `k7_l2ram` 882, `k7_unc` 1,794, `k7_mtrr` 6,558). Only mapped to generic cells: `k7_wcb` (348), `k7_l2` with 16 sets (3,263), miss unit (2,026),
+TLB (3,974), D-cache with all sets (2,356), and `k7_l1` in the reduced build of step 4 (48,586). `k7_mem` as a whole was only elaborated and linted.
+
+## Defects found on the way in step 5
+
+| Found by | Defect |
+| --- | --- |
+| Random programs | The L2 answered a probe from its tags in the clock in which the first data of the same line came from the system |
+| Random programs | A removal of a line, begun for a UC access and given up after one clock, spoiled the next one: a changed line was written with old data |
+| Random programs | Uncached code that was asked for before a store changed it was used after the store |
+| Random programs | Two endless loops of the fetch with uncached lines whose last instruction goes on into the next line |
+| `small` | The first miss buffer was always served first by the L2. With lines leaving all the time, the oldest access never got its second line |
+| Ten new seeds | A line is kept out of the caches for an uncached or write-combining store. Younger loads of it tried again in every clock and kept both ports busy, and the store, which was not urgent, never got one. `sizes` has a test for it now |
+| Lint | A loop through look-up, permission and write buffer |
+| Proof attempts | None in the RTL. The proof of the D-cache failed until it knew the rule for port 0 |
+
+Errors of the bench: the order of an access that is half WC and half cacheable, which the design does in program order;
+page tables in the last 8 MB of the 36-bit space, which TOP_MEM can not include; the bench empties all TLBs every 1,024 clocks, and with the small L2
+one instruction can need longer than that; and a program that changes a page table, but whose INVLPG faults, so that the TLB may keep the old entry.
+
+## Limits of step 5
+
+- **A load that hits the L2 takes 30 to 87 clocks, depending on the RAMs' clock** (35 to 69 at 1/2). The *Microprocessor Report* of
+  2 August 1999 lists 11 for the Athlon with RAMs at 1/2. Here L1 waits for the whole line, and the word that is needed does not come first. This is a difference from the real chip, and still open.
+- One case of the L2 was never reached, in 4,800 programs that looked for it: L1 gives back a line that the L2 has not written yet, while another line is
+  leaving. The logic for it exists and was checked by reading only.
+- The registers have no RDMSR and WRMSR yet; the bench writes them (step 7).
+- Younger cacheable loads may run before an older uncached one. Step 6 settles that together with the bus.
+- SYSCFG and TOP_MEM (A40) follow documents of later chips.
+- The full 4,096 sets of the L2 run in all simulations except `small`. Synthesis uses 16.
+
+# Step 6: system bus
+
+`k7_biu` lies between the L2 (`k7_mem`) and the pins: receiver with one ring per clock group (`k7_fwdrx`, `k7_brx`), transmitter (`k7_btx`),
+start and disconnection (`k7_conn`), probes (`k7_bprb`), check bits (`k7_secc`), eight requests, eight victim buffers, four write buffers and
+the credits. L1 and L2 now know why a probe comes and which state the line gets, and loads that ran too early run again (specification 9.10).
+
+The other side is a model of the system in C++ (`tb/bus.h`), written from the EV6 manual, the AMD-751 and Athlon data sheets. It sees only the pins, each clock group with
+its own delay, and has a second processor with a cache of its own, a device with DMA, all kinds of probes, and data in every wrap order, with gaps, cancelled
+answers, read errors and wrong bits. It knows the state of each line in both processors and stops at each answer that does not fit.
+
+## Simulation of step 6
+
+| Test | Reference | Result |
+| --- | --- | --- |
+| All eight kinds of random programs of steps 4 and 5, through the bus | Unicorn; the types and commands; the model's rules | PASS |
+| `share`: programs next to a second processor that writes other bytes of the same lines all the time | The same, and each byte belongs to one processor | PASS |
+| `order`: one processor writes X, then Y, the other reads Y, then X, in both roles, among other loads that make the first ones late | A new Y with an old X is an error | PASS |
+
+Ten seeds (661 to 670; `small`: 651 to 660) with 700 programs each ran in all ten parts: 70,000 programs. The nine parts that report it count 7.2 million instructions. 132 programs were
+left out because they do with WP memory what has no defined result. The benches of steps 4 and 5 without the bus, with three new seeds of 700 programs, pass as before. `small` ran with the model as it was before its last two
+corrections, which only removed wrong alarms.
+
+A list of 26 situations of the bus is kept (`SEEN` in `tb/test_l1.py`), such as a probe that meets a victim before and after it has been sent, seven victim buffers in use, a disconnection that is
+cancelled. All were reached; those that are not marked rare must be reached by the named part. One rule is reached by most seeds of `small`, but not by each: after eight misses only the oldest access gets new lines.
+
+## Proofs of step 6
+
+| Module | Shown |
+| --- | --- |
+| `k7_conn` | Induction: only the transitions of DS figure 7; PROCRDY and the clocks fit the state |
+| `k7_biu` | Induction in 27 parts: never more commands than credits; an ID is free before it is used again; one victim buffer is always left for a probe; no read of a line that is in a victim buffer or on its way there; writes leave in order. The proof is for one line and five address bits, which is enough, as lines are only compared. What it assumes of the L2 is checked in simulation |
+| `k7_bprb` | Induction, any one of the first eight probes after a reset, up to 128 in all: answered once, in order, with what it found |
+| `k7_btx` | Induction: each answer in one packet, no command overtakes an answer, clocks with the data |
+| `k7_secc` | One wrong bit of 72 is corrected, two are found |
+| `k7_ls2` | One step from any state: if a line leaves, a load of it is done and an older load is not, something at least as old as the first is done again |
+
+All 86 entries of `scripts/run_formal.sh` pass with the final sources of this step, those of the older steps included. The receiver `k7_brx` has no proof; it was tested only in simulation.
+
+## Planted faults of step 6
+
+`tb/debug/planted_6.py` puts 30 faults into the design, one at a time. All 30 are found: seven by a proof, 23 by the random programs. Number 24 (a write that must be alone on the bus is not) is found only because a
+situation is never reached; no result was wrong, so the random programs hardly test this rule by its effect.
+
+Three more were tried and are not in the list, as no program showed a difference: a probe that does not wait for the data that came with it, a probe that passes one of the same line whose
+data are still in the buffer (see the limits), and a request that goes on after its line has gone, which does no harm.
+
+## Lint and synthesis of step 6
+
+Lint gives no warnings. `scripts/run_synth.sh` passes for all 35 entries, without latches or loops. Mapped to gates: `k7_biu` with everything inside it, 40,059 cells; of these units alone: `k7_brx` 4,417,
+`k7_bprb` 998, `k7_secc` 562, `k7_btx` 505, `k7_fwdrx` 345, `k7_conn` 225. Only mapped to generic cells, with small tag memories as before: `k7_l2` (4,495) and `k7_l1` (50,769). No timing was looked at.
+
+## Defects found on the way in step 6
+
+| Found by | Defect |
+| --- | --- |
+| Proof of `k7_biu` | A write buffer that was released in the clock in which its last data went out stayed in use for ever. The model did not release buffers so early; now it does |
+| Random programs | A probe that came while another one waited for data took its place |
+| Random programs | The oldest access needs two lines, and the small L2 replaced one while it fetched the other, for ever. After eight misses only the oldest access gets new lines |
+| Random programs | Without the L2: a store in state S asked for the right to write, but nothing kept the line. L1 now gives the line back and reads it to write it |
+| Random programs, rarely | With two answers to probes waiting, a victim could leave between them, although the second answer said that it had not been sent |
+| Random programs | The bus was disconnected while a command had no acknowledge yet |
+| Synthesis | Two signals used before their declaration, which Verilator accepts |
+
+Errors of the model and the bench: a masked write to a device did not end the second processor's copy of a line that is read from memory; a probe without a change made the model forget a victim;
+the right to write began for it only with the answer to a probe; a superfluous request was called an error; a line in WP memory whose cached copy is older than memory was given to the second processor as if it were new, which has no defined
+result; and a probe was made while the bus was about to be disconnected, so that both sides waited for each other. The bench emptied the TLBs so often that an instruction with uncached tables never ended.
+
+## Limits of step 6
+
+- No public AMD text gives the bit positions in the packets, the code of the check bits, or the start values. Those of the EV6 are used (A1, A2, A53). A real AMD-750 board may
+  differ. The model comes from the same documents, so it can not find a misreading that both share.
+- Requests have 34 address bits (A62): memory above 16 GB can not be reached.
+- The model never probes a line again before it has fetched the data of the first probe. The rule for that case is there and was only read.
+- APIC, LOCK, special cycles except Connect, STPCLK#, and machine checks for bus errors belong to later steps.
+- Clock rates and delays of pins (DS table 7) are not modelled beyond delays between the groups.
