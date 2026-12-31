@@ -592,7 +592,7 @@ def paged(rng, modes, extra, typed=False):
     """A program with page tables: code, data around one address with synonyms, and perhaps large pages everywhere else."""
     high = (22 if BUS else 24) if modes & PAE and rng.random() < 0.5 else 20        # the bus has 34 address bits (A62)
     frames = rng.sample(range(16, (1 << high) - 0x800), 64)             # TOP_MEM can not include the last 8 MB
-    if any(f & 0xFFFFF >= 0xFF800 for f in frames):         # nor may an entry get there whose lower half `edit` has changed
+    if any(f & 0xFFFFF >= 0xFF800 or high > 20 and 0xFC000 <= f & 0xFFFFF < 0xFE000 for f in frames):         # nor may an entry get there, or to the ports, whose lower half `edit` has changed
         return None
     frames[:2] = [f & 0xFFFFF | 16 for f in frames[:2]]
     if typed:                                               # some below 1 MB, where the fixed ranges are
@@ -622,6 +622,8 @@ def paged(rng, modes, extra, typed=False):
             for lin in range(0, 1 << 32, 1 << t.big):
                 if rng.random() < 0.8:
                     f = rng.randrange((1 << high) - 0x800 >> t.big - 12) << t.big
+                    if 0x1FC000000 <= f < 0x1FE000000:                  # ports
+                        f -= 1 << 28
                     if rng.random() < 0.01:
                         f |= 1 << rng.randrange(13, t.big - 1)
                     t.mem[t.pde(top, lin)] = f | PS | bits() | rng.choice([P | W | U] * 6 + [P | U, P | W]) | t.bits(True)
