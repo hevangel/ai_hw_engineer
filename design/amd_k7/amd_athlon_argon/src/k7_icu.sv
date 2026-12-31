@@ -199,6 +199,12 @@ module k7_icu
     end
 
 `ifdef FORMAL
+    // Part 0 proves the invariant. Part 1 assumes it and proves the rules
+`ifndef F_PART
+ `define F_PART 0
+`endif
+`define F_INV(x) if (`F_PART == 0) assert (x); else assume (x);
+`define F_RULE(x) if (`F_PART == 1) assert (x);
     // Two arbitrary MacroOps. Each retires only when it is complete, not after its removal, and in program order
     logic past;
     initial past = 1'b0;
@@ -206,6 +212,7 @@ module k7_icu
     always_comb assume (rst_n == past);
     tag_t [1:0]  f_t;
     logic [1:0]  g_v, g_x, g_m, g_e, g_s;       // in flight; wait for a result; for the load/store unit; exception; stop behind it
+    logic        f_late;                        // the line before was not the last of its instruction, and it or one before it had changed code
     logic        g_first;                       // 0 came before 1
     logic [1:0][31:0] g_eip;
     function automatic logic inside_(logic [4:0] l);        // the line is occupied
@@ -216,6 +223,8 @@ module k7_icu
         assume (!kill.v || (!kill.all && inside_(kill.tag.line) && kill.tag.place != 2'd3 && kill.tag.line < 5'(LINES)));
         for (int i = 0; i < 8; i++) assume (!res[i].v || (res[i].tag.line < 5'(LINES) && res[i].tag.place != 2'd3 &&
                                                           (inside_(res[i].tag.line) || kill.v)));
+        for (int i = 0; i < 6; i++) assume (!flt[i].v || (flt[i].exc != X_NONE && flt[i].tag.line < 5'(LINES) && flt[i].tag.place != 2'd3 &&
+                                                          (inside_(flt[i].tag.line) || kill.v)));
         // A load that has just come: an older one is on its way, so it does not retire
         assume (!re_v || (re_tag.line < 5'(LINES) && re_tag.place != 2'd3 && inside_(re_tag.line) && !(head == re_tag.line && ret[re_tag.place])));
         for (int i = 0; i < 2; i++) assume (!st_v[i] || (st_tag[i].line < 5'(LINES) && st_tag[i].place != 2'd3 &&
@@ -235,6 +244,7 @@ module k7_icu
                 if (st_exc[i] != X_NONE) g_e[n] <= 1'b1;
                 if (st_sync[i]) g_s[n] <= 1'b1;
             end
+            for (int i = 0; i < 6; i++) if (flt[i].v && flt[i].tag == f_t[n]) g_e[n] <= 1'b1;
             if (re_v && re_tag == f_t[n]) g_e[n] <= 1'b1;
             if (disp && line == f_t[n].line) begin
                 g_v[n] <= mop[f_t[n].place].v; g_x[n] <= wx[f_t[n].place]; g_m[n] <= wm[f_t[n].place]; g_s[n] <= 1'b0;
@@ -251,34 +261,44 @@ module k7_icu
         end
     end
     always_comb if (past) begin
-        assert (head < 5'(LINES) && count <= 5'(LINES) && line < 5'(LINES));
+        `F_INV (head < 5'(LINES) && count <= 5'(LINES) && line < 5'(LINES))
         for (int n = 0; n < 2; n++) begin
-            assert (f_t[n].line < 5'(LINES) && f_t[n].place != 2'd3);
-            if (g_v[n]) assert (inside_(f_t[n].line));
-            if (inside_(f_t[n].line)) assert (rob[f_t[n].line][f_t[n].place].v == g_v[n]);
-            if (g_v[n]) assert (rob[f_t[n].line][f_t[n].place].wx == g_x[n] && rob[f_t[n].line][f_t[n].place].wm == g_m[n] &&
+            `F_INV (f_t[n].line < 5'(LINES) && f_t[n].place != 2'd3)
+            if (g_v[n]) `F_INV (inside_(f_t[n].line))
+            if (inside_(f_t[n].line)) `F_INV (rob[f_t[n].line][f_t[n].place].v == g_v[n])
+            if (g_v[n]) `F_INV(rob[f_t[n].line][f_t[n].place].wx == g_x[n] && rob[f_t[n].line][f_t[n].place].wm == g_m[n] &&
                                 (rob[f_t[n].line][f_t[n].place].exc != X_NONE) == g_e[n] &&
-                                rob[f_t[n].line][f_t[n].place].sync == g_s[n] && way[f_t[n].line].eip[f_t[n].place] == g_eip[n]);
+                                rob[f_t[n].line][f_t[n].place].sync == g_s[n] && way[f_t[n].line].eip[f_t[n].place] == g_eip[n])
             // The rules
-            if (head == f_t[n].line && ret[f_t[n].place]) assert (g_v[n] && !g_x[n] && !g_m[n] && !g_e[n]);
-            if (kill.v && age(f_t[n], head) > age(kill.tag, head) && head == f_t[n].line) assert (!ret[f_t[n].place]);
-            if (head == f_t[n].line && g_v[n] && ret_v && !ret[f_t[n].place]) assert (trap);
-            // Behind a store that changes code nothing retires, and the fetch starts again
-            if (head == f_t[n].line && ret[f_t[n].place] && g_s[n]) assert (trap && trap_exc == X_SYNC);
-            if (trap && trap_exc != X_SYNC && head == f_t[n].line && g_v[n] && trap_eip == g_eip[n] && !ret[f_t[n].place] &&
-                (f_t[n].place == 2'd0 || ret[f_t[n].place - 2'd1])) assert (g_e[n]);
+            if (head == f_t[n].line && ret[f_t[n].place]) `F_RULE(g_v[n] && !g_x[n] && !g_m[n] && !g_e[n])
+            if (kill.v && age(f_t[n], head) > age(kill.tag, head) && head == f_t[n].line) `F_RULE(!ret[f_t[n].place])
+            if (head == f_t[n].line && g_v[n] && ret_v && !ret[f_t[n].place]) `F_RULE(trap)
+            // Behind a store that changes code nothing retires, and the fetch starts again; microcode completes its instruction before
+            if (head == f_t[n].line && ret[f_t[n].place] && g_s[n]) `F_RULE((hw.atom && hw.mid) || (trap && trap_exc == X_SYNC))
+            if (trap && !hw.atom && trap_exc != X_SYNC && head == f_t[n].line && g_v[n] && trap_eip == g_eip[n] && !ret[f_t[n].place] &&
+                (f_t[n].place == 2'd0 || ret[f_t[n].place - 2'd1])) `F_RULE(g_e[n])
         end
         if (g_v == 2'b11 && g_first) begin
-            assert (age(f_t[0], head) < age(f_t[1], head));
-            if (head == f_t[1].line && ret[f_t[1].place]) assert (head == f_t[0].line && ret[f_t[0].place] && !g_s[0]);
+            `F_INV (age(f_t[0], head) < age(f_t[1], head))
+            if (head == f_t[1].line && ret[f_t[1].place]) `F_RULE(head == f_t[0].line && ret[f_t[0].place] && (!g_s[0] || hw.atom))
         end
-        if (g_v == 2'b11 && !g_first) assert (age(f_t[0], head) >= age(f_t[1], head));
-        if (trap || recover || kill.v) assert (!disp);
+        if (g_v == 2'b11 && !g_first) `F_INV (age(f_t[0], head) >= age(f_t[1], head))
+        if (trap || recover || kill.v) `F_RULE(!disp)
         // A line whose places are all complete does not wait
         if (count != 5'd0 && !kill.v && !(h[0].v && (h[0].wx || h[0].wm)) && !(h[1].v && (h[1].wx || h[1].wm)) &&
-            !(h[2].v && (h[2].wx || h[2].wm))) assert (ret_v);
-        if (restore) assert (count == 5'd0);
+            !(h[2].v && (h[2].wx || h[2].wm))) `F_RULE(ret_v)
+        if (restore) `F_RULE(count == 5'd0)
+        // Microcode: a line retires as a whole or leaves nothing; what it changed in the code of others is not forgotten
+        if (ret_v && hw.atom && ret != '0) `F_RULE(ret == {h[2].v, h[1].v, h[0].v} && (h[0].exc == X_NONE || !h[0].v))
+        if (ret_v && hw.atom && ret == '0) `F_RULE(trap || !(h[0].v || h[1].v || h[2].v))
+        if (f_late) `F_INV (late)
+        if (ret_v && hw.atom && !hw.mid && ret != '0 && (late || |{h[2].v && h[2].sync, h[1].v && h[1].sync, h[0].v && h[0].sync}))
+            `F_RULE(trap && trap_exc == X_SYNC && !trap_soft)
+        if (ret_end) `F_RULE(ret != '0 && !hw.mid)
     end
+    always_ff @(posedge clk)
+        if (!rst_n || trap) f_late <= 1'b0;
+        else if (ret_v) f_late <= hw.mid && (f_late || |{ret[2] && h[2].sync, ret[1] && h[1].sync, ret[0] && h[0].sync});
     (* keep *) logic cov;                       // a place retires in front of one that faults, after a wrong branch
     logic f_killed;
     always_ff @(posedge clk) f_killed <= rst_n && (f_killed || kill.v);

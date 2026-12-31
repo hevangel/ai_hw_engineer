@@ -3,6 +3,8 @@
 // Rule: nothing that a program can see changes before the last operation that can fault. A line retires as a whole, so
 // changes may stand in the same line as that operation. T0 to T7 are temporary.
 
+// An operand of two parts, such as a far pointer: the address of the second part does not wrap at 64K. It is a violation of the limit.
+
 // ---- Decimal ----
 entry AAA r
         aaa.w/ozc AX, AX ; end
@@ -143,10 +145,11 @@ entry CMPXCHG m
         sel.o T1, T0, REG, T2 | cmp.o/ozc AX, T0 | store.o [OP], T1
         cmov.o?5 AX, AX, T0 ; end
 entry CMPXCHG8B m
-        load.d T0, [OP] | load.d T1, [OP+4] | xor.d T2, T0, AX
+        lea T6, [OP] | load.d T0, [OP] | load.d T1, [DSO:T6+4]d
+        xor.d T2, T0, AX
         xor.d T3, T1, DX | or.d T2, T2, T3 | sel.d T4, T0, BX, T2
         sel.d T5, T1, CX, T2
-        store.d [OP], T4 | store.d [OP+4], T5 | setz.d/z T2
+        store.d [OP], T4 | store.d [DSO:T6+4]d, T5 | setz.d/z T2
         cmov.d?5 AX, AX, T0 | cmov.d?5 DX, DX, T1 ; end
 
 // ---- Flags ----
@@ -179,7 +182,7 @@ entry LEA16 m
 entry XLAT r
         movzx.d T0, AX | mov.b AX, [DSO:BX+T0*1]a ; end
 entry BOUND m
-        load.v T0, [OP] | load.v T1, [OP+PS]
+        lea T2, [OP] | load.v T0, [OP] | load.v T1, [DSO:T2+PS]d
         trps.v?12 REG, T0, #BR | trps.v?15 REG, T1, #BR ; end
 
 // ---- Stack ----
@@ -220,12 +223,12 @@ entry LEAVE r
 entry ENTER r
         mov.d T7, #LVL | ctr.d T7 ; count ENTER0
         sub.s T3, SP, #PS | store.v [SS:T3]s, BP | mov.d T0, BP
-        lea.d T1, [SS:T3]s | dec.d T7, T7 | ctr.d T7 ; count ENTERX
+        mov.d T1, T3 | dec.d T7, T7 | ctr.d T7 ; count ENTERX
 ENTERL: sub.s T0, T0, #PS | load.v T2, [SS:T0]s | sub.s T3, T3, #PS
         store.v [SS:T3]s, T2 ; loop ENTERL else ENTERX
 ENTERX: sub.s T3, T3, #PS | store.v [SS:T3]s, T1
-ENTERC: sub.s SP, T3, #IMZ | mov.v BP, T1 ; end
-ENTER0: sub.s T3, SP, #PS | store.v [SS:T3]s, BP | lea.d T1, [SS:T3]s ; goto ENTERC
+ENTERC: sub.s SP, T3, #IMZ | mov.s BP, T1 ; end
+ENTER0: sub.s T3, SP, #PS | store.v [SS:T3]s, BP | mov.d T1, T3 ; goto ENTERC
 
 // ---- Near transfers ----
 entry CALLN r
@@ -265,7 +268,8 @@ entry POPS r
         and.d T1, T1, #K | add.s SP, SP, #PS ; k=0xffff
         shl.d T2, T1, #4 | mov.d SEGO, T1 | wsr T2, #SRO ; after end
 entry LFP m
-        load.v T0, [OP] | load.w T1, [OP+PS] | shl.d T2, T1, #4
+        lea T3, [OP] | load.v T0, [OP] | load.w T1, [DSO:T3+PS]d
+        shl.d T2, T1, #4
         mov.v REG, T0 | mov.d SEGL, T1 | wsr T2, #SRL ; after end
 
 // ---- Far transfers in real mode: T0 offset, T1 selector. The offset is compared with the limit before anything changes ----
@@ -275,7 +279,7 @@ FARJ:   rsr T3, #9 | shl.d T2, T1, #4
         trps.d?2 T3, T0, #GP | mov.d CS, T1 | wsr T2, #1 ; after
         jmpf.v T0 ; end
 entry JMPFM m
-        load.v T0, [OP] | load.w T1, [OP+PS] ; goto FARJ
+        lea T3, [OP] | load.v T0, [OP] | load.w T1, [DSO:T3+PS]d ; goto FARJ
 entry CALLF r
         mov.d T0, #IMM | mov.d T1, #IMM2
 FARC:   rsr T3, #9 | shl.d T2, T1, #4
@@ -283,7 +287,7 @@ FARC:   rsr T3, #9 | shl.d T2, T1, #4
         mov.d CS, T1 | wsr T2, #1 ; after
         jmpf.v T0 ; end
 entry CALLFM m
-        load.v T0, [OP] | load.w T1, [OP+PS] ; goto FARC
+        lea T3, [OP] | load.v T0, [OP] | load.w T1, [DSO:T3+PS]d ; goto FARC
 entry RETF r
         load.v T0, [SS:SP]s | load.v T1, [SS:SP+PS]s | mov.d T4, SP
 FARR:   rsr T3, #9 | and.d T1, T1, #K | shl.d T2, T1, #4 ; k=0xffff
@@ -422,19 +426,19 @@ entry LMSW m
         load.w T1, [OP] ; goto LMSW1
 entry SGDT m
         rsr T0, #GDTL
-        rsr T1, #GDTB
-        store.w [OP], T0 | store.d [OP+2], T1 ; end
+        rsr T1, #GDTB | lea T2, [OP]
+        store.w [OP], T0 | store.d [DSO:T2+2]d, T1 ; end
 entry SIDT m
         rsr T0, #IDTL
-        rsr T1, #IDTB
-        store.w [OP], T0 | store.d [OP+2], T1 ; end
+        rsr T1, #IDTB | lea T2, [OP]
+        store.w [OP], T0 | store.d [DSO:T2+2]d, T1 ; end
 entry LGDT m
-        load.w T0, [OP] | load.d T1, [OP+2] ; if d32 LGDT1
+        lea T2, [OP] | load.w T0, [OP] | load.d T1, [DSO:T2+2]d ; if d32 LGDT1
         and.d T1, T1, #K ; k=0xffffff
 LGDT1:  wsr T0, #GDTL
         wsr T1, #GDTB ; drain after end
 entry LIDT m
-        load.w T0, [OP] | load.d T1, [OP+2] ; if d32 LIDT1
+        lea T2, [OP] | load.w T0, [OP] | load.d T1, [DSO:T2+2]d ; if d32 LIDT1
         and.d T1, T1, #K ; k=0xffffff
 LIDT1:  wsr T0, #IDTL
         wsr T1, #IDTB ; drain after end

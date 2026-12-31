@@ -37,6 +37,8 @@ class Program:
         self.types, self.devs, self.typed, self.litmus = dict(MEMORY), [], False, None
         self.count, self.pred, self.handlers, self.zero, self.memory, self.sels = 1 << 30, {}, [], [], [], [0] * 6
 
+    stop = None                                 # where a program ends, for models that look at it
+
     def text(self):
         out = ["P %d %x %d %d %d %x %s" % (self.flags, self.eip, self.seed, self.count, self.modes, self.cr3, " ".join(map(str, self.bases)))]
         out += ["N %d %x %x" % self.litmus] if self.litmus else []

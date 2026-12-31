@@ -219,7 +219,7 @@ def test_map(rng, count):
         if not two and op in (0xF6, 0xF7, 0xC0, 0xC1, 0xD0, 0xD1, 0xD2, 0xD3) or two and op in (0x0D, 0x18):
             listed = not (op == 0x0D and reg)
         if two and op in (0x20, 0x21, 0x22, 0x23):
-            listed = True                               # mod is ignored
+            listed = op & 1 or x in (0, 2, 3, 4)        # mod is ignored
         if not two and op == 0x8E:
             listed = x < 6 and x != 1
         if not two and op == 0x8C:
@@ -356,7 +356,8 @@ def test_integer(rng, count):
         if p.op == "I_JCC":
             branches[eip != start + len(b)] += 1
         done += 1
-    missing = set(IOP) - ops - {"I_NONE", "I_PREF", "I_WAIT", "I_MUL", "I_IMUL", "I_MULR"}     # the last three: microcode
+    micro = {"I_" + x.upper() for x in re.findall(r"[a-z]+", re.sub(r"//.*", "", open(os.path.join(HERE, "../ucode/k7.uc")).read()))}
+    missing = set(IOP) - ops - {"I_NONE", "I_PREF", "I_WAIT", "I_TRPF", "I_TSTA"} - micro       # the last two: checks of protected mode, step 7b
     assert not missing, "operations never seen: %s" % missing
     assert min(branches) > 5
     print("PASS: integer, %d instructions against Unicorn, %d operations" % (done, len(ops)))

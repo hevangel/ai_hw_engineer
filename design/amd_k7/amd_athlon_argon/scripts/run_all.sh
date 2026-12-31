@@ -5,4 +5,5 @@ cd "$(dirname "$0")"
 ./run_lint.sh
 ./run_formal.sh
 ./run_sim.sh
+./run_bios.sh
 ./run_synth.sh

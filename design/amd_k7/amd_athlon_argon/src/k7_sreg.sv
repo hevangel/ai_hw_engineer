@@ -66,7 +66,8 @@ module k7_sreg
                 S_GDTL: s.gdt_limit <= wd[15:0];
                 S_IDTB: s.idt_base  <= wd;
                 S_IDTL: s.idt_limit <= wd[15:0];
-                [S_DR0:S_DR0 + 6'd7]: s.dr[wi[2:0]] <= wd;
+                [S_DR0:S_DR0 + 6'd7]:                                           // some bits of DR6 and DR7 are fixed
+                    s.dr[wi[2:0]] <= wi[2:0] == 3'd6 ? wd & 32'h0000_e00f | 32'hffff_0ff0 : wi[2:0] == 3'd7 ? wd & 32'hffff_23ff | 32'h0000_0400 : wd;
                 default: ;
             endcase
         end

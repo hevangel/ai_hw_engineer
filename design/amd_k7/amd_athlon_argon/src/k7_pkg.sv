@@ -354,16 +354,19 @@ package k7_pkg;
         logic [7:0][31:0] dr;
     } sreg_t;
     function automatic sreg_t sreg_reset();
-        sreg_reset = '0;
-        for (int i = 0; i < 8; i++) begin sreg_reset.limit[i] = 32'h0000_ffff; sreg_reset.attr[i] = 16'h0093; end
-        sreg_reset.base[1] = 32'hffff_0000;
-        sreg_reset.cr0     = 32'h6000_0010;
-        sreg_reset.gdt_limit = 16'hffff; sreg_reset.idt_limit = 16'hffff;
-        sreg_reset.dr[6]   = 32'hffff_0ff0; sreg_reset.dr[7] = 32'h0000_0400;
+        sreg_t s;
+        s = '0;
+        for (int i = 0; i < 8; i++) begin s.limit[i] = 32'h0000_ffff; s.attr[i] = 16'h0093; end
+        s.base[1]   = 32'hffff_0000;
+        s.cr0       = 32'h6000_0010;
+        s.gdt_limit = 16'hffff; s.idt_limit = 16'hffff;
+        s.dr[6]     = 32'hffff_0ff0; s.dr[7] = 32'h0000_0400;
+        return s;
     endfunction
     function automatic logic [REGS-1:0][31:0] regs_reset();
-        regs_reset = '0;
-        regs_reset[R_CS] = 32'h0000_f000; regs_reset[R_EF] = 32'd2; regs_reset[R_DF] = 32'd1;
+        logic [REGS-1:0][31:0] r;
+        for (int i = 0; i < REGS; i++) r[i] = i == 32'(R_CS) ? 32'h0000_f000 : i == 32'(R_EF) ? 32'd2 : i == 32'(R_DF) ? 32'd1 : 32'd0;
+        return r;
     endfunction
 
     // ---- Bus (specification 5) ----

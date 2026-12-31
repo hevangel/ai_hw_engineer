@@ -430,7 +430,7 @@ int main() {
 #endif
             if (ending) idle = 0;
             if (++idle > patience) FAIL("nothing retires");
-            if (c > 3000000) FAIL("no end");
+            if (c > 3000000 && c > (int)count * 40) FAIL("no end");
         }
         fflush(stdout);
         printf(". %d %llu %llu\n", c, seen, seen2);

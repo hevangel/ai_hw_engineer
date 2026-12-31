@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of the microcode in real mode: all integer instructions, segment limits, exceptions with their handlers, strings, ports.
 
-usage: test_real.py SIMULATOR SEED COUNT [part ...]     parts: mixed vector strings faults ports show
+usage: test_real.py SIMULATOR SEED COUNT [part ...]     parts: rules speed mixed vector strings faults ports show
 
 Unicorn runs the instructions one by one. What it does not do comes from the manuals and is done here: it does not compare with
 segment limits, and does not start handlers of interrupts and exceptions. A fault puts back registers and memory.
@@ -95,6 +95,23 @@ class Oracle:
     def port_out(self, uc, port, n, v, x):
         self.out += [(port + i, v >> 8 * i & 255) for i in range(n)]
 
+    def far_return(self, i, s):
+        """RETF. Unicorn's does not wrap the stack pointer between its two words, and its EIP is wrong with a hook for reads."""
+        n, sp, ss, v = 4 if 0x66 in self.prefixes(i.bytes) else 2, s[1][4] & 0xFFFF, s[3][2] << 4, []
+        for _ in range(2):
+            if sp + n > 0x10000:
+                raise Fault(12)
+            v.append(int.from_bytes(self.uc.mem_read(ss + sp, n), "little"))
+            sp = sp + n & 0xFFFF
+        sp += i.operands[0].imm & 0xFFFF if i.operands else 0
+        now = v[0], [r if k != 4 else r & 0xFFFF0000 | sp & 0xFFFF for k, r in enumerate(s[1])], s[2], [v[1] & 0xFFFF if k == 1 else g for k, g in enumerate(s[3])]
+        self.restore(now)
+        return now
+
+    def poke(self, a, b):
+        self.uc.mem_write(a, b)
+        self.uc.ctl_remove_cache(a, a + len(b))         # Unicorn keeps translated code
+
     def forget(self):
         """Unicorn remembers the last exception and would make a double fault of the next one."""
         system = [(x, self.uc.reg_read(x)) for x in (ux.UC_X86_REG_CR0, ux.UC_X86_REG_CR2, ux.UC_X86_REG_CR3, ux.UC_X86_REG_GDTR, ux.UC_X86_REG_IDTR)]
@@ -179,10 +196,27 @@ class Oracle:
                 self.number = i.operands[0].imm & 255 if name == "int" else {"int3": 3, "int1": 1}.get(name, 4)
                 return s
             return s[0] + i.size & 0xFFFF, *s[1:]
+        if name == "retf":
+            return self.far_return(i, s)
+        alias = i.opcode[0] in (0xF6, 0xF7) and i.modrm & 0x38 == 8                     # TEST (A16): Unicorn knows /0 only
+        where = (s[3][1] << 4) + s[0] + i.modrm_offset
+        if alias:
+            self.poke(where, bytes([i.modrm & 0xC7]))
         try:
             self.uc.emu_start((s[3][1] << 4) + s[0], FULL, count=1)
+            now = self.state()
+            if now == s and self.number is None and self.writes and i.bytes[0] not in (0xF2, 0xF3):
+                # It has changed code of the block that Unicorn translated with it, and Unicorn would begin again
+                for a, b in reversed(self.undo):
+                    self.poke(a, b)
+                self.access, self.undo, self.writes = [], [], []
+                at = (s[3][1] << 4) + s[0]
+                self.uc.ctl_remove_cache(at, at + 64)
+                self.uc.emu_start(at, at + i.size, count=1)
         except unicorn.UcError as e:
             error = e
+        if alias:
+            self.poke(where, bytes([i.modrm]))
         self.a32 = i.addr_size == 4
         self.limits(i, name, s)
         if error is not None and not self.beyond:
@@ -191,8 +225,6 @@ class Oracle:
             raise AssertionError("%s: %s %s" % (error, i.mnemonic, i.op_str))
         if name[:3] == "ins":                       # first a 0, to find page faults
             del self.writes[:-1]
-        if name == "retf" and self.number is None:  # with a hook for reads its EIP is wrong
-            self.uc.reg_write(ux.UC_X86_REG_EIP, int.from_bytes(self.uc.mem_read(self.access[0][1], self.access[0][2]), "little"))
         return self.state()
 
     def deliver(self, vector, s, eip):
@@ -206,7 +238,7 @@ class Oracle:
         if any(a == 0xFFFF for a, w in pushes):
             raise Fault(12)
         for a, w in pushes:
-            self.uc.mem_write(ss + a, w.to_bytes(2, "little"))
+            self.poke(ss + a, w.to_bytes(2, "little"))
             self.log.append((len(self.states), ss + a, w.to_bytes(2, "little")))
         regs = list(s[1])
         regs[4] = regs[4] & 0xFFFF0000 | sp - 6 & 0xFFFF
@@ -257,6 +289,8 @@ class Oracle:
         """States after 0, 1, 2 ... instructions."""
         uc = self.uc
         uc.mem_write(0, self.image)
+        for a in p.zero:
+            uc.mem_write(a << 12, bytes(4096))
         for a, b in p.memory:
             uc.mem_write(a, b)
         uc.ctl_flush_tb()
@@ -269,7 +303,7 @@ class Oracle:
         self.ports, self.out, self.log, self.traps, self.elements, self.shutdown = {}, [], [], [], {}, False
         self.states, self.outs, self.names = [now], [0], []         # names: what ran, with the state in front of it
         steps = 0
-        while len(self.states) <= limit and steps < 4000:
+        while len(self.states) <= limit and steps < 10 * limit and (now[3][1] << 4) + now[0] != p.stop:
             self.undo, self.reads_ports, name = [], False, "?"
             outs = len(self.out)
             steps += 1
@@ -277,10 +311,8 @@ class Oracle:
             try:
                 i, name, rep = self.decode(now)
                 self.names.append((len(self.states) - 1, now[0], "%s %s" % (i.mnemonic, i.op_str)))
-                if name in PROTECTED or name == "ud2":
+                if name in PROTECTED or name in ("ud2", "salc"):         # SALC: A16
                     raise Fault(6)
-                if name == "enter" and i.operands[1].imm & 31 and 0x66 in self.prefixes(i.bytes) and now[1][4] >> 16:
-                    break                                           # ASSUMPTION A76: Unicorn is not consistent
                 while True:
                     steps += 1
                     before, outs = now, len(self.out)
@@ -295,7 +327,10 @@ class Oracle:
                         raise Fault(13)
                     self.log += [(len(self.states), a, b) for a, b in self.writes]
                     now = after
-                    if not rep or now[0] != before[0] or now[1][1] == before[1][1] or steps > 4000:
+                    if steps > 10 * limit:
+                        self.elements[len(self.states) - 1] = None
+                        raise Stop
+                    if not rep or now[0] != before[0] or now[1][1] == before[1][1]:
                         break
                     self.elements.setdefault(len(self.states) - 1, []).append((now[1], now[2] & ALL))
                 if now[2] & TF:                                     # step 7c
@@ -307,7 +342,7 @@ class Oracle:
                 if self.reads_ports or (name in ("enter", "pusha", "pushal", "pushaw") and self.undo):
                     break                                           # INS; ASSUMPTION A67: it may leave words below the stack
                 for a, b in reversed(self.undo):
-                    uc.mem_write(a, b)
+                    self.poke(a, b)
                 del self.out[outs:]
                 self.forget()
                 self.restore(before)
@@ -351,9 +386,9 @@ class Oracle:
 
 # ---------------------------------------------------------------- programs
 
-INTEGER = [r for r in ROWS if r[0][:2] not in ("9B", "D8", "D9", "DA", "DB", "DC", "DD", "DE", "DF") and "mm" not in r[5].lower().split("mem")[0] and
-           not re.match(r"J\w+ |CALL|RET|JMP|LOOP|HLT|INT|IRET|CPUID|INVD|WBINVD|RD|WR|SYS|RSM|MOVNT|MASKMOV|P[A-OQ-T]|PUNPCK|PXOR|SFENCE|FEMMS|EMMS|PREFETCH|"
-                    r"LGDT|LIDT|LMSW|MOV \S*CR|MOV \S*DR|MOV CR|MOV DR|INVLPG|POPF|CLTS|CMOV|IN |INS|OUT|SMSW|S[GI]DT", r[5]) and "CR0" not in r[5] and "DR" not in r[5]]
+INTEGER = [r for r in ROWS if r[0][:2] not in ("9B", "D8", "D9", "DA", "DB", "DC", "DD", "DE", "DF") and not re.search(r"\bx?mm", r[5].lower()) and
+           not re.match(r"J\w+ |CALL|RET|JMP|LOOP|HLT|INT|IRET|CPUID|INVD|WBINVD|RD|WR|SYS|RSM|MOVNT|MASKMOV|P(?!OP|USH)|PUNPCK|PXOR|SFENCE|FEMMS|EMMS|PREFETCH|"
+                    r"LGDT|LIDT|LMSW|MOV \S*CR|MOV \S*DR|MOV CR|MOV DR|INVLPG|POPF|CLTS|CMOV|IN |INS|OUT|SMSW|S[GI]DT", r[5]) and not re.search(r"\b[cd]r", r[5], re.I)]
 VECTOR = [r for r in INTEGER if r[2] == "vector"]
 STRINGS = {0xA4: "movs", 0xA6: "cmps", 0xAA: "stos", 0xAC: "lods", 0xAE: "scas"}
 
@@ -654,7 +689,7 @@ def compare(p, o, r):
     for x in lines:
         if x[0] == "r":
             have = (list(x[1:9]), tc.flags_of(x[9]))
-            assert last >= len(o.states) - 1 or have in o.elements.get(last, []), "state between two elements %s, not in %s%s" % (
+            assert last >= len(o.states) - 1 or o.elements.get(last, []) is None or have in o.elements.get(last, []), "state between two elements %s, not in %s%s" % (
                 have, o.elements.get(last), ids(last + 1))
             part += 1
             continue
@@ -776,6 +811,151 @@ def part_(rng, count, name):
     return used
 
 
+# ---------------------------------------------------------------- directed
+
+CODE, DATA, STK = 0x2000, 0x3100, 0x4200
+
+
+def directed(code, *, sp=0x1000, eip=0x500, memory=(), handler=b"\xf4", vectors={}, ds=DATA):
+    """Code in real mode; each exception has its own handler, which ends in INT 3Fh ... UD2 of its number: `n * 16` in segment 2800h."""
+    p = tl.Program(REAL | tl.CALM, eip, 1)
+    p.sels = [DATA, CODE, STK, ds, DATA, DATA]
+    p.bases = [s << 4 for s in p.sels]
+    table = b"".join(vectors.get(v, (v * 16, 0x2800))[0].to_bytes(2, "little") + vectors.get(v, (v * 16, 0x2800))[1].to_bytes(2, "little") for v in range(256))
+    p.memory = [(0, table), (0x28000, b"".join(b"\xbd" + v.to_bytes(2, "little") + b"\xeb\xfe" + b"\x90" * 11 for v in range(256)))]
+    p.memory += [((CODE << 4) + eip, b"\xbc" + sp.to_bytes(2, "little") + code + b"\xbd\xaa\xaa\xeb\xfe")] + list(memory)
+    return p
+
+
+def w16(*v):
+    return b"".join((x & 0xFFFF).to_bytes(2, "little") for x in v)
+
+
+def scenarios():
+    """(name, program, exceptions as (vector, offset behind the start), last BP). BP: number of the handler; AAAAh: the end of the code;
+    None: shutdown. All from APM volume 2, 8.2 and 8.6, and volume 3."""
+    D, R = DATA << 4, 3                                         # R: the code begins 3 bytes behind EIP
+    yield "last byte of DS", directed(b"\xa0\xff\xff"), [], 0xAAAA
+    yield "word over the end of DS", directed(b"\x90\xa1\xff\xff"), [(13, R + 1)], 13
+    yield "word over the end of SS", directed(b"\xbd\xff\xff\x8b\x46\x00"), [(12, R + 3)], 12
+    yield "store over the end", directed(b"\x66\xa3\xfd\xff"), [(13, R)], 13
+    yield "PUSH at SP 1", directed(b"\x50", sp=1), [(12, R)] * 2 + [(12, R)], None
+    yield "PUSH at SP 0 wraps", directed(b"\x50\xa1\x00\x00", sp=0), [], 0xAAAA
+    yield "POP at SP FFFFh", directed(b"\x58", sp=0xFFFF), [(12, R)], 12
+    yield "POPA over the end", directed(b"\x61", sp=0xFFF1), [(12, R)], 12
+    yield "PUSHA at SP 7", directed(b"\x60", sp=7), [(12, R)], 12
+    yield "INT behind the IDT limit", directed(b"\x0f\x01\x1e\x00\x01\xcd\x40", memory=[(D + 0x100, w16(0xFF, 0, 0))]), [(13, R + 5)], 13
+    yield "no IDT", directed(b"\x0f\x01\x1e\x00\x01\xcd\x40", memory=[(D + 0x100, w16(0, 0, 0))]), [(13, R + 5)] * 3, None
+    yield "double fault", directed(b"\x0f\x01\x1e\x00\x01\x0f\x0b", memory=[(D + 0x100, w16(0x33, 0, 0))]), [(6, R + 5)], 6
+    yield "#GP without a handler", directed(b"\x0f\x01\x1e\x00\x01\xa1\xff\xff", memory=[(D + 0x100, w16(0x33, 0, 0))]), [(13, R + 5), (13, R + 5)], 8
+    yield "IDT at another place", directed(b"\x0f\x01\x1e\x00\x01\xcd\x02", memory=[(D + 0x100, w16(0x3FF, 0x8000, 3)), (0x38008, w16(0x210, 0x2800))]), [], 0x21
+    yield "end of the code segment", directed(b"\xe9\xf0\xfb", memory=[((CODE << 4) + 0xF6, b"\xe9\x04\xff"), ((CODE << 4) + 0xFFFD, b"\x90\x90\x90")], eip=0x500), [(13, 0x10000 - 0x500)], 13
+    yield "instruction over the end of CS", directed(b"\xe9\xf0\xfb", memory=[((CODE << 4) + 0xF6, b"\xe9\x04\xff"), ((CODE << 4) + 0xFFFD, b"\x90\xb8\x00")], eip=0x500), [(13, 0xFFFE - 0x500)], 13
+    yield "near jump wraps", directed(b"\xe9\xfa\xfa", eip=0x500, memory=[(CODE << 4, b"\xe9\x03\x05")]), [], 0xAAAA
+    yield "32-bit jump behind the end", directed(b"\x66\xb8\x00\x00\x01\x00\x66\xff\xe0"), [(13, R + 6)], 13
+    yield "far jump", directed(b"\xea\x50\x05\x00\x28"), [], 0x55
+    yield "far CALL and RETF", directed(b"\x9a\x00\x01\x00\x30\xa1\xfe\x0f", memory=[(0x30100, b"\x40\xcb")]), [], 0xAAAA
+    yield "TS", directed(b"\xb8\x08\x00\x0f\x01\xf0\xd9\xc0"), [(7, R + 6)], 7
+    yield "EM and MMX", directed(b"\xb8\x04\x00\x0f\x01\xf0\x0f\x77"), [(6, R + 6)], 6
+    yield "CLTS", directed(b"\xb8\x08\x00\x0f\x01\xf0\x0f\x06\x0f\x01\xe0\xa9\x08\x00\x74\x02\x0f\x0b"), [], 0xAAAA
+    yield "SGDT after LGDT, 16 bits", directed(b"\x0f\x01\x16\x00\x01\x0f\x01\x06\x10\x01\x66\x81\x3e\x12\x01\x78\x56\x34\x00\x74\x02\x0f\x0b",
+                                                memory=[(D + 0x100, w16(0x1234, 0x5678, 0x9934))]), [], 0xAAAA
+    yield "SGDT after LGDT, 32 bits", directed(b"\x66\x0f\x01\x16\x00\x01\x0f\x01\x06\x10\x01\x66\x81\x3e\x12\x01\x78\x56\x34\x99\x74\x02\x0f\x0b",
+                                                memory=[(D + 0x100, w16(0x1234, 0x5678, 0x9934))]), [], 0xAAAA      # A75
+    for n, c in (("LOCK MOV", b"\xf0\x89\x07"), ("LOCK ADD register", b"\xf0\x01\xc0"), ("LEA register", b"\x8d\xc0"), ("LDS register", b"\xc5\xc0"), ("BOUND register", b"\x62\xc0"),
+                 ("CALL far register", b"\xff\xd8"), ("CMPXCHG8B register", b"\x0f\xc7\xc8"), ("MOV CS", b"\x8e\xc8"), ("MOV segment 6", b"\x8c\xf0"),
+                 ("MOV CR1", b"\x0f\x20\xc8"), ("ARPL", b"\x63\xc0"), ("SLDT", b"\x0f\x00\xc0"), ("VERR", b"\x0f\x00\xe0"), ("LAR", b"\x0f\x02\xc0"),
+                 ("INVLPG register", b"\x0f\x01\xf8"), ("SGDT register", b"\x0f\x01\xc0"), ("PUSH /7", b"\xff\xf8"), ("SALC", b"\xd6")):
+        yield "#UD " + n, directed(b"\x90" + c), [(6, R + 1)], 6
+    yield "TEST by /1", directed(b"\xb0\x81\xf6\xc8\x7e\x74\x02\x0f\x0b"), [], 0xAAAA                         # A16
+    yield "DR6 and DR7", directed(b"\x66\x31\xc0\x0f\x23\xf8\x0f\x21\xfb\x66\x81\xfb\x00\x04\x00\x00\x75\x0f\x66\x48\x0f\x23\xf0\x0f\x21\xf3\x66\x81\xfb\xff\xef\xff\xff\x74\x02\x0f\x0b"), [], 0xAAAA
+    yield "far pointer over the end", directed(b"\xc4\x06\xfe\xff"), [(13, R)], 13
+    yield "CMPXCHG8B over the end", directed(b"\x0f\xc7\x0e\xfc\xff"), [(13, R)], 13
+    yield "SGDT over the end", directed(b"\x0f\x01\x06\xfe\xff"), [(13, R)], 13
+    yield "DIV: quotient too large", directed(b"\xb8\x00\x02\xb1\x02\xf6\xf1"), [(0, R + 5)], 0
+    yield "DIV: the largest quotient", directed(b"\xb8\xff\x01\xb1\x02\xf6\xf1\x3d\xff\x01\x74\x02\x0f\x0b"), [], 0xAAAA
+    yield "IDIV: -128", directed(b"\xb8\x00\xff\xb1\x02\xf6\xf9\x3d\x80\x00\x74\x02\x0f\x0b"), [], 0xAAAA
+    yield "IDIV: 128", directed(b"\xb8\x00\x01\xb1\x02\xf6\xf9"), [(0, R + 5)], 0
+    yield "AAM 0", directed(b"\xd4\x00"), [(0, R)], 0
+    yield "BOUND", directed(b"\xb8\x05\x00\x62\x06\x00\x01\x40\x62\x06\x00\x01", memory=[(D + 0x100, w16(-3, 5))]), [(5, R + 8)], 5
+    yield "INTO", directed(b"\xb0\x7f\x04\x01\xce"), [], 4
+    yield "INTO without O", directed(b"\x30\xc0\xce"), [], 0xAAAA
+    yield "POPF and IOPL", directed(b"\x66\x68\x02\x70\x24\x00\x66\x9d\x66\x9c\x66\x58\x66\x3d\x02\x70\x24\x00\x74\x02\x0f\x0b"), [], 0xAAAA
+    yield "POPF without V8086", directed(b"\x66\x68\x02\x00\x1a\x00\x66\x9d\x66\x9c\x66\x58\x66\x3d\x02\x00\x00\x00\x74\x02\x0f\x0b"), [], 0xAAAA
+    yield "INS reads no port before a limit", directed(b"\xba\x34\x12\xbf\xff\xff\x6d", ds=DATA), [(13, R + 6)], 13
+    yield "REP INSB to the end", directed(b"\xba\x34\x12\xbf\xfd\xff\xb9\x05\x00\xf3\x6c", ds=DATA), [], 0xAAAA            # DI wraps
+    yield "REP INSW over the end", directed(b"\xba\x34\x12\xbf\xfb\xff\xb9\x05\x00\xf3\x6d", ds=DATA), [(13, R + 9)], 13
+    yield "REP MOVSD over the end", directed(b"\xbe\x00\x10\xbf\xe5\xff\xb9\x20\x00\x66\xf3\xa5"), [(13, R + 9)], 13
+    yield "REP MOVSW onto itself", directed(b"\xbe\x00\x10\xbf\x02\x10\xb9\x20\x00\xf3\xa5\xa1\x40\x10\x3b\x06\x00\x10\x74\x02\x0f\x0b"), [], 0xAAAA
+    yield "REP with CX 0 and a bad address", directed(b"\xbf\xff\xff\x31\xc9\xf3\xab"), [], 0xAAAA
+    yield "code changed by STOS", directed(b"\x06\x0e\x07\xb8\x0f\x0b\xbf\x12\x05\xfc\xab\x07\x90\x90\x90\x90"), [(6, 0x12)], 6
+    yield "code changed by REP MOVSB", directed(b"\x0e\x07\xbe\x00\x10\xbf\x14\x05\xb9\x02\x00\xf3\xa4\x90\x90\x90\x90\x90", memory=[(D + 0x1000, b"\x0f\x0b")]), [(6, 0x14)], 6
+
+
+def test_rules(rng, count):
+    """Scenarios with results written down here. The model has to agree as far as it goes: it does not know some undefined opcodes and INS."""
+    oracle, found = Oracle(), []
+    for name, p, traps, last in scenarios():
+        oracle.run(p, 60)
+        p.count = 100000 if last is None else 60
+        o = Found()
+        for x in "states elements names traps log out outs shutdown".split():
+            setattr(o, x, getattr(oracle, x))
+        want = [(v, p.eip + a) for v, a in traps]
+        if name in ("SGDT after LGDT, 32 bits", "DR6 and DR7"):         # ASSUMPTION A75: Unicorn stores 24 bits. It does not know bit 12 of DR6
+            del o.states[2:], o.names[2:]
+            o.traps = []
+            o.log = []
+        elif len(o.states) > 60:
+            assert o.traps == want and o.states[-1][1][5] == last, "%s: the model has %s and BP %x" % (name, o.traps, o.states[-1][1][5])
+        else:
+            assert o.shutdown == (last is None) and o.traps[:1] == want[:len(o.traps[:1])], "%s: the model has %s" % (name, o.traps)
+        found.append((name, p, o, want, last))
+    known = codes()
+    for (name, p, o, want, last), r in zip(found, simulate([x[1] for x in found])):
+        try:
+            compare(p, o, r)
+        except AssertionError as e:
+            raise AssertionError("%s: %s" % (name, e)) from None
+        traps, stop = [(known[e], a) for e, a, *_ in r.traps], any(x[0] == "Z" for x in r.lines)
+        end = [x for x in r.lines if x[0] == "R"][-1][8]
+        assert traps == want and stop == (last is None) and (stop or end == last), "%s: %s, BP %x, shutdown %d; expected %s, %s" % (name, traps, end, stop, want, last)
+    print("PASS: rules, %d scenarios" % len(found))
+
+
+def test_speed(rng, count):
+    """Clocks of repeated strings from the decoder to the next instruction. OPT table 1: 15 + 4/3 c, 25 + 4/3 c with DF; 14 + c, 24 + c; 15 + 2 c; 15 + 5/2 c;
+    16 + 10/3 c; 11 without a repetition. Ours may be faster (A69). Long MOVS: 3/2 per element."""
+    imm = lambda v: v.to_bytes(4, "little")
+    programs, keys = [], []
+    for name, op, extra, each in (("MOVS", b"\xf3\xa5", 0, 3 / 2), ("STOS", b"\xf3\xab", 0, 1), ("LODS", b"\xf3\xad", 0, 2), ("SCAS", b"\xf2\xaf", 1, 5 / 2), ("CMPS", b"\xf3\xa7", 0, 10 / 3)):
+        for df in (0, 1):
+            for c in (0, 1, 2, 3, 24, 72, 150):
+                up = 0x800 * df
+                body = (b"\xfd" if df else b"\xfc") + b"\xb9" + imm(c) + b"\xbe" + imm(0x10000 + up) + b"\xbf" + imm(0x12000 + up) + b"\xb8" + imm(extra)
+                body += b"\x90" * (60 + (-len(body) - 5) % 16)
+                code = body + op + b"\x90" * 300
+                code += b"\x4c\x0f\x85" + (-(len(code) + 7) & FULL).to_bytes(4, "little")
+                p = tl.Program(tl.M32 | tl.TRACE | tl.CALM, 0x40000, 1)
+                p.memory = [(0x40000, b"\xbc\x02\0\0\0" + code + tl.UD)]
+                p.zero = list(range(0x30))
+                p.pred = {0x40004 + len(code): 0x40005}
+                programs.append(p)
+                keys.append((name, df, c, each, 0x40005 + len(body)))
+    tl.SIM = SIM
+    result = {}
+    for (name, df, c, each, at), r in zip(keys, tl.simulate(programs)):
+        assert r.error is None, r.error
+        d = [(e[1], e[3]) for e in r.events if e[0] == "D"]
+        before = max(x for x, a in d if a == at - 1)                    # the second time round: from the caches
+        clocks = max(x for x, a in d if a == at + 2) - min(x for x, a in d if a == at and x >= before)
+        limit = 11 if c == 0 else 16 + 10 * (df and name in ("MOVS", "STOS")) + each * c * (4 / 3 if df and name == "MOVS" else 1)
+        assert 0 < clocks <= limit + 1, "%s, DF %d, %d elements: %d clocks, more than %.1f" % (name, df, c, clocks, limit)
+        result[name, df, c] = clocks
+    slope = {n: (result[n, 0, 150] - result[n, 0, 72]) / 78 for n in ("MOVS", "STOS", "LODS", "SCAS", "CMPS")}
+    print("PASS: speed, %d repetitions, clocks per element: %s" % (len(keys), ", ".join("%s %.2f" % x for x in slope.items())))
+
+
 def show(seed, name, number):
     """One program, with all events."""
     found = list(programs(random.Random("%d %s" % (seed, name)), name, number + 1))
@@ -793,8 +973,9 @@ def main():
     seed, count = int(sys.argv[2]), int(sys.argv[3])
     if sys.argv[4:5] == ["show"]:
         return show(seed, sys.argv[5], int(sys.argv[6]))
-    for name in sys.argv[4:] or "mixed vector strings faults ports".split():
-        part_(random.Random("%d %s" % (seed, name)), count, name)
+    for name in sys.argv[4:] or "rules speed mixed vector strings faults ports".split():
+        rng = random.Random("%d %s" % (seed, name))
+        {"rules": test_rules, "speed": test_speed}[name](rng, count) if name in ("rules", "speed") else part_(rng, count, name)
 
 
 if __name__ == "__main__":

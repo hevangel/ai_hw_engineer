@@ -428,8 +428,14 @@ struct Sys {
             bool twice = c.op != 10;
             Line d = load(c.line);
             if (twice) x = c.pa >> 3 & 3;
-            bool error = good && ones(c.line) && r(2);
-            if (!good || error) for (auto &b : d) b = r(256);
+            bool error = good && !is_port(c.pa) && ones(c.line) && r(2);
+            if (!good || error || is_port(c.pa)) for (auto &b : d) b = r(256);
+            if (good && is_port(c.pa)) for (int a = 0; a < 64; a++) {
+                int q = a / 8;
+                bool w = c.op == 10 ? c.mask >> q & 1 : c.op == 9 ? (c.pa >> 5 & 1) == (unsigned)q >> 2 && c.mask >> (a / 4 & 7) & 1
+                                    : (c.pa >> 3 & 7) == (unsigned)q && c.mask >> (a & 7) & 1;
+                if (w) d[a] = port_byte((c.line << 6 | a) & 0xffffffffull);
+            }
             errors += error;
             send(at, v, d, x, twice, c.pa >> 5 & 1, good, false);
             order(data1(error ? 1 : 0x10 | x, 0, 0, c.id), p);
