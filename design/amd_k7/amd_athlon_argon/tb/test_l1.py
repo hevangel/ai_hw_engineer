@@ -461,7 +461,7 @@ if BUS:                                                     # those of the bus u
         ("M1 in another command", ""), ("eight requests", "flat"), ("seven victim buffers are used", "small"),
         ("four write buffers are used", "types"), ("a load runs again because of a probe", "share"), ("a probe finds state O", "share"),
         ("quadwords that come twice", "types"), ("ChangeToDirtyFail", "share"), ("a store waits for a write on the bus", "types"),
-        ("four probes wait", ""), ("only the oldest access gets new lines", "small")))})
+        ("four probes wait", ""), ("only the oldest access gets new lines", "")))})
 
 
 class Builder(tc.Builder):

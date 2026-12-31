@@ -1,11 +1,12 @@
 # Verification report: AMD Athlon Model 1
 
-Interim report of 30 December 2026, for steps 1 to 5 of the [plan](../plans/implementation_plan.md): the decoders, from a
+Interim report of 31 December 2026, for steps 1 to 6 of the [plan](../plans/implementation_plan.md): the decoders, from a
 window of 16 bytes with predecode bits to lines of three MacroOps (specification section 7), the integer core that
-executes these lines out of order (section 8), and loads and stores with caches, translation, memory types and L2 (section 9).
+executes these lines out of order (section 8), loads and stores with caches, translation, memory types and L2 (section 9),
+and the system bus (sections 5 and 9.10).
 
 Commands, from the design folder: `scripts/run_all.sh` (lint, proofs, simulation, synthesis), and
-`python3 tb/debug/planted_2.py` to `planted_5.py` for the planted faults. `SEED` and `COUNT` change the random programs.
+`python3 tb/debug/planted_2.py` to `planted_6.py` for the planted faults. `SEED` and `COUNT` change the random programs.
 
 # Step 2: decoders
 
@@ -301,3 +302,79 @@ one instruction can need longer than that; and a program that changes a page tab
 - Younger cacheable loads may run before an older uncached one. Step 6 settles that together with the bus.
 - SYSCFG and TOP_MEM (A40) follow documents of later chips.
 - The full 4,096 sets of the L2 run in all simulations except `small`. Synthesis uses 16.
+
+# Step 6: system bus
+
+`k7_biu` lies between the L2 (`k7_mem`) and the pins: receiver with one ring per clock group (`k7_fwdrx`, `k7_brx`), transmitter (`k7_btx`),
+start and disconnection (`k7_conn`), probes (`k7_bprb`), check bits (`k7_secc`), eight requests, eight victim buffers, four write buffers and
+the credits. L1 and L2 now know why a probe comes and which state the line gets, and loads that ran too early run again (specification 9.10).
+
+The other side is a model of the system in C++ (`tb/bus.h`), written from the EV6 manual, the AMD-751 and Athlon data sheets. It sees only the pins, each clock group with
+its own delay, and has a second processor with a cache of its own, a device with DMA, all kinds of probes, and data in every wrap order, with gaps, cancelled
+answers, read errors and wrong bits. It knows the state of each line in both processors and stops at each answer that does not fit.
+
+## Simulation of step 6
+
+| Test | Reference | Result |
+| --- | --- | --- |
+| All eight kinds of random programs of steps 4 and 5, through the bus | Unicorn; the types and commands; the model's rules | PASS |
+| `share`: programs next to a second processor that writes other bytes of the same lines all the time | The same, and each byte belongs to one processor | PASS |
+| `order`: one processor writes X, then Y, the other reads Y, then X, in both roles, among other loads that make the first ones late | A new Y with an old X is an error | PASS |
+
+Ten seeds (661 to 670; `small`: 651 to 660) with 700 programs each ran in all ten parts: 70,000 programs. The nine parts that report it count 7.2 million instructions. 132 programs were
+left out because they do with WP memory what has no defined result. The benches of steps 4 and 5 without the bus, with three new seeds of 700 programs, pass as before. `small` ran with the model as it was before its last two
+corrections, which only removed wrong alarms.
+
+A list of 26 situations of the bus is kept (`SEEN` in `tb/test_l1.py`), such as a probe that meets a victim before and after it has been sent, seven victim buffers in use, a disconnection that is
+cancelled. All were reached; those that are not marked rare must be reached by the named part. One rule is reached by most seeds of `small`, but not by each: after eight misses only the oldest access gets new lines.
+
+## Proofs of step 6
+
+| Module | Shown |
+| --- | --- |
+| `k7_conn` | Induction: only the transitions of DS figure 7; PROCRDY and the clocks fit the state |
+| `k7_biu` | Induction in 27 parts: never more commands than credits; an ID is free before it is used again; one victim buffer is always left for a probe; no read of a line that is in a victim buffer or on its way there; writes leave in order. The proof is for one line and five address bits, which is enough, as lines are only compared. What it assumes of the L2 is checked in simulation |
+| `k7_bprb` | Induction, any one of the first eight probes after a reset, up to 128 in all: answered once, in order, with what it found |
+| `k7_btx` | Induction: each answer in one packet, no command overtakes an answer, clocks with the data |
+| `k7_secc` | One wrong bit of 72 is corrected, two are found |
+| `k7_ls2` | One step from any state: if a line leaves, a load of it is done and an older load is not, something at least as old as the first is done again |
+
+All 86 entries of `scripts/run_formal.sh` pass with the final sources of this step, those of the older steps included. The receiver `k7_brx` has no proof; it was tested only in simulation.
+
+## Planted faults of step 6
+
+`tb/debug/planted_6.py` puts 30 faults into the design, one at a time. All 30 are found: seven by a proof, 23 by the random programs. Number 24 (a write that must be alone on the bus is not) is found only because a
+situation is never reached; no result was wrong, so the random programs hardly test this rule by its effect.
+
+Three more were tried and are not in the list, as no program showed a difference: a probe that does not wait for the data that came with it, a probe that passes one of the same line whose
+data are still in the buffer (see the limits), and a request that goes on after its line has gone, which does no harm.
+
+## Lint and synthesis of step 6
+
+Lint gives no warnings. `scripts/run_synth.sh` passes for all 35 entries, without latches or loops. Mapped to gates: `k7_biu` with everything inside it, 40,059 cells; of these units alone: `k7_brx` 4,417,
+`k7_bprb` 998, `k7_secc` 562, `k7_btx` 505, `k7_fwdrx` 345, `k7_conn` 225. Only mapped to generic cells, with small tag memories as before: `k7_l2` (4,495) and `k7_l1` (50,769). No timing was looked at.
+
+## Defects found on the way in step 6
+
+| Found by | Defect |
+| --- | --- |
+| Proof of `k7_biu` | A write buffer that was released in the clock in which its last data went out stayed in use for ever. The model did not release buffers so early; now it does |
+| Random programs | A probe that came while another one waited for data took its place |
+| Random programs | The oldest access needs two lines, and the small L2 replaced one while it fetched the other, for ever. After eight misses only the oldest access gets new lines |
+| Random programs | Without the L2: a store in state S asked for the right to write, but nothing kept the line. L1 now gives the line back and reads it to write it |
+| Random programs, rarely | With two answers to probes waiting, a victim could leave between them, although the second answer said that it had not been sent |
+| Random programs | The bus was disconnected while a command had no acknowledge yet |
+| Synthesis | Two signals used before their declaration, which Verilator accepts |
+
+Errors of the model and the bench: a masked write to a device did not end the second processor's copy of a line that is read from memory; a probe without a change made the model forget a victim;
+the right to write began for it only with the answer to a probe; a superfluous request was called an error; a line in WP memory whose cached copy is older than memory was given to the second processor as if it were new, which has no defined
+result; and a probe was made while the bus was about to be disconnected, so that both sides waited for each other. The bench emptied the TLBs so often that an instruction with uncached tables never ended.
+
+## Limits of step 6
+
+- No public AMD text gives the bit positions in the packets, the code of the check bits, or the start values. Those of the EV6 are used (A1, A2, A53). A real AMD-750 board may
+  differ. The model comes from the same documents, so it can not find a misreading that both share.
+- Requests have 34 address bits (A62): memory above 16 GB can not be reached.
+- The model never probes a line again before it has fetched the data of the first probe. The rule for that case is there and was only read.
+- APIC, LOCK, special cycles except Connect, STPCLK#, and machine checks for bus errors belong to later steps.
+- Clock rates and delays of pins (DS table 7) are not modelled beyond delays between the groups.

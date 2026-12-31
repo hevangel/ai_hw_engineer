@@ -22,7 +22,7 @@ planted_2.FAULTS = [
     ("k7_brx", "o_q    = {os[oi].c.op[1:0], 1'b0} ^ os[oi].n;", "o_q    = os[oi].n;", "bus-flat"),
     # Connection
     ("k7_conn", "say   <= !first && (woken || wake);", "say   <= woken || wake;", "prove ^conn[|]"),
-    ("k7_conn", "else if (idle) st <= S_DIS;", "else st <= S_DIS;", "bus-flat"),
+    ("k7_conn", "else if (idle) st <= S_DIS;", "else st <= S_DIS;", "prove ^conn[|]"),
     ("k7_conn", "if (n == 5'd26) st <= S_READY;", "if (n == 5'd25) st <= S_READY;", "bus-flat"),
     # Bus unit
     ("k7_biu", "credit < 5'(CREDITS);\n        unique", "credit <= 5'(CREDITS);\n        unique", "bus-flat"),
