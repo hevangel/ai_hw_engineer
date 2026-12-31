@@ -1,12 +1,13 @@
 # Verification report: AMD Athlon Model 1
 
-Interim report of 31 December 2026, for steps 1 to 6 of the [plan](../plans/implementation_plan.md): the decoders, from a
+Interim report of 31 December 2026, for steps 1 to 7a of the [plan](../plans/implementation_plan.md): the decoders, from a
 window of 16 bytes with predecode bits to lines of three MacroOps (specification section 7), the integer core that
 executes these lines out of order (section 8), loads and stores with caches, translation, memory types and L2 (section 9),
-and the system bus (sections 5 and 9.10).
+the system bus (sections 5 and 9.10),
+and the microcode for all integer instructions in real mode (sections 8.5 to 8.9).
 
 Commands, from the design folder: `scripts/run_all.sh` (lint, proofs, simulation, synthesis), and
-`python3 tb/debug/planted_2.py` to `planted_6.py` for the planted faults. `SEED` and `COUNT` change the random programs.
+`python3 tb/debug/planted_2.py` to `planted_7.py` for the planted faults. `run_all.sh` ends with `scripts/run_bios.sh`, which needs a video BIOS. `SEED` and `COUNT` change the random programs.
 
 # Step 2: decoders
 
@@ -378,3 +379,73 @@ result; and a probe was made while the bus was about to be disconnected, so that
 - The model never probes a line again before it has fetched the data of the first probe. The rule for that case is there and was only read.
 - APIC, LOCK, special cycles except Connect, STPCLK#, and machine checks for bus errors belong to later steps.
 - Clock rates and delays of pins (DS table 7) are not modelled beyond delays between the groups.
+
+# Step 7a: microcode for all integer instructions, real mode
+
+`k7_useq` runs a program for every instruction of the vector path: 280 words of three MacroOps with a sequence field, from `ucode/k7.uc` through the assembler `ucode/uasm.py`
+into `k7_urom`. `k7_sreg` holds bases, limits, control, debug and table registers, `k7_idiv` divides, and `k7_core` puts fetch, decoders and integer core together. The limits of the segments
+are checked in the AGUs, the fetch and the branch units; exceptions start their handlers through microcode (specification 8.5 to 8.9).
+
+CPUID, HLT, MSRs, RDTSC, INVD and WBINVD still raise invalid opcode; they come with step 7c, as do single steps and breakpoints. Instructions of protected mode are step 7b, the vector path of x87 and MMX is steps 8 and 9.
+
+## Simulation of step 7a
+
+| Test | Reference | Result |
+| --- | --- | --- |
+| `rules`: 70 directed scenarios: a second and a third fault during delivery, vectors behind the IDT limit, everything that runs over the end of 64K, long string counts, code that a string instruction changes, fixed bits | Results written down from the manuals; the model as far as it goes | PASS |
+| `mixed`, `vector`, `strings`, `faults`, `ports`: random programs, their handlers, stacks, selectors and prefixes | Unicorn, one instruction at a time; limits, delivery of exceptions, ports and RETF computed in `tb/test_real.py` | PASS |
+| `speed`: clocks per element of long repetitions | OPT table 1, as the upper bound | PASS: MOVS 1.5, STOS 1, LODS 1, SCAS 2, CMPS 2 |
+| `latency`: DIV 17, 24, 40 clocks, IDIV 19, 26, 42 | OPT table 19 | PASS |
+| `scripts/run_bios.sh`: two video BIOSes set themselves up and serve INT 10h, registers, flags, writes and ports after each instruction | Unicorn | PASS, see below |
+
+After each instruction, and between two elements of a string, registers, flags, selectors, writes to memory, ports and exceptions are compared. From 400 programs on the parts `vector`, `strings` and `ports` fail if one of a list of
+instructions has never run.
+
+Ten seeds (101 to 110) with 700 programs each ran in all five random parts, once with the memory of step 4 behind the caches and once through the bus: 70,000 runs with 19.2 million instructions, 1.44 million exceptions and
+3.3 million parts of strings. The same ten seeds ran in the older parts: decoders, integer core, memory types and everything through the bus, and three of them in the parts without the bus: 12.8 million instructions. All pass
+with the final design. Some first stopped, for ten different causes: one defect of the design (the prefetches) and nine errors of the tests, both listed below; those runs were repeated. The simulators had the final
+design from the start of this series.
+
+**Real software.** `vgabios.bin` (package `vgabios` 0.8a, 16-bit code): the whole run agrees, 210,980 instructions, 45 calls of INT 10h, 4,918 bytes to ports, 3.7 clocks per instruction. `vgabios-isavga.bin` (package `seabios`, compiled C with 32-bit
+operands): the first 300,000 instructions agree, 16 calls; the run is cut there because it first adds up all its bytes. The images are LGPL and are not in this repository. The BIOSes see a memory for the screen, but no VGA registers: a port returns a computed value.
+
+## Proofs of step 7a
+
+The ICU now retires a line of microcode as a whole or not at all. New rules: such a line leaves nothing if one of its places faults; a store of it that changed code in flight is not forgotten until the instruction
+ends. Its proof has seven parts now (positions, five times contents, rules). The proof of the future file starts from the reset values that come through its port. All 92 entries of `scripts/run_formal.sh` pass with the final sources.
+
+Sequencer, microcode and divider have no proof; the comparison above is their test.
+
+## Planted faults of step 7a
+
+`tb/debug/planted_7.py` puts 32 faults into the design. All are found: two by a proof, 30 by a program or a scenario. Five faults of older steps whose place in the source had changed were planted again and are found.
+
+The first runs showed gaps in the tests: no string was longer than 255 elements, nothing noticed if MOV CR did not wait for stores, no scenario had the borrow inside DAS, and division clocks were only claimed. Tests for all four were added. Two faults were
+dropped, because they change nothing: the address to come back to is taken again during delivery (it is the same one), and a base of 20 bits in real mode.
+
+## Lint and synthesis of step 7a
+
+Lint gives no warnings, and `k7_urom.sv` is what the assembler makes of the source. `scripts/run_synth.sh` has 40 entries, without latches or loops.
+Mapped to gates: `k7_useq` 12,154 cells, `k7_urom` 6,151, `k7_sreg` 6,561, `k7_idiv` 1,937. Only mapped to generic cells: `k7_core` with everything in it 41,138. No timing was looked at.
+
+## Defects found on the way in step 7a
+
+| Found by | Defect |
+| --- | --- |
+| Random programs of step 4 | The new limit check raised #GP for a prefetch behind the limit. Prefetches never fault. The real-mode programs had none; now they do |
+| `rules` | The fetch numbered the lines behind an exception differently from the ICU, and the start of a handler counted as an instruction |
+| Random programs | ENTER wrote ESP and EBP with the size of the operand instead of that of the stack |
+| `rules` | The second half of a far pointer, of bounds, CMPXCHG8B and table registers wrapped at 64K instead of raising #GP |
+| `rules` | Fixed bits of DR6 and DR7 could be written |
+
+Errors of the model and the tests: Unicorn does not check limits in real mode, wraps the stack pointer nowhere, and has rules of its own for a second fault; INS stored a 0 first; the lists from which random instructions are chosen left out all that have
+an 8-bit constant and POP, because "mm" also occurs in "imm8". A look at the list of what had really run found that, no failing test. The ten seeds added: Unicorn makes no progress, or changes only flags, when an instruction writes into the block it
+translated it with (repeated once, and the comparison ends if it changes itself); it runs the NOPs of later processors; it reads the destination of CMPS first (A77); the reference let an INTO at the last byte of a segment wrap; a PAE entry of which only half was changed pointed behind the top of memory or to the ports; the bench did not let a string of 64K elements end; and the
+generator gave up too early on a rare prefix.
+
+## Limits of step 7a
+
+- Unicorn is QEMU's code. Where it and the manuals say nothing or differ, assumptions A67 to A76 hold.
+- MOVS needs 1.5 clocks per element from the first-level cache, OPT prints 4/3.
+- The special cycle on the bus at a shutdown and the ways out of it follow in step 7c.
+- No interrupts from outside yet, so a repeated string instruction was only interrupted by faults.

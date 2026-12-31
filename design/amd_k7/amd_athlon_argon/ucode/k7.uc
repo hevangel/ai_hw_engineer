@@ -346,7 +346,7 @@ entry SCAS m
         ctr.a CX ; count NONE
 SCASL:  cmp.o/ozc AX, [ES:DI]a | step.a DI, DI, DF, #LOG | dec.a CX, CX
         jccr.d?rep #NEXT ; loop SCASL done
-entry CMPS r
+entry CMPS r                                // ASSUMPTION A77: the source faults first
         load.o T0, [DSO:SI]a | cmp.o/ozc T0, [ES:DI]a | step.a SI, SI, DF, #LOG
         step.a DI, DI, DF, #LOG ; end
 entry CMPS m
