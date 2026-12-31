@@ -181,6 +181,8 @@ class Oracle:
             raise Stop
         if i.size > room:
             raise Fault(13)
+        if name == "nop" and i.opcode[0] == 0x0F and i.opcode[1] != 0x18:       # of later processors (A16)
+            name = "ud2"
         return i, name, rep and string
 
     @staticmethod
