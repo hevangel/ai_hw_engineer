@@ -174,7 +174,22 @@ def test_latency(rng, count):
             assert u == first and (name != "push" or u - s["I"] == 1), "user of %s starts at %d: %s" % (what, u, s)
         n += 1
     assert n > 250
-    print("PASS: latency, %d forms of the direct path" % n)
+    # Division (table 19). The register that a user waits for is written by a second line of microcode
+    programs, want = [], []
+    for op, name in ((0xF0, "div"), (0xF8, "idiv")):
+        for prefix, size, clocks in ((b"\xf6", 8, 17), (b"\x66\xf7", 16, 24), (b"\xf7", 32, 40)):
+            for value, reg in ((100, 0), (7, 0), (100, 2)):
+                if size == 8 and reg:
+                    continue
+                b = prefix + bytes([op | 1])                        # by CL, CX, ECX
+                code = h("b8") + value.to_bytes(4, "little") + h("ba00000000 b907000000".replace(" ", "")) + h("90") * 21 + b
+                programs.append((M32 | TRACE, 0x1000, 1, 200, {}, [0] * 6, code + bytes([0x85, 0xC0 | reg * 9]) + UD))
+                want.append((name, size, clocks + 2 * (name == "idiv"), 0x1000 + len(code) - len(b), len(b)))
+    for (name, size, clocks, at, length), r in zip(want, simulate(programs)):
+        start = stages(r, at)["I"]
+        have = stages(r, at + length)["I"] - start
+        assert have == clocks, "%s of %d bits: %d clocks, not %d" % (name, size, have, clocks)
+    print("PASS: latency, %d forms of the direct path, %d divisions" % (n, len(want)))
 
 
 def test_throughput(rng, count):

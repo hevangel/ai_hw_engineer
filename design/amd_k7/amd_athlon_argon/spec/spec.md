@@ -501,6 +501,7 @@ assembler, `src/k7_urom.sv` its output.
 - **A line of microcode retires as a whole or not at all.** An exception in any of its places removes all three. Together with a rule for the source,
   "nothing visible changes before the last operation that can fault", each fault leaves registers, flags and memory as they
   were. Exceptions to that rule: 8.8 and A67.
+- **ENTER** writes ESP and EBP with the size of the stack, the frame pointer on the stack with the size of the operand (Intel's pseudocode, which AMD does not contradict).
 - **Registers.** 8 to 15 are temporary. 16 to 21 hold the selectors ES, CS, SS, DS, FS, GS; 22 holds EFLAGS without the arithmetic flags; 23
   holds 1, or -1 while DF is set. So these are renamed like EAX, and CLD, STI or `PUSH DS` need not wait for anything (A65).
 - **Restart after a store into code (9.5)** happens at the end of the instruction, not behind the line with the store.
@@ -513,6 +514,12 @@ IEU; one per line is written when its line retires. Behind such a write the next
 - **Limit.** The AGU compares the last byte of each access with the limit of its segment. Beyond it nothing goes to the load/store unit; the
   MacroOp gets #SS for the stack segment and #GP for the others, error code 0. An access that runs over FFFF_FFFFh is
   beyond every limit (A66). LEA is not checked.
+- **Operands of two parts** (far pointers, bounds, CMPXCHG8B, the six bytes of LGDT and its kind) are two accesses. The second address is the first
+  one plus the size and does not wrap at 64K with 16-bit addresses: behind the limit it is #GP or #SS.
+- **Waiting instructions.** MOV to CR and DR, CLTS, LMSW, LGDT, LIDT, INVLPG and IRET wait until everything older has retired and
+  all its stores have left the load/store unit and the write buffers.
+- **Fixed bits.** DR6 reads FFFF_0FF0h with bits 0 to 3, 13, 14 and 15; DR7 reads 400h with bits 11, 12, 14 and 15 always 0. They have no
+  effect before step 7c.
 - **CS limit.** The IEU compares the target of each branch that is taken: the branch itself gets #GP, and nothing has changed.
   The fetch does not deliver bytes behind the limit. An instruction that needs one gets #GP.
 - **Real mode.** Loading a segment register sets the selector and the base (16 times the selector). Limit and attributes stay as they are. After
@@ -540,9 +547,11 @@ sequencer stops. The special cycle on the bus follows with the rest of the syste
   flags belong together, so an exception finds the state between two elements, as the architecture demands. For the flags of
   SCAS and CMPS: A68.
 - Words per element and what OPT table 1 has for long repetitions: LODS 1 (2 clocks), STOS 1 (1 clock), SCAS 2 (5/2), CMPS 2 (10/3), MOVS 4/3 (4/3) if DF is 0
-  and source and destination are apart, else 2. Ours are not slowed down to the printed numbers (A69).
+  and source and destination are apart, else 2. Measured from the first-level cache: LODS 1, STOS 1, SCAS 2, CMPS 2 and MOVS 1.5 clocks, because its
+  groups of three loads and three stores share two cache ports. Ours are not slowed down to the printed numbers (A69).
 - **MOVS** in groups of three: three loads in one line, three stores in the next, then the registers, with one more line. A fault anywhere in
-  a group starts the instruction again element by element, and the fault comes at the right one.
+  a group starts the instruction again element by element, and the fault comes at the right one. The destination must not begin 1 to 11 bytes behind the source; with
+  16-bit addresses this distance is taken modulo 64K, because the index registers wrap.
 - **I/O.** IN and OUT are uncached masked accesses to 1_FC00_0000h + port (5.5), strictly in order. No segment, no
   translation. INS reads its destination first, so that no value is taken from a port and then lost to a limit (A70).
 
@@ -777,7 +786,7 @@ Each gets an `ASSUMPTION:` comment where it is built.
 | A13 | Path of forms that OPT does not list: INS, OUTS, INT, INTO, IRET, HLT, RSM, moves of CR and DR are vector; FENI, FDISI and FSETPM are direct and do nothing | All need several operations |
 | A14 | LOCK does not change the path | OPT is silent. A locked instruction remains one load, operation and store |
 | A15 | F6h and F7h with extension 1 are TEST; C0h, C1h, D0h to D3h with extension 6 are SHL; 82h is 80h | As on the K6 |
-| A16 | D6h, 0Fh 1Fh, and x87 encodings that OPT table 22 does not list raise invalid opcode | As on the K6. The silicon may run some as aliases |
+| A16 | D6h, 0Fh 1Fh, and x87 encodings that OPT table 22 does not list raise invalid opcode | As on the K6. The silicon may run some as aliases. SALC (D6h) would be one |
 | A17 | 0Fh 18h with extension 4 to 7 or a register does nothing; 0Fh 0Dh with extension 2 to 7 is PREFETCH and with a register invalid | EXT calls the first "reserved for future use" |
 | A18 | 66h, F2h and F3h before MMX and 3DNow! instructions are ignored | The processor has neither SSE nor SSE2 |
 | A19 | MOVNTQ, MASKMOVQ and the other MMX extensions obey CR0.EM and CR0.TS as MMX does | EXT describes them as MMX instructions |
@@ -829,13 +838,15 @@ Each gets an `ASSUMPTION:` comment where it is built.
 | A64 | The sequencer waits for tests and does not guess | No source. OPT's 15 clocks before the first element of a string leave time for it |
 | A65 | Selectors, EFLAGS and the direction are renamed as microcode registers | OPT gives CLD 1 clock and STD 2, so they do not wait for retirement. Which registers hold them is not known |
 | A66 | An access over FFFF_FFFFh faults even in a segment of 4 GB | AMD leaves it open |
-| A67 | ENTER with a nesting level can leave written words below the stack pointer when it faults. PUSHA cannot: its first line has both ends of the 16 or 32 bytes | The registers are unchanged, so the instruction can start again; memory below the pointer is free |
+| A67 | ENTER with a nesting level can leave written words below the stack pointer when it faults. PUSHA can only with an odd SP whose frame wraps at 64K: its first line has both ends of the 16 or 32 bytes, but not the word that lies across the limit | The registers are unchanged, so the instruction can start again; memory below the pointer is free |
 | A68 | A fault in a repeated SCAS or CMPS leaves the flags of the last complete element | Both orders exist in practice; the instruction does not read these flags when it goes on |
 | A69 | Vector-path instructions can be faster than in OPT table 19, never by a rule that a program can see | The number of MacroOps AMD used is only printed for a few |
 | A70 | INS tests its destination only by reading it. With paging a write-protected page is found after the port has been read | To be closed in step 7b, together with paging in protected mode |
 | A71 | PUSH of a segment register with 32 bits writes a doubleword with 0 above the selector | As the 386 manual says; later processors differ, Unicorn does this |
 | A72 | CMPXCHG and CMPXCHG8B always write memory, the old value if the comparison fails | Documented for the locked bus cycle; also done without LOCK |
-| A73 | Flags that the architecture leaves undefined: division leaves all as they were; BSF and BSR change only Z; SHLD and SHRD behave as SHL and SHR | Not stated |
+| A73 | Flags that the architecture leaves undefined: division leaves all as they were; BSF and BSR change only Z; SHLD and SHRD behave as SHL and SHR, but O of SHRD is the exclusive or of the two highest bits of the result, as for ROR. Decimal instructions: S, Z and P follow the result (AAA and AAS: AX as 16 bits) and O is 0; AAM clears C, A and O; AAD has the flags of its addition | Not stated |
+| A74 | Outside protected mode a write of a bit that CR0 or CR4 does not have is ignored | APM names #GP(0) for reserved bits and does not speak of real mode. Decided with protected mode in step 7b |
+| A75 | SGDT and SIDT store all 32 bits of the base also with 16-bit operands | The manuals say the high byte is undefined or 0; the 386 and its successors store it |
 
 A11 and A26 are the only ones that can change a computed result.
 

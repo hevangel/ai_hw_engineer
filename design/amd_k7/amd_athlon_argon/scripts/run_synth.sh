@@ -20,8 +20,8 @@ synth() {
 }
 export -f synth
 export YOSYS
-printf '%s\n' k7_decode k7_predecode k7_scan k7_align1 k7_align2 k7_edec k7_mectl k7_int k7_idec k7_ffile \
+printf '%s\n' k7_core k7_useq k7_urom k7_sreg k7_idiv k7_decode k7_predecode k7_scan k7_align1 k7_align2 k7_edec k7_mectl k7_int k7_idec k7_ffile \
     k7_icu k7_isched k7_ieu k7_agu k7_imul k7_l1 k7_dcache k7_ls1 k7_lru k7_walk k7_miss k7_tlb \
     k7_mtrr k7_wcb k7_unc k7_ecc k7_l2ram k7_l2 \
     k7_secc k7_fwdrx k7_conn k7_brx k7_btx k7_bprb k7_biu | grep -E "${PART:-.}" | xargs -P "$JOBS" -I{} \
-    bash -c 'synth {} "$(case {} in k7_decode|k7_int|k7_imul|k7_icu|k7_miss|k7_tlb|k7_dcache|k7_l1|k7_l2|k7_wcb) ;; *) echo "synth; abc -g simple;" ;; esac)" "$(case {} in k7_l1) echo "-D F_SMALL" ;; k7_l2) echo "-D L2_SMALL" ;; esac)"'
+    bash -c 'synth {} "$(case {} in k7_core|k7_decode|k7_int|k7_imul|k7_icu|k7_miss|k7_tlb|k7_dcache|k7_l1|k7_l2|k7_wcb) ;; *) echo "synth; abc -g simple;" ;; esac)" "$(case {} in k7_l1) echo "-D F_SMALL" ;; k7_l2) echo "-D L2_SMALL" ;; esac)"'

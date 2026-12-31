@@ -121,6 +121,9 @@ module tb_core
         // the rest of what the proofs assume
         bad = (kill.v && !kill.all && 5'(age(kill.tag, head) >> 2) >= u_core.u_int.u_icu.count) || (u_core.u_int.disp && u_core.u_int.restore) ||
               (ldr[0].v && ldr[1].v && ldr[0].tag == ldr[1].tag);
+        // One result on each bus
+        bad = bad || (u_core.u_int.div_done && (|u_core.u_int.ends[1:0] || u_core.u_int.mul_lo_v || u_core.u_int.mul_hi_v)) ||
+              (u_core.u_int.ends[0] && u_core.u_int.mul_lo_v) || (u_core.u_int.ends[1] && u_core.u_int.mul_hi_v);
         for (int i = 0; i < 8; i++) begin
             for (int j = 0; j < i; j++)
                 bad = bad || (u_core.u_int.res[i].v && u_core.u_int.res[j].v && u_core.u_int.res[i].tag == u_core.u_int.res[j].tag && u_core.u_int.res[i].own == u_core.u_int.res[j].own);

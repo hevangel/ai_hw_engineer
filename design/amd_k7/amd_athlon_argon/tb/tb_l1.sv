@@ -111,7 +111,7 @@ module tb_l1
     `MI    logic [29:0]       sp_line,
     output logic              sp_done, sp_hit, sp_data,
     output logic [SEEN-1:0]   seen,
-    output logic [10:0]       bad                   // rules of the specification that are broken
+    output logic [11:0]       bad                   // rules of the specification that are broken
 `ifdef BUS
     , input  logic            sysclk, connect, clkfwdrst, wake,
     output logic              procrdy, saddoutclk_n, sdata_oe,
@@ -385,6 +385,8 @@ module tb_l1
         seen[58] = u_mem.u_l1.u_miss.wb_close;                              // a line is needed that an open buffer has a part of
         seen[59] = `FE.job == 2'd1 && `FE.j_ok && `FE.last_q && `FE.m[`FE.jk].nc && `FE.p_mid;      // an instruction goes on behind such a line
         bad = '0;
+        bad[11] = (u_core.u_int.div_done && (|u_core.u_int.ends[1:0] || u_core.u_int.mul_lo_v || u_core.u_int.mul_hi_v)) ||
+                  (u_core.u_int.ends[0] && u_core.u_int.mul_lo_v) || (u_core.u_int.ends[1] && u_core.u_int.mul_hi_v);    // one result on each bus
 `ifdef BUS
         // What the proof of the bus unit assumes: a line is on one way only
         for (int i = 0; i < 8; i++) if (u_biu.maf[i].v && u_biu.maf[i].cmd[4]) begin

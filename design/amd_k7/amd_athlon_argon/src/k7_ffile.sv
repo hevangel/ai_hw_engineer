@@ -108,6 +108,8 @@ module k7_ffile
         assume (!(disp && restore));
         for (int k = 0; k < 3; k++) assume (group_mask(groups(fw[k])) == fw[k]);
     end
+    logic [31:0] f_zero;                        // the register after the reset
+    assign f_zero = 32'(init >> {rd[0][0] < 5'(REGS) ? rd[0][0] : 5'd0, 5'd0});
     always_ff @(posedge clk) begin
         g_wait <= n_wait; g_val <= n_val; g_waitf <= n_waitf; g_flag <= n_flag;
         for (int k = 0; k < 3; k++) begin
@@ -120,7 +122,8 @@ module k7_ffile
         if (!rst_n) begin
             f_i <= rd[1][0];
             f_r <= rd[0][0] < 5'(REGS) ? rd[0][0] : '0; f_b <= rd[0][1][2:0] < 3'd6 ? rd[0][1][2:0] : '0;
-            {g_wait, g_waitf, g_val, g_flag, g_arch, g_archf} <= '0;
+            {g_wait, g_waitf, g_flag, g_archf} <= '0;
+            g_val <= f_zero[rd[1][0]]; g_arch <= f_zero[rd[1][0]];
         end
     end
     always_comb if (past) begin

@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 WORK = os.path.join(HERE, "work", os.path.basename(sys.argv[0])[:-3])
 # File, old text, new text, the parts that may find it ("scan": the proof)
+COUNT = "700"                                   # programs
 ALL = "map stream rate integer x87 table rules"
 FAULTS = [
     ("k7_pkg", "package k7_pkg;", "package k7_pkg;", ALL),      # unchanged: everything has to pass
@@ -39,7 +40,7 @@ FAULTS = [
     ("k7_pkg", "8'h8d: return r ? UD : d32 ? DIR : VEC;", "8'h8d: return r ? UD : DIR;", "table"),
     ("k7_pkg", "return x == 3'd5 || (r && x != 3'd4 && x != 3'd6) ? UD : VEC;", "return x == 3'd5 ? UD : VEC;", "map"),
     ("k7_mectl", "in.b[i][7:1] == 7'h79", "in.b[i] == 8'hf3", "table"),
-    ("k7_decode", "if (ed[0].v && about.redo) dead <= 1'b1;", "", "stream"),
+    ("k7_decode", "if (!u_active && ed[0].v && about.redo) dead <= 1'b1;", "", "stream"),
 ]
 
 
@@ -47,14 +48,14 @@ def attempt(i):
     file, old, new, part = FAULTS[i]
     where = os.path.join(WORK, str(i))
     shutil.rmtree(where, ignore_errors=True)
-    for d in ("src", "tb", "scripts"):
+    for d in ("src", "tb", "scripts", "ucode"):
         shutil.copytree(os.path.join(HERE, d), os.path.join(where, d))
     path = os.path.join(where, "src", file + ".sv")
     text = open(path).read()
     if text.count(old) != 1:
         return i, "text found %d times" % text.count(old)
     open(path, "w").write(text.replace(old, new))
-    env = dict(os.environ, JOBS="1" if i else "4", COUNT="700", PART=part)
+    env = dict(os.environ, JOBS="1" if i else "4", COUNT=COUNT, PART=part)
     if part.startswith("prove "):                               # these parts of run_formal.sh
         env.update(PART=part[6:], LIMIT="600")
         script = "scripts/run_formal.sh"
@@ -68,7 +69,7 @@ def attempt(i):
     if i == 0 and r.returncode:
         return i, "\n".join(out[-5:])
     found = r.returncode != 0 and any("AssertionError" in l or "proof did fail" in l for l in out)
-    reason = next((l for l in out if "AssertionError" in l), out[-1] if out else "")
+    reason = next((l for l in out if l.startswith("AssertionError")), out[-1] if out else "")
     return i, ("found: " if found else "NOT FOUND: ") + reason[:110]
 
 
@@ -81,7 +82,7 @@ def main():
         if not result.startswith("NOT"):
             sys.exit(2)
         chosen = [i for i in chosen if i]
-    with ThreadPoolExecutor(4) as pool:
+    with ThreadPoolExecutor(int(os.environ.get("JOBS", 4))) as pool:
         for i, result in pool.map(attempt, chosen):
             print("%2d %-12s %-8s %s" % (i, FAULTS[i][0], FAULTS[i][3], result), flush=True)
             bad += not result.startswith("found")

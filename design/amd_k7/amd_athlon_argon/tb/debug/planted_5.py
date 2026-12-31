@@ -40,8 +40,8 @@ planted_2.FAULTS = [
     # L2
     ("k7_l2", "lru[set_of(jl)] <= !hw;", "", "sizes"),
     ("k7_l2", "old = !ev[0] ? 1'b0 : !ev[1] ? 1'b1 : el;", "old = el;", "sizes"),
-    ("k7_l2", "if (hit && jinv) val[hw][set_of(jl)] <= 1'b0;", "", "flat"),
-    ("k7_l2", "ask(1'b1, {e[old].tag, set_of(jl)});", "told_ <= 1'b1;", "small"),
+    ("k7_l2", "if (hit) val[hw][set_of(jl)] <= 1'b0;", "", "flat"),
+    ("k7_l2", "if (on && ev[old]) begin st <= OUT_PROBE; ask(1'b1, L_S, 1'b0, {e[old].tag, set_of(jl)}); end", "", "small"),
     ("k7_l2", "J_MERGE: if (hit) st <= MG_READ;", "J_MERGE: if (1'b0) st <= MG_READ;", "types"),
     ("k7_ecc", "in[i] ^ (s == H[i])", "in[i]", "check"),
 ]

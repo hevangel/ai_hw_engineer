@@ -790,6 +790,17 @@ def programs(rng, part, count):
 SEEN = {}
 
 
+# What each part has to have run, from 150 programs on: without it "PASS" would say nothing about these instructions
+REQUIRED = {
+    "vector": """aaa aad aam aas bound bsf bsr bt btc btr bts call cld cmpsb cmpsd cmpsw cmpxchg cmpxchg8b daa das div enter idiv imul int
+        int3 into iret iretd jcxz jecxz lahf lcall lds leave les lfs lgs ljmp lodsb lodsd lodsw loop loope loopne lss movsb movsd movsw mul
+        popal popaw pushaw pushf pushfd rcl rcr ret retf sahf scasb scasd scasw sgdt shld shrd std sti stosb stosd stosw ud2 xadd xchg xlatb""",
+    "strings": """rep_movsb rep_movsd rep_movsw rep_stosb rep_stosd rep_stosw rep_lodsb rep_lodsd rep_lodsw repe_cmpsb repe_cmpsd repe_cmpsw
+        repne_cmpsb repne_cmpsd repne_cmpsw repe_scasb repe_scasd repe_scasw repne_scasb repne_scasd repne_scasw""",
+    "ports": "in out insb insw insd outsb outsw outsd rep_insb rep_insw rep_insd rep_outsb rep_outsw rep_outsd",
+}
+
+
 def part_(rng, count, name):
     found = list(programs(rng, name, count))
     instructions = traps = parts = clocks = 0
@@ -806,6 +817,8 @@ def part_(rng, count, name):
         for n, _, t in o.names:
             if n < a:
                 used[t.split()[0] if t.split()[0] not in ("rep", "repne", "repe", "lock") else " ".join(t.split()[:2])] = 1
+    missing = set([x.replace("_", " ") for x in REQUIRED.get(name, "").split()]) - set(used)
+    assert count < 150 or not missing, "never run: %s" % sorted(missing)
     print("PASS: %s, %d programs, %d instructions, %d kinds, %d exceptions, %d parts of strings, %.2f clocks per instruction" % (
         name, count, instructions, len(used), traps, parts, clocks / instructions))
     return used
@@ -887,6 +900,10 @@ def scenarios():
     yield "REP INSW over the end", directed(b"\xba\x34\x12\xbf\xfb\xff\xb9\x05\x00\xf3\x6d", ds=DATA), [(13, R + 9)], 13
     yield "REP MOVSD over the end", directed(b"\xbe\x00\x10\xbf\xe5\xff\xb9\x20\x00\x66\xf3\xa5"), [(13, R + 9)], 13
     yield "REP MOVSW onto itself", directed(b"\xbe\x00\x10\xbf\x02\x10\xb9\x20\x00\xf3\xa5\xa1\x40\x10\x3b\x06\x00\x10\x74\x02\x0f\x0b"), [], 0xAAAA
+    far = [(D + 0x1000, bytes(0x2A5) + b"\x5a")]              # counts that need more than 8 and more than 16 bits
+    yield "REPNE SCASB of 678 bytes", directed(b"\xb0\x5a\xbf\x00\x10\xb9\x00\x04\xf2\xae\x81\xff\xa6\x12\x75\x06\x81\xf9\x5a\x01\x74\x02\x0f\x0b", memory=far), [], 0xAAAA
+    yield "REPNE SCASB with ECX 20000h", directed(b"\xb0\x5a\x66\xbf\x00\x10\x00\x00\x66\xb9\x00\x00\x02\x00\x67\xf2\xae\x81\xff\xa6\x12\x75\x09"
+        b"\x66\x81\xf9\x5a\xfd\x01\x00\x74\x02\x0f\x0b", memory=far), [], 0xAAAA
     yield "REP with CX 0 and a bad address", directed(b"\xbf\xff\xff\x31\xc9\xf3\xab"), [], 0xAAAA
     yield "code changed by STOS", directed(b"\x06\x0e\x07\xb8\x0f\x0b\xbf\x12\x05\xfc\xab\x07\x90\x90\x90\x90"), [(6, 0x12)], 6
     yield "code changed by REP MOVSB", directed(b"\x0e\x07\xbe\x00\x10\xbf\x14\x05\xb9\x02\x00\xf3\xa4\x90\x90\x90\x90\x90", memory=[(D + 0x1000, b"\x0f\x0b")]), [(6, 0x14)], 6
