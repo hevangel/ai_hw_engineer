@@ -91,6 +91,15 @@ from a legal state.
   credit. A completed writeback and a read may free credits together.
 - A pending request keeps its ID, address and ownership bit until grant.
   A stalled data beat keeps its position, payload and intervention flag.
+- An accepted writeback keeps its victim address and all 256 data bits
+  until the fourth beat is accepted. Each beat matches the corresponding
+  word of the line. The bus excludes new writebacks, snoops and reads of
+  the victim for that interval.
+- An occupied writeback slot has one to seven steps left. An older
+  pending read address costs at most one step. Selecting the writeback
+  and granting its address take two more, then four beats drain the line.
+  Each clock decrements the count unless the required address grant or
+  data acceptance is withheld. Reset cancels the obligation.
 - Deferral preserves the miss slot until its response. A hard error
   retains the physical address and ownership request. A deferred error
   goes through credit reacquisition before new data can be accepted.
@@ -98,5 +107,6 @@ from a legal state.
 The transition check requires a valid L2 request ID when a read is
 presented, and only permits snoop replies to outstanding probes. It
 allows arbitrary grants, delays and read response codes. It proves
-safety across one edge. It does not bound response time or prove that
-an external arbiter eventually grants ownership.
+these invariants across one edge. The writeback bound follows by repeated
+application of the step check. It excludes time waiting for external
+handshakes, time before acceptance and the latency of unrelated reads.

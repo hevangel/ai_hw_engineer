@@ -946,3 +946,25 @@ Each cell gives **clocks waiting for the grant + clocks holding it**.
 All 24 fixtures passed in each of the four configurations, for 96
 package runs. These tests use an external agent that honors the grant.
 They do not exercise concurrent writeback pressure from a third agent.
+
+### Writeback progress and deferred data
+
+At IOQ depths one and four, the standalone bus bench returned a deferred
+instruction fill while each of the four victim beats was stalled in turn.
+A competing read of the victim's fourth word and an invalidating snoop
+remained blocked through the last beat. Both were accepted on the next
+clock. The bench then checked the modified intervention and the read reply.
+
+The [bus proof](../plans/formal_plan.md#split-transaction-bus) passed at
+both depths. It checks the victim address, all 256 bits, the order and
+content of each beat and exclusion of reads to the victim. The step
+count decreases on every clock after acceptance except while waiting
+for address grant or data acceptance. At most seven such advancing
+clocks are needed in the absence of reset. This bound concerns only the
+bus writeback slot.
+
+Six independent changes to temporary copies of the bus at IOQ 4 each
+produced a SAT counterexample. They skipped writeback selection on a
+response, flipped the victim address low bit, flipped payload bit 211,
+released on beat two instead of three, removed the victim read interlock
+and overwrote the last word with returning read data.

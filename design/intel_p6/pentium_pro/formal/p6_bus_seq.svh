@@ -10,6 +10,22 @@ logic [35:3] saved_pa [5];
 logic [4:0] saved_own;
 logic [1:0] old_beat;
 logic [63:0] old_data;
+logic expect_wb, expect_send;
+logic [35:5] expected_victim;
+logic [255:0] expected_line;
+logic [1:0] expected_beat;
+logic [2:0] wb_steps, steps_left;
+logic had_wb;
+
+// From acceptance, drain one older address if necessary, select and
+// grant the writeback address, then deliver the four beats. Count only
+// clocks on which the required external handshake can advance.
+always_comb begin
+    if (!wb) wb_steps = 0;
+    else if (sending) wb_steps = 3'd4 - 3'(beat);
+    else if (!pending) wb_steps = 6;
+    else wb_steps = write_line ? 5 : 7;
+end
 
 always_comb begin
     legal = credits <= 3'(IOQ) && !(probing && (wb || sending));
@@ -28,6 +44,14 @@ always_ff @(posedge clk) begin
     defer_line = rsp && response == 2 && rid < 5 && phase[rid] == SENT && count[rid] == 0;
     finish_read = brs_v && phase[rid] == SENT && count[rid] == 3;
     finish_write = data_v && data_ready && wb && beat == 3;
+    // Save all four words so a returning read cannot corrupt a later beat.
+    had_wb <= wb;
+    steps_left <= wb_steps - 3'(sending ? data_ready : (!pending || grant));
+    expect_wb <= (bwb_v && bwb_ready) || (wb && !finish_write);
+    expected_victim <= wb ? victim : bwb_pa;
+    expected_line <= wb ? line : bwb_d;
+    expect_send <= (req && grant && write_line) || (wb && data_v && !finish_write);
+    expected_beat <= data_v ? beat + 2'(data_ready) : 0;
     expected_credits <= credits + 3'(reserve) - 3'(defer_line || finish_read) - 3'(finish_write);
     was_reset <= !rst_n;
     check_step <= rst_n && legal && (!brq_v || brq_id < 5) && (!bsr_v || probing);
@@ -54,10 +78,25 @@ always_comb begin
         assert (!(brs_v && bus_error));
         if (brs_v) assert (rid < 5 && response == 0);
         if (wb || probing || sending) assert (!snoop_ready);
+        if (wb) begin
+            assert (!bwb_ready && !bsn_v);
+            if (victim == brq_pa[35:5]) assert (!brq_ready);
+            if (req && write_line) assert (pa == {victim, 2'b00} && own);
+        end
         if (retry != 7 || credits == 3'(IOQ)) assert (!bwb_ready && !brq_ready);
     end
     if (check_step) begin
         assert (legal && credits == expected_credits);
+        assert (wb == expect_wb);
+        if (had_wb) assert (wb_steps == steps_left);
+        if (expect_wb) begin
+            assert (victim == expected_victim && line == expected_line);
+            assert (data_v == expect_send && !intervention);
+            if (expect_send) begin
+                assert (beat == expected_beat);
+                assert (data_out == expected_line[64*expected_beat +: 64]);
+            end
+        end
         if (held_req) assert (req && id == old_id && pa == old_pa && own == old_own);
         if (held_data) assert (data_v && beat == old_beat && data_out == old_data &&
                                intervention == old_intervention);

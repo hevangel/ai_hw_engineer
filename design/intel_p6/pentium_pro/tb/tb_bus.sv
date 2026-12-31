@@ -83,20 +83,36 @@ module tb_bus #(parameter int IOQ = 4);
         for (int i = 1; i < IOQ; i++) reply(3'(i+1), 0);
         enqueue(4); issue(4); reply(4, 3); issue(4); reply(4, 0);
         enqueue(0); issue(0); reply(0, 3); issue(0); reply(0, 0);
-        bwb_pa = 31'h4567; bwb_d = {64'd4,64'd3,64'd2,64'd1};
-        bwb_v = 1; #1; if (!bwb_ready) $fatal;
-        tick(); bwb_v = 0; tick();
-        if (!req || !write_line || pa[35:5] != bwb_pa) $fatal;
-        snoop = 1; snoop_pa = bwb_pa; invalidate = 1; bsn_ready = 1;
-        grant = 1; tick(); grant = 0;
-        if (snoop_ready || bsn_v) $fatal;
-        drain(0, bwb_d);
-        if (!snoop_ready || !bsn_v || !bsn_inv || bsn_pa != snoop_pa) $fatal;
-        tick(); snoop = 0; tick();
-        bsr_d = {64'd9,64'd8,64'd7,64'd6}; bsr_v = 1; bsr_hit = 1; bsr_hitm = 1;
-        #1; if (!snoop_done || !hit || !hitm) $fatal;
-        tick(); bsr_v = 0;
-        drain(1, bsr_d);
+        // Return a deferred fill on each possible stalled writeback beat.
+        // A competing read targets word three of the victim. Even with
+        // spare credits, both the read and the snoop must wait.
+        for (int stall_at = 0; stall_at < 4; stall_at++) begin
+            enqueue(4); issue(4); reply(4, 2);
+            bwb_pa = 31'h48; bwb_d = {64'd4,64'd3,64'd2,64'd1};
+            bwb_v = 1; #1; if (!bwb_ready) $fatal;
+            tick(); bwb_v = 0; tick();
+            if (!req || !write_line || pa != {bwb_pa, 2'b00}) $fatal;
+            snoop = 1; snoop_pa = bwb_pa; invalidate = 1; bsn_ready = 1;
+            grant = 1; tick(); grant = 0;
+            if (snoop_ready || bsn_v) $fatal;
+            brq_id = 0; brq_pa = {bwb_pa, 2'b11}; brq_own = 0; brq_v = 1;
+            for (int i = 0; i < 4; i++) begin
+                if (i == stall_at) reply(4, 0);
+                data_ready = 1; #1;
+                if (brq_ready || snoop_ready || bsn_v || !data_v || beat != i[1:0] ||
+                    data_out != bwb_d[i*64 +: 64] || intervention || wb_idle)
+                    $fatal(1, "victim released before beat %d", i);
+                tick(); data_ready = 0;
+            end
+            if (!wb_idle || !brq_ready || data_v) $fatal(1, "victim held after writeback");
+            if (!snoop_ready || !bsn_v || !bsn_inv || bsn_pa != snoop_pa) $fatal;
+            tick(); snoop = 0; brq_v = 0; tick();
+            bsr_d = {64'd9,64'd8,64'd7,64'd6}; bsr_v = 1; bsr_hit = 1; bsr_hitm = 1;
+            #1; if (!snoop_done || !hit || !hitm) $fatal;
+            tick(); bsr_v = 0;
+            drain(1, bsr_d);
+            issue(0); reply(0, 0);
+        end
         $display("PASS: bus IOQ=%0d retry, defer, hard errors, reordered data, writeback and HITM", IOQ);
         $finish;
     end
