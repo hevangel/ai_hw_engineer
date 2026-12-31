@@ -22,7 +22,8 @@ module k7_decode
     input  logic [31:0] xc_eip,
     input  logic       slow, seq_v, seq_yes,
     input  logic [31:0] seq_d,
-    output logic       shutdown
+    input  logic [3:0] xc_code,             // of a page fault
+    output logic       exact, shutdown, halted
 );
     logic       go;                         // the line may leave EDEC
     logic       move;                       // the stages before it move
@@ -81,7 +82,7 @@ module k7_decode
     assign move = go && (!u_active || (u_last && vec));
     k7_useq u_seq (.clk, .rst_n, .flush, .mode, .load(move && !flush), .entry(a2_entry), .ed_v(vec), .op(mop[0]), .about, .d32(ed[0].d32),
                    .xc_v, .xc, .xc_eip, .slow, .seq_v, .seq_yes, .seq_d, .go, .active(u_active), .last(u_last), .out_v(u_v), .line(u_line),
-                   .info(u_info), .after(u_after), .shutdown);
+                   .info(u_info), .after(u_after), .xc_code, .exact, .shutdown, .halted);
     always_ff @(posedge clk) begin
         if (!rst_n || flush) begin
             for (int i = 0; i < 3; i++) begin a2[i].v <= 1'b0; ed[i].v <= 1'b0; end

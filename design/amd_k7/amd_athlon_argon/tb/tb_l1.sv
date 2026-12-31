@@ -24,7 +24,7 @@ module tb_l1
     input  logic              tell,                 // print each clock's events
     input  logic              stop,                 // no new instructions
     input  int                clock,
-    input  logic              d32, deliver,         // deliver: the processor itself starts handlers
+    input  logic              d32, deliver,         // deliver: the processor itself starts handlers, and its registers say what the modes are
     input  logic [31:0]       limit,
     input  logic [5:0][15:0]  sels,
     input  logic [5:0]        modes,                // pg, wp, pse, pae, pge, user
@@ -42,8 +42,14 @@ module tb_l1
     output logic              redo,
     output logic [31:0]       redo_eip,
     output logic              exc_v,
-    output logic [3:0]        exc,
-    output logic              shutdown,
+    output logic [4:0]        exc,
+    output logic [1:0]        exc_by,               // 1: found by the AGU, 2: a comparison with a limit in the microcode
+    output logic [31:0]       exc_what,             // what was compared
+    output logic              shutdown, halted,
+    output logic [2:0]        end_v,                // these instructions have retired
+    output logic [2:0][31:0]  end_eip,
+    output logic              end_vec,              // microcode
+    output logic              began,                // a handler begins
     output logic              cr3_w, inv_w,         // MOV CR3 and INVLPG take effect; `temp` has the operand
     output logic [31:0]       exc_cr2, trap_eip,
     output logic [3:0]        exc_code,
@@ -160,13 +166,16 @@ module tb_l1
     tag_t        old;
     logic [4:0]  ret_line;
     logic [REGS-1:0][31:0] file;
-    assign mode = '{pg: modes[5], wp: modes[4], pse: modes[3], pae: modes[2], pge: modes[1], user: modes[0], cr3: sreg.cr3[31:5], pdpte: pdpte,
+    logic        exact, pd_v;
+    logic [31:3] pd_a;
+    pdpt_t       pd;
+    assign mode = deliver ? paging(sreg) : '{pg: modes[5], wp: modes[4], pse: modes[3], pae: modes[2], pge: modes[1], user: modes[0], cr3: sreg.cr3[31:5], pdpte: pdpte,
                     pdpte_v: pdpte_v, cr3_t: sreg.cr3[4:3], pdpte_t: pdpte_t};
     always_comb begin
         init = sreg_reset(); init_r = regs_reset();
         init.base = seg_base; init.limit = {8{limit}}; init.cr0 = 32'h10; init.cr3 = cr3;
         init.attr[1][14] = d32; init.attr[2][14] = d32;
-        for (int i = 0; i < 6; i++) init_r[16 + i] = 32'(sels[i]);
+        for (int i = 0; i < 6; i++) init.sel[i] = sels[i];
     end
     assign {exc, exc_cr2, exc_code} = {exc_, pf};
     part_t ur, pw;
@@ -242,8 +251,9 @@ module tb_l1
     assign cr3_w = tlb_flush;
     assign inv_w = tlb_inv;
     assign part  = ret_end && instructions == '0 && !u_core.u_int.u_icu.hw.start;
+    assign began = ret_end && u_core.u_int.u_icu.hw.start;
     always_comb begin
-        for (int i = 0; i < 6; i++) arch_s[i] = file[16 + i][15:0];
+        for (int i = 0; i < 6; i++) arch_s[i] = sreg.sel[i];
         arch_ef = file[R_EF]; arch_df = file[R_DF];
     end
 
@@ -258,7 +268,7 @@ module tb_l1
 `endif
     k7_mem u_mem (.clk, .rst_n, .mode, .d32(cmode.d32), .cs_base(sreg.base[1]), .cs_limit(sreg.limit[1]), .tlb_flush, .tlb_flush_all(tlb_flush_all || (!calm && (clock & EMPTY) == 77)), .tlb_inv, .tlb_lin, .go, .go_eip,
         .flush, .win_v, .win, .win_ready(win_ready && !stop), .bp_eip, .bp_taken, .bp_last, .bp_target, .redo, .redo_eip,
-        .redo_cl, .redirect, .redirect_eip, .kill_cl, .ret_cl, .trap, .ret(ret_end), .trap_exc, .trap_eip, .exc_v,
+        .redo_cl, .redirect, .redirect_eip, .kill_cl, .ret_cl, .trap, .ret(ret_end), .trap_exc, .trap_eip, .exact, .pd_v, .pd_a, .pd, .exc_v,
         .exc(exc_), .exc_pf(pf), .ls_free, .lsd, .lsa, .lss, .lsf, .ldr, .ldq, .ld_miss, .ld_exc, .st_v, .st_sync, .st_tag, .re_v, .re_tag,
         .st_exc, .kill, .safe, .old_v, .old, .ls_empty, .cd, .ty_we, .ty_a, .ty_d, .ty_q(), .ty_known(), .ty_bad, .wc_close(wc_close || drain), .wc_empty,
         .l2_on, .l2_ratio, .l2_one, .l2_two, .ram_tick, .ram_ce, .ram_we, .ram_a, .ram_d, .ram_q, .ur_v, .ur, .ur_ready, .ua_v, .ua_d,
@@ -268,7 +278,7 @@ module tb_l1
     k7_core u_core (.clk, .rst_n, .init, .init_r, .flush, .win_v(win_v && !stop), .win, .win_ready, .redo, .redo_eip, .redo_cl, .redirect,
         .redirect_eip, .kill_cl, .ret_cl, .trap, .ret_end, .trap_exc, .trap_eip, .exc_v(exc_v && deliver), .exc(exc_), .exc_pf(pf), .ls_free, .lsd,
         .lsa, .lss, .ldr, .ld_miss, .ld_exc, .st_v, .st_sync, .st_tag, .st_exc, .re_v, .re_tag, .kill, .safe, .old_v, .old,
-        .ls_quiet(ls_empty && wc_empty), .drain, .mode(cmode), .sreg, .tlb_flush, .tlb_flush_all, .tlb_inv, .tlb_lin, .shutdown, .v, .ready, .line, .info,
+        .ls_quiet(ls_empty && wc_empty), .drain, .mode(cmode), .sreg, .tlb_flush, .tlb_flush_all, .tlb_inv, .tlb_lin, .exact, .pd_v, .pd_a, .pd, .shutdown, .halted, .v, .ready, .line, .info,
         .ret_v, .ret, .ret_st, .ret_n(instructions), .ret_eip, .ret_line, .arch(file), .arch_f);
 
     lsf_t             lsf;
@@ -277,6 +287,32 @@ module tb_l1
         .hold(clock[1:0] == 2'd3), .lsf);
 
     assign quiet = u_core.u_int.u_icu.count == '0 && ls_empty && !v;
+
+    // Who has found the exception, and which instructions are complete
+    logic [31:0][1:0]  by;
+    logic [31:0][31:0] what;
+    logic [31:0]       first;                   // of the instruction that is not complete: a task switch goes on with the new EIP
+    logic              inside_;
+    always_ff @(posedge clk) begin
+        if (ret != '0) begin inside_ <= !ret_end; if (!inside_) first <= u_core.u_int.u_icu.hw.eip[0]; end
+        if (!rst_n || trap) inside_ <= 1'b0;
+    end
+    always_ff @(posedge clk) begin
+        if (u_core.u_int.disp) by[u_core.u_int.line] <= '0;
+        for (int p = 0; p < 3; p++) begin
+            if (u_core.u_int.flt[3 + p].v) by[u_core.u_int.flt[3 + p].tag.line] <= 2'd1;
+            if (u_core.u_int.flt[p].v && u_core.u_int.x_q[p].op == I_TRPS && u_core.u_int.x_q[p].cc == 4'd2) begin
+                by[u_core.u_int.flt[p].tag.line] <= 2'd2; what[u_core.u_int.flt[p].tag.line] <= u_core.u_int.x_q[p].b;
+            end
+        end
+    end
+    always_comb begin
+        exc_by = by[ret_line]; exc_what = what[ret_line];
+        end_vec = u_core.u_int.u_icu.hw.atom;
+        end_v   = end_vec ? {2'b00, instructions != '0} : ret;
+        end_eip = u_core.u_int.u_icu.hw.eip;
+        if (inside_) end_eip[0] = first;
+    end
 
     // Writes. w_kind: 0: to the cache alone, 1: WT, 2: WC, 3: UC, CD, WP
     always_comb
@@ -300,7 +336,7 @@ module tb_l1
     always_comb for (int i = 0; i < 8; i++) begin
         pline_t l;
         l = i > 5 ? `MU.im_line[i[0]] : `MU.m[i[2:0]].line;
-        could[i] = (i > 5 ? `MU.im_v[i[0]] && `MU.is[i[0]] == `MU.G_ASK : `MU.m[i[2:0]].v && `MU.m[i[2:0]].s == `MU.M_ASK) && !`MU.waits(l) && !`MU.held(l);
+        could[i] = (i > 5 ? `MU.im_v[i[0]] && `MU.is[i[0]] == `MU.IM_ASK : `MU.m[i[2:0]].v && `MU.m[i[2:0]].s == `MU.M_ASK) && !`MU.waits(l) && !`MU.held(l);
     end
     always_ff @(posedge clk) for (int i = 0; i < 8; i++)
         if (!rst_n || !could[i] || (`MU.mr_v && `MU.mr_ready && `MU.mr_id == 4'(i))) passed[i] <= '0;

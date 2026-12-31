@@ -682,8 +682,9 @@ def codes():
     """exc_t to vector."""
     import pathlib
     text = (pathlib.Path(__file__).resolve().parent.parent / "src/k7_pkg.sv").read_text()
-    names = re.findall(r"X_\w+", re.sub(r"//.*", "", re.search(r"typedef enum logic \[3:0\] \{([^}]*)\} exc_t", text).group(1)))
-    v = {"X_UD": 6, "X_NM": 7, "X_LONG": 13, "X_LIMIT": 13, "X_PAGE": 14, "X_DPAGE": 14, "X_GP": 13, "X_SS": 12, "X_DE": 0, "X_BR": 5}
+    names = re.findall(r"X_\w+", re.sub(r"//.*", "", re.search(r"typedef enum logic \[4:0\] \{([^}]*)\} exc_t", text).group(1)))
+    v = {"X_UD": 6, "X_NM": 7, "X_LONG": 13, "X_LIMIT": 13, "X_PAGE": 14, "X_DPAGE": 14, "X_GP": 13, "X_SS": 12, "X_DE": 0, "X_BR": 5, "X_AC": 17,
+         "X_GPS": 13, "X_SSS": 12, "X_NPS": 11, "X_TS": 10}
     return {i: v[n] for i, n in enumerate(names) if n in v}
 
 

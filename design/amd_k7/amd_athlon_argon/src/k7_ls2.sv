@@ -60,11 +60,11 @@ module k7_ls2
     // Translation again
     output logic               tm_v,
     output logic [31:0]        tm_lin,
-    output logic               tm_wr, tm_dirty, tm_pref,
+    output logic               tm_wr, tm_sup, tm_dirty, tm_pref,
     output tag_t               tm_tag,
     input  logic               td_done, td_fault,           // the answer, perhaps to an earlier request
     input  logic [31:0]        td_lin,
-    input  logic               td_wr,
+    input  logic               td_wr, td_sup,
     input  tag_t               td_tag,
     // To the ICU: stores and prefetches that are complete
     output logic [1:0]         st_v, st_fault, st_sync,
@@ -133,7 +133,7 @@ module k7_ls2
     endfunction
     function automatic try_t what(ent_t2 e);
         return '{tag: e.a.tag, own: e.a.own, d: e.a.d, msz: e.a.msz, lin: e.a.lin, load: e.a.ld && !e.loaded, st: e.a.st, pref: e.a.pref,
-                 pw: e.a.pw, senior: e.senior, pv: e.pv, page: e.page, mem: e.mem, nt: e.a.nt, io: e.a.io, bad: e.bad, half: e.half, sd: e.a.sd};
+                 pw: e.a.pw, wr: e.a.wr, sup: e.a.sup, senior: e.senior, pv: e.pv, page: e.page, mem: e.mem, nt: e.a.nt, io: e.a.io, bad: e.bad, half: e.half, sd: e.a.sd};
     endfunction
 
     // Uncached as a whole if one part is
@@ -280,7 +280,8 @@ module k7_ls2
                 tm_v = 1'b1; ti = at[i];
             end
         tm_lin   = lacks(q[ti].a, q[ti].part);
-        tm_wr    = q[ti].a.st;
+        tm_wr    = q[ti].a.wr;
+        tm_sup   = q[ti].a.sup;
         tm_pref  = q[ti].a.pref;
         tm_dirty = q[ti].a.st && old_v && old == q[ti].a.tag && (q[ti].pv || !split(q[ti].a));   // the other page may fault
         tm_tag   = q[ti].a.tag;
@@ -353,7 +354,7 @@ module k7_ls2
             if (q[i].w != W_TLB && awake[i]) q[i].w <= W_NONE;
             if (q[i].w == W_TLB && lacks(q[i].a, q[i].part) >> 12 == td_lin >> 12) begin
                 if (td_done) q[i].w <= W_NONE;
-                if (td_fault && q[i].a.tag == td_tag && q[i].a.st == td_wr && !q[i].senior) begin q[i].w <= W_NONE; q[i].bad <= 1'b1; end
+                if (td_fault && q[i].a.tag == td_tag && q[i].a.wr == td_wr && q[i].a.sup == td_sup && !q[i].senior) begin q[i].w <= W_NONE; q[i].bad <= 1'b1; end
             end
         end
         for (int p = 0; p < 2; p++) begin

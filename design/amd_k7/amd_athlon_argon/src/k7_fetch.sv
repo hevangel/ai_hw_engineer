@@ -30,6 +30,7 @@ module k7_fetch
     input  cl_t                kill_cl,
     input  logic               trap,
     input  exc_t               trap_exc,
+    input  logic               exact,           // a page fault is real at once (specification 8.11)
     input  logic [31:0]        trap_eip,
     input  logic               ret,             // a MacroOp retires (not only a trap)
     input  cl_t                ret_cl,
@@ -75,7 +76,7 @@ module k7_fetch
     logic        over;                          // `pc` is behind the limit
     assign over = pc > cs_limit;
     always_comb begin
-        again = trap && (trap_exc == X_SYNC || (trap_exc inside {X_PAGE, X_DPAGE} && !(confirm && !ret)));
+        again = trap && (trap_exc == X_SYNC || (trap_exc inside {X_PAGE, X_DPAGE} && !(confirm && !ret) && !exact));
         real_ = trap && !again;
         exc_v = real_; exc = trap_exc; exc_pf = trap_exc == X_PAGE ? pf : ls_pf;
         flush = trap || redirect || redo || go;
@@ -121,9 +122,9 @@ module k7_fetch
     logic [31:12] iq_lin;
     logic [3:0]   t_code;
     k7_tlb #(.P(1), .SMALL(16), .SETS(1)) u_tlb (.clk, .rst_n, .mode, .flush(tlb_flush), .flush_all(tlb_flush_all), .inv(tlb_inv),
-        .inv_lin(tlb_lin),   .v(st == RUN && !pick_v && !over), .lin(lin[31:12]), .wr(1'b0), .ok(t_ok), .clean(), .page, .mem,
-        .mq_v(iq_v), .mq_lin(iq_lin), .mq_wr(1'b0), .mq_dirty(1'b0), .done(t_done), .fault(t_fault), .code(t_code),
-        .wk_v(tw_v), .wk_lin(tw_lin), .wk_wr(), .wk_dirty(), .wk_done(tw_done), .wk_fault(tw_fault), .wk_code(tw_code), .wk_t(tw_t));
+        .inv_lin(tlb_lin),   .v(st == RUN && !pick_v && !over), .lin(lin[31:12]), .wr(1'b0), .sup(1'b0), .ok(t_ok), .clean(), .page, .mem,
+        .mq_v(iq_v), .mq_lin(iq_lin), .mq_wr(1'b0), .mq_sup(1'b0), .mq_dirty(1'b0), .done(t_done), .fault(t_fault), .code(t_code),
+        .wk_v(tw_v), .wk_lin(tw_lin), .wk_wr(), .wk_sup(), .wk_dirty(), .wk_done(tw_done), .wk_fault(tw_fault), .wk_code(tw_code), .wk_t(tw_t));
     assign ok = t_ok && !pick_v && !over;
 
     // ---- Lines in flight. ASSUMPTION A37 ----

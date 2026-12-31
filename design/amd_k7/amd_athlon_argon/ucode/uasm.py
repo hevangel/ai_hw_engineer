@@ -8,20 +8,21 @@ Operation:           name[.size][?cc][/flags] operands            the place in t
   size               o operand, v operand but not a byte, b w d, a address, s stack pointer; without: v
   ?cc                condition: a number, `rep` or `opc`
   /flags             groups that are written: c, z (S, Z, A, P), o
-  operands           destination, A, B, C (FORMS).   REG RM OPR SEGR SEGO SEGL AH CRN, AX to DI, T0 to T7, ES to GS, EF, DF; `_` for none
-                     #constant: IMM IMZ IMB LVL IMM2 NEXT VEC K PS MS LOG SRR SRO SRL SRM CRN DRN, or a number from -128 to 127,
-                     or the name of a special register
-                     [OP] [OP+PS]: the instruction's operand; [SEG:C+IDX*n+disp]a: SEG is ES to GS, DSO (DS or prefix), FLAT, IO;
-                     n is 1 2 4 8 or o; the size of the address follows: a s d
-  load               T, memory: the rest of the register is 0
+  operands           destination, A, B, C (FORMS).   REG RM OPR AH CRN, AX to DI, T0 to T12, ER, EF, DF; `_` for none
+                     #constant: IMM IMZ IMB LVL IMM2 NEXT VEC K PS MS LOG SRX+x SRM+x CRN DRN ERR EFM IOM, a number from -128 to
+                     127, one with the size of the operand as unit (-2v), the name of a special register, of a check or an exception, also +n
+                     [OP] [OP+PS]: the instruction's operand; [SEG:C+IDX*n+disp]a: SEG is ES to GS, DSO (DS or prefix), FLAT, STK, IO;
+                     n is 1 2 4 8 or o; the size of the address follows: a s k d
+  load, loadw        T, memory: the rest of the register is 0; loadw needs the right to write
   store              memory, register or constant
   lea                register, memory
   push               register or constant
   An operation with memory in place of A or B loads it first.   exc=NAME: raises an exception
 Sequence:            nothing: the next line     goto LABEL     end     if MODE LABEL (d32 a32 s32 pe byte slow three, ! for not)
+                     call LABEL     ret     move: the number is the EIP from now on
                      test LABEL: if the test is true      count LABEL: load the counter, there if it is 0     loop LABEL [else LABEL]: count and go back;
                      after the last time go on, or end
-                     flags: ser after drain done multi    dec=N    k=NUMBER
+                     flags: ser after drain done multi o16 o32 tss halt    dec=N    k=NUMBER
 `entry NAME [r|m|b]` begins an instruction: the entry point of k7_mectl.sv without or with memory operand (or prefix), or both.
 """
 import pathlib
@@ -42,10 +43,10 @@ def number(text):
     return int(m.group(2), {"h": 16, "d": 10, "b": 2}[m.group(1)]) if m else int(text)
 
 
-CONST = {n: v for n, v in re.findall(r"\b([RSU]_\w+)\s*=\s*(\d*'[hd]\w+)", PKG)}
+CONST = {n: v for n, v in re.findall(r"\b([RSUG]_\w+)\s*=\s*(\d*'[hd]\w+)", PKG)}
 CONST = {n: number(v) for n, v in CONST.items()}
 ENUMS = {n: enum(n) for n in ("iop_t", "exc_t", "usz_t", "ucon_t", "umem_t", "ucc_t", "useq_t", "umode_t")}
-WIDTH = {"iop_t": 7, "exc_t": 4, "usz_t": 3, "ucon_t": 5, "umem_t": 2, "ucc_t": 2, "useq_t": 3, "umode_t": 3, "ureg_t": 6}
+WIDTH = {"iop_t": 7, "exc_t": 5, "usz_t": 3, "ucon_t": 5, "umem_t": 2, "ucc_t": 2, "useq_t": 4, "umode_t": 5, "ureg_t": 6}
 
 
 def fields(name):
@@ -70,12 +71,12 @@ def pack(layout, values):
     return x
 
 
-SIZES = {"o": "Z_O", "v": "Z_V", "b": "Z_B", "w": "Z_W", "d": "Z_D", "a": "Z_A", "s": "Z_S"}
-SEGS = ["ES", "CS", "SS", "DS", "FS", "GS", "FLAT", "DSO"]
+SIZES = {"o": "Z_O", "v": "Z_V", "b": "Z_B", "w": "Z_W", "d": "Z_D", "a": "Z_A", "s": "Z_S", "k": "Z_K"}
+SEGS = ["ES", "CS", "SS", "DS", "FS", "GS", "FLAT", "STK", "DSO"]
 REGS = {n: i for i, n in enumerate("AX CX DX BX SP BP SI DI".split())}
-REGS |= {"T%d" % i: 8 + i for i in range(8)} | {n: 16 + i for i, n in enumerate(SEGS[:6])}
-REGS |= {"EF": CONST["R_EF"], "DF": CONST["R_DF"], "_": CONST["U_NONE"]}
-REGS |= {n: CONST["U_" + n] for n in "REG RM OPR SEGR SEGO SEGL AH CRN".split()}
+REGS |= {"T%d" % i: 8 + i for i in range(13)}
+REGS |= {"ER": CONST["R_ER"], "EF": CONST["R_EF"], "DF": CONST["R_DF"], "_": CONST["U_NONE"]}
+REGS |= {n: CONST["U_" + n] for n in "REG RM OPR AH CRN".split()}
 GROUPS = {"o": 4, "z": 2, "c": 1}
 # Flags that an operation reads
 READS = {"ADC": "c", "RCL": "oc", "RCR": "oc", "SBB": "c", "SETZ": "z", "BSF": "z", "BSR": "z", "RDF": "ozc", "DAA": "zc", "DAS": "zc", "AAA": "z", "AAS": "z", "JCX": "z",
@@ -83,8 +84,8 @@ READS = {"ADC": "c", "RCL": "oc", "RCR": "oc", "SBB": "c", "SETZ": "z", "BSF": "
 # Operands: destination, sources A, B, C, a constant beside B
 FORMS = {"": "NONE TSTF", "db": "MOV MOVZX MOVSX SIGN BSWAP RDF BTO DFS RSR", "ab": "CMP TEST BT TSTS TSTA", "a": "CTR", "b": "SETZ WRF JMPR JCCR JMPF",
          "i": "JMP TRPF", "ai": "JCX", "abi": "TRPS", "bi": "WSR", "da": "INC DEC NOT NEG DAA DAS AAA AAS", "dabi": "STEP RCL RCR", "d": "MULR",
-         "dabc": "SEL DIV IDIV MUL IMUL", "dabci": "SHLD SHRD"}
-ALIAS = {"LOAD": "MOV", "STORE": "MOV", "PUSH": "MOV", "NOP": "NONE", "RESUME": "JMPF"}
+         "dabc": "SEL DIV IDIV MUL IMUL", "dabci": "SHLD SHRD PROT"}
+ALIAS = {"LOAD": "MOV", "LOADW": "MOV", "STORE": "MOV", "PUSH": "MOV", "NOP": "NONE", "RESUME": "JMPF"}
 
 
 class Error(Exception):
@@ -98,7 +99,16 @@ def cc_reads(cc):
 def constant(text, u):
     if "C_" + text in ENUMS["ucon_t"]:
         return ENUMS["ucon_t"]["C_" + text]
-    v = CONST["S_" + text] if "S_" + text in CONST else ENUMS["exc_t"]["X_" + text] if "X_" + text in ENUMS["exc_t"] else int(text, 0)
+    if re.fullmatch(r"-?\d+v", text):
+        u["k8"] = int(text[:-1]) & 255
+        return ENUMS["ucon_t"]["C_KS"]
+    name, _, more = text.partition("+")
+    if name in ("SRX", "SRM", "EFM"):
+        constant(more, u)
+        return ENUMS["ucon_t"]["C_" + name]
+    v = CONST["S_" + name] if "S_" + name in CONST else CONST["G_" + name] if "G_" + name in CONST else \
+        ENUMS["exc_t"]["X_" + name] if "X_" + name in ENUMS["exc_t"] else int(name, 0)
+    v += int(more or 0)
     if not -128 <= v < 128 or u.get("k8", v & 255) != v & 255:
         raise Error("constant " + text)
     u["k8"] = v & 255
@@ -112,7 +122,7 @@ def memory(text, u):
         if m.group(1):
             u["kd"] = constant(m.group(1), u)
         return
-    m = re.fullmatch(r"\[(\w+):(\w+)(?:\+(\w+)\*([1248o]))?(?:([+-]\w+))?\]([asd])", text)
+    m = re.fullmatch(r"\[(\w+):(\w+)(?:\+(\w+)\*([1248o]))?(?:([+-]\w+))?\]([asdk])", text)
     if not m:
         raise Error("address " + text)
     seg, base, idx, scale, disp, asz = m.groups()
@@ -137,7 +147,7 @@ def operation(text):
     if m:
         u["exc"] = ENUMS["exc_t"]["X_" + m.group(1)]
         text = text[:m.start()] + text[m.end():]
-    m = re.fullmatch(r"(\w+)(?:\.([ovbwdas]))?(?:\?(\w+))?(?:/([ozc]+))?\s*(.*)", text)
+    m = re.fullmatch(r"(\w+)(?:\.([ovbwdask]))?(?:\?(\w+))?(?:/([ozc]+))?\s*(.*)", text)
     if not m:
         raise Error(text)
     name, size, cc, flags, rest = m.groups()
@@ -169,7 +179,8 @@ def operation(text):
             u["kb"] = constant(x[1:], u)
         else:
             u[slot] = REGS[x]
-    if name == "LOAD":
+    if name in ("LOAD", "LOADW"):
+        u["wchk"] = int(name == "LOADW")
         u["d"] = REGS[ops[0]]
         memory(ops[1], u)
         u["ld"] = u["mb"] = 1
@@ -228,9 +239,9 @@ def assemble(text):
         pending = []
     assert not pending
     # Places: an entry point or `exception` where it must be, the rest from 512 on
-    place, extra, free = {}, {}, iter(range(512, 1023))
+    place, extra, free = {}, {}, iter(range(512, 2047))
     for i in range(len(words)):
-        fixed = [x for x in first[i] if isinstance(x, int)] + [1023 for x in first[i] if x == "exception"]
+        fixed = [x for x in first[i] if isinstance(x, int)] + [2047 for x in first[i] if x == "exception"]
         place[i] = fixed[0] if fixed else next(free)
         extra[i] = fixed[1:]
         for x in first[i]:
@@ -246,7 +257,7 @@ def assemble(text):
             while k < len(seq):
                 x = seq[k]
                 k += 1
-                if x in ("ser", "after", "drain", "done", "multi"):
+                if x in ("ser", "after", "drain", "done", "multi", "o16", "o32", "tss", "halt"):
                     c[x] = 1
                 elif x.startswith("dec="):
                     c["dec"] = int(x[4:])
@@ -255,6 +266,13 @@ def assemble(text):
                 elif x == "goto":
                     c["next"] = place[labels[seq[k]]]
                     k += 1
+                elif x == "call":
+                    c["q"], c["alt"] = ENUMS["useq_t"]["Q_CALL"], place[labels[seq[k]]]
+                    k += 1
+                elif x in ("ret", "move"):
+                    c["q"] = ENUMS["useq_t"]["Q_" + x.upper()]
+                    if x == "ret":
+                        c["next"] = 0
                 elif x == "end":
                     c["q"] = ENUMS["useq_t"]["Q_END"]
                     c["next"] = 0
@@ -290,12 +308,12 @@ def assemble(text):
 def listing(rom, source):
     bits = sum(b for _, b in CTL) + 3 * sum(b for _, b in UOP)
     out = ["// Made by ucode/uasm.py from ucode/k7.uc. Do not edit.", "//",
-           "// The microcode ROM: %d of 1024 words of %d bits. Addresses without a word raise #UD." % (len(rom), bits),
-           "module k7_urom", "    import k7_pkg::*;", "(", "    input  logic       clk,", "    input  logic [9:0] a,",
+           "// The microcode ROM: %d of 2048 words of %d bits. Addresses without a word raise #UD." % (len(rom), bits),
+           "module k7_urom", "    import k7_pkg::*;", "(", "    input  logic       clk,", "    input  logic [10:0] a,",
            "    output uword_t     q", ");", "    always_ff @(posedge clk)", "        unique case (a)"]
     for p in sorted(rom):
         out.append("            // %s" % " ".join(source[p].split()))
-        out.append("            10'd%d: q <= %d'h%x;" % (p, bits, rom[p]))
+        out.append("            11'd%d: q <= %d'h%x;" % (p, bits, rom[p]))
     u = [operation("nop exc=UD"), operation(""), operation("")]
     word = pack(CTL, {"q": ENUMS["useq_t"]["Q_END"]})
     for x in reversed(u):

@@ -26,6 +26,10 @@ module k7_mem
     input  logic               trap, ret,
     input  exc_t               trap_exc,
     input  logic [31:0]        trap_eip,
+    input  logic               exact,
+    input  logic               pd_v,            // PDPTEs for a new CR3
+    input  logic [31:3]        pd_a,
+    output pdpt_t              pd,
     output logic               exc_v,
     output exc_t               exc,
     output pf_t                exc_pf,

@@ -9,6 +9,7 @@ module k7_ieu
     input  xop_t        x,                      // stays while `more`
     input  pred_t       pred,
     input  logic [31:0] cs_limit, sreg,         // sreg: the special register `x.imm`
+    input  logic [1:0]  cpl,
     output logic        more,                   // not the last clock
     output logic [31:0] data,                   // the whole register, or the bytes to store
     output flags_t      f,
@@ -158,6 +159,12 @@ module k7_ieu
         endcase
     end
 
+    // ---- Descriptors ----
+    exc_t       p_exc;
+    logic       p_ok;
+    logic [1:0] p_next;
+    k7_prot u_prot (.hi(x.a), .rpl(x.b[1:0]), .level(x.old2[1:0]), .cpl, .kind(x.imm[4:0]), .tss(x.imm[5]), .exc(p_exc), .ok(p_ok), .next(p_next));
+
     // ---- Result ----
     logic cy;
     always_comb begin
@@ -207,6 +214,9 @@ module k7_ieu
             I_DFS:   r = b[10] ? 32'hffff_ffff : 32'd1;
             I_RSR:   r = sreg;
             I_CTR:   r = a;
+            I_DLIM:  r = desc_limit(b, a);
+            I_DBASE: r = desc_base(b, a);
+            I_PROT:  r = 32'(p_next);
             default: r = b & mask;
         endcase
         if (x.op inside {I_ROL, I_RCL, I_SHL, I_SHLD}) g.o = ((r & top) != '0) ^ g.c;
@@ -219,6 +229,7 @@ module k7_ieu
         end
         // ASSUMPTION A73: BSF and BSR
         if (x.op inside {I_SETZ, I_BSF, I_BSR}) begin g = x.f; g.z = (b & mask) == '0; end
+        if (x.op == I_PROT) begin g = x.f; g.z = p_ok; end
         if (x.op == I_WRF) g = '{o: b[11], s: b[7], z: b[6], a: b[4], p: b[2], c: b[0]};
         yes = cond(x.cc, x.op inside {I_TSTF, I_TRPF} ? x.f : g);
         if (x.op == I_CTR) yes = r == '0;
@@ -240,6 +251,7 @@ module k7_ieu
         wrong = x.op == I_JMPF || (x.op inside {I_JMP, I_JMPR, I_JCC, I_JCCR, I_JCX} && goal != (pred.taken ? pred.target : pred.next));
         exc   = X_NONE;
         if (go && goal > cs_limit && !(x.op inside {I_JMPF, I_JCCR} && x.ssz)) begin exc = X_GP; wrong = 1'b0; end
-        if (x.op inside {I_TRPS, I_TRPF} && yes) exc = exc_t'(x.imm[3:0]);
+        if (x.op inside {I_TRPS, I_TRPF} && yes) exc = exc_t'(x.imm[4:0]);
+        if (x.op == I_PROT) exc = p_exc;
     end
 endmodule

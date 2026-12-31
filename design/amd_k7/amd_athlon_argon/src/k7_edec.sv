@@ -390,6 +390,11 @@ module k7_edec
             // Segment and control registers that do not exist
             if (!in.two && ((op == 8'h8c && x > 3'd5) || (op == 8'h8e && (x > 3'd5 || x == 3'd1)))) mop.exc = X_UD;
             if (in.two && op inside {8'h20, 8'h22} && !(x inside {3'd0, 3'd2, 3'd3, 3'd4})) mop.exc = X_UD;
+            // Protected mode (specification 8.10). SYSRET looks at EFER first and is left to the microcode
+            if ((!mode.pe || mode.vm) && (in.two ? op inside {8'h00, 8'h02, 8'h03} : op == 8'h63)) mop.exc = X_UD;
+            if (mode.pe && mode.cpl != 2'd0 && mop.exc == X_NONE &&
+                (in.two ? op inside {8'h06, 8'h08, 8'h09, [8'h20:8'h23], 8'h30, 8'h32, 8'h35} || (op == 8'h00 && x inside {3'd2, 3'd3}) ||
+                          (op == 8'h01 && x inside {3'd2, 3'd3, 3'd6, 3'd7}) : op == 8'hf4)) mop.exc = X_GP;
         end
         if (mop.exc != X_NONE) begin
             mop.nop = 1'b1; mop.fp = 1'b0;

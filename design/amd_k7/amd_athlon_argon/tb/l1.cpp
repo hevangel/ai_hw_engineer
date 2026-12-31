@@ -15,8 +15,10 @@
 //   E exception eip cr2 code
 //   V cr3 | I linear       MOV CR3, INVLPG
 //   S six-selectors eflags df    with REAL, behind each R
-//   r r0..r7 flags         with REAL: some elements of a string are done
-//   Z                      shutdown
+//   r r0..r7 flags         with REAL: some elements of a string are done, or (HALT) a handler begins
+//   Z                      shutdown;   H: HLT, the end (flag HALT). Then also
+//   C vector eip...        these instructions have retired; E has two numbers more: 1: a limit or right of a segment, 2: a limit
+//                          in the microcode, and what was behind it
 //   . clocks situations situations-of-the-bus    the end
 //
 // Memory has a fixed pattern where nothing was written; test_l1.py makes the same. A second copy (`ref`) takes the writes in
@@ -38,7 +40,8 @@
 typedef unsigned u32;
 typedef unsigned long long u64;
 enum { M32 = 1, SLOW = 2, PROBES = 4, TRACE = 8, SHARED = 16, WARM = 32, CALM = 64, L2_OFF = 128, NO_CACHE = 1024, FLIPS = 2048, CLOSE = 4096,   // bits 9:8: clock of the L2
-    DISCON = 8192, OWN = 16384, REAL = 32768 };                       // with BUS: the bus is disconnected; the second processor writes its own bytes
+    DISCON = 8192, OWN = 16384, REAL = 32768,                         // with BUS: the bus is disconnected; the second processor writes its own bytes
+    HALT = 65536 };                                                   // with REAL: until HLT; empty memory is 0, and ports read as FFh
 
 static Vtb_l1 t;
 static unsigned char blob[65536];
@@ -46,13 +49,15 @@ static unsigned char blob[65536];
 static const u64 PORTS = 0x1fc000000ull;
 static bool is_port(u64 a) { return a >> 17 == PORTS >> 17; }
 static std::map<u32, unsigned> port_reads;
-static unsigned char port_byte(u32 p) { unsigned k = port_reads[p]++; return (p * 167 + k * 59 + (k >> 3) * 13) ^ 0x5a; }
+static bool dead_ports;
+static unsigned char port_byte(u32 p) { if (dead_ports) return 255; unsigned k = port_reads[p]++; return (p * 167 + k * 59 + (k >> 3) * 13) ^ 0x5a; }
 static u64 port_read(u64 a, unsigned be) { u64 d = 0; for (int i = 0; i < 8; i++) if (be >> i & 1) d |= (u64)port_byte(a + i & 0xffffffffull) << 8 * i; return d; }
 struct Mem {
+    bool zero = false;
     std::unordered_map<u64, std::vector<unsigned char>> pages;
     unsigned char *at(u64 a) {
         auto &p = pages[a >> 12];
-        if (p.empty()) { p.resize(4096); memcpy(p.data(), blob + (((a >> 12) * 0x1d3 & 15) << 12), 4096); }
+        if (p.empty()) { p.resize(4096); if (!zero) memcpy(p.data(), blob + (((a >> 12) * 0x1d3 & 15) << 12), 4096); }
         return &p[a & 4095];
     }
 };
@@ -79,6 +84,7 @@ int main() {
     while (scanf("%7s", cmd) == 1) {
         if (*cmd == 'P') {
             if (scanf("%u %x %u %u %u %x", &flags, &eip, &seed, &count, &modes, &cr3) != 6) return 1;
+            mem.zero = dead_ports = flags & HALT;
             for (int i = 0; i < 6; i++) { u32 b; if (scanf("%u", &b) != 1) return 1; t.seg_base[i] = b; }
             t.seg_base[6] = t.seg_base[7] = 0;
             mem.pages.clear(); pred.clear(); handlers.clear(); types.clear(); devs.clear(); litmus = 0;
@@ -94,7 +100,7 @@ int main() {
         }
         if (*cmd != 'X') continue;
 
-        ref.pages = mem.pages;
+        ref.pages = mem.pages; ref.zero = mem.zero;
         std::mt19937 rng(seed);
         Req q[8];
         std::unordered_set<u64> lines;                  // that the processor has asked for
@@ -148,6 +154,7 @@ int main() {
         unsigned done = 0, after = 0;
         bool state = false, partial = false, fresh = false, quit = false, bad = false;
         u32 next = eip;
+        std::vector<u32> pcs; int pcs_vec = 0;
         u64 mw_got = 0; unsigned char mw_buf[64];
         std::vector<u64> flush;                         // at the end
         int mb = -1;                                    // the answer that is being sent
@@ -229,8 +236,11 @@ int main() {
             if (t.l2_two || (t.l2_one && !(flags & FLIPS))) FAIL("wrong bits in the L2");
 
             // ---- What the core did ----
+            if (flags & HALT && t.halted && t.quiet && !state && !ending) { printf("H\n"); ending = 1; t.calm = 1; }    // the line of HLT has retired
             if (state) {
                 if (!ending && fresh) {
+                    if (flags & HALT) { printf("C %d", pcs_vec); for (u32 a : pcs) printf(" %u", a); printf("\n"); }
+                    pcs.clear();
                     printf("R %u %u", done, after);
                     for (int i = 0; i < 8; i++) printf(" %u", (u32)t.arch[i]);
                     printf(" %u\n", t.arch_f);
@@ -399,6 +409,8 @@ int main() {
             }
 #endif
             if (t.part) { idle = 0; if (flags & REAL) state = partial = true; }
+            if (t.began && flags & HALT) state = partial = true;
+            if (t.ret_v && t.instructions && flags & HALT) { pcs_vec = t.end_vec; for (int k = 0; k < 3; k++) if (t.end_v >> k & 1) pcs.push_back(t.end_eip[k]); }
             if (t.ret_v && t.instructions) { done += t.instructions; state = fresh = true; after = t.ret_eip; idle = 0; }
             if (t.inv_w && !ending) printf("I %u\n", (u32)t.temp);
             if (t.cr3_w) { load_cr3(t.temp); if (!ending) printf("V %u\n", (u32)t.temp); }
@@ -406,7 +418,9 @@ int main() {
                 u32 e = t.trap_eip;
                 state = true;
                 {
-                    printf("E %u %u %u %u\n", t.exc, e, (u32)t.exc_cr2, t.exc_code);
+                    printf("E %u %u %u %u", t.exc, e, (u32)t.exc_cr2, t.exc_code);
+                    if (flags & HALT) printf(" %d %u", t.exc_by, (u32)t.exc_what);
+                    printf("\n");
                     if (flags & REAL) idle = 0;
                     else if (t.exc == 1 || handlers.empty()) quit = true;
                     else { next = handlers.front(); handlers.pop_front(); waiting = 1 + rng() % 4; }

@@ -11,11 +11,15 @@ module k7_walk
     // 0: data, 1: code
     input  logic [1:0]         rq_v,
     input  logic [1:0][31:12]  rq_lin,
-    input  logic [1:0]         rq_wr, rq_dirty,
+    input  logic [1:0]         rq_wr, rq_sup, rq_dirty,
     output logic [1:0]         rq_done,
     output logic               fault,
     output logic [3:0]         code,
     output trans_t             t,
+    // The four entries of the first level, for a new CR3 (specification 8.10)
+    input  logic               pd_v,
+    input  logic [31:3]        pd_a,
+    output pdpt_t              pd,
     // A quadword through a port of the D-cache
     output logic               m_v,
     output logic [35:3]        m_a,
@@ -41,7 +45,7 @@ module k7_walk
     input  mem_t               ty_mem,
     input  logic               ty_whole
 );
-    typedef enum logic [2:0] {IDLE, PDE, PTE, SET_PDE, SET_PTE, DONE} st_t;
+    typedef enum logic [2:0] {IDLE, PDE, PTE, SET_PDE, SET_PTE, DONE, PDP} st_t;
     typedef enum logic [1:0] {ASK, FLY, MISS} op_t;
     st_t          st, st_q;
     mem_t         mem;
@@ -56,7 +60,10 @@ module k7_walk
     assign lin   = rq_lin[sel];
     assign wr    = rq_wr[sel];
     assign dirty = rq_dirty[sel];
-    assign alive = rq_v[sel] && !dead;
+    logic         user;
+    logic [1:0]   pd_n;
+    assign alive = (rq_v[sel] && !dead) || st == PDP;
+    assign user  = mode.user && !rq_sup[sel];
 
     // Entries: address, contents, checks
     always_comb begin
@@ -76,7 +83,7 @@ module k7_walk
         return (mode.pae && e[63:36] != '0) || (b && (e[20:13] != '0 || (!mode.pae && e[21])));
     endfunction
     function automatic logic refused(logic u, logic w);
-        return (mode.user && !u) || (wr && !w && (mode.user || mode.wp));
+        return (user && !u) || (wr && !w && (user || mode.wp));
     endfunction
 
     logic [63:0] in, last, bits, rd;
@@ -85,19 +92,20 @@ module k7_walk
     assign rok    = r_ok || u_done;
     assign rd     = u_done ? u_d : r_d;
     assign known  = st_q == st;
-    assign table_ = st inside {PDE, PTE, SET_PDE, SET_PTE};
+    assign table_ = st inside {PDE, PTE, SET_PDE, SET_PTE, PDP};
     assign u_mem  = mem;
     logic        hi;
     logic        u, w;
     always_comb begin
         big   = is_big(pde);
         m_a   = st inside {PDE, SET_PDE} ? pde_a[35:3] : pte_a[35:3];
+        if (st == PDP) m_a = {4'd0, pd_a[31:5], pd_n};
         hi    = !mode.pae && (st inside {PDE, SET_PDE} ? pde_a[2] : pte_a[2]);
         in    = mode.pae ? rd : {32'd0, hi ? rd[63:32] : rd[31:0]};
         last  = st == SET_PDE ? pde : pte;
         bits  = 64'h20 | (dirty && (st == SET_PTE || big) ? 64'h40 : 64'h0);
         m_or  = st inside {SET_PDE, SET_PTE} ? (hi ? bits << 32 : bits) : '0;
-        u_be  = mode.pae ? 8'hff : hi ? 8'hf0 : 8'h0f;
+        u_be  = mode.pae || st == PDP ? 8'hff : hi ? 8'hf0 : 8'h0f;
         u_set = st inside {SET_PDE, SET_PTE};
         m_v   = table_ && known && op == ASK && alive && !(st == PDE && mode.pae && !mode.pdpte_v[lin[31:30]]);
         u_v   = m_v && mem.t != T_WB;
@@ -113,6 +121,7 @@ module k7_walk
         ty_four = !mode.pae;
         unique case (st)
             PDE, SET_PDE: begin ty_page = pde_a[35:12]; ty_pat = {1'b0, mode.pae ? mode.pdpte_t[lin[31:30]] : mode.cr3_t}; end
+            PDP:          begin ty_page = {4'd0, pd_a[31:12]}; ty_pat = {1'b0, pd_a[4:3]}; end
             PTE, SET_PTE: begin ty_page = pte_a[35:12]; ty_pat = {1'b0, pde[4:3]}; end
             default:      begin ty_page = t.page; ty_pat = {!mode.pae && (big ? pde[12] : pte[7]), big ? pde[4:3] : pte[4:3]}; end
         endcase
@@ -126,11 +135,12 @@ module k7_walk
         if ((m_v && m_go) || (u_v && u_go)) op <= FLY;
         if (rv) begin op <= rok ? ASK : MISS; got <= r_got; id <= r_id; end
         case (st)
-            IDLE: if (rq_v != '0) begin sel <= !rq_v[0]; st <= mode.pg ? PDE : DONE; fault <= 1'b0; end
+            IDLE: if (pd.busy) st <= PDP;
+                else if (rq_v != '0) begin sel <= !rq_v[0]; st <= mode.pg ? PDE : DONE; fault <= 1'b0; end
             PDE: begin
                 if (rv && rok) begin
                     pde <= in;
-                    code <= {1'b0, mode.user, wr, in[0]};
+                    code <= {1'b0, user, wr, in[0]};
                     if (!in[0]) begin fault <= 1'b1; st <= DONE; end
                     else if (reserved(in, is_big(in))) begin fault <= 1'b1; code[3] <= 1'b1; st <= DONE; end
                     else if (!is_big(in)) st <= PTE;
@@ -138,7 +148,7 @@ module k7_walk
                     else st <= in[5] && (in[6] || !dirty) ? DONE : SET_PDE;
                 end
                 if (mode.pae && !mode.pdpte_v[lin[31:30]] && op == ASK) begin
-                    fault <= 1'b1; code <= {1'b0, mode.user, wr, 1'b0}; st <= DONE;
+                    fault <= 1'b1; code <= {1'b0, user, wr, 1'b0}; st <= DONE;
                 end
             end
             PTE: if (rv && rok) begin
@@ -151,14 +161,21 @@ module k7_walk
             end
             SET_PDE: if (rv && rok) st <= in != last ? PDE : big || (pte[5] && (pte[6] || !dirty)) ? DONE : SET_PTE;
             SET_PTE: if (rv && rok) st <= in != last ? PDE : DONE;
+            PDP: if (rv && rok) begin
+                pd.page[pd_n] <= rd[35:12]; pd.v[pd_n] <= rd[0]; pd.t[pd_n] <= rd[4:3];
+                if (rd[0] && (rd[63:36] != '0 || rd[8:5] != '0 || rd[2:1] != '0)) pd.bad <= 1'b1;        // ASSUMPTION A95
+                pd_n <= pd_n + 2'd1;
+                if (pd_n == 2'd3) begin st <= IDLE; pd.busy <= 1'b0; end
+            end
             default: if (known || fault) st <= IDLE;
         endcase
+        if (pd_v) begin pd.busy <= 1'b1; pd.bad <= 1'b0; pd_n <= '0; end
         // Nobody needs it any more
         if (!alive && st != IDLE) begin
             dead <= 1'b1;
             if (op != FLY || rv) begin st <= IDLE; op <= ASK; end
         end
         if (st == IDLE) dead <= 1'b0;
-        if (!rst_n) begin st <= IDLE; op <= ASK; dead <= 1'b0; end
+        if (!rst_n) begin st <= IDLE; op <= ASK; dead <= 1'b0; pd.busy <= 1'b0; end
     end
 endmodule
