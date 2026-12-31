@@ -592,6 +592,8 @@ def paged(rng, modes, extra, typed=False):
     """A program with page tables: code, data around one address with synonyms, and perhaps large pages everywhere else."""
     high = (22 if BUS else 24) if modes & PAE and rng.random() < 0.5 else 20        # the bus has 34 address bits (A62)
     frames = rng.sample(range(16, (1 << high) - 0x800), 64)             # TOP_MEM can not include the last 8 MB
+    if any(f & 0xFFFFF >= 0xFF800 for f in frames):         # nor may an entry get there whose lower half `edit` has changed
+        return None
     frames[:2] = [f & 0xFFFFF | 16 for f in frames[:2]]
     if typed:                                               # some below 1 MB, where the fixed ranges are
         frames[2:] = [rng.randrange(16, 256) if rng.random() < 0.2 else f for f in frames[2:]]
