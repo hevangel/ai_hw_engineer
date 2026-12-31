@@ -68,7 +68,7 @@ def attempt(i):
     out = (r.stdout + r.stderr).strip().splitlines()
     if i == 0 and r.returncode:
         return i, "\n".join(out[-5:])
-    found = r.returncode != 0 and any("AssertionError" in l or "proof did fail" in l for l in out)
+    found = r.returncode != 0 and any("AssertionError" in l and "never run" not in l and "never seen" not in l or "proof did fail" in l for l in out)
     reason = next((l for l in out if l.startswith("AssertionError")), out[-1] if out else "")
     return i, ("found: " if found else "NOT FOUND: ") + reason[:110]
 

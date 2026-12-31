@@ -199,12 +199,12 @@ module k7_icu
     end
 
 `ifdef FORMAL
-    // Part 0 proves the positions, part 2 assumes them and proves the contents, part 1 assumes both and proves the rules
+    // Part 0 proves the positions, parts 2 to 6 assume them and prove the contents, part 1 assumes all and proves the rules
 `ifndef F_PART
  `define F_PART 0
 `endif
 `define F_INV(x) if (`F_PART == 0) assert (x); else assume (x);
-`define F_CONT(x) if (`F_PART == 2) assert (x); else if (`F_PART == 1) assume (x);
+`define F_CONT(n, x) if (`F_PART == n) assert (x); else if (`F_PART == 1) assume (x);
 `define F_RULE(x) if (`F_PART == 1) assert (x);
     // Two arbitrary MacroOps. Each retires only when it is complete, not after its removal, and in program order
     logic past;
@@ -267,9 +267,12 @@ module k7_icu
             `F_INV (f_t[n].line < 5'(LINES) && f_t[n].place != 2'd3)
             if (g_v[n]) `F_INV (inside_(f_t[n].line))
             if (inside_(f_t[n].line)) `F_INV (rob[f_t[n].line][f_t[n].place].v == g_v[n])
-            if (g_v[n]) `F_CONT(rob[f_t[n].line][f_t[n].place].wx == g_x[n] && rob[f_t[n].line][f_t[n].place].wm == g_m[n] &&
-                                (rob[f_t[n].line][f_t[n].place].exc != X_NONE) == g_e[n] &&
-                                rob[f_t[n].line][f_t[n].place].sync == g_s[n] && way[f_t[n].line].eip[f_t[n].place] == g_eip[n])
+            if (g_v[n]) begin
+                `F_CONT(3, rob[f_t[n].line][f_t[n].place].wx == g_x[n] && rob[f_t[n].line][f_t[n].place].wm == g_m[n])
+                `F_CONT(4, (rob[f_t[n].line][f_t[n].place].exc != X_NONE) == g_e[n])
+                `F_CONT(5, rob[f_t[n].line][f_t[n].place].sync == g_s[n])
+                `F_CONT(6, way[f_t[n].line].eip[f_t[n].place] == g_eip[n])
+            end
             // The rules
             if (head == f_t[n].line && ret[f_t[n].place]) `F_RULE(g_v[n] && !g_x[n] && !g_m[n] && !g_e[n])
             if (kill.v && age(f_t[n], head) > age(kill.tag, head) && head == f_t[n].line) `F_RULE(!ret[f_t[n].place])
@@ -292,7 +295,7 @@ module k7_icu
         // Microcode: a line retires as a whole or leaves nothing; what it changed in the code of others is not forgotten
         if (ret_v && hw.atom && ret != '0) `F_RULE(ret == {h[2].v, h[1].v, h[0].v} && (h[0].exc == X_NONE || !h[0].v))
         if (ret_v && hw.atom && ret == '0) `F_RULE(trap || !(h[0].v || h[1].v || h[2].v))
-        if (f_late) `F_CONT (late)
+        if (f_late) `F_CONT(2, late)
         if (ret_v && hw.atom && !hw.mid && ret != '0 && (late || |{h[2].v && h[2].sync, h[1].v && h[1].sync, h[0].v && h[0].sync}))
             `F_RULE(trap && trap_exc == X_SYNC && !trap_soft)
         if (ret_end) `F_RULE(ret != '0 && !hw.mid)

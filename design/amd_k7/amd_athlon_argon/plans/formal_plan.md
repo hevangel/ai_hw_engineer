@@ -24,5 +24,6 @@ The rest has not run yet.
 | Check bits of the bus | One wrong bit of 72 is corrected, two are found | SAT over all pairs |
 | Connection | Only the transitions of DS-G figure 7 | Induction |
 
-Multiplier and divider are too wide for these tools. They are covered by simulation against exact arithmetic; DIV holds
+Sequencer and microcode have no proof of their own. That a line of microcode retires as a whole or not at all is part of the proof of the ICU; what the words do
+is compared with Unicorn. Multiplier and divider are too wide for these tools. They are covered by simulation against exact arithmetic; DIV holds
 AMD's own proof of the algorithm.

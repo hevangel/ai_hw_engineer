@@ -12,7 +12,7 @@ I="-verify -tempinduct -prove-asserts -seq 1 -maxsteps 1"
     echo "scan-cover|k7_scan|src/k7_scan.sv|cover|-seq 5 -prove cov 0 -falsify"
     echo "align-cover|k7_align1 -D F_PART=5|src/k7_align1.sv|cover|-seq 5 -prove cov 0 -falsify"
     # With three lines and three registers
-    for m in k7_icu-{0..2} k7_isched-{0..6} k7_ffile-{0..4}; do
+    for m in k7_icu-{0..6} k7_isched-{0..6} k7_ffile-{0..4}; do
         echo "$m|${m%-*} -D F_SMALL -D F_PART=${m#*-}|src/${m%-*}.sv|prove|$I"
     done
     L="src/k7_lru.sv src/k7_tags.sv"

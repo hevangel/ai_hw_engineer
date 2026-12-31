@@ -22,7 +22,7 @@ module k7_agu
     always_comb begin
         ea   = (a.base + (a.idx << a.scale) + a.disp) & (a.a32 ? 32'hffff_ffff : 32'h0000_ffff);
         last = {1'b0, ea} + ((33'd1 << a.msz) - 33'd1);
-        fits = a.lea || a.seg == 3'd6 || last <= {1'b0, limit[a.seg]};         // ASSUMPTION A66
+        fits = a.lea || a.pref || a.seg == 3'd6 || last <= {1'b0, limit[a.seg]};         // ASSUMPTION A66, A76
         flt  = '{v: v && !void_ && !killed(a.tag, kill) && !fits, tag: a.tag, exc: a.seg == 3'd2 ? X_SS : X_GP};
         go   = v && !void_ && !killed(a.tag, kill) && fits;
         late = go && !a.lea && (base[a.seg] != '0 || w.v);

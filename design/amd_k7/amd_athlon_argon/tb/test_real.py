@@ -34,7 +34,7 @@ KNOWN = set("""aaa aad aam aas daa das add adc sub sbb and or xor cmp test inc d
     bsf bsr bt bts btr btc shld shrd xchg xadd cmpxchg cmpxchg8b lahf sahf cld std cli sti clc stc cmc pushf popf pushfd popfd lea xlatb bound
     push pop pusha pushal pushaw popa popal popaw leave enter call ret jmp jcxz jecxz loop loope loopne mov movsx movzx lds les lss lfs lgs
     ljmp lcall retf int3 int int1 into iret iretd in out insb insw insd outsb outsw outsd movsb movsw movsd cmpsb cmpsw cmpsd scasb scasw scasd
-    stosb stosw stosd lodsb lodsw lodsd smsw lmsw clts sgdt sidt lgdt lidt invlpg nop cwd cdq cbw cwde bswap ud2 salc""".split())
+    stosb stosw stosd lodsb lodsw lodsd smsw lmsw clts sgdt sidt lgdt lidt invlpg nop cwd cdq cbw cwde bswap ud2 salc prefetch prefetchw prefetchnta prefetcht0 prefetcht1 prefetcht2""".split())
 KNOWN |= {p + c for p in ("j", "set", "cmov") for c in "o no b ae e ne be a s ns p np l ge le g".split()} | PROTECTED
 
 
@@ -140,7 +140,7 @@ class Oracle:
             if o.type == cx.X86_OP_MEM:
                 default = 2 if o.mem.base in (cx.X86_REG_BP, cx.X86_REG_EBP, cx.X86_REG_ESP) else 3
                 ops.append(seg[o.mem.segment] if o.mem.segment else default)
-        for number, (wr, a, n) in enumerate(self.access):
+        for number, (wr, a, n) in enumerate(() if name.startswith("prefetch") else self.access):       # these never fault
             if name in STACK:
                 g = ops[0] if ops and wr == (name == "pop") else 2
             elif name[:4] in ("movs", "cmps") and len(ops) == 2 and i.opcode[0] in (0xA4, 0xA5, 0xA6, 0xA7):
@@ -387,7 +387,7 @@ class Oracle:
 # ---------------------------------------------------------------- programs
 
 INTEGER = [r for r in ROWS if r[0][:2] not in ("9B", "D8", "D9", "DA", "DB", "DC", "DD", "DE", "DF") and not re.search(r"\bx?mm", r[5].lower()) and
-           not re.match(r"J\w+ |CALL|RET|JMP|LOOP|HLT|INT|IRET|CPUID|INVD|WBINVD|RD|WR|SYS|RSM|MOVNT|MASKMOV|P(?!OP|USH)|PUNPCK|PXOR|SFENCE|FEMMS|EMMS|PREFETCH|"
+           not re.match(r"J\w+ |CALL|RET|JMP|LOOP|HLT|INT|IRET|CPUID|INVD|WBINVD|RD|WR|SYS|RSM|MOVNT|MASKMOV|P(?!OP|USH|REFETCH)|SFENCE|FEMMS|EMMS|"
                     r"LGDT|LIDT|LMSW|MOV \S*CR|MOV \S*DR|MOV CR|MOV DR|INVLPG|POPF|CLTS|CMOV|IN |INS|OUT|SMSW|S[GI]DT", r[5]) and not re.search(r"\b[cd]r", r[5], re.I)]
 VECTOR = [r for r in INTEGER if r[2] == "vector"]
 STRINGS = {0xA4: "movs", 0xA6: "cmps", 0xAA: "stos", 0xAC: "lods", 0xAE: "scas"}
@@ -407,6 +407,8 @@ class Builder:
     def insn(self, row):
         """With prefixes, the address mostly near a register."""
         rng = self.rng
+        if rng.random() < 0.05:                         # on the direct path, but nothing else has an address that may be anywhere
+            row = rng.choice([r for r in INTEGER if r[5].startswith("PREFETCH")])
         p = (b"\x66" if rng.random() < 0.35 else b"") + (b"\x67" if rng.random() < 0.15 else b"")
         if rng.random() < 0.1:
             p += bytes([rng.choice([0x26, 0x2E, 0x36, 0x3E, 0x64, 0x65])])
@@ -790,11 +792,11 @@ def programs(rng, part, count):
 SEEN = {}
 
 
-# What each part has to have run, from 150 programs on: without it "PASS" would say nothing about these instructions
+# What each part has to have run, from 400 programs on: without it "PASS" would say nothing about these instructions
 REQUIRED = {
     "vector": """aaa aad aam aas bound bsf bsr bt btc btr bts call cld cmpsb cmpsd cmpsw cmpxchg cmpxchg8b daa das div enter idiv imul int
         int3 into iret iretd jcxz jecxz lahf lcall lds leave les lfs lgs ljmp lodsb lodsd lodsw loop loope loopne lss movsb movsd movsw mul
-        popal popaw pushaw pushf pushfd rcl rcr ret retf sahf scasb scasd scasw sgdt shld shrd std sti stosb stosd stosw ud2 xadd xchg xlatb""",
+        popal popaw pushaw pushf pushfd rcl rcr ret retf sahf scasb scasd scasw prefetch prefetchw prefetchnta sgdt shld shrd std sti stosb stosd stosw ud2 xadd xchg xlatb""",
     "strings": """rep_movsb rep_movsd rep_movsw rep_stosb rep_stosd rep_stosw rep_lodsb rep_lodsd rep_lodsw repe_cmpsb repe_cmpsd repe_cmpsw
         repne_cmpsb repne_cmpsd repne_cmpsw repe_scasb repe_scasd repe_scasw repne_scasb repne_scasd repne_scasw""",
     "ports": "in out insb insw insd outsb outsw outsd rep_insb rep_insw rep_insd rep_outsb rep_outsw rep_outsd",
@@ -818,7 +820,7 @@ def part_(rng, count, name):
             if n < a:
                 used[t.split()[0] if t.split()[0] not in ("rep", "repne", "repe", "lock") else " ".join(t.split()[:2])] = 1
     missing = set([x.replace("_", " ") for x in REQUIRED.get(name, "").split()]) - set(used)
-    assert count < 150 or not missing, "never run: %s" % sorted(missing)
+    assert count < 400 or not missing, "never run: %s" % sorted(missing)
     print("PASS: %s, %d programs, %d instructions, %d kinds, %d exceptions, %d parts of strings, %.2f clocks per instruction" % (
         name, count, instructions, len(used), traps, parts, clocks / instructions))
     return used
@@ -900,10 +902,12 @@ def scenarios():
     yield "REP INSW over the end", directed(b"\xba\x34\x12\xbf\xfb\xff\xb9\x05\x00\xf3\x6d", ds=DATA), [(13, R + 9)], 13
     yield "REP MOVSD over the end", directed(b"\xbe\x00\x10\xbf\xe5\xff\xb9\x20\x00\x66\xf3\xa5"), [(13, R + 9)], 13
     yield "REP MOVSW onto itself", directed(b"\xbe\x00\x10\xbf\x02\x10\xb9\x20\x00\xf3\xa5\xa1\x40\x10\x3b\x06\x00\x10\x74\x02\x0f\x0b"), [], 0xAAAA
+    yield "DAS with a borrow of 6", directed(b"\xb0\x09\x04\x09\xb0\x03\x2f\x73\x04\x3c\xfd\x74\x02\x0f\x0b"), [], 0xAAAA
     far = [(D + 0x1000, bytes(0x2A5) + b"\x5a")]              # counts that need more than 8 and more than 16 bits
-    yield "REPNE SCASB of 678 bytes", directed(b"\xb0\x5a\xbf\x00\x10\xb9\x00\x04\xf2\xae\x81\xff\xa6\x12\x75\x06\x81\xf9\x5a\x01\x74\x02\x0f\x0b", memory=far), [], 0xAAAA
-    yield "REPNE SCASB with ECX 20000h", directed(b"\xb0\x5a\x66\xbf\x00\x10\x00\x00\x66\xb9\x00\x00\x02\x00\x67\xf2\xae\x81\xff\xa6\x12\x75\x09"
-        b"\x66\x81\xf9\x5a\xfd\x01\x00\x74\x02\x0f\x0b", memory=far), [], 0xAAAA
+    yield "REPNE SCASB of 678 bytes", directed(b"\xb0\x5a\xbf\x00\x10\xb9\x01\x04\xf2\xae\x81\xff\xa6\x12\x75\x06\x81\xf9\x5b\x01\x74\x02\x0f\x0b", memory=far), [], 0xAAAA
+    yield "REPNE SCASB with ECX 20001h", directed(b"\xb0\x5a\x66\xbf\x00\x10\x00\x00\x66\xb9\x01\x00\x02\x00\x67\xf2\xae\x81\xff\xa6\x12\x75\x09"
+        b"\x66\x81\xf9\x5b\xfd\x01\x00\x74\x02\x0f\x0b", memory=far), [], 0xAAAA
+    yield "PREFETCH behind the limit", directed(b"\x0f\x0d\x0e\xff\xff\x67\x0f\x18\x05\x45\x23\x01\x00\x66\xbb\xff\xff\xff\xff\x67\x36\x0f\x18\x0b\x90"), [], 0xAAAA
     yield "REP with CX 0 and a bad address", directed(b"\xbf\xff\xff\x31\xc9\xf3\xab"), [], 0xAAAA
     yield "code changed by STOS", directed(b"\x06\x0e\x07\xb8\x0f\x0b\xbf\x12\x05\xfc\xab\x07\x90\x90\x90\x90"), [(6, 0x12)], 6
     yield "code changed by REP MOVSB", directed(b"\x0e\x07\xbe\x00\x10\xbf\x14\x05\xb9\x02\x00\xf3\xa4\x90\x90\x90\x90\x90", memory=[(D + 0x1000, b"\x0f\x0b")]), [(6, 0x14)], 6

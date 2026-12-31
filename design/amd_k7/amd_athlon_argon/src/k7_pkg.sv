@@ -263,7 +263,7 @@ package k7_pkg;
     // An address computation
     typedef struct packed {
         tag_t        tag;
-        logic        lea;
+        logic        lea, pref;
         reg_t        d;
         logic [2:0]  seg;
         logic [1:0]  scale;
