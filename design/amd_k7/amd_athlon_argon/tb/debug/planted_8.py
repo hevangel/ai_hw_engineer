@@ -47,7 +47,7 @@ planted_2.FAULTS = [
     ("k7_sreg", "(wi == S_CR4 && s.cr0[31] && wd[5])", "1'b0", CALLS),
     # A new task cannot start again
     ("k7_useq", "if (exact) hx_eip <= new_eip;", "if (0) hx_eip <= new_eip;", SWITCH),
-    ("k7_fetch", "&& !(confirm && !ret) && !exact)", "&& !(confirm && !ret))", SWITCH + " prot-tasks"),
+    ("k7_fetch", "&& !(confirm && !ret) && !exact)", "&& !(confirm && !ret))", CALLS),
 ]
 if __name__ == "__main__":
     planted_2.main()
