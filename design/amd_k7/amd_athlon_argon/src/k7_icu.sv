@@ -53,6 +53,7 @@ module k7_icu
     output exc_t              trap_exc,
     output logic [31:0]       trap_eip,
     output logic              trap_soft,        // it is no exception yet: again, element by element
+    output logic              trap_load,        // microcode again, because of the order of loads
     output logic              empty
 );
     typedef struct packed {
@@ -126,6 +127,7 @@ module k7_icu
         end
         // A line of microcode retires as a whole. Behind a store into code the instruction is completed first
         trap_soft = trap && hw.multi && trap_exc != X_SYNC;
+        trap_load = trap && hw.atom && trap_exc == X_SYNC;
         if (trap_soft) trap_exc = X_SYNC;
         if (hw.atom && !go) ret = '0;
         if (go && hw.atom && !hw.mid && sync) begin trap = 1'b1; trap_exc = X_SYNC; trap_eip = ret_eip; end

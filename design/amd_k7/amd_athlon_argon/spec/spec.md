@@ -834,7 +834,9 @@ Other processors must not see that loads are done out of order. As in the K7 (LS
 - When a line leaves the processor's caches, because of a probe, for another line, or for an uncached access, LS2 is searched for loads that are done and touch it. Such a load, if
   an older one is not done yet, is done again: it and everything behind it are removed when it would retire, and the fetch starts at its instruction (A57).
 - The probe is answered only after that search. A probe that only shares changes nothing.
-- The oldest load is never removed, so the program goes on.
+- The oldest load is never removed, so a program of direct-path instructions goes on. A microcoded instruction starts again as a whole. If it needs three lines of one set of
+  the L2, e.g. a task switch with two task state segments and the GDT, it could lose one in each try. So after such a restart each of its lines waits until the one before has
+  retired, until an instruction is complete (A98).
 
 ## 10. Assumptions
 
@@ -939,6 +941,7 @@ Each gets an `ASSUMPTION:` comment where it is built.
 | A95 | PDPTEs are loaded by every write of CR0, CR3 or CR4 after which PG and PAE are 1, and by a task switch. Bits 1, 2, 5 to 8 and those above 35 are reserved | Intel names fewer cases for CR0 and CR4. Loading more often is only seen by a program that has changed the table and not said so |
 | A96 | RPL of CS after SYSRET is 3 | SYS only names that of SS |
 | A97 | LAR with 32 bits gives bits 8 to 15 and 20 to 23 of the descriptor, the others 0 | As in the K6 |
+| A98 | Microcode that lost a load to the order of loads runs line by line the next time | Ours. Something must make sure that it ends (9.10) |
 
 A11 and A26 are the only ones that can change a computed result.
 

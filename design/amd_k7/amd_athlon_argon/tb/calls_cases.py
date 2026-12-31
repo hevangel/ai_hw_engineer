@@ -177,3 +177,9 @@ r3("ac.handler-has-an-odd-stack", S + ": level 0", AM + "movl $0x6ff1,0x2004; ",
 r3("ac.odd-gdt", S + ": tables are read as level 0", AM + "movl $0x1000,%esi; movl $0x10801,%edi; movl $0xd0,%ecx; cld; rep movsb; lgdt gdt1; jmp 1f\n"
    "gdt1: .word 0xcf; .long 0x10801\n1: ", "movl $0x23,%eax; movw %ax,%es; movw %es:0x7000,%ax", efl=0x40002, **OK3)
 r3("ac.before-page-fault", "A80", AM + ON, "movl %ss:0x91001,%eax", efl=0x40002, **AC)
+
+# ---- Two task state segments and the GDT 256 KB apart: three lines of one set of the L2 (specification 9.10, A98) ----
+add("task.three-lines-of-one-set", "PRM 6.3", """cld; movl $0x1000,%esi; movl $0x80000,%edi; movl $0x34,%ecx; rep movsl
+movl $0x2000,%esi; movl $0x40000,%edi; movl $0x22,%ecx; rep movsl; movl $0x2400,%esi; movl $0xc0000,%edi; movl $0x1a,%ecx; rep movsl
+movw $0,0x80032; movb $4,0x80034; movb $0x89,0x80035; movw $0,0x8003a; movb $12,0x8003c; lgdt gdt1; movl $0x30,%eax; ltr %ax; jmp body
+gdt1: .word 0xcf; .long 0x80000""", "body: ljmp $0x38,$0\ntask_b: movl $7,%ss:0x540; done3", **OK3, m540=7)
