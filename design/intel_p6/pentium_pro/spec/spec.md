@@ -278,6 +278,14 @@ performance monitoring pins remain open.
 
 With `tb_core.BUS=1`, `p6_bus` sits below L2. A granted address starts a read
 or a writeback. Up to four transactions occupy the queue (one with `IOQ=1`).
+The five miss tags rotate in two independent round-robin orders. One
+selects queued reads after any waiting writeback address. The other
+returns available credits to deferred reads that failed and need reissue.
+Selecting an address advances the first order even if grant is delayed.
+Reacquiring a credit advances only the second. A continuously waiting
+tag can lose at most four eligible selections in either order. This is
+a model arbitration policy. Exact Pentium Pro priority is unverified.
+
 Miss identifiers are retained across retries. A deferred response releases
 the queue entry while reserving its L2 identifier for the later reply.
 Four 64-bit beats return in critical-word-first XOR order. The snoop port

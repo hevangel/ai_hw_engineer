@@ -83,6 +83,39 @@ module tb_bus #(parameter int IOQ = 4);
         for (int i = 1; i < IOQ; i++) reply(3'(i+1), 0);
         enqueue(4); issue(4); reply(4, 3); issue(4); reply(4, 0);
         enqueue(0); issue(0); reply(0, 3); issue(0); reply(0, 0);
+        // Two data tags can keep each other queued by alternating
+        // retries. The waiting instruction fetch must get the next turn.
+        if (IOQ == 4) begin
+            enqueue(0); enqueue(1); enqueue(4);
+            issue(0); reply(0, 1);
+            issue(1); reply(1, 1);
+            if (!req || id != 4) $fatal(1, "fetch bypassed by retry %d", id);
+            issue(4); reply(4, 0);
+            issue(0); reply(0, 0);
+            issue(1); reply(1, 0);
+        end
+        // Tag 1 reclaimed the last deferred credit above. With the
+        // queue full, errors on 0 and 4 must therefore serve 4 first.
+        enqueue(0); issue(0); reply(0, 2);
+        enqueue(4); issue(4); reply(4, 2);
+        enqueue(2); issue(2);
+        if (IOQ == 4) begin
+            enqueue(1); issue(1); enqueue(3); issue(3);
+            bwb_pa = 31'h1234; bwb_d = {64'd14,64'd13,64'd12,64'd11};
+            bwb_v = 1; #1; if (!bwb_ready) $fatal;
+            tick(); bwb_v = 0; tick();
+            if (!req || !write_line) $fatal;
+            grant = 1; tick(); grant = 0;
+        end
+        reply(0, 3); reply(4, 3);
+        reply(2, 0); tick(); tick();
+        if (!req || id != 4) $fatal(1, "credit bypassed fetch %d", id);
+        issue(4); reply(4, 0); tick();
+        issue(0); reply(0, 0);
+        if (IOQ == 4) begin
+            drain(0, bwb_d);
+            reply(1, 0); reply(3, 0);
+        end
         // Return a deferred fill on each possible stalled writeback beat.
         // A competing read targets word three of the victim. Even with
         // spare credits, both the read and the snoop must wait.

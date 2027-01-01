@@ -23,6 +23,8 @@ for depth in 1 4; do
     verilator $opt --top-module tb_bus -GIOQ=$depth --Mdir work/bus$depth src/p6_bus.sv tb/tb_bus.sv > work/build_bus$depth.log 2>&1
     work/bus$depth/Vtb_bus
 done
+verilator $opt --top-module tb_l2_bus --Mdir work/l2_bus src/p6_l2.sv src/p6_bus.sv tb/tb_l2_bus.sv > work/build_l2_bus.log 2>&1
+work/l2_bus/Vtb_l2_bus
 # The second-level cache, also with two sets, which are always full
 verilator $opt --top-module tb_l2 --Mdir work/l2 src/p6_l2.sv tb/tb_l2.sv > work/build_l2.log 2>&1
 verilator $opt --top-module tb_l2 --Mdir work/l2_small -GSETS=2 src/p6_l2.sv tb/tb_l2.sv > work/build_l2_small.log 2>&1

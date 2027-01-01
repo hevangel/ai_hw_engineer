@@ -36,12 +36,13 @@ locked writes and exception delivery, immediate and deferred hard errors,
 and mixed-type locked operations in both address orders under dirty eviction.
 The mixed WB fill runs normally, with a delayed retry grant and with
 deferrals of 12 or 96 clocks.
-The bus proof bounds each accepted writeback to seven advancing clocks, excluding external stalls.
+Independent rotating priorities bound read selection and deferred credit
+reacquisition to five eligible turns each. The bus proof also bounds each accepted writeback to seven advancing clocks, excluding external stalls.
 The package booted FreeDOS and returned to FreeCOM after VER in 5,894,097 clocks.
 
 ## Remaining work
 
-1. Extend the bus progress proof through L2 and the core under explicit arbitration and response assumptions. Exercise repeated retries and competing misses. The package matrix currently injects one retry or one deferral per locked miss.
+1. Extend the bus progress proof through L2 and the core under explicit arbitration and response assumptions. Exercise repeated retries and competing misses at package level. The integrated L2 and bus test covers eight retries and a deferred fetch. The bus bench also checks competing deferred failures. The package matrix currently injects one retry or one deferral per locked miss.
 2. Verify x87 exception combinations, serial assists and latency against original P6 hardware. FXCH takes a sequencer clock.
 3. External pin timing and error signaling. The package accepts delayed INTR and ExtINT vectors and pulses BERR and BINIT. External bus reinitialization remains open.
 4. Cache and bus ECC, parity and remaining PMU events. Implement SMM entry, state save and return, and check watchpoints on internal sequencer accesses.
@@ -95,7 +96,7 @@ The manuals are linked in the specification; keep them out of the repository.
 | `scripts/compare.sh` | Clocks against K5 and Pentium | seconds after `run_core.sh` |
 | `scripts/depth.sh UNIT` | Size and longest path in gates | seconds to 5 min (`p6_rs`) |
 | `scripts/prof.sh PROGRAM` | Clocks per instruction of a C program | seconds |
-| `python tb/deliberate_errors.py` | 144 deliberate errors and one unchanged control | 8 min |
+| `python tb/deliberate_errors.py` | 146 deliberate errors and one unchanged control | 8 min |
 
 `run_all.sh` runs lint, control proofs, block tests, core tests and synthesis. Results are only in the ignored folder `work/`.
 

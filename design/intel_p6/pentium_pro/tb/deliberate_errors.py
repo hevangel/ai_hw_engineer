@@ -159,6 +159,8 @@ ERRORS = [
     ("Q", "p6_bus", "assign brs_shared = shared_line;", "assign brs_shared = 0;", "shared fill becomes exclusive"),
     ("Q", "p6_bus", "count[rid] <= count[rid] + 1;", "count[rid] <= count[rid] + 2;", "skipped fill beat"),
     ("Q", "p6_bus", "assign brs_id = rid;", "assign brs_id = active;", "response sent to issuing tag"),
+    ("Q", "p6_bus", "choose(QUEUED, issue_first)", "choose(QUEUED, 0)", "fixed read priority starves fetch"),
+    ("Q", "p6_bus", "choose(REISSUE, credit_first)", "choose(REISSUE, 0)", "fixed priority for deferred credits"),
     ("C", "p6_core", "module p6_core", "module p6_core", "CONTROL, nothing changed"),
 ]
 

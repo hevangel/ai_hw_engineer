@@ -1071,3 +1071,50 @@ were detected by `python tb/deliberate_errors.py 1 134 135 136 137 139 140 141 1
 The five new cases leave a retry waiting for data, ignore the critical
 word offset, drop the shared indication, skip a beat or use the current
 address tag for a returning response.
+
+### Progress for competing bus reads
+
+With four queue entries, the old bus picked the lowest queued ID each
+time. Data tags 0 and 1 could alternate retries indefinitely while
+instruction tag 4 waited. The standalone and integrated L2 tests both
+reproduced the problem against the bus from `8f5b5522`. Both saw tag 0
+instead of tag 4 after the first two retries.
+
+The bus now advances a read cursor at selection and holds the address
+until grant. A second cursor rotates separately when a deferred error
+reclaims a queue credit. Neither rotation changes writeback priority.
+The [transition proof](../plans/formal_plan.md#split-transaction-bus)
+bounds each wait to five eligible turns across the five miss tags.
+A read turn requires an available address register and no waiting
+writeback address. A credit turn requires space in the queue. This
+bound starts after admission to the bus and excludes external stalls.
+It cannot guarantee completion when an agent retries forever.
+
+The [L2 and bus test](../tb/tb_l2_bus.sv) queues three cold lines with
+different critical words and holds each address for three clocks before
+grant. The instruction address now issues third. The agent defers it,
+retries data reads six more times, then returns lines in order 1, 4, 0.
+The test checks all twelve words on arrival and again as cache hits.
+The standalone test also fills the queue before two deferred failures
+and checks credit order at both depths.
+
+| Check | Result |
+| --- | --- |
+| Bus lint with assertions, bus proof and standalone bench | Passed at IOQ 1 and 4 |
+| Deliberate errors 134–137 and 139–145 | All 11 caught, including both reversions to fixed priority |
+| Integrated L2 and bus | Passed at four sets and IOQ 4 |
+| Package matrix | 260 runs passed, all four logs identical to the preceding run |
+| BUS=1 core | 313 directed programs passed |
+| Ten BUS=1 C workloads at 20 clocks memory latency | All logs matched the previous build, including clocks and misses |
+
+Generic synthesis passed for `p6_bus`. With Yosys 0.72, IOQ 4,
+`read_slang --threads 1 --no-implicit-memories` and
+`synth -top p6_bus -noabc`, the bus grew from 2,629 to 2,804 generic
+cells (+6.7%), including six additional state bits. These counts
+describe the unit before technology mapping. They do not measure chip
+area or critical path delay.
+
+Full lint passed. FreeDOS 1.3 booted from the package reset vector,
+executed VER and returned to the FreeCOM prompt in 5,894,097 clocks.
+The clock count, 13,082 line reads and 1,579 writebacks matched the
+previous run.

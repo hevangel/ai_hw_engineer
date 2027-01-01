@@ -55,13 +55,25 @@ module p6_bus #(parameter int IOQ = 4) (
     logic [255:0] line;
     logic [2:0] active;
     logic pending;
+    // Independent rotations: issuing an address must not move a
+    // deferred tag farther from the next free queue credit.
+    logic [2:0] issue_first, credit_first;
+
+    function automatic logic [2:0] choose(input phase_t wanted, input logic [2:0] first);
+        logic [2:0] above, wrapped;
+        above = 7; wrapped = 7;
+        for (int i = 4; i >= 0; i--) if (phase[i] == wanted) begin
+            if (3'(i) >= first) above = 3'(i);
+            else wrapped = 3'(i);
+        end
+        return above == 7 ? wrapped : above;
+    endfunction
 
     always_comb begin
         credits = 3'(wb);
-        pick = 7; retry = 7;
+        pick = choose(QUEUED, issue_first);
+        retry = choose(REISSUE, credit_first);
         for (int i = 4; i >= 0; i--) begin
-            if (phase[i] == REISSUE) retry = 3'(i);
-            if (phase[i] == QUEUED) pick = 3'(i);
             if (phase[i] inside {QUEUED, SENT}) credits++;
         end
     end
@@ -110,7 +122,10 @@ module p6_bus #(parameter int IOQ = 4) (
         end
         if (!pending) begin
             if (wb && !sending) begin pending <= 1; active <= 5; end
-            else if (pick != 7) begin pending <= 1; active <= pick; end
+            else if (pick != 7) begin
+                pending <= 1; active <= pick;
+                issue_first <= pick == 4 ? 0 : pick + 1;
+            end
         end else if (grant) begin
             pending <= 0;
             if (write_line) begin sending <= 1; beat <= 0; end
@@ -119,7 +134,10 @@ module p6_bus #(parameter int IOQ = 4) (
         // Discard the failed response. Retry the entire line so that a
         // fill cannot leave the core waiting on a dead tag. A deferred
         // line has already returned its credit and must reacquire one.
-        if (retry != 7 && credits < 3'(IOQ)) phase[retry] <= QUEUED;
+        if (retry != 7 && credits < 3'(IOQ)) begin
+            phase[retry] <= QUEUED;
+            credit_first <= retry == 4 ? 0 : retry + 1;
+        end
         if (bus_error) phase[rid] <= phase[rid] == SENT ? QUEUED : REISSUE;
         if (rsp && rid < 5 && phase[rid] == SENT && count[rid] == 0) begin
             if (response == 1) phase[rid] <= QUEUED;
@@ -140,6 +158,7 @@ module p6_bus #(parameter int IOQ = 4) (
             if (beat == 3) begin sending <= 0; wb <= 0; end
         end
         if (!rst_n) begin
+            issue_first <= 0; credit_first <= 0;
             pending <= 0; active <= 0; wb <= 0; sending <= 0; probing <= 0; beat <= 0;
             for (int i = 0; i < 5; i++) phase[i] <= FREE;
         end

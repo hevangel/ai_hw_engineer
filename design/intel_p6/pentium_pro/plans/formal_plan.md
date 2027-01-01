@@ -89,6 +89,16 @@ from a legal state.
 - Credits count queued and sent reads plus the writeback slot. Deferral
   releases one credit. Finishing a deferred reply releases no additional
   credit. A completed writeback and a read may free credits together.
+- For each tag waiting to issue, count positions from the current
+  read cursor to the tag, modulo five. This distance is zero to four.
+  When the address register is free and no writeback needs its address,
+  the tag is selected or its distance strictly decreases. Other clocks
+  preserve the waiting tag's distance. Apply the same argument to the
+  independent credit cursor for each failed deferred read on clocks
+  with a free credit. Thus the fifth eligible turn must serve a tag
+  that is still waiting. Arrivals and retries may use arbitrary tags.
+  The bound begins inside the bus. It excludes L2 admission and
+  requires enough eligible turns, with no intervening reset.
 - A pending request keeps its ID, address and ownership bit until grant.
   A stalled data beat keeps its position, payload and intervention flag.
 - An accepted writeback keeps its victim address and all 256 data bits

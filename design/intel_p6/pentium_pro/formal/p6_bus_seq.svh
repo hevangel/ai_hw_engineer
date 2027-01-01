@@ -18,6 +18,15 @@ logic [255:0] expected_line;
 logic [1:0] expected_beat;
 logic [2:0] wb_steps, steps_left;
 logic had_wb;
+logic issue_turn, credit_turn;
+logic [4:0] waiting_issue, waiting_credit;
+logic [2:0] issue_distance [5], credit_distance [5];
+
+// Count the positions before a particular tag, including empty ones.
+// New arrivals cannot increase this distance for a waiting tag.
+function automatic logic [2:0] distance(input logic [2:0] first, tag);
+    return tag >= first ? tag - first : (3'd5 - first) + tag;
+endfunction
 
 // From acceptance, drain one older address if necessary, select and
 // grant the writeback address, then deliver the four beats. Count only
@@ -31,6 +40,7 @@ end
 
 always_comb begin
     legal = credits <= 3'(IOQ) && !(probing && (wb || sending));
+    legal &= issue_first < 5 && credit_first < 5;
     if (pending) legal &= active == 5 ? wb && !sending :
                           active < 5 && phase[active] == QUEUED;
     for (int i = 0; i < 5; i++) begin
@@ -62,7 +72,13 @@ always_ff @(posedge clk) begin
     old_id <= id; old_pa <= pa; old_own <= own;
     held_data <= data_v && !data_ready;
     old_data <= data_out; old_beat <= beat; old_intervention <= intervention;
+    issue_turn <= !pending && (!wb || sending);
+    credit_turn <= credits < 3'(IOQ);
     for (int i = 0; i < 5; i++) begin
+        waiting_issue[i] <= phase[i] == QUEUED && !(pending && active == 3'(i));
+        waiting_credit[i] <= phase[i] == REISSUE;
+        issue_distance[i] <= distance(issue_first, 3'(i));
+        credit_distance[i] <= distance(credit_first, 3'(i));
         // Follow each request from admission through its last beat.
         // Other tags and invalid responses must leave this slot alone.
         track_read[i] <= phase[i] != FREE || (brq_v && brq_ready && brq_id == 3'(i));
@@ -136,6 +152,22 @@ always_comb begin
         if (held_data) assert (data_v && beat == old_beat && data_out == old_data &&
                                intervention == old_intervention);
         for (int i = 0; i < 5; i++) begin
+            if (waiting_issue[i] && !(req && id == 3'(i))) begin
+                assert (phase[i] == QUEUED);
+                if (issue_turn) begin
+                    assert (req && !write_line && distance(issue_first, 3'(i)) < issue_distance[i]);
+                end else begin
+                    assert (distance(issue_first, 3'(i)) == issue_distance[i]);
+                end
+            end
+            if (waiting_credit[i] && phase[i] != QUEUED) begin
+                assert (phase[i] == REISSUE);
+                if (credit_turn) begin
+                    assert (distance(credit_first, 3'(i)) < credit_distance[i]);
+                end else begin
+                    assert (distance(credit_first, 3'(i)) == credit_distance[i]);
+                end
+            end
             if (track_read[i]) begin
                 assert (phase[i] == next_phase[i] && count[i] == next_count[i]);
                 assert (address[i] == saved_pa[i] && exclusive[i] == saved_own[i]);
