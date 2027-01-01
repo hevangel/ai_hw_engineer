@@ -12,3 +12,8 @@ mkdir -p work
 "${YOSYS:-yosys}" -Q -s work/bytes.ys >work/formal.log
 test "$(grep -c SUCCESS work/formal.log)" -eq 8
 echo 'PASS 8 byte operation proofs'
+"${YOSYS:-yosys}" -Q -p 'read_slang --threads 1 --top mmx_retire src/p2_mmx_alu.sv src/p2_mmx_exec.sv formal/mmx_retire.sv
+proc; flatten; opt; check -assert
+sat -prove ok 1 -verify' >work/retire.log
+grep -q SUCCESS work/retire.log
+echo 'PASS MMX retirement safety'

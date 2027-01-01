@@ -45,3 +45,27 @@ Saturation clamps each lane independently. Pack narrows a before b,
 and unpack places a in the even lanes. Variable shifts use the entire
 unsigned 64-bit count. Overshifts clear the lane or repeat the sign.
 PMADDWD wraps pair sums to 32 bits including the double minimum case.
+
+## MMX execution and retirement interface
+
+Intel 243007-002 sections 4.2–4.3, table 4-2 and chapter 5 define
+the next unit. The caller supplies an unprefixed 0F operation in the
+MMX subset, ModR/M, an immediate, the low 64 bits of each physical
+x87 register, the selected integer register and any fetched data.
+EMMS ignores ModR/M. The caller handles prefixes and address formation.
+MOVD and low unpack memory forms consume four bytes. Other MMX memory
+forms transfer eight. Immediate shifts require register addressing.
+
+Memory size and direction describe the needed access before retirement.
+The external sequencer owns access checks and ordering. It asserts
+retire only on a surviving instruction with completed reads and
+authorized stores. A fault or squash must withhold retire. Only the
+write enables authorize changes. On successful completion, TOP becomes
+zero and all registers become nonempty except on EMMS, which marks all
+empty. A physical x87 write sets bits 79 through 64 to ones. No separate
+MMX register file is introduced.
+
+This unit reports #UD for malformed MMX forms or EM, #NM for TS and
+#MF for an enabled pending native x87 error, in that assumed order.
+These are local candidate faults. The main core still owns exception
+delivery, priority against other faults and legacy FERR# handling.

@@ -23,3 +23,24 @@ timing constraint yet. No frequency, latency or area on silicon follows
 from this generic cell count. CPU decode, MMX/x87 aliasing, memory
 operands, exceptions, retirement, cartridge buses and historical software
 execution remain open. See the [next steps](../plans/implementation_plan.md).
+
+## MMX decode and physical x87 writeback
+
+The same command now exercises the wrapper as well as the original ALU.
+The host sequence starts with FLDPI and FLDZ, then uses MOVQ from MM7
+to MM3, PADDB, a nonzero store and EMMS. All eight physical register
+images, TOP and empty bits matched the native snapshots at each step.
+
+| Check | Result |
+| --- | --- |
+| Opcode and ModR/M pairs | 65,536 checked, 12,608 accepted at this interface, including 256 ignored ModR/M values for EMMS |
+| Memory descriptors | 8,832 load forms and 384 store forms |
+| Immediate shifts | All 16,384 combinations of eight operations, eight destinations and 256 counts passed |
+| Retirement | SAT safety proof passed alongside the eight byte proofs |
+| Synthesis | 22,334 generic cells for the complete standalone unit, including the ALU, with no structural errors |
+
+The original 725,852 ALU comparisons still pass. The execution bench
+provides operands directly and applies write enables to a test register
+image. Memory descriptors do not establish bus or page-fault behavior.
+Prefix and length decode, actual P6 register mapping, save/restore,
+exception delivery, replay and processor integration remain open.

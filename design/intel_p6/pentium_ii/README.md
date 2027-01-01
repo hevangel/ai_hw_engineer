@@ -8,8 +8,10 @@ The datasheet date identifies the document revision. We leave the exact
 launch day unspecified.
 
 [Member #423](https://github.com/hevangel/ai_hw_engineer/issues/423)
-targets SL264, stepping C0. Only the standalone packed MMX execution
-unit is implemented. It cannot yet execute a program. The Pentium Pro
+targets SL264, stepping C0. The [standalone MMX unit](src/p2_mmx_exec.sv)
+decodes opcode and ModR/M fields, executes packed operations and moves,
+and supplies retirement writes for the shared physical x87 state.
+It cannot yet fetch or execute a program. The Pentium Pro
 core remains unchanged.
 
 Run `bash scripts/run_all.sh` on x86-64 Linux with MMX, GCC, Verilator
