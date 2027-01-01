@@ -17,7 +17,7 @@ in simulation. It does not model pipeline ordering.
 The SL264 CPUID checks elaborate the default member configuration and
 cut all MSR state. Three SAT queries require the full result bus and
 no #GP for leaf 1 with both APIC states and for leaf 2. The expected
-mask includes MMX and omits SEP. The [Pro proof](../../pentium_pro/scripts/prove_cpuid.sh)
+mask includes MMX and SEP. The [Pro proof](../../pentium_pro/scripts/prove_cpuid.sh)
 checks both Pro L2 capacities without defining PENTIUM_II. The proofs
 do not inspect the cache arrays or the reset register file.
 
@@ -26,3 +26,8 @@ with unconstrained L2 advance. Check that an idle edge preserves
 arbitration priority and suppresses admissions, L1 probes, fill
 delivery, miss issue and writeback issue. This two-step check starts
 from arbitrary state and does not prove eventual progress.
+
+Run `scripts/prove_sep.sh` for 24 checks of the SYSENTER MSR decoder.
+For each index and each of RDMSR and WRMSR, require #GP exactly at
+CPL 1, 2 and 3 with arbitrary operands and register state. Guest
+programs check committed state, fault frames and control flow.

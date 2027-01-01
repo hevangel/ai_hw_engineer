@@ -260,6 +260,7 @@ module p6_xlat
             default: flt = V_NOTYET;
         endcase else case (x.op) inside
 `ifdef PENTIUM_II
+            8'h34, 8'h35: begin l = L_SYS; flt = V_SEP; end
             [8'h60:8'h6b], 8'h6e, 8'h6f, [8'h71:8'h77], 8'h7e, 8'h7f,
             [8'hd1:8'hd3], 8'hd5, 8'hd8, 8'hd9, [8'hdb:8'hdd], 8'hdf,
             8'he1, 8'he2, 8'he5, 8'he8, 8'he9, [8'heb:8'hed], 8'hef,

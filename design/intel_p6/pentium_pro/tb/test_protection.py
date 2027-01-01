@@ -9,7 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from keystone import Ks, KS_ARCH_X86, KS_MODE_32
+from keystone import Ks, KS_ARCH_X86, KS_MODE_16, KS_MODE_32
 
 ks = Ks(KS_ARCH_X86, KS_MODE_32)
 out = Path("work/protection")
@@ -361,7 +361,7 @@ image("smc_alias", "mov eax,0xa000; mov cr3,eax; mov eax,cr0; or eax,0x80000000;
 
 # Intel V2 table 11-10 and its first-member example, pp. 11-77 to 11-78.
 # AP-485 table 9 and SL264 C0. Check MMX and the selected signature.
-identity = ("cmp eax,0x633; jne bad; test edx,0x800000; jz bad; "
+identity = ("cmp eax,0x633; jne bad; and edx,0x800800; cmp edx,0x800800; jne bad; "
             if "--sl264" in sys.argv else "cmp eax,0x617; jne bad; test edx,0x800000; jnz bad; ")
 descriptors = "0x0c040843" if "--sl264" in sys.argv else "0x06040a42"
 image("cpuid", "xor eax,eax; cpuid; cmp eax,2; jne bad; cmp ebx,0x756e6547; jne bad; "
@@ -632,7 +632,58 @@ def msr_equal(msr, value):
     return f"mov ecx,{msr}; rdmsr; cmp eax,{value}; jne bad; test edx,edx; jne bad; "
 
 
+if "--sl264" in sys.argv:
+    # AP-485 section 3.5. Selectors are beyond the GDT limit. Use
+    # nonzero RPL bits in the MSR to check masking on both paths.
+    sep_setup = ("xor edx,edx; mov ecx,0x174; mov eax,0x83; wrmsr; "
+                 "inc ecx; mov eax,0x7800; wrmsr; inc ecx; mov eax,0x5200; wrmsr; ")
+    image("sep_msr", "".join(msr_equal(i, 0) for i in range(0x174, 0x177)) +
+          sep_setup + msr_equal(0x174, 0x83) + msr_equal(0x175, 0x7800) +
+          msr_equal(0x176, 0x5200) + "hlt; bad: ud2", 13, "ud2")
+    image("sep_roundtrip", sep_setup + "mov ecx,0x7400; mov edx,0x5100; sti; stc; sysexit",
+          13, "ud2", patches={
+              0x5100: "pushfd; pop eax; and eax,0x201; cmp eax,0x201; jne bad; "
+                      "cmp esp,0x7400; jne bad; mov ax,cs; cmp ax,0x93; jne bad; "
+                      "mov ax,ss; cmp ax,0x9b; jne bad; mov ebx,0x12345678; stc; sysenter; bad: ud2",
+              0x5200: "pushfd; pop eax; and eax,0x201; cmp eax,1; jne bad; "
+                      "cmp esp,0x7800; jne bad; mov ax,cs; cmp ax,0x80; jne bad; "
+                      "mov ax,ss; cmp ax,0x88; jne bad; cmp ebx,0x12345678; jne bad; "
+                      "mov eax,cr0; hlt; bad: ud2"})
+    for op in ("sysenter", "sysexit"):
+        # Clear PE in 16-bit code, then reload real-mode CS. The
+        # 4-byte IVT entry points at a handler checking the fault IP.
+        rm = Ks(KS_ARCH_X86, KS_MODE_16)
+        image("sep_real_" + op, sep_setup + ".byte 0xea; .long 0x5300; .short 0x28", 13,
+              bytes(rm.asm("pop ax; cmp ax,0x5400; jne bad; hlt; bad: ud2", 0x5000)[0]),
+              patches={0x1800 + 4*13: struct.pack("<HH", 0x5000, 0),
+                       0x5300: bytes(rm.asm("mov eax,cr0; and al,0xfe; mov cr0,eax; "
+                                            ".byte 0xea; .short 0x5400,0", 0x5300)[0]),
+                       0x5400: op + "; ud2"})
+        for cs in (0, 3):
+            image(f"sep_{op}_cs{cs}", f"mov ecx,0x174; mov eax,{cs}; xor edx,edx; wrmsr; jmp 0x4080",
+                  13, "cmp esp,0x7ff0; jne bad; cmp dword ptr [esp],0; jne bad; "
+                  "cmp dword ptr [esp+4],0x4080; jne bad; hlt; bad: ud2",
+                  patches={0x4080: op + "; ud2"})
+        image("sep_lock_" + op, ".byte 0xf0; " + op, 6,
+              "cmp dword ptr [esp],0x4000; jne bad; hlt; bad: ud2")
+    # A bad exit must preserve the ring-three stack. The fault handler
+    # uses the TSS stack and verifies that denied writes left CS intact.
+    for op in ("sysexit", "rdmsr", "wrmsr"):
+        image("sep_user_" + op, sep_setup + "mov eax,0x50; ltr ax; mov ecx,0x174; xor eax,eax; "
+              "push 0x23; push 0xa000; push 2; push 0x43; push 0x5100; iretd", 13,
+              "cmp dword ptr [esp],0; jne bad; cmp dword ptr [esp+4],0x5100; jne bad; "
+              "cmp word ptr [esp+8],0x43; jne bad; cmp dword ptr [esp+16],0xa000; jne bad; "
+              "cmp word ptr [esp+20],0x23; jne bad; " + msr_equal(0x174, 0x83) +
+              "hlt; bad: ud2", patches={0x5100: op + "; ud2"})
+
+
 enable_lbr = "mov ecx,0x1d9; xor edx,edx; mov eax,1; wrmsr; "
+if "--sl264" in sys.argv:
+    image("sep_lbr", sep_setup + enable_lbr + "mov ecx,0x7400; mov edx,0x5100; sysexit",
+          13, "ud2", patches={0x5100: "sysenter; ud2",
+                              0x5200: msr_equal(0x1db, 0x5100) + msr_equal(0x1dc, 0x5200) +
+                              "hlt; bad: ud2"})
+
 image("branch_step", "mov ecx,0x1d9; xor edx,edx; mov eax,3; wrmsr; "
       "mov edi,0x4060; push 0x102; popfd; inc ebx; cmp ebx,1; jne bad; "
       "jmp edi; bad: ud2", 1,
@@ -689,6 +740,13 @@ def enter_vm(flags):
     return ("mov eax,1; mov cr4,eax; mov eax,0x50; ltr ax; "
             "push 0x700; push 0x600; push 0x400; push 0x300; "
             f"push 0x200; push 0x900; push {flags}; push 0x500; push 0x100; iretd")
+
+
+if "--sl264" in sys.argv:
+    image("sep_vm86", sep_setup + enter_vm(0x20202), 13, "ud2", patches={
+        0x5100: bytes.fromhex("0f 34 0f 0b"),
+        0x5200: "pushfd; pop eax; test eax,0x200; jnz bad; cmp esp,0x7800; jne bad; "
+                "mov eax,cr0; hlt; bad: ud2"})
 
 
 image("vme_return", enter_vm(0x20002), 13,

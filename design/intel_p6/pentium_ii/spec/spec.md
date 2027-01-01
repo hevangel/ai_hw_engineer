@@ -95,8 +95,8 @@ errors after the first transfer.
 
 For the Pentium II build, select the SL264 signature 0633h at RESET
 and CPUID.1. Return the implemented Pro feature subset plus MMX (EDX
-bit 23). APIC follows its enable latch. Leave SEP clear until the
-fast system calls work. AP-485 table 9 gives leaf 2 EAX=03020101h,
+bit 23). APIC follows its enable latch. Report SEP for the fast
+system calls below. AP-485 table 9 gives leaf 2 EAX=03020101h,
 EBX=ECX=0 and EDX=0C040843h. The 08h and 0Ch descriptors correspond
 to the 16 KiB instruction and data arrays, respectively. Each has
 128 sets of four 32-byte lines. L2 uses 4096 such sets for 512 KiB.
@@ -113,3 +113,18 @@ an incoming beat between L2 edges because bus edges are at least three
 clocks apart. Hold snoop completion until a bus edge. Lock ownership,
 interrupts and APIC remain core-clock sidebands. Core-only lockstep
 fixtures retain full-rate memory for functional comparisons.
+
+## Fast system calls
+
+Intel AP-485 section 3.5 and table 5 identify SEP in CPUID.1 EDX
+bit 11. SL264 (0633h) meets the model and stepping check. Follow
+Intel SDM volume 2 entries SYSENTER and SYSEXIT for legacy 32-bit
+execution and volume 4 IA32_SYSENTER_CS/ESP/EIP (174h through 176h).
+SYSENTER (0F 34) loads the kernel stack and IP, clears IF and VM and
+installs flat ring-zero CS and SS at CS & FFFCh and that value +8.
+SYSEXIT (0F 35) uses ECX for ESP and EDX for EIP. It installs flat
+ring-three selectors at offsets 16 and 24 with RPL 3. Neither reads
+descriptors nor saves a return frame. Require PE and nonzero masked
+CS for both and CPL zero for exit, otherwise raise #GP(0). LOCK
+raises #UD. ASSUMPTION: reset all three MSRs to zero, preserve on
+INIT, and keep only the implemented 16/32/32 bits on writes.

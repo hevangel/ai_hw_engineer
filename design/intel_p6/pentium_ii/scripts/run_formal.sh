@@ -26,8 +26,8 @@ log=work/formal/sl264.log
     read_slang --threads 1 -DPENTIUM_II --no-implicit-memories --top p6_msr src/p6_pkg.sv src/p6_mca.sv src/p6_mtrr.sv src/p6_msr.sv
     hierarchy -top p6_msr
     proc; flatten; cutpoint t:\$dff; opt -fast
-    sat -set op 10'h1c1 -set eax 1 -set apic_en 0 -prove result 128'h000000000080f1f90000000000000633 -prove gp 0 -verify
-    sat -set op 10'h1c1 -set eax 1 -set apic_en 1 -prove result 128'h000000000080f3f90000000000000633 -prove gp 0 -verify
+    sat -set op 10'h1c1 -set eax 1 -set apic_en 0 -prove result 128'h000000000080f9f90000000000000633 -prove gp 0 -verify
+    sat -set op 10'h1c1 -set eax 1 -set apic_en 1 -prove result 128'h000000000080fbf90000000000000633 -prove gp 0 -verify
     sat -set op 10'h1c1 -set eax 2 -prove result 128'h000000000c0408430000000003020101 -prove gp 0 -verify
 " >"$log"
 test "$(grep -c SUCCESS "$log")" -eq 3

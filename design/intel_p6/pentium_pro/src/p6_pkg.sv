@@ -7,7 +7,7 @@ package p6_pkg;
     localparam logic [31:0] CPU_SIGNATURE = 32'h633;
     localparam int IC_SETS = 128, DC_WAYS = 4, DEFAULT_L2_KB = 512;
     localparam logic [23:0] L1_DESCRIPTORS = 24'h0c0408;
-    localparam logic [31:0] CPU_FEATURES = 32'h0080f1f9; // MMX, no SEP yet
+    localparam logic [31:0] CPU_FEATURES = 32'h0080f9f9; // MMX and SEP
 `else
     localparam logic [31:0] CPU_SIGNATURE = 32'h617;
     localparam int IC_SETS = 64, DC_WAYS = 2, DEFAULT_L2_KB = 256;
@@ -203,7 +203,7 @@ package p6_pkg;
     localparam logic [9:0] V_INTO = 10'h1cc, V_BOUND = 10'h1cd;
     localparam logic [9:0] V_FROM_DR = 10'h1d0, V_TO_DR = 10'h1d8;
 `ifdef PENTIUM_II
-    localparam logic [9:0] V_MMX = 10'h1ce;
+    localparam logic [9:0] V_MMX = 10'h1ce, V_SEP = 10'h1cf;
 `endif
     localparam logic [9:0] V_MATH = 10'h1e0;    // D9 E0..FF plus low five bits
     // With the operation 0 and a field: more of them

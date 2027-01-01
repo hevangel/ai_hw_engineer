@@ -8,6 +8,8 @@ It was the first P6 processor: the first Intel x86 chip that translates instruct
 executes them out of order. The L2 cache sits in the same package on its own full-speed bus.
 The Pro package asserts the shared L2 advance input every clock.
 The [SL264 package](../pentium_ii/) enables it every other clock.
+Only the Pentium II build enables the fast system call instructions
+and the three SYSENTER model-specific registers.
 The Pentium II and III, and much later the Core line, build on this design.
 
 **Transaction-level model ready for review.** See the [acceptance criteria and limits](report/chip_acceptance.md).

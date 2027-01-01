@@ -152,8 +152,9 @@ protected:
     cpuid
     cmp eax, SIGNATURE
     jne stop
-    test edx, 0x800000
-    jz stop
+    and edx, 0x800800
+    cmp edx, 0x800800
+    jne stop
     mov eax, 0x12345678
     movd mm1, eax
     paddb mm1, mm1
@@ -170,6 +171,43 @@ protected:
     jnz stop
     cmp edx, CACHE_ID
     jne stop
+    .ifdef SL264
+    # The GDT ends at selector 10h. The user pair must be synthesized.
+    mov ecx, 0x174
+    xor edx, edx
+    mov eax, 8
+    wrmsr
+    inc ecx
+    mov eax, 0x8000
+    wrmsr
+    inc ecx
+    mov eax, offset sep_kernel
+    wrmsr
+    mov ecx, 0x7000
+    mov edx, offset sep_user
+    sysexit
+    ud2
+sep_user:
+    cmp esp, 0x7000
+    jne stop
+    mov ax, cs
+    cmp ax, 0x1b
+    jne stop
+    mov ax, ss
+    cmp ax, 0x23
+    jne stop
+    sysenter
+    ud2
+sep_kernel:
+    cmp esp, 0x8000
+    jne stop
+    mov ax, cs
+    cmp ax, 8
+    jne stop
+    mov ax, ss
+    cmp ax, 0x10
+    jne stop
+    .endif
 .endif
 .ifdef INIT_TEST
     # Leave a dirty cache line, a nonempty x87 stack, a custom control

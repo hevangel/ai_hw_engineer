@@ -75,7 +75,7 @@ do not prove the full pipeline or concurrent page-table changes.
 ## SL264 identity and cache capacity
 
 The member build now selects 0633h at reset and in CPUID.1. Software
-can discover MMX through EDX bit 23. SEP remains clear. Leaf 2 returns
+can discover MMX through EDX bit 23. SEP was clear at this milestone. Leaf 2 returns
 0C040843h in EDX, matching Intel AP-485 table 9. The instruction
 cache now has 128 sets. The data cache now has four ways in each
 of its 128 sets. Each L1 holds 16 KiB. Both integrated benches select
@@ -146,3 +146,39 @@ The SL264 package built with the reset script's warning settings.
 An additional strict lint of the core-only testbench reported 16 open
 pins and seven unused signals in `tb_core.sv`. It passed with those two
 warning classes disabled. The core lockstep suite was not rerun here.
+
+## SL264 fast system calls
+
+AP-485 section 3.5 permits SEP on model 3 stepping 3. The SL264
+configuration reports leaf 1 EDX 0080F9F9h with APIC disabled and
+0080FBF9h with APIC enabled. The Pro feature masks remain unchanged.
+SYSENTER and SYSEXIT drain older stores, check privilege and selectors,
+then replace CS, SS, ESP and EIP without a descriptor fetch or stack
+frame. The three entry registers use the existing privileged MSR path.
+
+The package passed 55 positive checks and both negative controls. The
+expanded discovery ROM went from ring zero to ring three and back.
+It reached EIP F01F4h at 8,850 clocks. The stressed run reached that
+address at 8,892 clocks with 28 beats on each clock parity. The CPU
+identity, cache and MMX checks remain in the ROM.
+
+All 24 access checks across the three registers, four privilege levels
+and two MSR operations passed. The member formal checks and both
+Pro CPUID configurations passed. Verilator core lint and the 26 MMX
+images passed. Yosys structural checks passed for the system sequencer,
+front end, memory-order buffer and instruction cache with the math
+assist black-boxed. These checks do not establish C0 errata behavior
+or hardware timing. INIT retention and reserved-bit handling remain
+model assumptions.
+
+All 329 protection images passed. The 15 new cases cover reset MSR
+values and readback, a ring-three round trip with CS/SS outside the
+GDT, flag and stack checks, entry from VM86, both real-mode faults,
+zero and RPL-only selectors, both LOCK encodings, three CPL 3 denials
+and last-branch recording. The round trip completed in 294 core clocks.
+These are self-checking guest images, independent of host SEP behavior.
+
+The package FreeDOS boot returned to FreeCOM after VER and reached
+the expected HLT after WBINVD. Counts matched the preceding revision
+at 6,190,883 clocks, 12,614 line reads, 6,609 writebacks and 8,805
+stalled writeback ticks. This compatibility workload does not use SEP.

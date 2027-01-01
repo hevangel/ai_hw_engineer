@@ -84,3 +84,19 @@ For UC, WC, WT and WP on either half of a mixed operand, require three
 direct transfers. Repeat under dirty eviction with normal, retry,
 deferred and late returns. Require simultaneous direct and writeback
 stalls except on a late return, when the victim must drain first.
+
+### Fast system calls
+
+Use the reset ROM to check CPUID.1 bit 11 and switch to user mode
+and back using the SYSENTER MSRs. The GDT ends before the user pair.
+In `tb/test_protection.py --sl264`, place both selector pairs beyond
+the table limit. Check RPL masking, CS and SS, ESP, IF, CF, preserved
+EBX and privileged execution after entry. Exercise VM86 entry too.
+For zero and RPL-only selectors check #GP(0) before any stack change.
+Check #UD for LOCK. Verify the TSS fault stack and unchanged MSR after
+denied CPL 3 access and verify #GP on user SYSEXIT.
+
+Repeat both instructions after clearing PE and loading real-mode CS.
+The #GP vector in the real-mode IVT checks the saved IP. With last
+branch recording enabled, check the entry address and kernel target
+before any taken branch in the handler.

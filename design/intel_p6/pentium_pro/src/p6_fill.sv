@@ -128,6 +128,7 @@ module p6_fill
                 // Only the CD ib encoding looks up the TSS redirection map.
                 if (flt[9:8] == 3 && sys.efl[17] && x.op == 8'hcd) u.imm[10] = 1;
 `ifdef PENTIUM_II
+                if (flt == V_SEP) u.imm[10] = x.op[0];
                 // All counts >= 64 overshift, so seven count bits suffice.
                 if (flt == V_MMX) u.imm[31:10] = {x.op, x.mem, x.rg, x.rm,
                                                    |x.imm[7:6], x.imm[5:0]};

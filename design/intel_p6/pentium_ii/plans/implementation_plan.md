@@ -14,7 +14,7 @@
    the 233/66 clock relationship. The single-line and split lock tests
    include dirty interventions, retry, deferral and mixed memory types.
    Extend coverage to multiple outstanding deferred transactions. Audit
-   C0 errata and SYSENTER/SYSEXIT before advertising SEP. Keep the Pro
+   C0 errata and debug traps across SYSENTER/SYSEXIT. Keep the Pro
    configuration under regression.
 5. Verify package reset, coherency, ordering and software workloads,
    measure timing and publish synthesis limits before member sign-off.

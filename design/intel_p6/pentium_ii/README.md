@@ -16,7 +16,8 @@ reports signature 0633h and MMX, with 16 KiB instruction and data caches
 and 512 KiB unified L2. The package advances L2 every other core clock.
 Sample bus handshakes on `bus_tick`, which alternates three and four
 core clocks between transfers when ready. The core-only fixtures keep
-full-rate memory. Parallel MMX issue and fast system calls remain open.
+full-rate memory. SYSENTER and SYSEXIT use the legacy 32-bit privilege
+transition path. CPUID reports SEP and MMX. Parallel MMX issue remains open.
 
 Run `bash scripts/run_reset.sh` for bootstrap and secondary processor
 startup and `bash scripts/run_cache.sh` for both data-cache configurations
