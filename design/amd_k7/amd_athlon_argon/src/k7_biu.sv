@@ -188,7 +188,7 @@ module k7_biu
         n_slot   = (s_new && s_drop) || (u_new && !ur.io);
         sw_ready = s_ok;
         w_first  = !w_mid;
-        pw_ready = !say_q && (w_mid || (!wrb[wt].v && !leaving(pw.a[35:6])));
+        pw_ready = w_mid || (!say_q && !wrb[wt].v && !leaving(pw.a[35:6]));       // the special cycle waits for the end of a command
         for (int i = 0; i < 4; i++) begin bh_v[i] = wrb[i].v; bh_line[i] = wrb[i].a[35:6]; end
         bh_strict = 1'b0;
         for (int i = 0; i < 4; i++) if (wrb[i].v && wrb[i].strict) bh_strict = 1'b1;
@@ -472,6 +472,7 @@ module k7_biu
         for (int i = 0; i < 4; i++) if (wrb[2'(wh + 2'(i))].v && wrb[2'(wh + 2'(i))].need)
             for (int j = 0; j < i; j++) if (!(wrb[2'(wh + 2'(j))].v && wrb[2'(wh + 2'(j))].need)) f_bad[2] = 1'b1;
         if (k_take && kind == 2'd0 && !wrb[wh].view && wrb[wh].a[35:6] == SPECIAL) for (int i = 0; i < 8; i++) if (vdb[i].v) f_bad[2] = 1'b1;
+        if (w_mid && !pw_ready) f_bad[2] = 1'b1;                        // what has begun can end
         if (w_mid && !(wrb[wt].v && !wrb[wt].need && !wrb[wt].tx && !wrb[wt].rel)) f_bad[2] = 1'b1;
         if (!past || !rst_n) f_bad = '0;
     end
