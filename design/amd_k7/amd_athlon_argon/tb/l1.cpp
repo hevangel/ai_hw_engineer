@@ -129,7 +129,7 @@ int main() {
         sys.log = flags & TRACE; sys.wt = flags & L2_OFF && types.size();
         sys.reset(10 + seed % 11);                      // the core clock is 5 to 10 times SYSCLK
         t.wake = 0;
-        int errors = 0, after_end = 0; u64 seen2 = 0;
+        int errors = 0, after_end = 0; size_t left = 0; u64 seen2 = 0;
         for (int i = 0; i < 40; i++) { t.clk = 0; t.eval(); t.clk = 1; t.eval(); sys.clock(); }
 #else
         t.sr_ready = 1; t.sa_v = 0; t.sw_ready = 1; t.sp_v = 0; t.ur_ready = 1; t.ua_v = 0; t.pw_ready = 1;
@@ -439,6 +439,7 @@ int main() {
 #endif
 #ifdef BUS
             if (t.part) after_end = 0;                          // a long string goes on
+            if (sys.flush.size() != left) { left = sys.flush.size(); after_end = 0; }      // up to 9,000 lines are fetched from the caches
             if (ending && ++after_end > 60000)
                 FAIL("does not come to an end: %d quiet %d buffers empty %d bus idle %d; %zu commands, %zu + %zu probes, %zu buffers with data, %d acknowledges, %zu + %zu transfers", ending,
                     t.quiet, t.wc_empty, t.bus_idle, sys.pend.size(), sys.ops.size(), sys.out.size(), sys.move.size() + sys.rel.size(), sys.acks, sys.dout.size(), sys.expect.size());
