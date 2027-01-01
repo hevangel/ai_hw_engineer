@@ -110,7 +110,11 @@
     ],
     "dec_cvax": [
       "dec_78034",
-      "dec_78134"
+      "dec_78134",
+      "dec_dc509",
+      "dec_ssc",
+      "dec_cmctl",
+      "dec_cqbic"
     ],
     "dec_vax": [
       "microvax_78032",

@@ -1,0 +1,38 @@
+[tasks]
+ecc_prove
+ecc_cover
+cmctl_bmc
+cmctl_cover
+
+[options]
+ecc_prove: mode bmc
+ecc_prove: depth 1
+ecc_cover: mode cover
+ecc_cover: depth 1
+cmctl_bmc: mode bmc
+cmctl_bmc: depth 6
+cmctl_cover: mode cover
+cmctl_cover: depth 8
+
+[engines]
+ecc_prove: smtbmc yices
+ecc_cover: smtbmc yices
+cmctl_bmc: smtbmc yices
+cmctl_cover: smtbmc z3
+
+[script]
+ecc_prove: read_slang --top dec_cmctl_ecc_props dec_cmctl_pkg.sv dec_cmctl_ecc.sv dec_cmctl_ecc_props.sv -DFORMAL
+ecc_prove: prep -top dec_cmctl_ecc_props
+ecc_cover: read_slang --top dec_cmctl_ecc_props dec_cmctl_pkg.sv dec_cmctl_ecc.sv dec_cmctl_ecc_props.sv -DFORMAL
+ecc_cover: prep -top dec_cmctl_ecc_props
+cmctl_bmc: read_slang --top dec_cmctl_props dec_cmctl_pkg.sv dec_cmctl_ecc.sv dec_cmctl.sv dec_cmctl_props.sv -DFORMAL
+cmctl_bmc: prep -top dec_cmctl_props
+cmctl_cover: read_slang --top dec_cmctl_props dec_cmctl_pkg.sv dec_cmctl_ecc.sv dec_cmctl.sv dec_cmctl_props.sv -DFORMAL
+cmctl_cover: prep -top dec_cmctl_props
+
+[files]
+../src/dec_cmctl_pkg.sv
+../src/dec_cmctl_ecc.sv
+../src/dec_cmctl.sv
+dec_cmctl_ecc_props.sv
+dec_cmctl_props.sv
