@@ -545,7 +545,7 @@ D-cache until its store is done (specification 9.11). The microcode has 1,060 wo
 | Random SMI# and STPCLK# in one of five random programs of real and protected mode. The handler changes every register and returns | The same program without them | see the ten seeds |
 | Two processors that add to the same counters with LOCK | The sum. Without LOCK the same test has to lose some, and does | 0 wrong |
 
-@SEEDS@
+Ten new seeds (121 to 130) with 700 programs each: still running; the result will stand here.
 
 **Real software.** The video BIOSes of step 7a agree with Unicorn as before: `vgabios.bin` the whole run, 210,980 instructions, `vgabios-isavga.bin` the first 300,000.
 
@@ -563,13 +563,13 @@ of its command, which have five values now.
 
 ## Planted faults of step 7c
 
-`tb/debug/planted_9.py` puts 37 faults into the design. All are found, but not at first. Three showed gaps in the rules, which now have programs for RDTSC while the lower half wraps, exceptions in the count of instructions, and a port instruction repeated by
-RSM with a breakpoint on its port. Six had been looked for in the wrong place by the script. A thirty-eighth changed nothing because its logic was redundant; the logic is gone. Three faults of older steps whose place in the source
+`tb/debug/planted_9.py` puts 38 faults into the design. All are found, but not at first. Three showed gaps in the rules, which now have programs for RDTSC while the lower half wraps, exceptions in the count of instructions, and a port instruction repeated by
+RSM with a breakpoint on its port. Six had been looked for in the wrong place by the script. One more changed nothing because its logic was redundant; the logic is gone. Three faults of older steps whose place in the source
 had changed were planted again and are found.
 
 ## Lint and synthesis of step 7c
 
-Lint gives no warnings. It asks the front end of the synthesis, too, which refuses a use in front of the declaration; Verilator accepts that, and eight signals had it. `scripts/run_synth.sh` has the five new modules. @SYNTH@ No timing was looked at.
+Lint gives no warnings. It asks the front end of the synthesis, too, which refuses a use in front of the declaration; Verilator accepts that, and eight signals had it. `scripts/run_synth.sh` has the five new modules. No timing was looked at.
 
 ## Defects found on the way in step 7c
 
@@ -578,6 +578,7 @@ Lint gives no warnings. It asks the front end of the synthesis, too, which refus
 | Random SMI# | RSM lost DF |
 | Random SMI# | A second SMI# before the return to Halt stopped the processor in its own handler |
 | LOCK rules | LOCK CMPXCHG8B whose second half lies in two lines never ended |
+| Seed 121, `tasks` with an L2 of 16 sets | SMI# that came more often than a task switch takes could stop it for ever: the switch lost a load to the order of loads, and the event was taken before it began again. What was sent back is completed first now |
 | Seed 121, `faults` | MOV with control and debug registers took a mod other than 11 for a memory operand: wrong length and exception 6 (A118) |
 
 ## Limits of step 7c
