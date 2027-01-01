@@ -231,6 +231,11 @@ class Oracle:
             raise AssertionError("%s: %s %s" % (error, i.mnemonic, i.op_str))
         if name[:3] == "ins":                       # first a 0, to find page faults
             del self.writes[:-1]
+        if name == "enter" and s[1][4] & 0xFFFF < 4 and i.operands[1].imm & 31 and len(self.writes[-1][1]) == 4:
+            # The frame pointer on the stack: the first push wraps SP and leaves the upper half of ESP (PRM, ENTER). Unicorn subtracts 32 bits
+            a, b = self.writes[-1]
+            self.writes[-1] = a, b[:2] + (s[1][4] >> 16).to_bytes(2, "little")
+            self.poke(*self.writes[-1])
         return self.state()
 
     def deliver(self, vector, s, eip):
@@ -864,6 +869,8 @@ def scenarios():
     yield "store over the end", directed(b"\x66\xa3\xfd\xff"), [(13, R)], 13
     yield "PUSH at SP 1", directed(b"\x50", sp=1), [(12, R)] * 2 + [(12, R)], None
     yield "PUSH at SP 0 wraps", directed(b"\x50\xa1\x00\x00", sp=0), [], 0xAAAA
+    # MOV ESP,12340000h; ENTER with a 32-bit operand, level 1; POP EAX; CMP EAX,1234FFFCh; JE over UD2
+    yield "ENTER at SP 0 keeps the upper half", directed(bytes.fromhex("66bc00003412 66c8000001 6658 663dfcff3412 7402 0f0b")), [], 0xAAAA
     yield "POP at SP FFFFh", directed(b"\x58", sp=0xFFFF), [(12, R)], 12
     yield "POPA over the end", directed(b"\x61", sp=0xFFF1), [(12, R)], 12
     yield "PUSHA at SP 7", directed(b"\x60", sp=7), [(12, R)], 12
