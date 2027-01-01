@@ -539,13 +539,18 @@ D-cache until its store is done (specification 9.11). The microcode has 1,060 wo
 
 | Part | Reference | Result |
 | --- | --- | --- |
-| Rules with the simple memory: 583 | Data sheet, PRM, ID, OPT table 11 | 0 wrong |
-| Rules with the bus: 608 | The same, and the order of the special cycles at the pins | 0 wrong |
+| Rules with the simple memory: 585 | Data sheet, PRM, ID, OPT table 11 | 0 wrong |
+| Rules with the bus: 610 | The same, and the order of the special cycles at the pins | 0 wrong |
 | `steps`, random programs with TF and breakpoints | Unicorn, and the rules of DR6 in the test | see the ten seeds |
 | Random SMI# and STPCLK# in one of five random programs of real and protected mode. The handler changes every register and returns | The same program without them | see the ten seeds |
 | Two processors that add to the same counters with LOCK | The sum. Without LOCK the same test has to lose some, and does | 0 wrong |
 
-Ten new seeds (121 to 130) with 700 programs each: still running; the result will stand here.
+**Ten new seeds (121 to 130) with 700 programs each: all 417 parts pass.** 247,968 programs, 40.4 million instructions, 2.5 million exceptions, 369,430 SMI# and 148,374 STPCLK#. Of 42,000 programs in protected mode 4,479 end in a shutdown in
+both, 2,542 are left out because QEMU cannot give their end, and 49 differ only by known differences of QEMU.
+
+The seeds found five defects of the design (the last five rows of the table of defects) and four causes in the tests: BSWAP with 16 bits is undefined (A119); addresses above TOP_MEM are devices; code that a program changed read an undefined flag; PUSHA over a missing page
+stores EAX first, QEMU starts at the other end. The seeds were not started again for the last three corrections, in the bus unit and in RSM: parts on benches without the changed logic were kept after the first one, and the other two
+change nothing except in the state that failed before: EIP beyond the limit at RSM, and a wait that never ended.
 
 **Real software.** The video BIOSes of step 7a agree with Unicorn as before: `vgabios.bin` the whole run, 210,980 instructions, `vgabios-isavga.bin` the first 300,000.
 
@@ -558,20 +563,20 @@ Ten new seeds (121 to 130) with 700 programs each: still running; the result wil
 | `k7_msr` | An error with UC in the log is not overwritten by another one | |
 | `k7_miss` | While a locked instruction asks for standstill, `steady` comes and stays: nothing that could take a line away from the D-cache starts or is under way | WBINVD and INVD come when everything before them is complete |
 
-`k7_biu` shows one thing more: no special cycle is sent while a victim buffer holds a line. The longest proof, part 3 of the ICU, takes 34 minutes, so the time limit of `scripts/run_formal.sh` is 90 minutes now.
+`k7_biu` shows one thing more: no special cycle is sent while a victim buffer holds a line, and a write command that has begun can always end. The longest proof, part 3 of the ICU, takes 34 minutes, so the time limit of `scripts/run_formal.sh` is 90 minutes now.
 
 The proofs of the ICU, scheduler, future file, LS2, TLB, D-cache, write buffers and bus unit ran again. All covers are reached. Two needed a better contract: the ICU an assumption on when an event may come, and the D-cache one on the three bits
 of its command, which have five values now.
 
 ## Planted faults of step 7c
 
-`tb/debug/planted_9.py` puts 39 faults into the design. All are found, but 10 of the first 38 not at first. Three showed gaps in the rules, which now have programs for RDTSC while the lower half wraps, exceptions in the count of instructions, and a port instruction repeated by
+`tb/debug/planted_9.py` puts 41 faults into the design, and all are found by the final tests. Ten of the first 38 were not found at first. Three showed gaps in the rules, which now have programs for RDTSC while the lower half wraps, exceptions in the count of instructions, and a port instruction repeated by
 RSM with a breakpoint on its port. Six had been looked for in the wrong place by the script. One more changed nothing because its logic was redundant; the logic is gone. Three faults of older steps whose place in the source
 had changed were planted again and are found.
 
 ## Lint and synthesis of step 7c
 
-Lint gives no warnings. It asks the front end of the synthesis, too, which refuses a use in front of the declaration; Verilator accepts that, and eight signals had it. `scripts/run_synth.sh` has the five new modules: `k7_event` 484 cells, `k7_debug` 7,298, `k7_smm` 724, `k7_msr` 1,551, `k7_perf` 2,863. `k7_core` (without its parts) has 44,906 and `k7_biu` 40,762. No timing was looked at.
+Lint gives no warnings. It asks the front end of the synthesis, too, which refuses a use in front of the declaration; Verilator accepts that, and eight signals had it. `scripts/run_synth.sh` has the five new modules: `k7_event` 484 cells, `k7_debug` 7,298, `k7_smm` 724, `k7_msr` 1,551, `k7_perf` 2,863. `k7_core` (without its parts) has 44,906 and `k7_biu` 40,639, `k7_urom` 18,019. No timing was looked at.
 
 ## Defects found on the way in step 7c
 
@@ -582,6 +587,8 @@ Lint gives no warnings. It asks the front end of the synthesis, too, which refus
 | LOCK rules | LOCK CMPXCHG8B whose second half lies in two lines never ended |
 | Seed 121, `tasks` with an L2 of 16 sets | SMI# that came more often than a task switch takes could stop it for ever: the switch lost a load to the order of loads, and the event was taken before it began again. What was sent back is completed first now. Seed 123 showed the same after a page fault that was confirmed by a second walk |
 | Seed 129, `tasks` with an L2 of 16 sets | The special cycle of WBINVD could overtake the last lines in the victim buffers, so the system heard that memory was up to date too early. Special cycles wait for these buffers now; the rules `wbinvd.*-last` fail without that |
+| Seed 130, `steps` | SMI# after an instruction that ends at FFFFh: RSM checked EIP against the limit, and the exception had the address of RSM. The next fetch faults in the program now |
+| Seed 123, `pae` with the bus | A request for the Connect special cycle between two quadwords of a write command stopped the bus unit for ever |
 | Seed 121, `faults` | MOV with control and debug registers took a mod other than 11 for a memory operand: wrong length and exception 6 (A118) |
 
 ## Limits of step 7c
