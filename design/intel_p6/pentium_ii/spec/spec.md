@@ -101,4 +101,15 @@ EBX=ECX=0 and EDX=0C040843h. The 08h and 0Ch descriptors correspond
 to the 16 KiB instruction and data arrays, respectively. Each has
 128 sets of four 32-byte lines. L2 uses 4096 such sets for 512 KiB.
 ASSUMPTION: use binary-tree pseudo-LRU for both four-way caches.
-L2 timing and cartridge clock ratios remain separate work.
+
+## Cartridge clock enables
+
+ASSUMPTION: count the first rising edge out of reset as edge zero.
+Advance L2 on even edges. Sample split bus requests, grants, responses,
+snoop transactions, direct memory, I/O and outgoing beats on edges 0
+and 3 modulo 7. Valid levels may span intervening clocks. A responder
+must wait for bus_tick to count a transfer. One holding register covers
+an incoming beat between L2 edges because bus edges are at least three
+clocks apart. Hold snoop completion until a bus edge. Lock ownership,
+interrupts and APIC remain core-clock sidebands. Core-only lockstep
+fixtures retain full-rate memory for functional comparisons.

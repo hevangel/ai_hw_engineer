@@ -235,6 +235,15 @@ int main(int argc, char **argv) {
     // to the processor. Check the entire dword at each release.
     unsigned age = 0, releases = 0, transfers = 0, blocked = 0;
     const unsigned expected_locks = atomic ? 2 : (init_lock || wb_lock) ? 1 : 0;
+#ifdef PENTIUM_II
+    const bool timing = mode == "+cpuid" && argc == 3 && !std::strcmp(argv[2], "+timing");
+    unsigned retried = 0, retry_id = 0, probe_wait = 0, stalled_reads = 0;
+    bool reissued = false, deferred_line = false, probing = false, answered = false;
+    unsigned beats[2] = {};
+    unsigned write_stalls = 0;
+    bool holding_word = false;
+    uint64_t held_word = 0;
+#endif
     Vp6_chip t;
     std::unique_ptr<Vp6_chip> peer;
     unsigned messages = 0;
@@ -269,6 +278,12 @@ int main(int argc, char **argv) {
     t.io_rdata = dos ? 0xffffffff : 0x89abcdef;
     for (unsigned c = 0; c < (dos ? 16000000u : 30000u); ++c) {
         t.clk = 0;
+        const bool bus_edge =
+#ifdef PENTIUM_II
+            c >= 4 && ((c-4)%7 == 0 || (c-4)%7 == 3);
+#else
+            true;
+#endif
         if (c >= 4 && t.lock_req) {
             if (!dos && releases == expected_locks) return 1;
             if (++age == 9 && !dos && !wb_lock) {
@@ -327,10 +342,26 @@ int main(int argc, char **argv) {
         // instead returns on the original tag without a new request.
         t.grant = c % 5 != 0 && !(fault == "retry" && wb_peer.injected && c < wb_peer.injected_at + 11);
         t.response = 0;
-        t.rsp = !reads.empty() && c >= reads.front().due;
+        t.rsp = bus_edge && !reads.empty() && c >= reads.front().due;
         if (t.rsp) {
             auto &r = reads.front();
             t.rid = r.id;
+#ifdef PENTIUM_II
+            // Retry the first fetch, then defer its reissue. A probe
+            // of the outstanding line must wait for all four words.
+            if (timing && !retried) {
+                retried = r.addr;
+                retry_id = r.id;
+                t.response = 1;
+                reads.pop_front();
+            } else if (timing && r.addr == retried && !deferred_line) {
+                if (!reissued || r.id != retry_id || r.beat) return 1;
+                deferred_line = true;
+                t.response = 2;
+                r.due = c + 21;
+                t.snoop_pa = retried >> 5;
+            } else
+#endif
             if ((wb_retry || wb_defer) && !wb_peer.injected && wb_peer.phase == WbPeer::Owned &&
                 (r.addr >> 5) == wb_peer.response_line()) {
                 // Retry requires a new address. Deferral retains the ID
@@ -378,8 +409,40 @@ int main(int argc, char **argv) {
             wb_peer.drive(t, c, contend);
             if (step == 2 && wb_peer.phase != WbPeer::Done) t.io_ready = 0;
         }
+#ifdef PENTIUM_II
+        if (!wb_lock) t.data_ready = c % 5 != 0;
+        if (timing) {
+            t.snoop = deferred_line && !probing;
+            if (retried && !reissued && stalled_reads < 2) t.grant = 0;
+            if (t.rsp && !t.response) ++beats[c%2];
+        }
+#endif
         t.eval();
-        if (wb_lock && t.rst_n && !wb_peer.sample(t, rom.data(), contend, c)) {
+#ifdef PENTIUM_II
+        if (timing) {
+            if (bus_edge && t.req && retried && !reissued && (t.pa << 3) == retried) {
+                if (t.id != retry_id) return 1;
+                if (t.grant) reissued = true;
+                else ++stalled_reads;
+            }
+            if (bus_edge && t.snoop) {
+                if (t.snoop_ready) probing = true;
+                else ++probe_wait;
+            }
+            if (t.snoop_done) {
+                if (!bus_edge || !probing || answered || !t.hit || t.hitm) return 1;
+                answered = true;
+            }
+        }
+        if (dos) {
+            if (holding_word && (!t.data_v || t.data_out != held_word || t.beat != write_beat)) return 1;
+            holding_word = t.data_v && !(bus_edge && t.data_ready);
+            held_word = t.data_out;
+            if (bus_edge && t.data_v && !t.data_ready) ++write_stalls;
+        }
+        if (t.bus_tick != bus_edge || t.l2_tick != (c >= 4 && c%2 == 0)) return 1;
+#endif
+        if (bus_edge && wb_lock && t.rst_n && !wb_peer.sample(t, rom.data(), contend, c)) {
             std::printf("FAIL: WB peer clock %u phase %u beat %u words %08x %08x\n",
                         c, unsigned(wb_peer.phase), wb_peer.beat, wb_peer.line[0], wb_peer.operand());
             return 1;
@@ -448,7 +511,7 @@ int main(int argc, char **argv) {
             if (t.apic_init != (c == 11 || (reinit && init_at && c == init_at + 1))) return 1;
             if (c <= start && (t.nc_v || t.req || t.io_v)) return 1;
         }
-        if (t.rst_n && t.nc_v && t.nc_grant) {
+        if (t.rst_n && bus_edge && t.nc_v && t.nc_grant) {
             if (wb_peer.mixed && t.nc_pa == wb_peer.direct_line()) {
                 if (!wb_peer.direct_transfer(t, rom.data())) {
                     std::printf("FAIL: mixed transfer %u, type %u write %u mask %08x phase %u\n",
@@ -480,7 +543,7 @@ int main(int argc, char **argv) {
             std::memcpy(&t.nc_rdata, &rom[(t.nc_pa << 5) & (rom.size()-1)], 32);
             t.eval();
         }
-        if (t.rst_n && t.req && t.grant) {
+        if (t.rst_n && bus_edge && t.req && t.grant) {
             if (!direct) {
                 std::printf("FAIL: reset line %llx\n", (unsigned long long)t.pa << 3);
                 return 1;
@@ -508,21 +571,21 @@ int main(int argc, char **argv) {
                 reads.push_back({t.id, unsigned(t.pa << 3), c + (gate ? 64 : 6), 0});
             }
         }
-        if (!wb_lock && t.data_v && t.data_ready) {
+        if (bus_edge && !wb_lock && t.data_v && t.data_ready) {
             if (t.intervention || write_beat != t.beat) return 1;
             std::memcpy(&rom[write_addr + 8 * write_beat], &t.data_out, 8);
             if (++write_beat == 4) ++writes;
         }
-        if (ap && t.io_v && t.io_ready) {
+        if (ap && bus_edge && t.io_v && t.io_ready) {
             if (step > (reinit ? 1u : 0u) || !t.io_write || t.io_port != 0x80 || t.io_size ||
                 (t.io_wdata & 255) != 0xac + step) return 1;
             ++step;
-        } else if (dos && t.io_v && t.io_ready) {
+        } else if (dos && bus_edge && t.io_v && t.io_ready) {
             if (t.io_write && t.io_port == 0xe9) {
                 unsigned ch = t.io_wdata & 255;
                 if (ch == 10 || (ch >= 32 && ch < 127)) { putchar(ch); fflush(stdout); }
             }
-        } else if (t.io_v && t.io_ready) {
+        } else if (bus_edge && t.io_v && t.io_ready) {
             bool ok = (step == 0 || step == 3)
                 ? t.io_write && t.io_port == 0x80 && !t.io_size &&
                   (t.io_wdata & 255) == (step == 0 ? 0x51 : 0xa5)
@@ -542,6 +605,10 @@ int main(int argc, char **argv) {
             return !ok;
         }
         if (t.halted && dos) {
+#ifdef PENTIUM_II
+            std::printf("\nSL264 writeback stalls %u\n", write_stalls);
+            if (!write_stalls || write_beat != 4 || holding_word || !reads.empty()) return 1;
+#endif
             bool ok = direct && requests && writes && t.vector == 0x200 && t.vector_eip == success;
             std::printf("\n%s: FreeDOS from reset, %u line reads, %u writebacks, vector %x EIP %x, %u clocks\n",
                         ok ? "PASS" : "FAIL", requests, writes, t.vector, t.vector_eip, c);
@@ -557,6 +624,12 @@ int main(int argc, char **argv) {
                     std::printf("WB victim %x, %u beats, %u clocks of snoop backpressure\n",
                                 wb_peer.victim, wb_peer.wb_beats, wb_peer.probe_wait);
                     if (wb_peer.wb_beats != 4) return 1;
+#ifdef PENTIUM_II
+                    // A late return must let the dirty victim drain.
+                    // Other mixed cases must stall both paths together.
+                    if (wb_peer.mixed && bool(wb_peer.overlap) == late) return 1;
+                    if (!wb_peer.mixed && !wb_peer.probe_wait) return 1;
+#endif
                     if (fault == "retry" && !wb_peer.retry_stalls) return 1;
                     if (!fault.empty()) {
                         std::printf("Mixed %s: %u clocks to first data, %u concurrent stalls\n",
@@ -577,6 +650,14 @@ int main(int argc, char **argv) {
                     if (wb_peer.fills[i] != unsigned(cached && (contend || wb_peer.pressure)) + unsigned(retry_line)) return 1;
                 }
             }
+#ifdef PENTIUM_II
+            if (timing) {
+                std::printf("Retry stalls %u, probe wait %u, snoop hit %u, even/odd beats %u/%u\n",
+                            stalled_reads, probe_wait, answered, beats[0], beats[1]);
+                if (!answered || !probe_wait || stalled_reads < 2 || !beats[0] || !beats[1] ||
+                    beats[0] + beats[1] != 4*(requests-1)) return 1;
+            }
+#endif
             if (hard) {
                 std::printf("%s hard response, %u requests for 9018h\n",
                             deferred ? "Deferred" : "Immediate", error_reads);

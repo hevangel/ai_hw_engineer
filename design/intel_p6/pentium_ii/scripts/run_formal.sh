@@ -32,3 +32,4 @@ log=work/formal/sl264.log
 " >"$log"
 test "$(grep -c SUCCESS "$log")" -eq 3
 echo 'PASS SL264 CPUID and cache descriptors'
+bash scripts/prove_l2_admit.sh

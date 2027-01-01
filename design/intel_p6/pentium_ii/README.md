@@ -13,9 +13,10 @@ now executes programs through the shared P6 fetch, decode and retirement
 path. It uses the x87 register map and the system sequencer for serialized
 execution. The default Pentium Pro build excludes this path. The SL264 build
 reports signature 0633h and MMX, with 16 KiB instruction and data caches
-and 512 KiB unified L2. It still uses the shared transaction bus and
-full-rate L2. Clock ratios, parallel MMX issue and fast system calls
-remain open.
+and 512 KiB unified L2. The package advances L2 every other core clock.
+Sample bus handshakes on `bus_tick`, which alternates three and four
+core clocks between transfers when ready. The core-only fixtures keep
+full-rate memory. Parallel MMX issue and fast system calls remain open.
 
 Run `bash scripts/run_reset.sh` for bootstrap and secondary processor
 startup and `bash scripts/run_cache.sh` for both data-cache configurations

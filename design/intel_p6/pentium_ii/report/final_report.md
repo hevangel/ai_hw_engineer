@@ -97,11 +97,11 @@ L2 flush takes two clocks per set even without dirty data, plus the
 L1 scan and any writeback stalls. The SL264 maintenance tests now allow
 12,000 clocks between retirements. The Pro limit remains unchanged.
 
-These are capacity and functional checks. The L2 still runs on the
-core clock, and the shared package uses transaction handshakes.
+These capacity and functional checks at `90d0a468` used full-rate
+L2 and the shared package transaction handshakes.
 The reported clocks cannot predict the throughput of a physical SL264.
 
-### FreeDOS on the SL264 configuration
+### FreeDOS on the SL264 configuration at `90d0a468`
 
 The loader, kernel and FreeCOM passed in core lockstep. The shell
 retired 2,288,474 instructions in 5,810,837 clocks. The first package
@@ -116,3 +116,33 @@ and both shell ROMs remained byte-identical to the preceding revision.
 The results above come from running the component scripts separately.
 Use `scripts/run_all.sh` to run them in sequence. The separate Pro
 CPUID checks use `../pentium_pro/scripts/prove_cpuid.sh`.
+
+## SL264 package clock ratios
+
+L2 now advances every other core clock. The external bus samples
+transactions twice in seven core clocks. The bus queue can still
+arbitrate internally each core clock. An odd-edge fill waits one
+clock for L2, and snoop completion waits for a bus sample. The phase
+choice is an assumption. The core-only fixture retains full-rate L2.
+
+The reset script passed 55 positive runs and two negative controls.
+
+| Test | Observation |
+| --- | --- |
+| Startup | Bootstrap completed in 8,766 clocks and AP startup in 8,265. |
+| Retried and deferred fetch | Two stalled reissue ticks, 15 probe wait ticks, one clean hit and 20 beats on each clock parity. The ROM reached the same stop in 8,787 clocks. |
+| Locked updates | Eight write-back cases covered one or two lines. The uncached atomic ROM also passed. Both hard-error paths requested the faulting address twice. |
+| Dirty victim | The four original stores fit in L1. Four loads to the same L1 set and distinct L2 sets displaced them. The locked update then forced four beats from 26000h and blocked the probe for 15 bus ticks. |
+| Mixed memory | All 40 cases passed across four memory types and both operand halves. The late responses arrived after victim drain. The other pressure cases stalled direct and writeback traffic together. |
+| FreeDOS from RESET | FreeCOM returned after VER. After WBINVD the success HLT occurred at EIP 2CDh in 6,190,883 clocks with 12,614 line reads, 6,609 writebacks and 8,805 stalled writeback ticks. |
+
+The two-step L2 proof checked arbitrary enable states and arbitration.
+Pro package lint, the coupled L2/bus test, admission test and seed 1
+of the randomized L2 test passed. This revision used focused component
+tests. The clock ratios do not establish measured silicon latencies,
+pin-level behavior, or timing closure.
+
+The SL264 package built with the reset script's warning settings.
+An additional strict lint of the core-only testbench reported 16 open
+pins and seven unused signals in `tb_core.sv`. It passed with those two
+warning classes disabled. The core lockstep suite was not rerun here.

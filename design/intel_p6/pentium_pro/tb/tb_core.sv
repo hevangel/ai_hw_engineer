@@ -125,7 +125,7 @@ module tb_core
         logic [35:5] bwb_pa, bsn_pa;
         logic [255:0] bwb_d, bsr_d;
         logic bsn_v, bsn_inv, bsn_ready, bsr_v, bsr_hit, bsr_hitm;
-        p6_l2 #(.SETS(p6_pkg::DEFAULT_L2_KB * 8)) u_l2 (.clk, .rst_n, .ready(l2_ready),
+        p6_l2 #(.SETS(p6_pkg::DEFAULT_L2_KB * 8)) u_l2 (.advance(1'b1), .clk, .rst_n, .ready(l2_ready),
             .rq_v(c_rq_v), .rq_id(c_rq_id), .rq_pa(c_rq_pa), .rq_own(c_rq_own), .rq_ready(c_rq_ready),
             .rs_v(c_rs_v), .rs_id(c_rs_id), .rs_chunk(c_rs_chunk), .rs_d(c_rs_d), .rs_shared(c_rs_shared),
             .ev_v(c_ev_v), .ev_pa(c_ev_pa), .ev_d(c_ev_d), .ev_ready(c_ev_ready),

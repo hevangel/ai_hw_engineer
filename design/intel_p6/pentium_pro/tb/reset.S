@@ -57,6 +57,13 @@ idtr:
     .irp delta, 0x20000, 0x40000, 0x60000, 0x80000
         mov dword ptr [\base + \delta], (\base + \delta)
     .endr
+.ifdef SL264
+    # Displace all four dirty L1 ways into L2. These loads index
+    # the same L1 set but leave the target L2 set undisturbed.
+    .irp delta, 0x11000, 0x12000, 0x13000, 0x14000
+        mov ebx, dword ptr [\base + \delta]
+    .endr
+.endif
 .endm
 .ifdef WB_PRESSURE
 .ifndef MIXED_TYPE

@@ -64,3 +64,23 @@ The SL264 package FreeDOS fixture issues WBINVD after verifying the
 second FreeCOM prompt and before the success HLT. Check that the package
 actually writes data to the external agent. The core fixtures use the
 original BIOS with no final flush. The package timing includes cleanup.
+
+### SL264 cartridge clocks
+
+Use `scripts/run_reset.sh` to compare both enables on every core edge
+against the simulation clock count. In the extra `+cpuid +timing` run,
+retry the first line, hold its reissue for at least two bus ticks, then
+defer it for 21 clocks. Probe the same address during deferral and
+require a single clean hit. Count four accepted beats per completed
+line and require both odd and even core edges. Check the same guest
+result as in the unstressed run. The package FreeDOS run stalls data
+acceptance every fifth core clock and checks stable data and beat index
+until the transfer. Require outstanding reads and writes to drain.
+
+Exercise cached single-line and split locked updates with an external
+owner before grant and after release. Repeat with retry and deferral.
+Check uncached split updates and immediate and deferred hard errors.
+For UC, WC, WT and WP on either half of a mixed operand, require three
+direct transfers. Repeat under dirty eviction with normal, retry,
+deferred and late returns. Require simultaneous direct and writeback
+stalls except on a late return, when the victim must drain first.

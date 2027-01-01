@@ -9,7 +9,7 @@ end
 
 always_ff @(posedge clk) begin
     had_reset <= !rst_n;
-    expect_fetch <= irq_v && !irq_ready && (fetch_due || lookup_turn);
+    expect_fetch <= advance ? irq_v && !irq_ready && (fetch_due || lookup_turn) : fetch_due;
     expect_miss <= (brq_v && brq_ready) ? (code_waiting && brq_id != 4) : miss_due;
 end
 
@@ -31,7 +31,11 @@ always_comb begin
         assert (brq_pa == mh[brq_id].pa && brq_own == mh[brq_id].own);
         assert (!wbv || wbpa != brq_pa[35:5]);
     end
-    if (code_waiting) begin
+    if (!advance) begin
+        assert (!(bsn_ready || rq_ready || ev_ready || irq_ready));
+        assert (!(brq_v || bwb_v || rs_v || irs_v || sn_v));
+    end
+    if (advance && code_waiting) begin
         assert (brq_v);
         if (miss_due) assert (brq_id == 4);
     end
