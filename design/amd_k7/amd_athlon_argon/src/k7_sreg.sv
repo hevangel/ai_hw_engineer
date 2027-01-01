@@ -114,6 +114,12 @@ module k7_sreg
                 S_SYSCS:  s.syscs       <= wd[15:0];
                 S_SYSESP: s.sysesp      <= wd;
                 S_SYSEIP: s.syseip      <= wd;
+                S_INIT: begin                                                   // ASSUMPTION A103
+                    s <= sreg_reset();
+                    s.cr0[30:29] <= s.cr0[30:29];
+                    {s.sce, s.star, s.syscs, s.sysesp, s.syseip} <= {s.sce, s.star, s.syscs, s.sysesp, s.syseip};
+                    tlb_flush_all <= 1'b1;
+                end
                 default: ;
             endcase
         end

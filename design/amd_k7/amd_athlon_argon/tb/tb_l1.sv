@@ -24,6 +24,8 @@ module tb_l1
     input  logic              tell,                 // print each clock's events
     input  logic              stop,                 // no new instructions
     input  int                clock,
+    input  logic [5:0]        pins,                 // INTR, NMI, SMI, INIT, STPCLK, A20M, active high
+    output logic              stopped, smm,
     input  logic              d32, deliver,         // deliver: the processor itself starts handlers, and its registers say what the modes are
     input  logic [31:0]       limit,
     input  logic [5:0][15:0]  sels,
@@ -142,6 +144,9 @@ module tb_l1
     info_t       info;
     sreg_t       init, sreg;
     logic [REGS-1:0][31:0] init_r;
+    logic        a20, down;
+    assign smm = 1'b0;
+    assign shutdown = down && halted;
     logic        tlb_flush, tlb_flush_all, tlb_inv, drain, ret_end;
     logic [31:12] tlb_lin;
     cl_t         redo_cl;
@@ -169,10 +174,11 @@ module tb_l1
     logic        exact, pd_v;
     logic [31:3] pd_a;
     pdpt_t       pd;
-    assign mode = deliver ? paging(sreg) : '{pg: modes[5], wp: modes[4], pse: modes[3], pae: modes[2], pge: modes[1], user: modes[0], cr3: sreg.cr3[31:5], pdpte: pdpte,
+    assign mode = deliver ? paging(sreg, a20) : '{pg: modes[5], wp: modes[4], pse: modes[3], pae: modes[2], pge: modes[1], user: modes[0], a20: 1'b0, cr3: sreg.cr3[31:5], pdpte: pdpte,
                     pdpte_v: pdpte_v, cr3_t: sreg.cr3[4:3], pdpte_t: pdpte_t};
     always_comb begin
         init = sreg_reset(); init_r = regs_reset();
+        init_r[R_DX] = '0;                                              // the programs begin with zeros, not with the signature
         init.base = seg_base; init.limit = {8{limit}}; init.cr0 = 32'h10; init.cr3 = cr3;
         init.attr[1][14] = d32; init.attr[2][14] = d32;
         for (int i = 0; i < 6; i++) init.sel[i] = sels[i];
@@ -278,7 +284,7 @@ module tb_l1
     k7_core u_core (.clk, .rst_n, .init, .init_r, .flush, .win_v(win_v && !stop), .win, .win_ready, .redo, .redo_eip, .redo_cl, .redirect,
         .redirect_eip, .kill_cl, .ret_cl, .trap, .ret_end, .trap_exc, .trap_eip, .exc_v(exc_v && deliver), .exc(exc_), .exc_pf(pf), .ls_free, .lsd,
         .lsa, .lss, .ldr, .ld_miss, .ld_exc, .st_v, .st_sync, .st_tag, .st_exc, .re_v, .re_tag, .kill, .safe, .old_v, .old,
-        .ls_quiet(ls_empty && wc_empty), .drain, .mode(cmode), .sreg, .tlb_flush, .tlb_flush_all, .tlb_inv, .tlb_lin, .exact, .pd_v, .pd_a, .pd, .shutdown, .halted, .v, .ready, .line, .info,
+        .ls_quiet(ls_empty && wc_empty), .drain, .mode(cmode), .sreg, .tlb_flush, .tlb_flush_all, .tlb_inv, .tlb_lin, .exact, .pd_v, .pd_a, .pd, .pins(pins_t'(pins)), .go, .go_eip, .a20, .shutdown(down), .stopped, .halted, .v, .ready, .line, .info,
         .ret_v, .ret, .ret_st, .ret_n(instructions), .ret_eip, .ret_line, .arch(file), .arch_f);
 
     lsf_t             lsf;

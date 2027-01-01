@@ -46,8 +46,15 @@ package k7_pkg;
         X_SYNC,                                 // no exception: a store changed code in flight (specification 9.5)
         X_GP, X_SS, X_DE, X_BR,                 // with error code 0
         X_AC,
-        X_GPS, X_SSS, X_NPS, X_TS              // #GP, #SS, #NP, #TS with the selector in R_ER
+        X_GPS, X_SSS, X_NPS, X_TS,              // #GP, #SS, #NP, #TS with the selector in R_ER
+        // Events between two instructions (specification 8.14)
+        X_NMI, X_INTR, X_SMI, X_INIT, X_STOP, X_SHUT, X_HALT
     } exc_t;
+
+    // Pins that act between instructions
+    typedef struct packed {logic intr, nmi, smi, init, stpclk, a20m;} pins_t;
+    // What the end of an instruction means for them: IRET; RF counts now; MOV SS, POP SS; STI
+    typedef struct packed {logic iret, rf, ss, sti;} mark_t;
 
     // Flags, as masks
     typedef struct packed {logic o, s, z, a, p, c;} flags_t;
@@ -123,6 +130,7 @@ package k7_pkg;
         logic             drain;                // it waits until all stores have left the processor (serializing instructions)
         logic             multi;                 // a fault: again, element by element
         logic             start;                // the start of a handler: no instruction
+        mark_t            mark;
     } info_t;
 
     // Modes that the decoder depends on. They change only together with a flush
@@ -304,12 +312,14 @@ package k7_pkg;
     localparam reg_t R_T0 = 5'd8, R_ER = 5'd21, R_EF = 5'd22, R_DF = 5'd23;       // R_ER: T13, the selector of an error code
     // Special registers. Of ES, CS, SS, DS, FS, GS, LDTR (6) and TR (7): base, limit, attributes, selector; SEG: all of them, from HLO, HSEL
     // and the high half of a descriptor that is written; RSEG: from a selector as in real or V86 mode; UNU: a selector, not usable.
-    // STK: segment 7 of the addresses, in the same way; SSTK: SS gets that one. DROP: ES, DS, FS, GS as after a return to an outer level
+    // STK: segment 7 of the addresses, in the same way; SSTK: SS gets that one. DROP: ES, DS, FS, GS as after a return to an outer level.
+    // INIT: reset values of most
     typedef logic [6:0] sr_t;
     localparam sr_t S_BASE = 7'd0, S_LIM = 7'd8, S_ATTR = 7'd16, S_SEL = 7'd24, S_SEG = 7'd32, S_RSEG = 7'd40, S_CR0 = 7'd48, S_CR2 = 7'd50,
         S_CR3 = 7'd51, S_CR4 = 7'd52, S_INVLPG = 7'd53, S_STK = 7'd54, S_CPL = 7'd55, S_GDTB = 7'd56, S_GDTL = 7'd57, S_IDTB = 7'd58, S_IDTL = 7'd59,
         S_HLO = 7'd60, S_HSEL = 7'd61, S_SSTK = 7'd62, S_PDPT = 7'd63, S_DR0 = 7'd64, S_EFER = 7'd72, S_STARL = 7'd73, S_STARH = 7'd74,
-        S_SYSCS = 7'd75, S_SYSESP = 7'd76, S_SYSEIP = 7'd77, S_DROP = 7'd78, S_UNU = 7'd80;
+        S_SYSCS = 7'd75, S_SYSESP = 7'd76, S_SYSEIP = 7'd77, S_DROP = 7'd78, S_UNU = 7'd80,
+        S_INIT = 7'd88;
     // Checks of k7_prot.sv
     localparam logic [4:0] G_DATA = 5'd0, G_STACK = 5'd1, G_JCODE = 5'd2, G_GCODE = 5'd3, G_JGCODE = 5'd4, G_RCODE = 5'd5, G_TCODE = 5'd6,
         G_VCODE = 5'd7, G_GATE = 5'd8, G_IGATE = 5'd9, G_TSS = 5'd10, G_TSSG = 5'd11, G_TSSB = 5'd12, G_LDT = 5'd13, G_LAR = 5'd16, G_LSL = 5'd17,
@@ -323,9 +333,10 @@ package k7_pkg;
     // Constants: 0; immediate with its sign, 16 or 8 bits of it without; nesting level; selector; EIP behind the instruction; vector;
     // of the word; of the template; bytes of the operand, negative; their logarithm; that of the template times
     // the bytes of the operand; the segment register that the instruction loads, or the segment of its operand, plus that of the template; an
-    // error code or its bit EXT; flags that POPF (0) or IRET (1) may change, or the others (+ 2); a mask of the operand's ports
+    // error code or its bit EXT; flags that POPF (0) or IRET (1) may change, or the others (+ 2); a mask of the operand's ports;
+    // RF in the flags that an exception or event saves
     typedef enum logic [4:0] {C_NONE, C_IMM, C_IMZ, C_IMB, C_LVL, C_IMM2, C_NEXT, C_VEC, C_K, C_K8, C_PS, C_MS, C_LOG, C_KS, C_SRX,
-                              C_SRM, C_CRN, C_DRN, C_ERR, C_EFM, C_IOM} ucon_t;
+                              C_SRM, C_CRN, C_DRN, C_ERR, C_EFM, C_IOM, C_RFM} ucon_t;
     typedef enum logic [1:0] {M_NONE, M_OP, M_EXP, M_IO} umem_t;            // no memory; the instruction's operand; as written; port
     typedef enum logic [1:0] {Y_LIT, Y_REP, Y_OPC} ucc_t;                   // as written; ends REPE or REPNE; of the opcode
     typedef struct packed {
@@ -408,9 +419,10 @@ package k7_pkg;
         s.dr[6]     = 32'hffff_0ff0; s.dr[7] = 32'h0000_0400;
         return s;
     endfunction
+    localparam logic [31:0] SIGNATURE = 32'h0000_0612;              // family 6, model 1. ASSUMPTION A9: stepping 2
     function automatic logic [REGS-1:0][31:0] regs_reset();
         logic [REGS-1:0][31:0] r;
-        for (int i = 0; i < REGS; i++) r[i] = i == 32'(R_EF) ? 32'd2 : i == 32'(R_DF) ? 32'd1 : 32'd0;
+        for (int i = 0; i < REGS; i++) r[i] = i == 32'(R_EF) ? 32'd2 : i == 32'(R_DX) ? SIGNATURE : i == 32'(R_DF) ? 32'd1 : 32'd0;
         return r;
     endfunction
 
@@ -541,15 +553,16 @@ package k7_pkg;
     // The modes of translation
     typedef struct packed {
         logic             pg, wp, pse, pae, pge, user;
+        logic             a20;                  // bit 20 of physical addresses is 0
         logic [31:5]      cr3;
         logic [3:0][35:12] pdpte;
         logic [3:0]       pdpte_v;
         logic [1:0]       cr3_t;                // PCD, PWT
         logic [3:0][1:0]  pdpte_t;
     } pmode_t;
-    function automatic pmode_t paging(sreg_t s);
+    function automatic pmode_t paging(sreg_t s, logic a20);
         return '{pg: s.cr0[31], wp: s.cr0[16], pse: s.cr4[4], pae: s.cr4[5], pge: s.cr4[7], user: s.cpl == 2'd3, cr3: s.cr3[31:5],
-                 pdpte: s.pdpte, pdpte_v: s.pdpte_v, cr3_t: s.cr3[4:3], pdpte_t: s.pdpte_t};
+                 a20: a20, pdpte: s.pdpte, pdpte_v: s.pdpte_v, cr3_t: s.cr3[4:3], pdpte_t: s.pdpte_t};
     endfunction
     // The four entries of the first level, read for a write of CR0, CR3 or CR4
     typedef struct packed {logic busy, bad; logic [3:0][35:12] page; logic [3:0] v; logic [3:0][1:0] t;} pdpt_t;

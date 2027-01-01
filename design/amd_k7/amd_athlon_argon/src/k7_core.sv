@@ -42,6 +42,10 @@ module k7_core
     output logic [2:0]         safe,
     output logic               old_v,
     output tag_t               old,
+    input  pins_t              pins,            // asynchronous
+    input  logic               go,              // the fetch starts at `go_eip`, after reset
+    input  logic [31:0]        go_eip,
+    output logic               a20,             // bit 20 of physical addresses is 0
     input  logic               ls_quiet,        // no store is in LS1, LS2 or a write buffer
     output logic               drain,           // that is waited for: close the write buffers
     // Modes and translation
@@ -52,7 +56,7 @@ module k7_core
     input  pdpt_t              pd,              // PDPTEs, read by the page walker
     output logic               pd_v,
     output logic [31:3]        pd_a,
-    output logic               shutdown, halted,
+    output logic               halted, stopped, shutdown,      // waits for an event; in Stop Grant; in shutdown
     // Lines, for the floating-point unit and the benches
     output logic               v, ready,
     output mop_t [2:0]         line,
@@ -65,6 +69,10 @@ module k7_core
     output logic [REGS-1:0][31:0] arch,
     output flags_t             arch_f
 );
+    logic        hold, want, ev_v, disp, empty, wrong_b, ret_start, rf, a20_new, was_halted, sr_drain, sr_flush;
+    exc_t        ev;
+    logic [31:0] ev_eip;
+    mark_t       ret_mark;
     logic        sr_we, seq_v, seq_yes, trap_soft, trap_load;
     sr_t         sr_i, sr_wi;
     logic        vm;
@@ -86,11 +94,16 @@ module k7_core
     assign redo_eip = info.redo_eip;
     assign redo_cl  = info.redo_cl;
     k7_decode u_dec (.clk, .rst_n, .flush, .mode, .in_v(win_v), .in(win), .in_ready(win_ready), .out_v(v), .out(line), .info, .out_ready(ready),
-                     .xc_v(exc_v), .xc(exc), .xc_eip(trap_eip), .slow(trap_soft), .again(trap_load), .ret_end, .seq_v, .seq_yes, .seq_d, .xc_code(exc_pf.code), .exact, .shutdown, .halted);
-    k7_int u_int (.clk, .rst_n, .in_v(v), .in(line), .info, .in_ready(ready), .ls_quiet, .drain, .seg_base, .seg_limit, .seg_attr, .pe(mode.pe), .ac(mode.ac), .cpl(mode.cpl), .init(init_r),
+                     .xc_v(exc_v), .xc(exc), .xc_eip(trap_eip), .slow(trap_soft), .again(trap_load), .ret_end, .seq_v, .seq_yes, .seq_d, .xc_code(exc_pf.code), .exact, .rf, .halted, .stopped, .shutdown);
+    k7_event u_event (.clk, .rst_n, .pins, .if_(arch[R_EF][9]), .ef_rf(arch[R_EF][16]), .smm(1'b0), .disp, .mid(info.atom && info.mid), .sti(info.mark.sti), .hold, .empty, .quiet(ls_quiet),
+                      .kill(wrong_b), .trap, .xc_v(exc_v), .xc(exc), .trap_eip, .ret_end, .ret_n, .ret_start, .ret_eip, .ret_mark, .go, .go_eip, .halted, .stopped,
+                      .shutdown, .want, .ev_v, .ev, .ev_eip, .rf, .a20, .a20_new, .was_halted);
+    assign drain = sr_drain || (want && empty);
+    assign tlb_flush_all = sr_flush || a20_new;
+    k7_int u_int (.clk, .rst_n, .in_v(v), .in(line), .info, .in_ready(ready), .stay(hold), .ev_v, .ev, .ev_eip, .disp, .empty, .wrong_b, .ret_start, .ret_mark, .ls_quiet, .drain(sr_drain), .seg_base, .seg_limit, .seg_attr, .pe(mode.pe), .ac(mode.ac), .cpl(mode.cpl), .init(init_r),
                   .sr_i, .sr_q, .sr_we, .sr_wi, .sr_d, .seq_v, .seq_yes, .seq_d, .redirect, .redirect_eip, .trap, .trap_exc, .trap_eip,
                   .trap_soft, .trap_load, .ls_free, .lsd, .lsa, .lss, .ldr, .ld_miss, .ld_exc, .st_v, .st_tag, .st_exc, .st_sync, .re_v, .re_tag, .kill,
                   .kill_cl, .ret_cl, .safe, .old_v, .old, .ret_v, .ret, .ret_st, .ret_end, .ret_n, .ret_eip, .ret_line, .arch, .arch_f);
     k7_sreg u_sreg (.clk, .rst_n, .init, .vm, .ri(sr_i), .rd(sr_q), .we(sr_we), .wi(sr_wi), .wd(sr_d), .xc_v(exc_v), .xc(exc), .xc_pf(exc_pf),
-                    .s(sreg), .tlb_flush, .tlb_flush_all, .tlb_inv, .tlb_lin, .pd_v, .pd_a, .pd);
+                    .s(sreg), .tlb_flush, .tlb_flush_all(sr_flush), .tlb_inv, .tlb_lin, .pd_v, .pd_a, .pd);
 endmodule

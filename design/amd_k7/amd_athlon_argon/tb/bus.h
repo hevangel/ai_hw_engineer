@@ -403,7 +403,7 @@ struct Sys {
                 } else if (later) rel.push_back({id, true, false, c.line}); else locked_.erase(c.line);
                 for (size_t j = 0; j < pend.size(); j++) if (pend[j].op == c.op && pend[j].id == c.id) { pend.erase(pend.begin() + j); break; }
                 if (c.op == 4) { check(c.line, d, "victim"); save(c.line, d); return; }
-                if (c.pa == 0x1f8000000ull) { u32 y; memcpy(&y, d.data(), 4); special(y); return; }
+                if (c.pa == 0x1f8000000ull) { u32 y; memcpy(&y, d.data(), 4); if (c.op != 13 || c.mask != 1) fail("a special cycle with op %d mask %x", c.op, c.mask); special(y); return; }
                 // Also for devices: fixed MTRRs can send reads to memory and writes to devices, which are one array here
                 give_up2(c.line);
                 // A store to WP memory leaves the line as it is in the caches (OPT table 12). If it is there in state O, it will
@@ -434,6 +434,7 @@ struct Sys {
                 int q = a / 8;
                 bool w = c.op == 10 ? c.mask >> q & 1 : c.op == 9 ? (c.pa >> 5 & 1) == (unsigned)q >> 2 && c.mask >> (a / 4 & 7) & 1
                                     : (c.pa >> 3 & 7) == (unsigned)q && c.mask >> (a & 7) & 1;
+                if (w && c.pa >> 6 == SPECIAL >> 6) { u64 v = port_read(SPECIAL, 1); memcpy(d.data(), &v, 8); break; }
                 if (w) d[a] = port_byte((c.line << 6 | a) & 0xffffffffull);
             }
             errors += error;
@@ -474,7 +475,9 @@ struct Sys {
     }
     void acked(Cmd &c) { (void)c; ack_at.push_back(n + (slow ? r(60) : 0)); }
     std::vector<int> ack_at;
+    // The processor itself asks for these, tb_l1.sv prints them; Connect belongs to the bus
     void special(u32 y) {
+        for (u32 z : {0u, 1u, 0x00010002u, 0x00020002u, 0x00120002u}) if (y == z) return;
         if (y != 0x00040002) return fail("special cycle %08x", y);
         // Only as an answer to CONNECT low, or after a reconnection by the processor
         if (con == DIS_PEND) { t.connect = 1; cancels++; go(CONNECT); quiet_for = 0; }

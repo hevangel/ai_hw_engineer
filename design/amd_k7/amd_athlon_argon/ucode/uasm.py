@@ -9,7 +9,7 @@ Operation:           name[.size][?cc][/flags] operands            the place in t
   ?cc                condition: a number, `rep` or `opc`
   /flags             groups that are written: c, z (S, Z, A, P), o
   operands           destination, A, B, C (FORMS).   REG RM OPR AH CRN, AX to DI, T0 to T12, ER, EF, DF; `_` for none
-                     #constant: IMM IMZ IMB LVL IMM2 NEXT VEC K PS MS LOG SRX+x SRM+x CRN DRN ERR EFM IOM, a number from -128 to
+                     #constant: IMM IMZ IMB LVL IMM2 NEXT VEC K PS MS LOG SRX+x SRM+x CRN DRN ERR EFM IOM RFM, a number from -128 to
                      127, one with the size of the operand as unit (-2v), the name of a special register, of a check or an exception, also +n
                      [OP] [OP+PS]: the instruction's operand; [SEG:C+IDX*n+disp]a: SEG is ES to GS, DSO (DS or prefix), FLAT, STK, IO;
                      n is 1 2 4 8 or o; the size of the address follows: a s k d
@@ -216,6 +216,10 @@ def operation(text):
     return pack(UOP, u)
 
 
+# Where k7_useq.sv starts exceptions and events
+EVENTS = {"exception": 2047, "interrupt": 2046, "smi": 2045, "init": 2044, "stop": 2043, "shutdown": 2042, "halt": 2041}
+
+
 def assemble(text):
     mectl = re.sub(r"//.*", "", (ROOT / "src/k7_mectl.sv").read_text())
     names = [x.strip() for x in re.search(r"typedef enum logic \[7:0\] \{([^}]*)\} entry_t", mectl).group(1).split(",")]
@@ -238,10 +242,10 @@ def assemble(text):
         first[len(words) - 1] = pending
         pending = []
     assert not pending
-    # Places: an entry point or `exception` where it must be, the rest from 512 on
-    place, extra, free = {}, {}, iter(range(512, 2047))
+    # Places: an entry point or the start of an event where it must be, the rest from 512 on
+    place, extra, free = {}, {}, iter(range(512, 2041))
     for i in range(len(words)):
-        fixed = [x for x in first[i] if isinstance(x, int)] + [2047 for x in first[i] if x == "exception"]
+        fixed = [x for x in first[i] if isinstance(x, int)] + [EVENTS[x] for x in first[i] if x in EVENTS]
         place[i] = fixed[0] if fixed else next(free)
         extra[i] = fixed[1:]
         for x in first[i]:

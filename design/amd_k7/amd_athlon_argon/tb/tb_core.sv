@@ -74,11 +74,13 @@ module tb_core
     kill_t      kill;
     logic [REGS-1:0][31:0] file;
     logic        ret_end;
-    k7_core u_core (.clk, .rst_n, .init, .init_r(regs_reset()), .flush, .win_v(in_v), .win(in), .win_ready(in_ready), .redo, .redo_eip, .redo_cl(),
+    logic [REGS-1:0][31:0] start_r;
+    always_comb begin start_r = regs_reset(); start_r[R_DX] = '0; end
+    k7_core u_core (.clk, .rst_n, .init, .init_r(start_r), .flush, .win_v(in_v), .win(in), .win_ready(in_ready), .redo, .redo_eip, .redo_cl(),
                     .redirect, .redirect_eip, .kill_cl(), .ret_cl(), .trap, .ret_end, .trap_exc(texc), .trap_eip, .exc_v(1'b0), .exc(X_NONE),
                     .exc_pf('0), .ls_free, .lsd, .lsa, .lss, .ldr, .ld_miss, .ld_exc({exc_t'(ld_exc[1]), exc_t'(ld_exc[0])}), .st_v,
                     .st_sync('0), .st_tag, .st_exc({exc_t'(st_exc[1]), exc_t'(st_exc[0])}), .re_v(1'b0), .re_tag('0), .kill, .safe(), .old_v(), .old(),
-                    .ls_quiet(1'b1), .drain(), .mode(), .sreg(), .tlb_flush(), .tlb_flush_all(), .tlb_inv(), .tlb_lin(), .exact(), .pd_v(), .pd_a(), .pd('0), .shutdown(), .halted(), .v, .ready, .line, .info,
+                    .ls_quiet(1'b1), .drain(), .mode(), .sreg(), .tlb_flush(), .tlb_flush_all(), .tlb_inv(), .tlb_lin(), .exact(), .pd_v(), .pd_a(), .pd('0), .pins('0), .go(1'b0), .go_eip('0), .a20(), .shutdown(), .stopped(), .halted(), .v, .ready, .line, .info,
                     .ret_v, .ret, .ret_st, .ret_n(instructions), .ret_eip, .ret_line, .arch(file), .arch_f);
     assign trap_exc = texc;
     assign {kill_v, kill_all, kill_tag, head} = kill;

@@ -7,6 +7,9 @@
 //   N kind x y           with BUS: the second processor writes X, then Y (1), or reads Y, then X (2)
 //   Z page               a page of zeros (physical page number, hex)
 //   M address bytes      contents of memory (physical, hex)
+//   A pin kind port delay width    so many clocks after a write (w) or read (r) of this port the pin changes for `width` clocks; 0: for ever.
+//                        Pins: 0 INTR (until it is acknowledged), 1 NMI, 2 SMI#, 3 INIT#, 4 STPCLK#, 5 A20M#
+//   K vector             of INTR
 //   X                    run
 // Prints
 //   R n eip r0..r7 flags   n instructions have retired; state after them
@@ -17,6 +20,7 @@
 //   S six-selectors eflags df    with REAL, behind each R
 //   r r0..r7 flags         with REAL: some elements of a string are done, or (HALT) a handler begins
 //   Z                      shutdown;   H: HLT, the end (flag HALT). Then also
+//   z data                special cycle;   y 1 | y 0: SMM begins, ends
 //   C vector eip...        these instructions have retired; E has two numbers more: 1: a limit or right of a segment, 2: a limit
 //                          in the microcode, and what was behind it
 //   . clocks situations situations-of-the-bus    the end
@@ -41,17 +45,21 @@ typedef unsigned u32;
 typedef unsigned long long u64;
 enum { M32 = 1, SLOW = 2, PROBES = 4, TRACE = 8, SHARED = 16, WARM = 32, CALM = 64, L2_OFF = 128, NO_CACHE = 1024, FLIPS = 2048, CLOSE = 4096,   // bits 9:8: clock of the L2
     DISCON = 8192, OWN = 16384, REAL = 32768,                         // with BUS: the bus is disconnected; the second processor writes its own bytes
-    HALT = 65536 };                                                   // with REAL: until HLT; empty memory is 0, and ports read as FFh
+    HALT = 65536,                                                     // with REAL: until HLT; empty memory is 0, and ports read as FFh
+    EVENTS = 131072 };                                                // with HALT: until a write to port FEh, or until nothing happens any more
 
 static Vtb_l1 t;
 static unsigned char blob[65536];
 // Ports: each byte has a value that depends on how often it has been read
 static const u64 PORTS = 0x1fc000000ull;
-static bool is_port(u64 a) { return a >> 17 == PORTS >> 17; }
+static bool is_port(u64 a) { return a >> 17 == PORTS >> 17 || a >> 6 == 0x1f8000000ull >> 6; }
 static std::map<u32, unsigned> port_reads;
 static bool dead_ports;
 static unsigned char port_byte(u32 p) { if (dead_ports) return 255; unsigned k = port_reads[p]++; return (p * 167 + k * 59 + (k >> 3) * 13) ^ 0x5a; }
-static u64 port_read(u64 a, unsigned be) { u64 d = 0; for (int i = 0; i < 8; i++) if (be >> i & 1) d |= (u64)port_byte(a + i & 0xffffffffull) << 8 * i; return d; }
+static const u64 SPECIAL = 0x1f8000000ull;     // special cycles; a read acknowledges an interrupt
+static int vector = 0x15;
+static unsigned wires;
+static u64 port_read(u64 a, unsigned be) { if (a >> 3 == SPECIAL >> 3) { wires &= ~1u; return vector; } u64 d = 0; for (int i = 0; i < 8; i++) if (be >> i & 1) d |= (u64)port_byte(a + i & 0xffffffffull) << 8 * i; return d; }
 struct Mem {
     bool zero = false;
     std::unordered_map<u64, std::vector<unsigned char>> pages;
@@ -77,6 +85,8 @@ int main() {
     std::vector<Dev> devs;
     auto device = [&](u64 line, int kind) { if (is_port(line << 6)) return 1; for (auto &d : devs) if (line >= d.from && line < d.to && d.kind & kind) return 1; return 0; };
     std::deque<u32> handlers;
+    struct Change { int pin; bool read; u32 port; int delay, width; };
+    std::vector<Change> changes;
     int litmus = 0; u64 lx = 0, ly = 0;
     unsigned flags = 0, eip = 0, seed = 0, count = 0, modes = 0, cr3 = 0;
     static char hex[70000];
@@ -87,11 +97,13 @@ int main() {
             mem.zero = dead_ports = flags & HALT;
             for (int i = 0; i < 6; i++) { u32 b; if (scanf("%u", &b) != 1) return 1; t.seg_base[i] = b; }
             t.seg_base[6] = t.seg_base[7] = 0;
-            mem.pages.clear(); pred.clear(); handlers.clear(); types.clear(); devs.clear(); litmus = 0;
+            mem.pages.clear(); pred.clear(); handlers.clear(); types.clear(); devs.clear(); changes.clear(); litmus = 0; vector = 0x15;
         } else if (*cmd == 'B') { u32 a, b; if (scanf("%x %x", &a, &b) != 2) return 1; pred[a] = b; }
         else if (*cmd == 'H') { u32 a; if (scanf("%x", &a) != 1) return 1; handlers.push_back(a); }
         else if (*cmd == 'T') { u32 a; u64 b; if (scanf("%x %llx", &a, &b) != 2) return 1; types.push_back({a, b}); }
         else if (*cmd == 'D') { Dev d; if (scanf("%llx %llx %d", &d.from, &d.to, &d.kind) != 3) return 1; devs.push_back(d); }
+        else if (*cmd == 'A') { Change a; char k; if (scanf("%d %c %x %d %d", &a.pin, &k, &a.port, &a.delay, &a.width) != 5) return 1; a.read = k == 'r'; changes.push_back(a); }
+        else if (*cmd == 'K') { if (scanf("%d", &vector) != 1) return 1; }
         else if (*cmd == 'N') { if (scanf("%d %llx %llx", &litmus, &lx, &ly) != 3) return 1; }
         else if (*cmd == 'Z') { u64 a; if (scanf("%llx", &a) != 1) return 1; memset(mem.at(a << 12), 0, 4096); }
         else if (*cmd == 'M') {
@@ -107,6 +119,16 @@ int main() {
         std::vector<u64> recent;
         std::unordered_set<u64> owned;                  // lines that it may have changed
         port_reads.clear();
+        struct Edge { int at, pin; bool on; };
+        std::vector<Edge> edges;
+        auto port = [&](u32 p, bool read, int c) {          // each change happens once
+            for (size_t i = 0; i < changes.size(); i++) if (changes[i].port == p && changes[i].read == read) {
+                auto &a = changes[i]; edges.push_back({c + 1 + a.delay, a.pin, true});
+                if (a.width) edges.push_back({c + 1 + a.delay + a.width, a.pin, false});
+                changes[i].port = ~0u;
+            }
+        };
+        wires = 0; t.pins = 0; int still = 0; bool was_smm = false, over = false;
         t.deliver = !!(flags & REAL); t.limit = flags & REAL ? 0xffff : 0xffffffff;
         for (int i = 0; i < 6; i++) ((unsigned short *)&t.sels)[i] = flags & REAL ? t.seg_base[i] >> 4 : 0;
         t.d32 = flags & 1; t.modes = modes; t.tell = 0; t.stop = 0; t.rst_n = 0; t.go = 0; t.go_eip = eip; t.bp_taken = 0;
@@ -163,6 +185,8 @@ int main() {
         for (;; c++) {
             t.clock = c;
             t.go = 0;
+            for (auto &e : edges) if (e.at == c) wires = e.on ? wires | 1u << e.pin : wires & ~(1u << e.pin);
+            t.pins = (wires & 1) << 5 | (wires & 2) << 3 | (wires & 4) << 1 | (wires & 8) >> 1 | (wires & 16) >> 3 | (wires & 32) >> 5;
             if (waiting && --waiting == 0) { t.go = 1; t.go_eip = next; }
             t.wc_close = ending || (flags & CLOSE && rng() % 200 == 0);
             t.flip = flags & FLIPS && rng() % 8 == 0; t.flip_n = rng() % 72;
@@ -236,7 +260,14 @@ int main() {
             if (t.l2_two || (t.l2_one && !(flags & FLIPS))) FAIL("wrong bits in the L2");
 
             // ---- What the core did ----
-            if (flags & HALT && t.halted && t.quiet && !state && !ending) { printf("H\n"); ending = 1; t.calm = 1; }    // the line of HLT has retired
+            if (flags & EVENTS && !ending) {
+                if (t.smm != was_smm) { was_smm = t.smm; printf("y %d\n", was_smm); }
+                bool more = false; for (auto &e : edges) more = more || e.at >= c;
+                still = t.halted && t.quiet && !more ? still + 1 : 0;
+                if (over || still > 300) { ending = 1; t.calm = 1; }
+                if (t.halted) idle = 0;
+            } else if (flags & HALT && t.halted && t.quiet && !state && !ending) { printf("H\n"); ending = 1; t.calm = 1; }    // the line of HLT has retired
+            if (t.shutdown && !state && !ending && !(flags & EVENTS)) { printf("Z\n"); ending = 1; t.calm = 1; }
             if (state) {
                 if (!ending && fresh) {
                     if (flags & HALT) { printf("C %d", pcs_vec); for (u32 a : pcs) printf(" %u", a); printf("\n"); }
@@ -255,7 +286,6 @@ int main() {
                     printf(" %u\n", t.arch_f);
                 }
                 partial = false;
-                if (t.shutdown && !ending) { printf("Z\n"); quit = true; }
                 state = fresh = false;
                 if (!ending && (quit || done >= count)) { ending = 1; t.calm = 1; }
             }
@@ -298,6 +328,8 @@ int main() {
                     o |= d; memcpy(ref.at(a), &o, 8);
                 } else {
                     if (flags & TRACE) printf("w %d\n", c);
+                    if (a == SPECIAL) { if (!ending) printf("z %x\n", (u32)d); single.push_back({a, be, d}); continue; }
+                    if (flags & EVENTS && a >= PORTS) { int b = __builtin_ctz(be); if (a + b == PORTS + 0xfe) over = true; }
                     printf("W %llu %u %llu %d\n", a, be, d, t.w_kind >> 2 * n & 3);
                     for (int i = 0; i < 8; i++) if (be >> i & 1) *ref.at(a + i) = d >> 8 * i;
                     if ((t.w_kind >> 2 * n & 3) == 3) single.push_back({a, be, d});
@@ -331,6 +363,7 @@ int main() {
                 ua = flags & SLOW ? 2 + rng() % 30 : 6;
 #endif
                 if (t.ur_io != device(a >> 6, 1)) FAIL("uncached read at %llx: device %d", ua_a, t.ur_io);
+                if (flags & EVENTS && ua_a >= PORTS) port((ua_a + __builtin_ctz(be)) & 0xffff, true, c);
                 if (t.ur_strict) printf("U %llu %u %s\n", ua_a, be, names[t.ur_cmd]);
             }
             if (t.pw_v && t.pw_ready) {
@@ -359,8 +392,9 @@ int main() {
 #ifdef BUS
                 if (t.pw_walk) sys.past.insert(a >> 6);
 #else
-                for (int i = 0; i < 8; i++) if (t.pw_be >> i & 1) *mem.at(a + i) = d >> 8 * i;
+                if (a != SPECIAL) for (int i = 0; i < 8; i++) if (t.pw_be >> i & 1) *mem.at(a + i) = d >> 8 * i;
 #endif
+                if (flags & EVENTS && a >= PORTS) port((a + __builtin_ctz(t.pw_be)) & 0xffff, false, c);
                 if (flags & TRACE) printf("b %d %llu %d %d %d\n", c, a, t.pw_cmd, t.pw_mask, t.pw_last);
             }
             if (bad) break;

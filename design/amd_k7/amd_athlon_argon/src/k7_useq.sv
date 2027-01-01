@@ -34,7 +34,8 @@ module k7_useq
     output logic        after,                  // the next line needs an empty ICU
     input  logic [3:0]  xc_code,                // of a page fault
     output logic        exact,                  // between two tasks: a fault is one at once, and belongs to the new EIP
-    output logic        shutdown, halted
+    input  logic        rf,                     // RF of the next instruction
+    output logic        halted, stopped, shutdown       // waits; it is Stop Grant; it is shutdown
 );
     uword_t      w;
     logic [10:0] a, a_n;
@@ -49,6 +50,7 @@ module k7_useq
     exc_t        hx_exc;
     logic [3:0]  hx_code;
     logic        ext;                           // bit EXT of an error code
+    logic        hx_ev, hx_rf;                  // an event, and RF then
     k7_urom u_rom (.clk, .a(a_n), .q(w));
 
     // ---- MEDEC: the templates of the word with what the instruction says ----
@@ -124,6 +126,8 @@ module k7_useq
             C_SRM:   return 32'(k8) + 32'(o.seg);
             C_ERR:   return err;
             C_EFM:   return flag_mask(k8[0]) ^ {32{k8[1]}};
+            // ASSUMPTION A107
+            C_RFM:   return {15'd0, !hx_ev || hx_rf, 16'd0};
             C_IOM:   return o.sz == 2'd0 ? 32'h1 : o.sz == 2'd1 ? 32'h3 : 32'hf;
             C_CRN:   return 32'(S_CR0) + 32'(i.modrm[5:3]);
             C_DRN:   return 32'(S_DR0) + 32'(i.modrm[5:3]);
@@ -217,7 +221,7 @@ module k7_useq
     end
     always_comb begin
         a_n  = a;
-        if (xc_v) a_n = 11'd2047;
+        if (xc_v) a_n = start;
         else if (load) a_n = {2'd0, entry};
         else if (hold && seq_v) a_n = seq_yes != w.c.not_ && w.c.q != Q_MOVE ? w.c.alt : w.c.next;
         else if (out_v && go) a_n = (w.c.q == Q_MODE && yes) || (w.c.q == Q_LOOP && left != '0) || w.c.q == Q_CALL ? w.c.alt :
@@ -227,6 +231,12 @@ module k7_useq
         for (int k = 0; k < 3; k++) line[k] = fill(w.u[k]);
         info = i;
         info.vec = 1'b1; info.atom = 1'b1; info.mid = !last && !w.c.done; info.multi = w.c.multi; info.start = hx; info.ser = w.c.ser || w.c.drain || exact || careful; info.drain = w.c.drain;
+        if (last) begin
+            info.mark.iret = !hx && i.opc == 8'hcf;
+            info.mark.rf   = hx || exact || i.opc == 8'hcf;
+            info.mark.ss   = !hx && (i.opc == 8'h17 || (i.opc == 8'h8e && i.modrm[5:3] == 3'd2));
+            info.mark.sti  = !hx && i.opc == 8'hfb;
+        end
         for (int k = 0; k < 3; k++) begin
             info.eip[k]   = i.eip[0]; info.cl[k] = i.cl[0];
             info.len[k]   = last ? i.len[0] : 4'd0;
@@ -247,17 +257,30 @@ module k7_useq
             X_SS, X_SSS:     return 8'd12;
             X_AC:            return 8'd17;
             X_PAGE, X_DPAGE: return 8'd14;
+            X_NMI:           return 8'd2;
+            X_INTR, X_SMI, X_INIT, X_STOP, X_SHUT, X_HALT: return 8'd32;        // no exception has it
             default:         return 8'd13;
         endcase
     endfunction
     function automatic logic serious(logic [7:0] n);            // contributory
         return n inside {8'd0, [8'd10:8'd13]};
     endfunction
-    logic twice, dead;
+    logic twice, dead, event_;
+    logic [10:0] start;                         // where the microcode begins
     always_comb begin
         vec   = number(xc);
+        event_ = xc inside {X_NMI, X_INTR, X_SMI, X_INIT, X_STOP, X_SHUT, X_HALT};
         twice = hx && ((serious(hx_vec) && serious(vec)) || (hx_vec == 8'd14 && (serious(vec) || vec == 8'd14)));
         dead  = hx && hx_vec == 8'd8 && (serious(vec) || vec == 8'd14);
+        unique case (xc)
+            X_INTR:  start = 11'd2046;
+            X_SMI:   start = 11'd2045;
+            X_INIT:  start = 11'd2044;
+            X_STOP:  start = 11'd2043;
+            X_SHUT:  start = 11'd2042;
+            X_HALT:  start = 11'd2041;
+            default: start = dead ? 11'd2042 : 11'd2047;
+        endcase
     end
 
     always_ff @(posedge clk) begin
@@ -280,20 +303,23 @@ module k7_useq
             if (w.c.q == Q_MOVE) begin exact <= 1'b1; new_eip <= seq_d; end
         end
         if (flush) begin
-            hold <= 1'b0; done <= 1'b0; hx <= 1'b0; osv <= 1'b0; tss <= 1'b0; exact <= 1'b0; halted <= 1'b0;
+            hold <= 1'b0; done <= 1'b0; hx <= 1'b0; osv <= 1'b0; tss <= 1'b0; exact <= 1'b0; {halted, stopped, shutdown} <= '0;
         end
         if (slow) element <= 1'b1;
         // ASSUMPTION A98: line by line, so that no load can be done before an older one of another line
         if (again) careful <= 1'b1;
         else if (ret_end) careful <= 1'b0;
-        if (xc_v && !shutdown) begin
-            hx <= !dead; element <= 1'b0; shutdown <= dead;
+        if (xc_v) begin
+            hx <= 1'b1; element <= 1'b0; shutdown <= dead || xc == X_SHUT; stopped <= xc == X_STOP;
+            hx_ev <= event_; hx_rf <= rf;
+            // An event can not be repeated: a page fault during its delivery is one at once
+            if (exact || event_) begin exact <= 1'b1; new_eip <= exact ? new_eip : xc_eip; end
             // A second fault finds the state before the first instruction, which is still the one to come back to
             if (exact) hx_eip <= new_eip;
             else if (!hx) hx_eip <= xc_eip;
             hx_exc <= xc; hx_code <= xc_code; ext <= hx;
             hx_vec <= twice ? 8'd8 : vec;
         end
-        if (!rst_n) begin hold <= 1'b0; done <= 1'b0; hx <= 1'b0; element <= 1'b0; careful <= 1'b0; shutdown <= 1'b0; osv <= 1'b0; tss <= 1'b0; exact <= 1'b0; halted <= 1'b0; end
+        if (!rst_n) begin hold <= 1'b0; done <= 1'b0; hx <= 1'b0; element <= 1'b0; careful <= 1'b0; {stopped, shutdown} <= '0; osv <= 1'b0; tss <= 1'b0; exact <= 1'b0; halted <= 1'b0; end
     end
 endmodule

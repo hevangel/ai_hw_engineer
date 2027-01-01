@@ -441,12 +441,14 @@ INNER:  rsr T7, #ATTR+7
         and.d ER, T4, #-4
         trps.d?2 T2, T7, #TS
         rsr T4, #BASE+7
-        load.w T10, [FLAT:T4+T8*1+2]d | load.w T1, [FLAT:T4+T8*1+4]d ; goto INNER3
+        load.w T10, [FLAT:T4+T8*1+2]d
+        load.w T1, [FLAT:T4+T8*1+4]d ; goto INNER3
 INNER2: rsr T2, #LIM+7 | shl.d T8, T8, #3 | add.d T7, T8, #11
         and.d ER, T4, #-4
         trps.d?2 T2, T7, #TS
         rsr T4, #BASE+7
-        load.d T10, [FLAT:T4+T8*1+4]d | load.w T1, [FLAT:T4+T8*1+8]d
+        load.d T10, [FLAT:T4+T8*1+4]d
+        load.w T1, [FLAT:T4+T8*1+8]d
 INNER3: and.d ER, T1, #K | tsta.d?4 T1, #K ; tss test GPS0 k=0xfffc
         ; call DESC
         prot.d _, T3, T1, T9, #STACK ; call ACC
@@ -510,17 +512,22 @@ DELIVER: rsr T2, #IDTB | shl.d T0, T5, #2 | add.d T4, T0, #3
         store.w [SS:SP-2]s, T11 | store.w [SS:SP-4]s, T7 | store.w [SS:SP-6]s, T6
         add.s SP, SP, #-6 | wsr T4, #RSEG+1 ; after
         and.d EF, EF, #K | jmpf.w T1 ; end k=0xfffafcff
+// The acknowledge cycle gives the vector
+interrupt: load.b T5, [IO:_+K]d ; k=0x80000000
+        mov.d T9, #0 | mov.d T6, #NEXT | rdf.d T11, EF ; if !pe DELIVER
+        mov.d T12, #0 | and.d T11, T11, #K ; goto EXC1 k=0xfffeffff
 entry INT1 r                                // ASSUMPTION A84
         mov.d T5, #1 ; goto SOFT
 entry INTO r
         tstf?0 ; test INTO4
         nop ; end
 INTO4:  mov.d T5, #4 ; goto SOFT
-// T9: error code in the upper half. RF is 1 in the flags that are saved (ASSUMPTION A81)
+// T9: error code in the upper half. RFM: RF is 1 in the flags that are saved (ASSUMPTION A81), or as it was before an event.
+// An event cannot start again: no line from here on has two loads, which could ask for that (specification 9.10)
 exception: mov.d T5, #VEC | mov.d T6, #NEXT | rdf.d T11, EF ; if !pe DELIVER
-        or.d T9, ER, #ERR | mov.d T12, #0 | or.d T11, T11, #K ; if sel EXC1 k=0x10000
+        or.d T9, ER, #ERR | mov.d T12, #0 | and.d T11, T11, #K ; if sel EXC1 k=0xfffeffff
         mov.d T9, #ERR
-EXC1:   shl.d T9, T9, #16
+EXC1:   shl.d T9, T9, #16 | or.d T11, T11, #RFM
 // In protected mode. T12: the level that the gate must allow
 PINT:   shl.d T4, T5, #3 | or.d ER, T4, #2 | or.d T2, T4, #7
         rsr T3, #IDTL
@@ -639,7 +646,8 @@ TSW5:   load.b T5, [FLAT:T8+43]d
 TSW6:   rsr T4, #GDTB | and.d T5, ER, #-8 | tsts.d?4 T12, #1 ; test TSW7
         add.d T4, T4, T5 | loadw.b T5, [FLAT:T4+5]d | tsts.d?4 T12, #2 ; test TSW8
         loadw.b T5, [FLAT:T0+5]d ; goto TSW8
-TSW7:   loadw.w T5, [FLAT:T8]d | loadw.b T5, [FLAT:T0+5]d
+TSW7:   loadw.w T5, [FLAT:T8]d
+        loadw.b T5, [FLAT:T0+5]d
         // Save. No fault from here to `move`; a line has one load at most
 TSW8:   tsta.d?4 T7, #8 ; test TSV16
         store.d [FLAT:T10+32]d, T6 | store.d [FLAT:T10+36]d, T11 | store.d [FLAT:T10+40]d, AX
@@ -1015,7 +1023,20 @@ entry ARPL m
         and.d T3, T0, #-4 | or.d T3, T3, T2
         store.w [OP], T3 | setz.d/z #0 ; end
 entry HLT r
-        nop ; halt end
+        mov.d T0, #1 ; goto SPEC
+halt:   mov.d T0, #1 ; goto SPEC
+shutdown: mov.d T0, #0 ; goto SPEC
+stop:   mov.d T0, #K ; k=0x00120002
+// Special cycle T0, then wait for an event (specification 8.14)
+SPEC:   store.d [IO:_+K]d, T0 ; k=0x80000000
+        nop ; drain halt end
+init:   mov.d AX, #0 | mov.d CX, #0 | mov.d DX, #K ; k=0x612
+        mov.d BX, #0 | mov.d SP, #0 | mov.d BP, #0
+        mov.d SI, #0 | mov.d DI, #0 | mov.d T0, #K ; k=0xfff0
+        mov.d EF, #2 | mov.d DF, #1 | wsr _, #INIT ; drain after
+        nop
+        jmpf.d T0 ; end
+smi:    nop exc=UD ; end
 
 // ---- System calls (specification 8.13) ----
 entry SYSCALL r

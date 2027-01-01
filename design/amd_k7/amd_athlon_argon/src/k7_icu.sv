@@ -44,17 +44,23 @@ module k7_icu
     output logic [31:0]       ret_eip,          // of the instruction behind the last one that retires
     output logic              ret_end,          // an instruction, or an element of a string, is complete
     output logic [1:0]        ret_n,            // instructions that are complete; an element of a string is none, except the last
+    output logic              ret_start,        // that was the start of a handler
+    output mark_t             ret_mark,
     output logic              ret_sr,           // special register
     output sr_t               ret_sr_i,
     output logic [31:0]       ret_sr_d,
     output cl_t               ret_cl,           // line of code of the last one that retires
     output logic              restore,
+    // An event in place of a line (specification 8.14)
+    input  logic              ev_v,
+    input  exc_t              ev,
+    input  logic [31:0]       ev_eip,
     output logic              trap,
     output exc_t              trap_exc,
     output logic [31:0]       trap_eip,
     output logic              trap_soft,        // it is no exception yet: again, element by element
     output logic              trap_load,        // microcode again, because of the order of loads
-    output logic              empty
+    output logic              empty, settled    // settled: and no recovery is going on or begins
 );
     typedef struct packed {
         logic        v, wx, wm, sync, sr;
@@ -71,6 +77,7 @@ module k7_icu
         logic [2:0]       taken;
         logic [31:0]      target;
         logic             atom, mid, multi, start;       // microcode
+        mark_t            mark;
         sr_t              sr_i;
     } path_t;
     place_t [LINES-1:0][2:0]       rob;
@@ -132,8 +139,10 @@ module k7_icu
         if (hw.atom && !go) ret = '0;
         if (go && hw.atom && !hw.mid && sync) begin trap = 1'b1; trap_exc = X_SYNC; trap_eip = ret_eip; end
         safe  = ret;
+        ret_start = hw.start; ret_mark = hw.mark;
         ret_v = go || trap;
         if (!ret_v) ret = '0;
+        if (ev_v) begin trap = 1'b1; trap_exc = ev; trap_eip = ev_eip; end
         ret_end = ret != '0 && !hw.mid;
         ret_n   = hw.atom ? 2'(ret_end && !hw.start && (hw.len[0] != '0 || (ret & hw.taken) != '0)) : 2'(ret[0]) + 2'(ret[1]) + 2'(ret[2]);
         ret_sr = 1'b0; ret_sr_i = hw.sr_i; ret_sr_d = '0;
@@ -155,6 +164,7 @@ module k7_icu
     assign ready    = count != 5'(LINES) && !recover && !kill.v && !trap;
     assign restore  = recover && count == 5'd0;
     assign empty    = count == 5'd0;
+    assign settled  = empty && !recover && !kill.v;
     assign kill_age = age(kill.tag, head);
 
     always_ff @(posedge clk) begin
@@ -164,7 +174,7 @@ module k7_icu
                                   st: mop[k].st && mop[k].exc == X_NONE, fw: fw[k], sync: 1'b0, sr: mop[k].op == I_WSR};
             end
             way[line] <= '{eip: info.eip, len: info.len, cl: info.cl, taken: info.taken, target: info.target,
-                           atom: info.atom, mid: info.mid, multi: info.multi, start: info.start, sr_i: '0};
+                           atom: info.atom, mid: info.mid, multi: info.multi, start: info.start, mark: info.mark, sr_i: '0};
             for (int k = 0; k < 3; k++) if (mop[k].v && mop[k].op == I_WSR) way[line].sr_i <= mop[k].imm[6:0];
         end
         for (int i = 0; i < 8; i++) if (res[i].v) begin

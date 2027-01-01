@@ -125,12 +125,13 @@ module k7_lsu
         return o;
     endfunction
     // Ports have a place of their own in the address space (specification 5.5, 8.8), and no translation
-    function automatic page_t port_page(logic [16:0] p);
-        return 24'h1fc000 + 24'(p[16:12]);
+    // With bit 31: special cycles and the acknowledge of an interrupt (specification 8.14)
+    function automatic page_t port_page(logic s, logic [16:0] p);
+        return s ? 24'h1f8000 : 24'h1fc000 + 24'(p[16:12]);
     endfunction
     function automatic try_t fresh(lsq_t a);
         return '{tag: a.tag, own: a.own, d: a.d, msz: a.msz, lin: a.lin, load: a.ld, st: a.st, pref: a.pref, pw: a.pw, wr: a.wr, sup: a.sup, senior: 1'b0,
-                 io: a.io, pv: a.io, page: {port_page(17'(a.lin[15:0]) + 17'd8), port_page(17'(a.lin[15:0]))},
+                 io: a.io, pv: a.io, page: {port_page(a.lin[31], 17'(a.lin[15:0]) + 17'd8), port_page(a.lin[31], 17'(a.lin[15:0]))},
                  mem: {2{mem_t'{t: T_UC, rd: 1'b0, wr: 1'b0}}}, nt: a.nt, bad: 1'b0, half: 1'b0, sd: a.sd};
     endfunction
 

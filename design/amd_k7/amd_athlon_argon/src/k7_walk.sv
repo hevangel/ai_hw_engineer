@@ -100,6 +100,7 @@ module k7_walk
         big   = is_big(pde);
         m_a   = st inside {PDE, SET_PDE} ? pde_a[35:3] : pte_a[35:3];
         if (st == PDP) m_a = {4'd0, pd_a[31:5], pd_n};
+        if (mode.a20) m_a[20] = 1'b0;
         hi    = !mode.pae && (st inside {PDE, SET_PDE} ? pde_a[2] : pte_a[2]);
         in    = mode.pae ? rd : {32'd0, hi ? rd[63:32] : rd[31:0]};
         last  = st == SET_PDE ? pde : pte;
@@ -117,6 +118,7 @@ module k7_walk
               piece: big && !whole, mem: mem};
         if (!mode.pae) t.page[35:32] = '0;
         if (!mode.pg) t = '{page: {4'd0, lin}, u: 1'b1, w: 1'b1, d: 1'b1, g: 1'b0, big: whole, piece: !whole, mem: mem};
+        if (mode.a20) t.page[20] = 1'b0;
         // Which type is needed
         ty_four = !mode.pae;
         unique case (st)
@@ -125,6 +127,7 @@ module k7_walk
             PTE, SET_PTE: begin ty_page = pte_a[35:12]; ty_pat = {1'b0, pde[4:3]}; end
             default:      begin ty_page = t.page; ty_pat = {!mode.pae && (big ? pde[12] : pte[7]), big ? pde[4:3] : pte[4:3]}; end
         endcase
+        if (mode.a20) ty_page[20] = 1'b0;
         rq_done = '0;
         rq_done[sel] = st == DONE && alive && (known || fault);
     end

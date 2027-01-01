@@ -9,6 +9,14 @@ module k7_int
     input  mop_t [2:0]       in,
     input  info_t            info,
     output logic             in_ready,
+    input  logic             stay,              // an event is waiting
+    input  logic             ev_v,
+    input  exc_t             ev,
+    input  logic [31:0]      ev_eip,
+    output logic             disp, empty,       // a line goes into the ICU; nothing is in flight
+    output logic             wrong_b,           // a wrong branch: what is younger goes away
+    output logic             ret_start,
+    output mark_t            ret_mark,
     input  logic             ls_quiet,          // all stores have left
     output logic             drain,             // a line waits for that
     input  logic [7:0][31:0] seg_base, seg_limit,
@@ -64,7 +72,7 @@ module k7_int
 );
     // ---- Dispatch ----
     logic [4:0]       line, head;
-    logic             icu_ready, disp, empty;
+    logic             icu_ready, none;
     logic [2:0]       room, queue, wr, wx, wm;
     reg_t [2:0][2:0]  rd;
     src_t [2:0][2:0]  rs;
@@ -75,7 +83,7 @@ module k7_int
     flags_t [2:0]     fw;
     always_comb begin
         // ASSUMPTION A27: the whole line, or nothing
-        in_ready = icu_ready && !(info.ser && !empty) && !(info.drain && !ls_quiet) && (queue & ~room) == '0 && 4'(ls[0].v) + 4'(ls[1].v) + 4'(ls[2].v) <= ls_free;
+        in_ready = icu_ready && !stay && !(info.ser && !none) && !(info.drain && !ls_quiet) && (queue & ~room) == '0 && 4'(ls[0].v) + 4'(ls[1].v) + 4'(ls[2].v) <= ls_free;
         drain    = in_v && info.drain;
         disp     = in_v && in_ready && (in[0].v || in[1].v || in[2].v);
         for (int k = 0; k < 3; k++) begin
@@ -205,6 +213,7 @@ module k7_int
         if (!rst_n) wrong_q.v <= 1'b0;
     end
     assign redirect = wrong_q.v && !trap;
+    assign wrong_b  = wrong_q.v;
 
     // ---- Registers and retirement ----
     logic             restore;
@@ -215,7 +224,7 @@ module k7_int
     k7_ffile u_ff (.clk, .rst_n, .init, .rd, .rs, .fs, .disp, .line, .wr, .wd, .fw, .res, .ret, .ret_dv, .ret_d, .ret_val, .ret_fw, .ret_f,
                    .restore, .arch, .arch_f);
     k7_icu u_icu (.clk, .rst_n, .ready(icu_ready), .line, .disp, .mop(in), .wx, .wm, .wr, .wd, .fw, .info, .res, .ld_exc,
-                  .st_v, .st_tag, .st_exc, .st_sync, .re_v, .re_tag, .flt, .ret_end, .ret_n, .ret_sr(sr_we), .ret_sr_i(sr_wi), .ret_sr_d(sr_d), .trap_soft, .trap_load, .empty, .kill_cl, .ret_cl, .safe, .old_v, .old,
+                  .st_v, .st_tag, .st_exc, .st_sync, .re_v, .re_tag, .flt, .ret_end, .ret_n, .ret_sr(sr_we), .ret_sr_i(sr_wi), .ret_sr_d(sr_d), .trap_soft, .trap_load, .empty(none), .settled(empty), .ret_start, .ret_mark, .ev_v, .ev, .ev_eip, .kill_cl, .ret_cl, .safe, .old_v, .old,
                   .br_tag(x_tag), .br_pred(pred), .kill(wrong_q), .kill_eip(redirect_eip), .head,
                   .ret_v, .ret, .ret_dv, .ret_st, .ret_d, .ret_val, .ret_fw, .ret_f, .ret_eip, .restore, .trap, .trap_exc, .trap_eip);
     assign ret_line = head;
