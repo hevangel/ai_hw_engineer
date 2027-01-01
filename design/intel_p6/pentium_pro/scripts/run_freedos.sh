@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/run_freedos.sh [lockstep|--package] [FD13-FloppyEdition.zip]
+# scripts/run_freedos.sh [lockstep|--package|--sl264] [FD13-FloppyEdition.zip]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p work
@@ -17,15 +17,21 @@ run_fixture() {
     python tb/freedos.py "$archive" "$mode" "$bios"
     success=$(nm "$obj" | awk '$3 == "success" {print "0x"$1}')
     if [[ "$mode" == package ]]; then
-        work/reset/Vp6_chip +freedos "$success"
+        "$package_sim" +freedos "$success"
     else
         if [[ "$mode" == shell ]]; then limit=16000000; fi
         "$bin" -free -tty -n "$limit" -expect-hlt "$success" work/freedos.bin
     fi
 }
-if [[ "$bin" == --package ]]; then
+if [[ "$bin" == --package || "$bin" == --sl264 ]]; then
+    package_sim=work/reset/Vp6_chip
+    extra=()
+    if [[ "$bin" == --sl264 ]]; then
+        package_sim=work/sl264/obj/Vp6_chip
+        extra=(--defsym FLUSH_ON_SUCCESS=1)
+    fi
     echo 'Checking FreeDOS from the package reset vector'
-    run_fixture package --defsym KERNEL=1 --defsym SHELL=1 --defsym PACKAGE=1
+    run_fixture package --defsym KERNEL=1 --defsym SHELL=1 --defsym PACKAGE=1 "${extra[@]}"
     exit
 fi
 echo 'Checking kernel load at 0060:0000'

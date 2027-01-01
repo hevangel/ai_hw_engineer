@@ -347,7 +347,7 @@ module tb_mob;
             foreach (prog[i]) begin if (prog[i].br && $urandom_range(3) == 0) bad_of[i] = 1; if (prog[i].port == P_0 && $urandom_range(1) == 0) slow[i] = 1; end
             run(c);
             // What is left in the cache and memory
-            for (int s = 0; s < 128; s++) for (int w = 0; w < 2; w++) if (mob.ms[s][w] == 3) mem[{mob.tg[s][w], 7'(s)}] = mob.da[s][w];
+            for (int s = 0; s < 128; s++) for (int w = 0; w < DC_WAYS; w++) if (mob.ms[s][w] == 3) mem[{mob.tg[s][w], 7'(s)}] = mob.da[s][w];
             if (mob.ew) mem[mob.ewa] = mob.ewd;
             foreach (mm[a]) begin
                 logic [35:0] p; logic [255:0] l; p = phys(a); l = line(p[35:5]);

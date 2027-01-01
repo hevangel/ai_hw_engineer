@@ -2,7 +2,7 @@
 // 8-1. The L2 tag sweep completes before the first reset-vector fetch.
 module p6_chip
     import p6_pkg::*;
-#(parameter int L2_KB = 256, parameter int IOQ = 4) (
+#(parameter int L2_KB = DEFAULT_L2_KB, parameter int IOQ = 4) (
     output logic lock_req,                       // exclusive access until deasserted
     input  logic lock_grant,
     // Non-allocating memory cycle. The agent supplies the addressed bytes

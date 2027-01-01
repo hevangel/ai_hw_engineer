@@ -21,7 +21,7 @@
 // Hardware task switches use the same ordered memory interface as gates.
 module p6_sys
     import p6_pkg::*;
-#(parameter bit POWER_ON = 0, parameter int L2_KB = 256) (
+#(parameter bit POWER_ON = 0, parameter int L2_KB = DEFAULT_L2_KB) (
     output mtrr_t mtrr,
     output logic cache_disabled, apic_en, pmi,
     output logic [35:12] apic_page,

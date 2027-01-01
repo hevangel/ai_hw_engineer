@@ -128,7 +128,16 @@ prompt:
     cmp bx, drive_end - drive
     jne advance
     cmp byte ptr cs:[verified], 1
+    # The larger L2 can retain all modified lines through the second
+    # prompt. Require actual bus writebacks before the success HLT.
+.ifdef FLUSH_ON_SUCCESS
+    jne first_prompt
+    wbinvd
+    jmp success
+first_prompt:
+.else
     je success
+.endif
     cmp word ptr cs:[key_index], 0xffff
     jne fail
     mov word ptr cs:[key_index], 0

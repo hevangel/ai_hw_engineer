@@ -13,3 +13,10 @@ the x87 environment or writes a destination. Successful operations clear
 TOP, update empty bits and write exactly one destination except EMMS.
 The proof relies on recognized for opcode legality, checked separately
 in simulation. It does not model pipeline ordering.
+
+The SL264 CPUID checks elaborate the default member configuration and
+cut all MSR state. Three SAT queries require the full result bus and
+no #GP for leaf 1 with both APIC states and for leaf 2. The expected
+mask includes MMX and omits SEP. The [Pro proof](../../pentium_pro/scripts/prove_cpuid.sh)
+checks both Pro L2 capacities without defining PENTIUM_II. The proofs
+do not inspect the cache arrays or the reset register file.

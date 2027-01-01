@@ -90,3 +90,15 @@ Page-table mappings are assumed stable between probe and transfer.
 The check prevents a partial write on a static missing second page.
 It gives no atomicity guarantee against concurrent remapping or I/O
 errors after the first transfer.
+
+## SL264 identity and capacity
+
+For the Pentium II build, select the SL264 signature 0633h at RESET
+and CPUID.1. Return the implemented Pro feature subset plus MMX (EDX
+bit 23). APIC follows its enable latch. Leave SEP clear until the
+fast system calls work. AP-485 table 9 gives leaf 2 EAX=03020101h,
+EBX=ECX=0 and EDX=0C040843h. The 08h and 0Ch descriptors correspond
+to the 16 KiB instruction and data arrays, respectively. Each has
+128 sets of four 32-byte lines. L2 uses 4096 such sets for 512 KiB.
+ASSUMPTION: use binary-tree pseudo-LRU for both four-way caches.
+L2 timing and cartridge clock ratios remain separate work.

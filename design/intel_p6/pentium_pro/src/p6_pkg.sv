@@ -1,6 +1,19 @@
 // Shared types of the Pentium Pro core: micro-op format, register numbers
 // and the result buses. The encoding is this design's own (ASSUMPTION P6).
 package p6_pkg;
+    // Intel 243337-011 SL264 and AP-485 table 9. Keep reset, CPUID and
+    // the actual arrays on the same family-member selection.
+`ifdef PENTIUM_II
+    localparam logic [31:0] CPU_SIGNATURE = 32'h633;
+    localparam int IC_SETS = 128, DC_WAYS = 4, DEFAULT_L2_KB = 512;
+    localparam logic [23:0] L1_DESCRIPTORS = 24'h0c0408;
+    localparam logic [31:0] CPU_FEATURES = 32'h0080f1f9; // MMX, no SEP yet
+`else
+    localparam logic [31:0] CPU_SIGNATURE = 32'h617;
+    localparam int IC_SETS = 64, DC_WAYS = 2, DEFAULT_L2_KB = 256;
+    localparam logic [23:0] L1_DESCRIPTORS = 24'h06040a;
+    localparam logic [31:0] CPU_FEATURES = 32'h0000f1f9;
+`endif
     // Return stack as a branch leaves it: position and top entry. A wrong path can
     // overwrite the entry, so both are put back after a misprediction
     typedef struct packed {

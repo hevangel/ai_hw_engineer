@@ -1,6 +1,9 @@
 /* A ROM for the package bench. The reset alias is mapped by the bus agent. */
 .intel_syntax noprefix
 .code16
+.ifndef SIGNATURE
+.set SIGNATURE, 0x617
+.endif
 .section .text
 .org 0x500
 gdtr:
@@ -67,7 +70,7 @@ idtr:
 # processor signature and APIC_BASE.BSP before signalling the agent.
 .org 0x81000
 ap_entry:
-    cmp edx, 0x617
+    cmp edx, SIGNATURE
     jne ap_fail
     mov ax, cs
     cmp ax, 0x8100
@@ -92,7 +95,7 @@ ap_restart_fail:
     ud2
 .org 0xf0000
 start:
-    cmp edx, 0x617
+    cmp edx, SIGNATURE
     jne fail
     mov ax, cs
     cmp ax, 0xf000
@@ -137,6 +140,21 @@ protected:
     mov ss, ax
     mov esp, 0x8000
 .ifdef CACHE_ID
+    .ifdef SL264
+    mov eax, 1
+    cpuid
+    cmp eax, SIGNATURE
+    jne stop
+    test edx, 0x800000
+    jz stop
+    mov eax, 0x12345678
+    movd mm1, eax
+    paddb mm1, mm1
+    movd eax, mm1
+    emms
+    cmp eax, 0x2468acf0
+    jne stop
+    .endif
     mov eax, 2
     cpuid
     cmp eax, 0x03020101

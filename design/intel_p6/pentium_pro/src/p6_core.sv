@@ -6,7 +6,7 @@
 module p6_core
     import p6_pkg::*;
 #(parameter bit BP = 1, parameter int DECODERS = 3, parameter int ROB_N = 40, parameter int RS_N = 20, parameter bit INORDER = 0,
-  parameter int MSHR = 4, parameter bit FORWARD = 1, parameter bit POWER_ON = 0, parameter int L2_KB = 256) (
+  parameter int MSHR = 4, parameter bit FORWARD = 1, parameter bit POWER_ON = 0, parameter int L2_KB = DEFAULT_L2_KB) (
     output logic lock_req,                       // exclusive access until deasserted
     input  logic lock_grant,
     // Non-allocating memory cycle. The agent supplies the addressed bytes
@@ -192,7 +192,7 @@ module p6_core
     p6_fetch #(.BP(BP)) u_fetch (.clk, .rst_n, .d32(sys.cs32), .go(go || dgo), .go_la(go ? go_la : dgo_la), .stop(draining || fault || at_boundary || stopped || (sbusy && !sgo)),
         .bp_req, .bp_use, .bp_la, .bp_hit, .bp_off, .bp_tgt, .bp_known, .bp_rsp, .bp_rsp_b,
         .t_v(it_v), .t_la(it_la), .t_hit(it_hit), .t_fault(it_fault), .t_pa(it_pa), .t_attr(i_attr), .ic_attr, .ic_accept, .ic_v, .ic_pa, .ic_hit, .ic_d, .x, .x_n, .x_room, .empty(fetch_empty));
-    p6_icache u_icache (.clk, .rst_n(rst_n || warm), .cache_req, .code_empty, .v(ic_v && !fetch_wait && code_type == MT_WB), .pa(ic_pa), .hit(cache_hit), .d(cached_code), .rq_v(irq_v), .rq_pa(irq_pa), .rq_ready(irq_ready),
+    p6_icache #(.SETS(IC_SETS)) u_icache (.clk, .rst_n(rst_n || warm), .cache_req, .code_empty, .v(ic_v && !fetch_wait && code_type == MT_WB), .pa(ic_pa), .hit(cache_hit), .d(cached_code), .rq_v(irq_v), .rq_pa(irq_pa), .rq_ready(irq_ready),
         .rs_v(irs_v), .rs_chunk(irs_chunk), .rs_d(irs_d), .inv((sn_v && sn_inv) || iinv_v), .inv_pa(iinv_v ? iinv_pa : sn_pa));
 
     uop_t [2:0] q; logic [1:0] q_n, q_pop;

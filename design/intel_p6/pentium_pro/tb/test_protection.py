@@ -189,7 +189,11 @@ def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000, transfe
     path = out / (name + ".bin")
     path.write_bytes(mem)
     # L2 maintenance walks 2048 sets in at least two clocks per set.
-    watchdog = ["-stall", "6000"] if name in ("invd", "wbinvd") or name.startswith("mt_") else []
+    # L2 invalidation takes IDLE + SCAN per set, plus L1 and writebacks.
+    # SL264 scans 4096 L2 sets, so even a clean sweep exceeds 6000 clocks.
+    watchdog = []
+    if name in ("invd", "wbinvd", "sl264_flush") or name.startswith("mt_"):
+        watchdog = ["-stall", "12000" if "--sl264" in sys.argv else "6000"]
     command = [sys.argv[1], "-free", "-n", "20000", *watchdog]
     if snoop_read is not None:
         command.extend(["-snoop-read", hex(snoop_read)])
@@ -356,10 +360,14 @@ image("smc_alias", "mov eax,0xa000; mov cr3,eax; mov eax,cr0; or eax,0x80000000;
       "mov cr0,eax; jmp 0x4080", 0x30, "ud2")
 
 # Intel V2 table 11-10 and its first-member example, pp. 11-77 to 11-78.
+# AP-485 table 9 and SL264 C0. Check MMX and the selected signature.
+identity = ("cmp eax,0x633; jne bad; test edx,0x800000; jz bad; "
+            if "--sl264" in sys.argv else "cmp eax,0x617; jne bad; test edx,0x800000; jnz bad; ")
+descriptors = "0x0c040843" if "--sl264" in sys.argv else "0x06040a42"
 image("cpuid", "xor eax,eax; cpuid; cmp eax,2; jne bad; cmp ebx,0x756e6547; jne bad; "
       "cmp ecx,0x6c65746e; jne bad; cmp edx,0x49656e69; jne bad; mov eax,1; cpuid; "
-      "cmp eax,0x617; jne bad; mov eax,2; cpuid; cmp eax,0x03020101; jne bad; "
-      "or ebx,ecx; jnz bad; cmp edx,0x06040a42; jne bad; hlt; bad: ud2",
+      + identity + "mov eax,2; cpuid; cmp eax,0x03020101; jne bad; "
+      f"or ebx,ecx; jnz bad; cmp edx,{descriptors}; jne bad; hlt; bad: ud2",
       0x30, "ud2")
 image("tsc", "mov ecx,16; mov edx,7; xor eax,eax; wrmsr; rdtsc; cmp edx,7; jne bad; "
       "mov ebx,eax; rdmsr; cmp eax,ebx; jbe bad; hlt; bad: ud2", 0x30, "ud2")
@@ -776,6 +784,16 @@ image("wbinvd", "mov dword ptr [0x6000],7; mov dword ptr [0x6ffc],0x13572468; "
       "mov dword ptr [0x7000],9; wbinvd; mov dword ptr [0x6000],8; invd; "
       "cmp dword ptr [0x6000],7; jne bad; cmp dword ptr [0x6ffc],0x13572468; jne bad; "
       "cmp dword ptr [0x7000],9; jne bad; hlt; bad: ud2", 13, "ud2")
+
+if "--sl264" in sys.argv:
+    # Every address selects set 127. Each dirty way must be scanned,
+    # including the last entry, before WBINVD reports completion.
+    lines = [0x5fe0, 0x6fe0, 0x7fe0, 0x8fe0]
+    writes = "".join(f"mov dword ptr [{addr}],{addr}; " for addr in lines)
+    clobber = "".join(f"mov dword ptr [{addr}],0; " for addr in lines)
+    checks = "".join(f"cmp dword ptr [{addr}],{addr}; jne bad; " for addr in lines)
+    image("sl264_flush", writes + "wbinvd; " + clobber + "invd; " + checks +
+          "hlt; bad: ud2", 13, "ud2")
 
 for op in ("invd", "wbinvd"):
     image("cache_user_" + op, "mov eax,0x50; ltr ax; push 0x23; push 0xa000; "

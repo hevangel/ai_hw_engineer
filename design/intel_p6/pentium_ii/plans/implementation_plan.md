@@ -9,9 +9,10 @@
    faults, physical x87 state, FNSAVE/FRSTOR and branch recovery. Next
    compare the serialized baseline with renamed MMX dependencies, issue
    and bypass. Test cancellation with pending loads and repeated faults.
-4. Audit C0 errata and SYSENTER behavior, implement SL264 identification and
-   the MMX feature bit, enlarge both L1 caches and test the half-rate
-   L2 and 233/66 clock
-   relationship. Keep the Pro configuration under regression.
+4. The SL264 build now selects the C0 signature, MMX feature bit,
+   16 KiB L1 caches and 512 KiB L2. Next implement half-rate L2 and
+   test the 233/66 clock relationship with stalls and retries. Audit
+   C0 errata and SYSENTER/SYSEXIT before advertising SEP. Keep the Pro
+   configuration under regression.
 5. Verify package reset, coherency, ordering and software workloads,
    measure timing and publish synthesis limits before member sign-off.

@@ -67,8 +67,52 @@ at the same address succeeds before a subsequent MOVQ raises #PF.
 
 FreeDOS exercises compatibility through the shared core with a test
 BIOS. It provides no evidence of MMX dispatch or SL264 cartridge boot.
-CPUID and reset identity still match the Pro. Cache sizes, clocks,
-C0-specific behavior and the cartridge bus remain open. The current
+That first integration retained the Pro identity and cache sizes. The current
 performance counters omit sequencer work from some micro-op counts.
 No Pentium II timing claim follows from these clock counts. Unit proofs
 do not prove the full pipeline or concurrent page-table changes.
+
+## SL264 identity and cache capacity
+
+The member build now selects 0633h at reset and in CPUID.1. Software
+can discover MMX through EDX bit 23. SEP remains clear. Leaf 2 returns
+0C040843h in EDX, matching Intel AP-485 table 9. The instruction
+cache now has 128 sets. The data cache now has four ways in each
+of its 128 sets. Each L1 holds 16 KiB. Both integrated benches select
+512 KiB L2 by default. The Pro keeps a 64-set instruction cache,
+two-way data cache, 0617h identity and 256 KiB default L2.
+
+| Check | Result |
+| --- | --- |
+| Formal identification | Three SL264 checks passed for leaf 1 with APIC off/on and leaf 2. All eight Pro identification checks also passed. |
+| Package reset | The bootstrap ROM checked EDX, CPUID, packed addition and EMMS before reaching its expected stop at 4,554 clocks. AP startup verified the signature at vector 81h and completed in 4,152 clocks. |
+| Instruction capacity | All 512 lines survived simultaneous placement. Both halves of every line matched, and targeted snoop and full flush passed. |
+| Core | All 26 integrated MMX images and 314 protection programs passed. The test of four dirty lines in set 127 completed in 17,804 clocks including two flushes. |
+| Memory order and data cache | Six runs per member, 200,000 micro-ops each, passed against sequential memory. Three per member included a competing agent. |
+| Negative controls | The Pro signature and wrong L1 descriptors each prevented reset ROM completion at the expected I/O count. |
+| Structural checks | Both core builds passed lint. Yosys checked the SL264 front end, system sequencer, memory-order buffer and instruction cache with zero structural problems. The separate math assist remains a black box. |
+
+The 6,000-clock Pro cache-maintenance timeout expired on SL264. Its
+L2 flush takes two clocks per set even without dirty data, plus the
+L1 scan and any writeback stalls. The SL264 maintenance tests now allow
+12,000 clocks between retirements. The Pro limit remains unchanged.
+
+These are capacity and functional checks. The L2 still runs on the
+core clock, and the shared package uses transaction handshakes.
+The reported clocks cannot predict the throughput of a physical SL264.
+
+### FreeDOS on the SL264 configuration
+
+The loader, kernel and FreeCOM passed in core lockstep. The shell
+retired 2,288,474 instructions in 5,810,837 clocks. The first package
+run reached the correct second prompt with zero external writebacks,
+failing the bench's writeback requirement. The SL264 test BIOS now
+issues WBINVD after matching the second prompt. With that explicit
+cleanup, the package reached the expected HLT in 5,925,988 clocks
+with 12,615 line reads and 6,609 writebacks. This includes the cost
+of flushing dirty lines. The unmodified Pro reset, cache discovery
+and both shell ROMs remained byte-identical to the preceding revision.
+
+The results above come from running the component scripts separately.
+Use `scripts/run_all.sh` to run them in sequence. The separate Pro
+CPUID checks use `../pentium_pro/scripts/prove_cpuid.sh`.

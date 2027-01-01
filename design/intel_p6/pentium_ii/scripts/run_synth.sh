@@ -14,9 +14,11 @@ cd ../pentium_pro
 mkdir -p work/p2-synth
 cp ../../intel_pentium/p5/src/p5_fpu{_pkg,_trans,}.sv work/p2-synth/
 cp ../pentium_ii/src/p2_mmx_{alu,exec}.sv work/p2-synth/
-for block in p6_sys p6_front; do
+for block in p6_sys p6_front p6_mob p6_icache; do
+    params=
+    if [[ $block == p6_icache ]]; then params=-GSETS=128; fi
     log="work/p2-synth/$block.log"
-    "${YOSYS:-yosys}" -Q -p "read_slang --threads 1 --top $block -DPENTIUM_II --blackboxed-module p6_math -y src src/p6_pkg.sv src/p6_ucode_pkg.sv work/p2-synth/p5_fpu_pkg.sv work/p2-synth/p5_fpu_trans.sv work/p2-synth/p5_fpu.sv work/p2-synth/p2_mmx_alu.sv work/p2-synth/p2_mmx_exec.sv src/$block.sv
+    "${YOSYS:-yosys}" -Q -p "read_slang --threads 1 --top $block $params -DPENTIUM_II --blackboxed-module p6_math -y src src/p6_pkg.sv src/p6_ucode_pkg.sv work/p2-synth/p5_fpu_pkg.sv work/p2-synth/p5_fpu_trans.sv work/p2-synth/p5_fpu.sv work/p2-synth/p2_mmx_alu.sv work/p2-synth/p2_mmx_exec.sv src/$block.sv
         hierarchy -check -top $block
         select -assert-none p:*
         opt_expr; opt_clean; check -assert

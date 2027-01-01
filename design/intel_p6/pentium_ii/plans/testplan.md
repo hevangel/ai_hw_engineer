@@ -38,3 +38,29 @@ faults. The restore case takes a deliberate UD2 after restoring MM3
 so its handler can check the register, saved exponent and EMMS tag word.
 These tests use Intel's architectural behavior directly where Unicorn's
 exception and x87 environment behavior differs.
+
+## Identity and cache capacity
+
+- The reset ROM expects EDX=0633h before initialization. In protected
+  mode it checks CPUID, branches on MMX support, executes packed byte
+  addition and validates the result and all four leaf 2 registers.
+  The secondary startup ROM checks EDX and BSP status after SIPI.
+- The instruction-cache test fills all 512 lines before checking every
+  16-byte half. A snoop of line 511 must preserve line 447, which would
+  share the same set in a Pro. The final flush must remove every line.
+- Run the memory-order test against a sequential memory for both
+  two-way and four-way data caches with and without a competing agent.
+  The default seeds are 1–3. Set SEEDS for longer runs.
+- The SL264 protection suite dirties four different tags in set 127,
+  issues WBINVD, overwrites all four words, then issues INVD. Reading
+  back the four original words checks writeback and discard across the
+  full set. Pro and SL264 guest identification use separate expectations.
+
+Two negative reset controls change only the expected signature or
+descriptors. They must reach the failure HLT after zero or one I/O
+transfers respectively. The normal completion path needs four transfers.
+
+The SL264 package FreeDOS fixture issues WBINVD after verifying the
+second FreeCOM prompt and before the success HLT. Check that the package
+actually writes data to the external agent. The core fixtures use the
+original BIOS with no final flush. The package timing includes cleanup.

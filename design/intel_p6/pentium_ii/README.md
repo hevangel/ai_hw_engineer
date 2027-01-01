@@ -11,10 +11,15 @@ launch day unspecified.
 targets SL264, stepping C0. The [MMX unit](src/p2_mmx_exec.sv)
 now executes programs through the shared P6 fetch, decode and retirement
 path. It uses the x87 register map and the system sequencer for serialized
-execution. The default Pentium Pro build excludes this path. Both builds
-still expose the Pro identity and cache configuration. The SL264 cartridge,
-parallel MMX issue and timing remain open.
+execution. The default Pentium Pro build excludes this path. The SL264 build
+reports signature 0633h and MMX, with 16 KiB instruction and data caches
+and 512 KiB unified L2. It still uses the shared transaction bus and
+full-rate L2. Clock ratios, parallel MMX issue and fast system calls
+remain open.
 
+Run `bash scripts/run_reset.sh` for bootstrap and secondary processor
+startup and `bash scripts/run_cache.sh` for both data-cache configurations
+and the SL264 instruction-cache capacity test.
 Run `bash scripts/run_core.sh` for integrated instruction tests or
 `bash scripts/run_all.sh` for the unit, formal, synthesis, core, protection
 and FreeDOS suites. Use x86-64 Linux with MMX, GCC, GNU binutils, Python,
