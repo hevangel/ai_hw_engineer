@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Plants faults in interrupts, debugging, SMM, MSRs, counters, machine check, WBINVD and LOCK as planted_2.py does. usage: planted_9.py [NUMBER ...]"""
+import os
+
 import planted_2
 
+os.environ["K6_TB"] = os.path.join(planted_2.HERE, "../../amd_k6/amd_k6/tb")
 planted_2.COUNT = "150"
 planted_2.FAULTS = [
     ("k7_pkg", "package k7_pkg;", "package k7_pkg;", "ev-* bus-ev-lock.* rm-steps"),            # unchanged
@@ -18,23 +21,22 @@ planted_2.FAULTS = [
     ("k7_event", "sh_ss  <= ret_mark.ss;", "sh_ss  <= 1'b0;", "ev-intr.* ev-nmi.* ev-debug.*"),
     ("k7_event", "sh_sti <= ret_mark.sti && !if_;", "sh_sti <= 1'b0;", "ev-intr.*"),
     ("k7_event", "else if (init && !smm)", "else if (init)", "ev-init.*"),
-    ("k7_event", "if (p.nmi  && !q.nmi)", "if (p.nmi  && !q.nmi && !nmi_off)", "prove ^event$"),
+    ("k7_event", "if (p.nmi  && !q.nmi)", "if (p.nmi  && !q.nmi && !nmi_off)", "prove ^event[|]"),
     ("k7_event", "stop_ = stopped && p.stpclk;", "stop_ = 1'b0;", "ev-stpclk.* ev-hlt.*"),
     # Debugging
     ("k7_event", "if (tf_q && !ret_start && !ret_mark.swint) bs", "if (tf_q && !ret_start) bs", "ev-debug.* rm-steps"),
     ("k7_event", "!= '0 && !rf && !sh_ss", "!= '0 && !sh_ss", "ev-debug.*"),
-    ("k7_event", "held <= data ? {bt, bs, met} | held : '0;", "held <= '0;", "ev-smi.* ev-debug.* ev-smm.*"),
-    ("k7_debug", "default: more[i] = 3'd3;", "default: more[i] = 3'd1;", "prove ^debug$"),
+    ("k7_event", "held <= data ? {bt, bs, met} | held : '0;", "held <= '0;", "ev-debug.* ev-smm.*"),
+    ("k7_debug", "default: more[i] = 3'd3;", "default: more[i] = 3'd1;", "prove ^debug[|]"),
     ("k7_debug", "|| e < (32'd1 << a[p].msz)", "", "ev-debug.*"),
     ("k7_debug", "2'd2 && de :", "2'd2 :", "ev-debug.*"),
     # SMM
-    ("k7_smm", "if (xc != X_SMI) io_last <= 1'b0;", "", "ev-smi.* ev-smm.*"),
-    ("k7_smm", "eip <= now;", "eip <= '0;", "ev-smi.* ev-smm.* ev-io.*"),
-    ("k7_smm", "assign drop  = mode && wd[2];", "assign drop  = 1'b0;", "ev-smi.* ev-smm.*"),
+    ("k7_smm", "eip <= now;", "eip <= '0;", "ev-io-trap.*"),
+    ("k7_smm", "assign drop  = mode && wd[2];", "assign drop  = 1'b0;", "ev-debug.io.smi*"),
     # Registers, machine check, flushes
     ("k7_msr", "bad = v[63:3] != '0;", "", "ev-msr.*"),
-    ("k7_msr", "if (rv && ri == S_TSCL) high", "if (ri == S_TSCH) high", "ev-tsc.* ev-msr.*"),
-    ("k7_msr", "if (!lg.val || (two && !lg.uc))", "if (!lg.val || two)", "prove ^msr$"),
+    ("k7_msr", "if (rv && ri == S_TSCL) high", "if (ri == S_TSCH) high", "ev-tsc.carry"),
+    ("k7_msr", "if (!lg.val || (two && !lg.uc))", "if (!lg.val || two)", "prove ^msr[|]"),
     ("k7_msr", "assign mc_dead = !mce || status[2];", "assign mc_dead = !mce;", "ev-mc.*"),
     ("k7_msr", "two && ctl[sys] && banks[2]", "two && ctl[sys]", "ev-mc.*"),
     ("k7_msr", "begin all_v <= 1'b1; all_drop <= 1'b1; end", "begin all_v <= 1'b1; all_drop <= 1'b0; end", "ev-invd.*"),
@@ -47,8 +49,8 @@ planted_2.FAULTS = [
     ("k7_lsu", "keep = lock_q || soon_q;", "keep = 1'b0;", "bus-ev-lock.*"),
     ("k7_lsu", "if (d[n].o.t.lock && wb[n]) miss[n] = !d[n].able;", "if (0) miss[n] = 1'b0;", "bus-ev-lock.*"),
     ("k7_align2", "if (!out.two && out.op inside {8'h86, 8'h87}) out.lock = 1'b1;", "", "bus-ev-lock.*"),
-    ("k7_miss", "probe_ok = pb_v && !keep && ", "probe_ok = pb_v && ", "prove ^miss$"),
-    ("k7_miss", "if (full != '0 && !vc[3] && !keep) begin", "if (full != '0 && !vc[3]) begin", "prove ^miss$"),
+    ("k7_miss", "probe_ok = pb_v && !keep && ", "probe_ok = pb_v && ", "prove ^miss[|]"),
+    ("k7_miss", "if (full != '0 && !vc[3] && !keep) begin", "if (full != '0 && !vc[3]) begin", "prove ^miss[|]"),
 ]
 if __name__ == "__main__":
     planted_2.main()

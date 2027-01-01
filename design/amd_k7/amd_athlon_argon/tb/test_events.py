@@ -160,6 +160,7 @@ def own(p):
     event_rules.cpuid(rule)
     event_rules.registers(rule)
     event_rules.times(rule, BUS)
+    event_rules.tsc_halves(rule)
     event_rules.counters(rule, BUS)
     event_rules.levels(p.pm, p.pmx, p.LEVEL0, p.END)
     event_rules.flushes(rule)
@@ -168,6 +169,11 @@ def own(p):
     event_rules.saved_flags(rule)
     event_rules.halt_again(rule)
     event_rules.locks(rule, BUS)
+    # Found missing by planted faults: a port instruction is the last one only until something else happens; one that is repeated has met no breakpoint yet
+    rule("io-trap.after-grant", "DS 10.8", "outb %al, $0x40\n say $1", "G S 0 s 1", [("stpclk", "w", 0x40, 0, 400), ("smi", "w", 0x40, 200, 4)], latency=(8, 12), smm=p.SEE.format("0xA4"))
+    for again in (0, 1):
+        p.debug("io.smi" + ".again" * again, "DS 10.7, 11.5: a repeated port instruction", p.IOBP + p.dr(dr0=0x42, dr7=p.bp(0, 2, 1)) + "x: outb %al, $0x42\n y: nop",
+                "S 2 s 1:y 1", pins=[("smi", "w", 0x42, 0, 4)], latency=(8, 12), smm=p.MAP + "movw $0xFF, (%ebx)\n" * again + "say $2\n rsm\n")
     # DS figure 3: from Halt to Stop Grant and back. ASSUMPTION A101
     rule("hlt.stpclk", "DS figure 3, A101", "go\n hlt\n n: say $1", "H G H 2:n 1", [("stpclk", 40, 400), ("nmi", 3000, 4)])
     rule("hlt.stpclk-intr", "DS figure 3", "sti\n go\n hlt\n n: say $1", None, [("stpclk", 40, 900), ("intr", 300, 9000)],

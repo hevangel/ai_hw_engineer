@@ -144,6 +144,6 @@ module k7_core
         pc.no_win = !win_v; pc.no_line = !v; pc.run = !halted; pc.ecc_l2 = err.l2_one; pc.ecc_sys = err.bus_one;
         pc.ret_n = ret_n; pc.ops = ret; pc.bp = exc_v && exc == X_DB ? db[3:0] : '0;
     end
-    k7_smm u_smm (.clk, .rst_n, .ri(sr_i), .rd(sr_q1), .we(sr_we), .wi(sr_wi), .wd(sr_d), .ret_end, .xc_v(exc_v), .xc(exc), .now, .cx(arch[R_CX]), .si(arch[6]),
+    k7_smm u_smm (.clk, .rst_n, .ri(sr_i), .rd(sr_q1), .we(sr_we), .wi(sr_wi), .wd(sr_d), .ret_end, .xc_v(exc_v), .now, .cx(arch[R_CX]), .si(arch[6]),
                   .di(arch[7]), .was_halted, .smm, .again, .drop);
 endmodule

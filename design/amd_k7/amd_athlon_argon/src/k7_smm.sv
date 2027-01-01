@@ -8,8 +8,7 @@ module k7_smm
     input  logic        we,
     input  sr_t         wi,
     input  logic [31:0] wd,
-    input  logic        ret_end, xc_v,          // an instruction or an element of a string is complete; an exception or event begins
-    input  exc_t        xc,
+    input  logic        ret_end, xc_v,          // an instruction, an element of a string or the start of a handler is complete; an exception or event begins
     input  logic [31:0] now, cx, si, di,        // EIP of the instruction in flight; registers in front of it
     input  logic        was_halted,             // the last event ended Halt
     output logic        smm, again, drop        // `again`: return to Halt; `drop`: the port instruction is repeated
@@ -41,7 +40,7 @@ module k7_smm
         if (port) begin what <= {wd[15:0], 12'd0, wi[2:1], 1'b1, wi[0]}; eip <= now; cx_ <= cx; si_ <= si; di_ <= di; end
         if (ret_end) begin io_last <= io_now || port; io_now <= 1'b0; end
         else if (port) io_now <= 1'b1;
-        if (xc_v) begin io_now <= 1'b0; if (xc != X_SMI) io_last <= 1'b0; end
+        if (xc_v) io_now <= 1'b0;
         if (!rst_n) begin smm <= 1'b0; io_now <= 1'b0; io_last <= 1'b0; base <= 32'h0003_0000; end
     end
 endmodule

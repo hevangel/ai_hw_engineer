@@ -84,6 +84,34 @@ def times(rule, more):
     rule("tsc.serial", "243192: grows", "rdtsc\n movl %eax, %ebx\n movl %edx, %esi\n movw $100, %cx\n xorl %edi, %edi\n 1: rdtsc\n cmpl %ebx, %eax\n adcl $0, %edi\n movl %eax, %ebx\n loop 1b\n say %edi\n say %esi", "0 0")
 
 
+def tsc_halves(rule):
+    """The low half wraps while the counter is read, in some of 64 tries: both halves are from one clock"""
+    rule("tsc.carry", "243192: 64 bits at once", """
+        xorl %edi, %edi
+        xorl %ebp, %ebp
+        movl $64, %esi
+    1:  movl $0x10, %ecx
+        movl $4, %edx
+        xorl %eax, %eax
+        subl %esi, %eax
+        wrmsr
+        rdtsc
+        cmpl $4, %edx
+        je 2f
+        incl %ebp
+        testl %eax, %eax
+        jns 3f
+        incl %edi
+        jmp 3f
+    2:  testl %eax, %eax
+        js 3f
+        incl %edi
+    3:  decl %esi
+        jnz 1b
+        say %edi
+        say %ebp""", None, check=lambda got, n, m, w: None if got[0] == 0 and 0 < got[1] < 62 else "got %s: wrong ones, behind the carry" % got)
+
+
 def counters(rule, bus):
     EN = 1 << 22 | 1 << 17
     PREPARE = "movl $0x20000, %esi\n movl $8, %eax\n"
@@ -120,6 +148,7 @@ def counters(rule, bus):
     counts("refills-system", T, 0x43 | 0x1F << 8, "@: movl %fs:(%esi), %eax\n addl $64, %esi\n decl %ecx\n jnz @b\n", 1, before=BIG, slack=2)
     counts("refills-l2-none", T, 0x42 | 0x1F << 8, "@: movl %fs:(%esi), %eax\n addl $64, %esi\n decl %ecx\n jnz @b\n", 0, before=BIG)
     counts("serialize", T, 0xC0, "@: movl %cr2, %eax\n decl %ecx\n jnz @b\n", 3)
+    counts("instructions-faults", T + ": with exceptions", 0xC0, "@: .byte 0x0F, 0x0B\n decl %ecx\n jnz @b\n", 6, n=(4, 10), before="movw $hi, 6 * 4\n jmp 9f\n hi: movw %sp, %bp\n addw $2, (%bp)\n iretw\n 9:\n")
     counts("user-only", "OPT: USR and OS", 0xC0, LOOP, 0, flags=1 << 22 | 1 << 16)
     counts("disabled", "OPT: EN", 0xC0, LOOP, 0, flags=1 << 17)
     counts("nothing", "OPT: reserved", 0xFF, LOOP, 0)

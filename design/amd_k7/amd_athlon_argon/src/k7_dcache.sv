@@ -115,6 +115,7 @@ module k7_dcache
         assume (set[0][5:1] == '0 && set[1][5:1] == '0);                // see k7_tags.sv
         assume (!lv || (!in[0].v && !in[1].v));
         assume (!(in[1].v && in[1].wr && in[1].thru));                  // write-through: port 0 only
+        assume (line.op <= L_OUT);                                      // three bits, five values
         assume (!(lv && line.op == L_SHARE) || line.st <= L_M);
         assume (!(lv && line.op == L_FILL) || (line.st != L_I && line.st <= L_M && !hit[0]));
     end

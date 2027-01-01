@@ -23,7 +23,7 @@ FAULTS = [
     ("k7_scan", "if (n[2]) end_at = third;", "", "scan"),
     ("k7_scan", "(x.taken || x.exc != X_NONE)", "(x.exc != X_NONE)", "rules"),
     ("k7_scan", "if (!done1b) w_n[0].first = next1b;", "if (!done1b) w_n[0].first = w[1].first;", "stream"),
-    ("k7_align1", "full[k] && !over[k] && !(k != 0 && (out[k].vec || out[0].vec))", "full[k] && !over[k]", "rate"),
+    ("k7_align1", "full[k] && !over[k] && !(k != 0 && (one || out[k].vec || out[0].vec))", "full[k] && !over[k]", "rate"),
     ("k7_align1", "full[0] ? over[0] : ", "full[0] ? 1'b0 : ", "rules"),
     ("k7_align1", "if (part) q_n[0].lo = part_lo;", "", "stream"),
     ("k7_align2", " || in.vec != kind[0]", "", "stream"),

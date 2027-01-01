@@ -23,8 +23,8 @@ planted_2.FAULTS = [
     ("k7_useq", "hx && ((serious(hx_vec) && serious(vec)) ||", "((serious(hx_vec) && serious(vec)) ||", "rm-faults"),
     ("k7_useq", "X_SS, X_SSS:     return 8'd12;", "X_SS, X_SSS:     return 8'd13;", "rm-faults"),
     ("k7_useq", "X_BR:            return 8'd5;", "X_BR:            return 8'd13;", "rm-rules"),
-    ("k7_useq", "N_SLOW:  yes = element;", "N_SLOW:  yes = 1'b0;", "rm-faults"),
-    ("k7_useq", "shutdown <= dead;", "shutdown <= 1'b0;", "rm-rules"),
+    ("k7_useq", "N_SLOW:  yes = element || mode.step;", "N_SLOW:  yes = mode.step;", "rm-faults"),
+    ("k7_useq", "shutdown <= dead || xc == X_SHUT;", "shutdown <= xc == X_SHUT;", "rm-rules"),
     # Retirement of a whole instruction
     ("k7_icu", "if (hw.atom && !go) ret = '0;", "", "prove ^k7_icu-1[|]"),
     ("k7_icu", "if (hw.atom && !go) ret = '0;", "", "rm-faults"),
