@@ -632,6 +632,85 @@ The T bit of a task and the local breakpoints of DR7 come with debugging in step
 
 RDMSR and WRMSR know only these five registers until step 7c.
 
+### 8.14 Events between instructions
+
+Pins: INTR and STPCLK# count by level, NMI, SMI# and INIT# by their edge (DS figure 3 and table 2; GUIDE table 8), A20M# by level. All are
+asynchronous and go through two flip-flops. `k7_event.sv` remembers the edges and decides.
+
+An event is taken where an instruction, or an element of a string, is complete (GUIDE table 8, note 4). The unit then does this:
+
+1. Nothing new is dispatched behind the last line of an instruction.
+2. When the ICU is empty and all stores have left the processor, the event becomes a trap with the address of the next instruction. An
+   access to a port is therefore never repeated.
+3. The sequencer starts at the entry point of that event: 2047 exceptions and NMI, 2046 INTR, 2045 SMI#, 2044 INIT#, 2043 Stop Grant, 2042
+   shutdown, 2041 Halt again.
+
+Order if several wait (GUIDE table 8): traps of the last instruction, machine check, SMI#, INIT#, NMI, INTR, STPCLK#, a change of A20M#, and at
+last the execution breakpoint of the next instruction.
+
+- **MOV SS and POP SS** hold all events back until the next instruction is complete, **STI** that sets IF holds INTR and SMI# back (PRM; A100).
+- **NMI** is masked from its entry until an IRET is complete. In SMM it is masked until an IRET there; RSM brings the earlier state back.
+- **INTR** is acknowledged with one RdBytes of byte 0 at 1_F800_0000h, which returns the vector (NB table 5).
+- **Special cycles** are WrLWs to the same address with mask 1 (NB table 6):
+
+  | Data | Cycle |
+  | --- | --- |
+  | 0000_0000 | Shutdown |
+  | 0000_0001 | Halt |
+  | 0001_0002, 0002_0002 | WBINVD, INVD |
+  | 0004_0002 | Connect (5.6) |
+  | 0012_0002 | Stop Grant |
+
+  There is no FLUSH# pin and so no Flush Acknowledge.
+- **HLT** sends Halt and waits for INIT#, INTR with IF = 1, NMI or SMI# (DS 4.1). **STPCLK#** sends Stop Grant when all older cycles are done; the
+  processor goes on when the pin is high again and serves then what was remembered. In Halt it does the same and returns to Halt (DS figure 3; A101).
+- **Shutdown** sends its cycle and is left by NMI, INIT#, SMI# and RESET# (A102).
+- **INIT#** gives the integer registers, control, segment and debug registers their reset values and starts at FFFF_FFF0h. Caches, CD and NW, all
+  model-specific registers, the time stamp, x87 and MMX registers and SMBASE stay (DS table 2; A103). In SMM it waits for RSM.
+- **A20M#** low clears bit 20 of all physical addresses of the processor, not of probes, and has no effect in SMM. A change empties the TLBs.
+
+A page fault while an event is delivered is real at once, as after a task switch (8.11): an acknowledged interrupt cannot be found a second time.
+
+### 8.15 Debugging
+
+While TF, or a breakpoint in DR7, is on, one instruction is in flight at a time (**step mode**), and strings go element by element. Rules of PRM chapter
+11 (volume 3, chapter 15 of 243192); what they leave open is A104 to A107.
+
+- **Breakpoints.** Execution: before the instruction, if RF does not hide it. Data and I/O (with CR4.DE): after the instruction. Bits B0 to B3 of DR6 also
+  show matches that are not enabled. Any enabled match or BS makes exception 1; DR6 is never cleared by the processor.
+- **Single step.** TF at the start of an instruction decides.
+- **RF** counts for the instruction behind the IRET or RSM that loaded it, until that one is complete.
+- **DR7.GD**: access to a debug register is exception 1 with BD; the exception clears GD. **DR4 and DR5** are DR6 and DR7, or exception 6 with CR4.DE.
+- **Tasks.** The T bit makes exception 1 with BT before the first instruction; a switch clears L0 to L3 and LE.
+
+### 8.16 System management mode
+
+SMI# enters it, RSM leaves it; RSM elsewhere is exception 6. Entry turns paging off, writes the state map below SMBASE + FFFFh (A6), and starts at
+SMBASE + 8000h with the environment of the K6: flat segments of 4 GB with 16-bit operands, CR0 without PE, EM, TS and PG, CR4 = 0, DR7 = 400h, EFLAGS = 2. The
+chip has no SMIACT#; how memory of SMM is hidden is a matter of its MSRs (21656) and of the Northbridge, which are not known (A108).
+
+- **I/O instructions.** SMI# that is known when a port instruction ends finds its address, port, kind and the registers before it in the map. With FFh in the
+  restart slot, RSM repeats it.
+- **Halt.** An entry from Halt says so in its slot; RSM goes back to Halt unless the slot was cleared.
+- **RSM with a bad map** is a shutdown: reserved bits of CR4, PG without PE, NW without CD, SMBASE that is not a multiple of 32 KB (GUIDE).
+
+### 8.17 CPUID, model-specific registers, counters and machine check
+
+CPUID gives table 4.1, zeros for functions that are not there (A109). It serializes, and RDMSR and WRMSR are for level 0. An unknown address, a reserved bit
+or a type that does not exist is exception 13.
+
+- **Time stamp** (10h): counts core clocks, also in Halt and Stop Grant. CR4.TSD keeps RDTSC for level 0.
+- **Counters** (OPT rev. D appendix F): four, with the fields of figure 11. 48 bits, written with the sign of bit 31 (A110). RDPMC at levels 1 to 3 needs CR4.PCE. Table 26
+  lists the events; `k7_perf.sv` has the list of those that this design counts. Counters overflow without an interrupt until the local APIC is there.
+- **Machine check** (A7): MCG_CAP 179h, MCG_STATUS 17Ah, MCG_CTL 17Bh, and control, status, address and miscellaneous registers of four banks from 400h on: DC, IC, BU, LS.
+  The bus unit reports (A111): one wrong bit, corrected; two wrong bits in the L2 or from the system; ReadDataError. An error that is not corrected is exception 18 if
+  its control bit, MCG_CTL and CR4.MCE are set; if MCE is 0, or MCIP is still 1, it is a shutdown.
+
+### 8.18 WBINVD and INVD
+
+WBINVD removes each line of the D-cache and the L2, modified ones to memory, and empties the I-cache. INVD empties all three at once without writing. Both then send
+their special cycle and fetch again.
+
 ## 9. Load/store unit, caches and translation
 
 Sources beyond section 3: LSP is [US 6473832](https://patents.google.com/patent/US6473832B1/en), AMD's patent on a load/store unit with the
@@ -943,6 +1022,18 @@ Each gets an `ASSUMPTION:` comment where it is built.
 | A97 | LAR with 32 bits gives bits 8 to 15 and 20 to 23 of the descriptor, the others 0 | As in the K6 |
 | A98 | Microcode that lost a load to the order of loads runs line by line the next time | Ours. Something must make sure that it ends (9.10) |
 | A99 | The error code of an event that starts a task is pushed with the rights of the new task: at level 3 a page fault there has U = 1, and a supervisor page is one | Not stated. QEMU writes it as supervisor |
+| A100 | STI when IF is set already, and MOV SS behind MOV SS | No shadow for the first. Each MOV SS has one, as in the K6. SMI# waits behind STI like INTR: an INTR that comes in SMM would else be served before the HLT of STI, HLT | PRM leaves the second open |
+| A101 | Return to Halt from Stop Grant and RSM | With a new Halt cycle | DS figure 3 shows the arrows, not the cycles. The K6 does it after RSM |
+| A102 | The address that an NMI saves when it ends a shutdown | The instruction whose exception could not be delivered. STPCLK# waits in shutdown | As in the K6 |
+| A103 | INIT# and debug registers; an NMI that waits | Debug registers as after RESET; the NMI is forgotten | As in the K6 |
+| A104 | TF and instructions that change it | POPF and IRET that set it make no trap, those that clear it do. INT n, INT1, INT3 and INTO clear it without a trap. A switch by JMP, CALL or IRET traps in the new task | As in the K6 |
+| A105 | A trap behind MOV SS | Comes with that of the next instruction; an execution breakpoint there is lost | As in the K6 |
+| A106 | Which accesses meet a data breakpoint | Those through ES to GS and the pushes of exceptions; not tables, task state segments, page tables. LEN = 10b is four bytes | As in the K6 |
+| A107 | RF in the flags that exception 1 saves | 1 for GD, 0 for an execution breakpoint: the handler sets it. An event between two elements of a string saves the RF of that string | SDM volume 3, 15.3.1.1. For the events: otherwise a breakpoint on the string would come again |
+| A108 | MSRs that move or hide the memory of SMM | Missing: reading or writing them is exception 13 | 21656 |
+| A109 | CPUID functions that do not exist | Zeros | As in the K6 |
+| A110 | RDPMC and RDMSR of a counter | Bits 63:48 are 0 | OPT names the 48 bits for writing only |
+| A111 | Where errors of the L2 and the bus are reported, and the codes | Bank 2 (BU). Status: VAL 63, OVER 62, UC 61, EN 60, ADDRV 58, PCC 57. Codes as on the P6: 010Ah for the L2, 0800h for the system. Control bits 0: L2, 1: system. No address is kept | 21656; names of the banks from OPT table 26 |
 
 A11 and A26 are the only ones that can change a computed result.
 
