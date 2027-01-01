@@ -50,7 +50,7 @@ module k7_predecode
                         end else if (b[i] == 8'h0f) c.st = S_TWO;
                         else begin c.op = b[i]; opcode = 1'b1; end
                     S_TWO: begin c.op = b[i]; c.two = 1'b1; opcode = 1'b1; end
-                    S_MODRM: m = b[i];
+                    S_MODRM: m = operand(c.two, c.op, b[i]);
                     S_SIB: begin
                         if (c.disp0 && b[i][2:0] == 3'd5) c.tail = c.tail + 4'd4;
                         c.st = S_TAIL;

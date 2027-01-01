@@ -237,7 +237,7 @@ def test_map(rng, count):
         if two and op == 0x0D:
             listed = not reg
         assert (p.exc != "X_UD") == listed, "%s is %s" % (what, "defined" if p.exc != "X_UD" else "undefined")
-        if listed and ins and not (two and op in (0x0D, 0x18, 0x20, 0x21, 0x22, 0x23)):
+        if listed and ins and not (two and op in (0x0D, 0x18)):
             assert p.len == ins.size, "length of %s: %d, Capstone %d" % (what, p.len, ins.size)
         assert ins or not listed or two and op in (0x0D, 0x18, 0x20, 0x21, 0x22, 0x23), "Capstone rejects " + what
     # 3DNow!: the last byte

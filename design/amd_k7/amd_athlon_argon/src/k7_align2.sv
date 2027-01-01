@@ -41,7 +41,7 @@ module k7_align2
         // The instruction
         out.op  = w[0];
         mrm     = has_modrm(out.two, out.op);
-        out.m   = mrm ? w[1] : 8'd0;
+        out.m   = mrm ? operand(out.two, out.op, w[1]) : 8'd0;
         sib     = mrm && has_sib(out.m, out.a32);
         out.sib = sib ? w[2] : 8'd0;
         dlen    = mrm ? disp_len(out.m, out.sib[2:0], out.a32) : 3'd0;

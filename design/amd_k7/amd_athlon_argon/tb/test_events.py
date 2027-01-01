@@ -158,6 +158,12 @@ def own(p):
     """Rules of this processor, and the K6's where something else has to come out"""
     rule = p.rule
     event_rules.cpuid(rule)
+    # A random program of seed 121: memory forms had the length of one, and raised exception 6
+    for m in (0x26, 0x66, 0xA6, 0x36):                      # INC ESI shows that the next instruction begins behind the mod r/m byte
+        rest = "incl %esi\n movl %esi, %eax\n outl %eax, $0x80"
+        rule("mov-dr.mod-%02x" % m, "A118", "movl $0x11, %%eax\n movl %%eax, %%dr2\n .byte 0x0F, 0x21, 0x%02X\n %s" % (m & 0xC7 | 0x10, rest), "0x12")
+        rule("mov-cr.mod-%02x" % m, "A118", ".byte 0x0F, 0x20, 0x%02X\n %s" % (m & 0xC7, rest), None,
+             check=lambda got, n, m, w: None if len(got) == 1 and got[0] - 1 & 0x8000003F == 0x10 else "got %s" % got)
     event_rules.registers(rule)
     event_rules.times(rule, BUS)
     event_rules.tsc_halves(rule)

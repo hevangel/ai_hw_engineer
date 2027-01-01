@@ -31,7 +31,7 @@ module k7_mectl
         w   = 136'(in.b) >> {in.npfx, 3'd0};
         two = w[0] == 8'h0f;
         op  = two ? w[1] : w[0];
-        m   = two ? w[2] : w[1];
+        m   = operand(two, op, two ? w[2] : w[1]);
         reg_form = m[7:6] == 2'b11;
         rep = 1'b0;
         for (int i = 0; i < 15; i++) if (4'(i) < in.npfx && in.b[i][7:1] == 7'h79) rep = 1'b1;

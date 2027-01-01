@@ -404,6 +404,7 @@ The tables contain misprints. They are corrected by name in `tb/read_tables.py`,
 | JMP far mem32: EFh /5 | FFh /5 | EFh is OUT, also in this table |
 | CALL mem16:16/32: mod 11 | Memory | A far call has no register form |
 | LMSW: 0Fh 01h /4 | /6 | /4 is SMSW, printed in the same table |
+| MOV with control and debug registers: mod 11 | mod is ignored (A118) | Later manuals |
 | XADD: mod r/m 100 and 101 | any register | It has a register operand |
 | FSTP mem80: D9h /7 | DBh /7 | D9h /7 is FSTCW |
 | FDIVR, FSUBR with registers: D8h /6, /4; DCh /7, /5 | D8h /7, /5; DCh /6, /4 | Printed twice for two instructions |
@@ -1059,6 +1060,7 @@ Each gets an `ASSUMPTION:` comment where it is built.
 | A115 | What one event of a counter is, and bits of PerfEvtSel without a meaning | Each clock of a condition, each time something happens. A load that waits for its line and asks the D-cache again counts again. Wrongly predicted branches are those that redirect the fetch. Reserved bits are ignored and read 0. 65h, 75h, 88h, 89h, C8h to CAh, D4h, D7h and DAh count nothing yet | OPT has names only |
 | A116 | LOCK with memory that is not WB | Load and store in order, past the caches, but another processor can come between them | EV6 has no locked commands. Semaphores belong into WB memory |
 | A117 | LOCK CMPXCHG8B with an operand in two lines | The first four bytes are not locked while the line of the second comes | Ours. Operands of the other instructions may cross a line |
+| A118 | mod other than 11 in MOV with control and debug registers | Ignored: a register operand without SIB byte and displacement | The PRM of 1999 says that mod is always 11; later manuals of Intel say that it is ignored, and the reference (Unicorn) does so |
 
 A11 and A26 are the only ones that can change a computed result.
 

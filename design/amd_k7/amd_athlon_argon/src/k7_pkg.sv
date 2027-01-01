@@ -669,6 +669,11 @@ package k7_pkg;
         endcase
     endfunction
 
+    // The mod r/m byte as the length and the operands see it. ASSUMPTION A118: MOV with control and debug registers ignores mod
+    function automatic logic [7:0] operand(logic two, logic [7:0] op, logic [7:0] m);
+        return two && op[7:2] == 6'b001000 ? {2'b11, m[5:0]} : m;
+    endfunction
+
     function automatic logic has_sib(logic [7:0] m, logic a32);
         return a32 && m[7:6] != 2'b11 && m[2:0] == 3'd4;
     endfunction
