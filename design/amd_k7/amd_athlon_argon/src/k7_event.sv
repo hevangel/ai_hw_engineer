@@ -7,7 +7,7 @@ module k7_event
     input  logic         clk, rst_n,
     input  pins_t        pins,                  // asynchronous, active high
     input  logic         if_, ef_rf,            // EFLAGS
-    input  logic         smm,
+    input  logic         smm, again, drop,      // k7_smm.sv
     // Dispatch: the last line, and is it inside an instruction
     input  logic         disp, mid, sti,
     output logic         hold,                  // nothing new
@@ -50,19 +50,22 @@ module k7_event
     logic        step_q;                        // what the decoders have worked with since the last flush
     logic        tf_q, bs, bt, t_new;           // TF when the instruction began; for DR6; bt is for the next end of an instruction
     logic        ready;                         // nothing was in flight one clock ago
+    logic        smm_q, nmi_was, rehalt, rsm;   // nmi_was: nmi_off outside of SMM; RSM returns to Halt; RSM is not complete yet
+    logic [5:0]  held;                          // what an SMI# came in front of: BT, BS, B3 to B0
 
     logic stop_, soon, data, code;
     always_comb begin
         rf       = rf_on && ef_rf;
-        data     = bt || (step_q && (bs || (met & on) != '0));
+        data     = bt || bs || (met & on) != '0 || (held != '0 && !smm);
         code     = step_q && (here & on) != '0 && !rf && !sh_ss && !halted;
-        db       = {bt, bs, 10'd0, data ? met : here};
-        db_clear = trap || (disp && !inside_ && !sh_ss);            // ASSUMPTION A105
+        db       = {bt, bs, 10'd0, data ? met : here} | (smm ? '0 : {held[5:4], 10'd0, held[3:0]});
+        db_clear = (trap && !ret_end) || (disp && !inside_ && !sh_ss);            // ASSUMPTION A105
         want = 1'b1; ev = X_NONE;
         stop_ = stopped && p.stpclk;            // what comes in Stop Grant is remembered
         if (stop_)                                                    want = 1'b0;
         else if (smi && !smm)                                         ev = X_SMI;
         else if (init && !smm)                                        ev = X_INIT;
+        else if (rehalt)                                              ev = X_HALT;         // ASSUMPTION A101
         else if (data)                                                ev = X_DB;
         else if (nmi && !nmi_off)                                     ev = X_NMI;
         else if (shutdown)                                            want = 1'b0;
@@ -77,7 +80,7 @@ module k7_event
         hold  = (((want || (d_sti && p.intr && !empty)) && !soon) || (step_q && !ready) || t_new) && !inside_;
         ev_v  = want && !inside_ && empty && quiet && (ready || !step_q) && !sh_ss && !(sh_sti && ev inside {X_SMI, X_INTR});
         ev_eip = now;
-        a20_new = (ev_v && ev == X_SYNC) || q.a20m != p.a20m;
+        a20_new = (ev_v && ev inside {X_SYNC, X_SMI}) || smm != smm_q || q.a20m != p.a20m;
     end
     always_ff @(posedge clk) begin
         p0 <= pins; p <= p0; q <= p;
@@ -95,28 +98,36 @@ module k7_event
             if (ret_n != 2'd0 || ret_start) begin
                 sh_ss  <= ret_mark.ss;
                 sh_sti <= ret_mark.sti && !if_;
-                rf_on  <= ret_mark.rf;
+                rf_on  <= ret_mark.rf || rsm;
+                rsm    <= 1'b0;
             end
             if (ret_mark.iret) nmi_off <= 1'b0;
             if (tf_q && !ret_start && !ret_mark.swint) bs <= 1'b1;       // ASSUMPTION A104
             bt <= t_new; t_new <= 1'b0;
         end
-        if (trap) begin {bs, bt, t_new} <= '0; d_sti <= 1'b0; inside_ <= xc_v; now <= trap_eip; end
+        if (xc_v) {bs, bt, t_new} <= '0;
+        if (trap) begin d_sti <= 1'b0; inside_ <= xc_v; now <= trap_eip; end
         if (xc_v) begin sh_ss <= 1'b0; sh_sti <= 1'b0; end
         if (ev_v) begin
-            was_halted <= halted && (!stopped || was_halted);
+            was_halted <= halted && !shutdown && (!stopped || was_halted);
             unique case (ev)
-                X_SMI:   smi <= 1'b0;
-                X_INIT:  begin init <= 1'b0; nmi <= 1'b0; nmi_off <= 1'b0; end      // ASSUMPTION A103
+                X_SMI:   begin smi <= 1'b0; nmi_was <= nmi_off; nmi_off <= 1'b1; a20 <= 1'b0; held <= data ? {bt, bs, met} | held : '0; end
+                X_DB:    held <= '0;
+                X_HALT:  rehalt <= 1'b0;
+                X_INIT:  begin init <= 1'b0; nmi <= 1'b0; nmi_off <= 1'b0; rehalt <= 1'b0; held <= '0; end      // ASSUMPTION A103
                 X_NMI:   begin nmi <= 1'b0; nmi_off <= 1'b1; end
                 X_SYNC:  a20 <= p.a20m && !smm;
                 default: ;
             endcase
         end
         if (tbit) t_new <= 1'b1;
+        smm_q <= smm;
+        if (smm_q && !smm) begin nmi_off <= nmi_was; a20 <= p.a20m; rsm <= 1'b1; end
+        if (again) rehalt <= 1'b1;
+        if (drop) held <= '0;
         if (go) begin inside_ <= 1'b0; now <= go_eip; end
         if (!rst_n) begin
-            {p0, p, q} <= '0; {nmi, smi, init, nmi_off, inside_, d_sti, sh_ss, sh_sti, rf_on, a20, was_halted, step_q, tf_q, bs, bt, t_new, ready} <= '0; now <= '0;
+            {p0, p, q} <= '0; {nmi, smi, init, nmi_off, inside_, d_sti, sh_ss, sh_sti, rf_on, a20, was_halted, step_q, tf_q, bs, bt, t_new, ready, smm_q, nmi_was, rehalt, rsm, held} <= '0; now <= '0;
         end
     end
 endmodule

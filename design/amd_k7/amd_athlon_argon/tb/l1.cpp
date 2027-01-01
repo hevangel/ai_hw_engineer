@@ -121,6 +121,7 @@ int main() {
         port_reads.clear();
         struct Edge { int at, pin; bool on; };
         std::vector<Edge> edges;
+        const int PORT_TIME = 10; int port_wait = 0;
         auto port = [&](u32 p, bool read, int c) {          // each change happens once
             for (size_t i = 0; i < changes.size(); i++) if (changes[i].port == p && changes[i].read == read) {
                 auto &a = changes[i]; edges.push_back({c + 1 + a.delay, a.pin, true});
@@ -195,6 +196,13 @@ int main() {
 #else
             // ---- Memory: past the caches ----
             t.ur_ready = !(flags & SLOW) || rng() % 3; t.pw_ready = !(flags & SLOW) || rng() % 3;
+#ifndef BUS
+            // Ports answer late enough for an SMI# that an access causes: it comes with the first clock of the access (ASSUMPTION A112)
+            if (flags & EVENTS && t.pw_v && (u64)t.pw_a << 3 >= PORTS) {
+                if (!port_wait) { port_wait = PORT_TIME; port((t.pw_a << 3 & 0xffc0) | t.pw_n << 3 | __builtin_ctz(t.pw_be), false, c); }
+                t.pw_ready = --port_wait == 0;
+            }
+#endif
             t.ua_v = 0;
             if (ua && --ua == 0) { t.ua_v = 1; u64 d; if (is_port(ua_a)) d = port_read(ua_a, ua_be); else memcpy(&d, mem.at(ua_a), 8); t.ua_d = d; }
             // ---- Memory: lines ----
@@ -361,6 +369,7 @@ int main() {
 #ifndef BUS
                 if (ua) FAIL("two uncached reads");
                 ua = flags & SLOW ? 2 + rng() % 30 : 6;
+                if (flags & EVENTS && ua_a >= PORTS && ua < PORT_TIME) ua = PORT_TIME;
 #endif
                 if (t.ur_io != device(a >> 6, 1)) FAIL("uncached read at %llx: device %d", ua_a, t.ur_io);
                 if (flags & EVENTS && ua_a >= PORTS) port((ua_a + __builtin_ctz(be)) & 0xffff, true, c);
@@ -394,7 +403,9 @@ int main() {
 #else
                 if (a != SPECIAL) for (int i = 0; i < 8; i++) if (t.pw_be >> i & 1) *mem.at(a + i) = d >> 8 * i;
 #endif
+#ifdef BUS
                 if (flags & EVENTS && a >= PORTS) port((a + __builtin_ctz(t.pw_be)) & 0xffff, false, c);
+#endif
                 if (flags & TRACE) printf("b %d %llu %d %d %d\n", c, a, t.pw_cmd, t.pw_mask, t.pw_last);
             }
             if (bad) break;

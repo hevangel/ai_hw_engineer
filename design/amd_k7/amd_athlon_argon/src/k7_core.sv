@@ -76,6 +76,8 @@ module k7_core
     dacc_t [2:0] acc;
     logic        step, tf, tbit, db_clear;
     logic [3:0]  met, here, on;
+    logic        smm, again, drop;
+    logic [31:0] sr_q0, sr_q1;
     logic [15:0] db;
     logic [31:0] now;
     logic        sr_we, seq_v, seq_yes, trap_soft, trap_load;
@@ -103,7 +105,7 @@ module k7_core
     assign redo_cl  = info.redo_cl;
     k7_decode u_dec (.clk, .rst_n, .flush, .mode, .in_v(win_v), .in(win), .in_ready(win_ready), .out_v(v), .out(line), .info, .out_ready(ready),
                      .xc_v(exc_v), .xc(exc), .xc_eip(trap_eip), .slow(trap_soft), .again(trap_load), .ret_end, .seq_v, .seq_yes, .seq_d, .xc_code(exc_pf.code), .exact, .rf, .halted, .stopped, .shutdown);
-    k7_event u_event (.clk, .rst_n, .pins, .if_(arch[R_EF][9]), .ef_rf(arch[R_EF][16]), .smm(1'b0), .disp, .mid(info.atom && info.mid), .sti(info.mark.sti), .hold, .empty, .quiet(ls_quiet),
+    k7_event u_event (.clk, .rst_n, .pins, .if_(arch[R_EF][9]), .ef_rf(arch[R_EF][16]), .smm, .again, .drop, .disp, .mid(info.atom && info.mid), .sti(info.mark.sti), .hold, .empty, .quiet(ls_quiet),
                       .kill(wrong_b), .trap, .xc_v(exc_v), .xc(exc), .trap_eip, .ret_end, .ret_n, .ret_start, .ret_eip, .ret_mark, .go, .go_eip, .halted, .stopped,
                       .shutdown, .want, .ev_v, .ev, .ev_eip, .rf, .a20, .a20_new, .was_halted,
                       .flush, .step, .tf, .tbit, .met, .here, .on, .db, .db_clear, .now);
@@ -113,6 +115,9 @@ module k7_core
                   .sr_i, .sr_q, .sr_we, .sr_wi, .sr_d, .seq_v, .seq_yes, .seq_d, .redirect, .redirect_eip, .trap, .trap_exc, .trap_eip,
                   .trap_soft, .trap_load, .ls_free, .lsd, .lsa, .lss, .ldr, .ld_miss, .ld_exc, .st_v, .st_tag, .st_exc, .st_sync, .re_v, .re_tag, .kill,
                   .kill_cl, .ret_cl, .safe, .old_v, .old, .ret_v, .ret, .ret_st, .ret_end, .ret_n, .ret_eip, .ret_line, .arch, .arch_f);
-    k7_sreg u_sreg (.clk, .rst_n, .init, .vm, .ri(sr_i), .rd(sr_q), .we(sr_we), .wi(sr_wi), .wd(sr_d), .xc_v(exc_v), .xc(exc), .xc_pf(exc_pf), .db, .tbit,
+    k7_sreg u_sreg (.clk, .rst_n, .init, .vm, .ri(sr_i), .rd(sr_q0), .we(sr_we), .wi(sr_wi), .wd(sr_d), .xc_v(exc_v), .xc(exc), .xc_pf(exc_pf), .db, .tbit,
                     .s(sreg), .tlb_flush, .tlb_flush_all(sr_flush), .tlb_inv, .tlb_lin, .pd_v, .pd_a, .pd);
+    assign sr_q = sr_q0 | sr_q1;
+    k7_smm u_smm (.clk, .rst_n, .ri(sr_i), .rd(sr_q1), .we(sr_we), .wi(sr_wi), .wd(sr_d), .ret_end, .xc_v(exc_v), .xc(exc), .now, .cx(arch[R_CX]), .si(arch[6]),
+                  .di(arch[7]), .was_halted, .smm, .again, .drop);
 endmodule

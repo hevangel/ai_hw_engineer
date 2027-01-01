@@ -145,7 +145,7 @@ module tb_l1
     sreg_t       init, sreg;
     logic [REGS-1:0][31:0] init_r;
     logic        a20, down;
-    assign smm = 1'b0;
+    assign smm = u_core.smm;
     assign shutdown = down && halted;
     logic        tlb_flush, tlb_flush_all, tlb_inv, drain, ret_end;
     logic [31:12] tlb_lin;

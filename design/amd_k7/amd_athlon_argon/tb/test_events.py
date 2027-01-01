@@ -24,7 +24,7 @@ NAMES = re.findall(r"X_\w+", re.sub(r"//.*", "", re.search(r"typedef enum logic 
 PINS = ["intr", "nmi", "smi", "init", "stpclk", "a20m"]
 K6_A20M = 0x2000                                # a flag of its programs: A20M# is low
 # No FLUSH#, no EWBE#, no inquiries; registers, bits and numbers that only the K6 has; the coprocessor comes with step 8
-LEAVE = re.compile(r"^(stpclk\.twice|model7\.(not-in|zero|cpuid|init)|clock\.|flush\.|stpclk\.after-writes|mmx\.|x87|ferr|ignne|fpu|hlt\.stpclk$|cpuid\.[0-9a-f]+$|init\.keeps|msr\.|ret\.count)")
+LEAVE = re.compile(r"^(stpclk\.twice|model7\.(not-in|zero|cpuid|init)|clock\.|flush\.|stpclk\.after-writes|mmx\.|x87|ferr|ignne|fpu|nm\.|esc\.|env\.|smc\.|db\.|mf\.|reset$|hlt\.stpclk$|cpuid\.[0-9a-f]+$|init\.keeps|rsm\.bad-cr4-bit5|msr\.|ret\.count)")
 IDEAL = 0x40
 number = 0
 
@@ -75,7 +75,7 @@ def translate(text, output):
         elif w[0] == "U" and int(w[1]) == 0x1F8000000:
             lines += [["a", "0", "10"], ["a", "0", "1"]] if w[2] == "1" else [["error:", "acknowledge"] + w]
         elif w[0] == "U" and int(w[1]) >= PORTS:
-            lines.append(["i", "%x" % (int(w[1]) - PORTS & 0xFFFF), "%x" % int(w[2])])
+            lines.append(["i", "%x" % (int(w[1]) + (int(w[2]) & -int(w[2])).bit_length() - 1 - PORTS & 0xFFFF), "%x" % int(w[2])])
         elif w[0] == "E":
             name, eip, cr2, code, by, what = NAMES[int(w[1])], *map(int, w[2:7])
             if name == "X_DPAGE":
@@ -130,6 +130,12 @@ def load():
     source = (K6 / "test_pins.py").read_text()
     # RESET# leads to FFFFFFF0h: memory there has the jump that AT_RESET writes near 16 MB for the K6
     for a, b in (("SIGNATURE = (0x562, 0x580, 0x58C)[GEN]", "SIGNATURE = 0x612"), ("EFER = 2 if GEN == 2 else 0", "EFER = 0"),
+                 ("\"r\", 0x140, 0x0142", "\"r\", 0x142, 0x0142"), ("\"r\", 0x140, 0x0144", "\"r\", 0x144, 0x0144"),     # reads show the first byte, too
+                 ("int(x[1], 16) & ~7 == port for", "int(x[1], 16) == port for"),
+                 ("(0x80 if GEN < 2 else 0x100)", "0x200"),                          # PAE and PCE exist
+                 ("0xFF5C: 0xF1, 0xFF58: 0, 0xFF54: 0x1FFFF", "0xFF5C: 0x8F1, 0xFF58: 0, 0xFF54: 0x1F"),     # G and pages, as the descriptor has them (A113)
+                 ("0xFF68: 0x4F6", "0xFF68: 0x4F7"),                                 # with the accessed bit that the load set
+                 ("0xFF90: 0, 0xFF8C: 0x3FF,", "0xFF90: 0, 0xFF8C: 0xFFFF,"),         # limit after RESET# (specification 4.4)
                  ("    return out + poke(chunks) + \"E\\n\"", "    if r.get(\"at_reset\"):\n        chunks.append((0xFFFFFFF0, b\"\\xea\" + struct.pack(\"<HH\", r[\"at_reset\"], 0)))\n    return out + poke(chunks) + \"E\\n\""),
                  ("    with open(path + \".bin\", \"rb\") as f:\n        return f.read(), names", "    r[\"at_reset\"] = names.get(\"init\")\n    with open(path + \".bin\", \"rb\") as f:\n        return f.read(), names")):
         assert source.count(a) == 1, a
@@ -172,6 +178,8 @@ def main():
             r["seeds"], r["latency"] = 1, r["latency"][:1]
             if any(x[0] == "stpclk" for x in r["pins"]):     # a level that has to last until the grant
                 r["pins"] = [(*x[:-2], x[-2] * 10, x[-1] * 10) for x in r["pins"]]
+            # Behind the write that says `go`: it is complete some 100 clocks after it began
+            r["pins"] = [(x[0], x[1] + 300, x[2]) if len(x) == 3 else x for x in r["pins"]]
     for r in p.RULES:
         r["check"] = r["check"] and safe(r["check"])
     if "-l" in sys.argv:

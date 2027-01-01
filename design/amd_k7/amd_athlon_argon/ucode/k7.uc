@@ -822,6 +822,7 @@ MOVSL:  load.o T0, [DSO:SI]a | store.o [ES:DI]a, T0 | step.a SI, SI, DF, #LOG
         step.a DI, DI, DF, #LOG | dec.a CX, CX ; loop MOVSL done
 
 // ---- Ports, after the permission map if IOPL does not allow them. INS tries its destination first ----
+// Each ends when the port has answered, so that an SMI# in between finds it in #IOT (specification 8.16)
 // T1: port. Changes T2, T3, T4, T7, T8
 PORT:   ; call TSSMAP
         shr.d T2, T1, #3 | add.d T7, T7, T2 | add.d T2, T7, #1
@@ -831,7 +832,8 @@ PORT:   ; call TSSMAP
 entry IN r
         mov.d T1, #IMB ; if iok IN1
         ; call PORT
-IN1:    mov.o AX, [IO:T1]d ; end
+IN1:    load.o T0, [IO:T1]d | wsr T1, #IOT+1
+        mov.o AX, T0 ; ser end
 entry INDX r
         and.d T1, DX, #K ; if iok IN1 k=0xffff
         ; call PORT
@@ -839,7 +841,8 @@ entry INDX r
 entry OUT r
         mov.d T1, #IMB ; if iok OUT1
         ; call PORT
-OUT1:   store.o [IO:T1]d, AX ; end
+OUT1:   store.o [IO:T1]d, AX | wsr T1, #IOT+0
+        nop ; drain end
 entry OUTDX r
         and.d T1, DX, #K ; if iok OUT1 k=0xffff
         ; call PORT
@@ -847,27 +850,29 @@ entry OUTDX r
 entry INS r
         and.d T1, DX, #K ; if iok INS1 k=0xffff
         ; call PORT
-INS1:   loadw.o T2, [ES:DI]a
+INS1:   loadw.o T2, [ES:DI]a | wsr T1, #IOT+3
         load.o T0, [IO:T1]d
-        store.o [ES:DI]a, T0 | step.a DI, DI, DF, #LOG ; end
+        store.o [ES:DI]a, T0 | step.a DI, DI, DF, #LOG ; ser end
 entry INS m
         and.d T1, DX, #K ; if iok INSR k=0xffff
         ; call PORT
 INSR:   ctr.a CX ; count NONE
-INSL:   loadw.o T2, [ES:DI]a
+INSL:   loadw.o T2, [ES:DI]a | wsr T1, #IOT+7
         load.o T0, [IO:T1]d
-        store.o [ES:DI]a, T0 | step.a DI, DI, DF, #LOG | dec.a CX, CX ; loop INSL done
+        store.o [ES:DI]a, T0 | step.a DI, DI, DF, #LOG | dec.a CX, CX ; ser loop INSL done
 entry OUTS r
         and.d T1, DX, #K ; if iok OUTS1 k=0xffff
         ; call PORT
-OUTS1:  load.o T0, [DSO:SI]a
-        store.o [IO:T1]d, T0 | step.a SI, SI, DF, #LOG ; end
+OUTS1:  load.o T0, [DSO:SI]a | wsr T1, #IOT+2
+        store.o [IO:T1]d, T0
+        step.a SI, SI, DF, #LOG ; drain end
 entry OUTS m
         and.d T1, DX, #K ; if iok OUTSR k=0xffff
         ; call PORT
 OUTSR:  ctr.a CX ; count NONE
-OUTSL:  load.o T0, [DSO:SI]a
-        store.o [IO:T1]d, T0 | step.a SI, SI, DF, #LOG | dec.a CX, CX ; loop OUTSL done
+OUTSL:  load.o T0, [DSO:SI]a | wsr T1, #IOT+6
+        store.o [IO:T1]d, T0
+        step.a SI, SI, DF, #LOG | dec.a CX, CX ; drain loop OUTSL done
 
 // ---- Special registers. Serializing instructions wait until all stores have left (`drain`). What the decoders depend on needs a new fetch behind it ----
 entry MOVFCR r
@@ -1042,7 +1047,147 @@ init:   mov.d AX, #0 | mov.d CX, #0 | mov.d DX, #K ; k=0x612
         mov.d EF, #2 | mov.d DF, #1 | wsr _, #INIT ; drain after
         nop
         jmpf.d T0 ; end
-smi:    nop exc=UD ; end
+// ---- System management mode (specification 8.16). T4: 80h bytes behind the map's word at FF00h ----
+smi:    rsr T0, #CR0
+        rsr T4, #SMBASE | and.d T1, T0, #K | wsr T1, #CR0 ; drain after k=0x7ffffffe
+        add.d T4, T4, #K | rdf.d T5, EF | mov.d T6, #NEXT ; k=0xff80
+        and.d T5, T5, #K | or.d T5, T5, #RFM ; k=0xfffeffff
+        rsr T1, #CR3 | store.d [FLAT:T4+120]d, T1 | store.d [FLAT:T4+108]d, DI
+        rsr T1, #DR0+6 | store.d [FLAT:T4+76]d, T1 | store.d [FLAT:T4+104]d, SI
+        rsr T1, #DR0+7 | store.d [FLAT:T4+72]d, T1 | store.d [FLAT:T4+100]d, BP
+        rsr T1, #SEL+7 | store.d [FLAT:T4+68]d, T1 | store.d [FLAT:T4+96]d, SP
+        rsr T1, #SEL+6 | store.d [FLAT:T4+64]d, T1 | store.d [FLAT:T4+92]d, BX
+        rsr T1, #SEL+5 | store.d [FLAT:T4+60]d, T1 | store.d [FLAT:T4+88]d, DX
+        rsr T1, #SEL+4 | store.d [FLAT:T4+56]d, T1 | store.d [FLAT:T4+84]d, CX
+        rsr T1, #SEL+3 | store.d [FLAT:T4+52]d, T1 | store.d [FLAT:T4+80]d, AX
+        rsr T1, #SEL+2 | store.d [FLAT:T4+48]d, T1 | store.d [FLAT:T4+124]d, T0
+        rsr T1, #SEL+1 | store.d [FLAT:T4+44]d, T1 | store.d [FLAT:T4+116]d, T5
+        rsr T1, #SEL+0 | store.d [FLAT:T4+40]d, T1 | store.d [FLAT:T4+112]d, T6
+        rsr T1, #IOD | store.d [FLAT:T4+36]d, T1
+        rsr T1, #IOEIP | store.d [FLAT:T4+28]d, T1
+        rsr T1, #IDTB | store.d [FLAT:T4+16]d, T1
+        rsr T1, #IDTL | store.d [FLAT:T4+12]d, T1
+        rsr T1, #GDTB | store.d [FLAT:T4+8]d, T1
+        rsr T1, #GDTL | store.d [FLAT:T4+4]d, T1
+        rsr T1, #MATTR+7 | store.d [FLAT:T4+0]d, T1
+        rsr T1, #BASE+7 | store.d [FLAT:T4-4]d, T1
+        rsr T1, #MLIM+7 | store.d [FLAT:T4-8]d, T1
+        rsr T1, #LDHI | store.d [FLAT:T4-16]d, T1
+        rsr T1, #LDLO | store.d [FLAT:T4-20]d, T1
+        rsr T1, #MATTR+5 | store.d [FLAT:T4-24]d, T1
+        rsr T1, #BASE+5 | store.d [FLAT:T4-28]d, T1
+        rsr T1, #MLIM+5 | store.d [FLAT:T4-32]d, T1
+        rsr T1, #MATTR+4 | store.d [FLAT:T4-36]d, T1
+        rsr T1, #BASE+4 | store.d [FLAT:T4-40]d, T1
+        rsr T1, #MLIM+4 | store.d [FLAT:T4-44]d, T1
+        rsr T1, #MATTR+3 | store.d [FLAT:T4-48]d, T1
+        rsr T1, #BASE+3 | store.d [FLAT:T4-52]d, T1
+        rsr T1, #MLIM+3 | store.d [FLAT:T4-56]d, T1
+        rsr T1, #MATTR+2 | store.d [FLAT:T4-60]d, T1
+        rsr T1, #BASE+2 | store.d [FLAT:T4-64]d, T1
+        rsr T1, #MLIM+2 | store.d [FLAT:T4-68]d, T1
+        rsr T1, #MATTR+1 | store.d [FLAT:T4-72]d, T1
+        rsr T1, #BASE+1 | store.d [FLAT:T4-76]d, T1
+        rsr T1, #MLIM+1 | store.d [FLAT:T4-80]d, T1
+        rsr T1, #MATTR+0 | store.d [FLAT:T4-84]d, T1
+        rsr T1, #BASE+0 | store.d [FLAT:T4-88]d, T1
+        rsr T1, #MLIM+0 | store.d [FLAT:T4-92]d, T1
+        rsr T1, #CR2 | store.d [FLAT:T4-108]d, T1
+        rsr T1, #CR4 | store.d [FLAT:T4-112]d, T1
+        rsr T1, #IOSI | store.d [FLAT:T4-116]d, T1
+        rsr T1, #IOCX | store.d [FLAT:T4-120]d, T1
+        rsr T1, #IODI | store.d [FLAT:T4-124]d, T1
+        rsr T1, #SMST | store.d [FLAT:T4-128]d, T1
+        rsr T2, #SMBASE | store.d [FLAT:T4+K]d, T2 ; k=0xffffff78
+        mov.d T1, #K ; k=0x00030002
+        store.d [FLAT:T4+K]d, T1 ; k=0xffffff7c
+        mov.d EF, #2 | mov.d DF, #1 | wrf.d/ozc EF
+        mov.d T1, #1 | wsr T1, #SMM ; drain after
+        shr.d T3, T2, #4 | wsr T3, #SEL+1
+        mov.d T1, #K | wsr T2, #BASE+1 ; after k=0x8000
+        jmpf.w T1 ; end
+entry RSM r
+        rsr T0, #SMM | tsta.d?4 T0, #1 ; test UD0
+        rsr T4, #SMBASE | add.d T4, T4, #K ; k=0xff80
+        load.d T0, [FLAT:T4+124]d
+        load.d T1, [FLAT:T4-112]d
+        load.d T2, [FLAT:T4+K]d ; k=0xffffff78
+        tsta.d?5 T1, #K ; test RSMBAD k=0xfffffe00
+        tsta.d?5 T2, #K ; test RSMBAD k=0x7fff
+        not.d T5, T0 | shr.d T3, T0, #31 | and.d T3, T3, T5
+        shr.d T7, T0, #29 | shr.d T5, T5, #30 | and.d T7, T7, T5
+        or.d T3, T3, T7 | tsta.d?5 T3, #1 ; test RSMBAD
+        load.d T5, [FLAT:T4+120]d | wsr T5, #CR3
+        wsr T1, #CR4 ; drain after
+        shr.d T3, T0, #26 | and.d T3, T3, T1 | tsta.d?4 T3, #32 ; test RSM1
+        wsr T5, #PDPT ; drain after
+RSMP:   rsr T7, #PDPT | tsta.d?5 T7, #1 ; ser test RSMP
+        tsta.d?5 T7, #2 ; test RSMBAD
+RSM1:   wsr T2, #SMBASE
+        load.d T3, [FLAT:T4+0]d | wsr T3, #MATTR+7
+        load.d T3, [FLAT:T4-4]d | wsr T3, #BASE+7
+        load.d T3, [FLAT:T4-8]d | wsr T3, #MLIM+7
+        load.d T3, [FLAT:T4-24]d | wsr T3, #MATTR+5
+        load.d T3, [FLAT:T4-28]d | wsr T3, #BASE+5
+        load.d T3, [FLAT:T4-32]d | wsr T3, #MLIM+5
+        load.d T3, [FLAT:T4-36]d | wsr T3, #MATTR+4
+        load.d T3, [FLAT:T4-40]d | wsr T3, #BASE+4
+        load.d T3, [FLAT:T4-44]d | wsr T3, #MLIM+4
+        load.d T3, [FLAT:T4-48]d | wsr T3, #MATTR+3
+        load.d T3, [FLAT:T4-52]d | wsr T3, #BASE+3
+        load.d T3, [FLAT:T4-56]d | wsr T3, #MLIM+3
+        load.d T3, [FLAT:T4-60]d | wsr T3, #MATTR+2
+        shr.d T3, T3, #5 | wsr T3, #CPL                // ASSUMPTION A114
+        load.d T3, [FLAT:T4-64]d | wsr T3, #BASE+2
+        load.d T3, [FLAT:T4-68]d | wsr T3, #MLIM+2
+        load.d T3, [FLAT:T4-72]d | wsr T3, #MATTR+1
+        load.d T3, [FLAT:T4-76]d | wsr T3, #BASE+1
+        load.d T3, [FLAT:T4-80]d | wsr T3, #MLIM+1
+        load.d T3, [FLAT:T4-84]d | wsr T3, #MATTR+0
+        load.d T3, [FLAT:T4-88]d | wsr T3, #BASE+0
+        load.d T3, [FLAT:T4-92]d | wsr T3, #MLIM+0
+        load.w T3, [FLAT:T4+68]d | wsr T3, #SEL+7
+        load.w T3, [FLAT:T4+60]d | wsr T3, #SEL+5
+        load.w T3, [FLAT:T4+56]d | wsr T3, #SEL+4
+        load.w T3, [FLAT:T4+52]d | wsr T3, #SEL+3
+        load.w T3, [FLAT:T4+48]d | wsr T3, #SEL+2
+        load.w T3, [FLAT:T4+44]d | wsr T3, #SEL+1
+        load.w T3, [FLAT:T4+40]d | wsr T3, #SEL+0
+        load.d T3, [FLAT:T4-20]d | wsr T3, #HLO
+        load.w T3, [FLAT:T4+64]d | wsr T3, #HSEL
+        load.d T3, [FLAT:T4-16]d | wsr T3, #SEG+6
+        load.d T3, [FLAT:T4+8]d | wsr T3, #GDTB
+        load.d T3, [FLAT:T4+4]d | wsr T3, #GDTL
+        load.d T3, [FLAT:T4+16]d | wsr T3, #IDTB
+        load.d T3, [FLAT:T4+12]d | wsr T3, #IDTL
+        load.d T3, [FLAT:T4-108]d | wsr T3, #CR2
+        load.d T3, [FLAT:T4+76]d | wsr T3, #DR0+6
+        load.d T3, [FLAT:T4+72]d | wsr T3, #DR0+7
+        load.d DI, [FLAT:T4+108]d
+        load.d SI, [FLAT:T4+104]d
+        load.d BP, [FLAT:T4+100]d
+        load.d SP, [FLAT:T4+96]d
+        load.d BX, [FLAT:T4+92]d
+        load.d DX, [FLAT:T4+88]d
+        load.d CX, [FLAT:T4+84]d
+        load.d AX, [FLAT:T4+80]d
+        load.d T11, [FLAT:T4+116]d
+        load.d T6, [FLAT:T4+112]d
+        load.d T9, [FLAT:T4+36]d
+        load.d T8, [FLAT:T4-128]d
+        // Repeat the port instruction (T9) if its slot has FFh; otherwise to Halt again if that slot has bit 0
+        not.d T7, T8 | shr.d T8, T8, #15 | and.d T8, T8, #2
+        tsta.d?5 T7, #K ; test RSM2 k=0xff
+        tsta.d?4 T9, #2 ; test RSM2
+        load.d T6, [FLAT:T4+28]d
+        load.d SI, [FLAT:T4-116]d
+        load.d CX, [FLAT:T4-120]d
+        load.d DI, [FLAT:T4-124]d | mov.d T8, #4
+RSM2:   wrf.d/ozc T11 | and.d T7, T11, #K | or.d T7, T7, #2 ; k=0x3f7300
+        dfs DF, T11 | wsr T0, #CR0 | mov.d EF, T7
+        wsr T8, #SMM ; drain after
+        jmpf.d T6 ; end
+RSMBAD: nop exc=SHUT
 
 // ---- System calls (specification 8.13) ----
 entry SYSCALL r

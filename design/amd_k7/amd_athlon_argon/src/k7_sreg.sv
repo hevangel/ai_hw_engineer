@@ -55,6 +55,10 @@ module k7_sreg
             S_SYSCS:  rd = 32'(s.syscs);
             S_SYSESP: rd = s.sysesp;
             S_SYSEIP: rd = s.syseip;
+            S_LDLO:   rd = {s.base[6][15:0], s.attr[6][15] ? s.limit[6][27:12] : s.limit[6][15:0]};
+            S_LDHI:   rd = {s.base[6][31:24], s.attr[6][15:12], s.attr[6][15] ? s.limit[6][31:28] : s.limit[6][19:16], s.attr[6][7:0], s.base[6][23:16]};
+            [S_MATTR:S_MATTR + 7'd7]: rd = {20'd0, s.attr[r][15:14], 2'd0, s.attr[r][7:0]};
+            [S_MLIM:S_MLIM + 7'd7]:   rd = s.attr[r][15] ? s.limit[r] >> 12 : s.limit[r];
             default:  rd = '0;
         endcase
     end
@@ -117,6 +121,13 @@ module k7_sreg
                 S_SYSCS:  s.syscs       <= wd[15:0];
                 S_SYSESP: s.sysesp      <= wd;
                 S_SYSEIP: s.syseip      <= wd;
+                [S_BASE:S_BASE + 7'd7]:   s.base[w] <= wd;
+                [S_MATTR:S_MATTR + 7'd7]: s.attr[w] <= {wd[11:10], 6'd0, wd[7:0]};
+                [S_MLIM:S_MLIM + 7'd7]:   s.limit[w] <= s.attr[w][15] ? {wd[19:0], 12'hfff} : wd;
+                S_SMM: if (wd[0]) begin                                         // flat segments of 4 Gbytes, 16 bits
+                    for (int i = 0; i < 6; i++) begin s.base[i] <= '0; s.limit[i] <= '1; s.attr[i] <= 16'h8093; s.sel[i] <= '0; end
+                    {s.cr0[31], s.cr0[3:2], s.cr0[0]} <= '0; s.cr4 <= '0; s.cpl <= 2'd0; s.dr[7] <= 32'h0000_0400;
+                end
                 S_TASK: {s.dr[7][8], s.dr[7][6], s.dr[7][4], s.dr[7][2], s.dr[7][0]} <= '0;
                 S_INIT: begin                                                   // ASSUMPTION A103
                     s <= sreg_reset();
