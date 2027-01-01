@@ -60,6 +60,7 @@ module k7_icu
     output logic [31:0]       trap_eip,
     output logic              trap_soft,        // it is no exception yet: again, element by element
     output logic              trap_load,        // microcode again, because of the order of loads
+    output logic              sent_back,        // for any reason: the instruction at trap_eip has begun, and will begin again
     output logic              empty, settled,   // settled: and no recovery is going on or begins
     output logic              full,             // all lines are used
     output logic [2:0]        ret_br, ret_wrong, ret_taken    // for the counters: branches; they were predicted wrongly; taken
@@ -110,16 +111,16 @@ module k7_icu
     // ---- Retirement ----
     place_t [2:0] h;
     path_t        hw;
-    logic         go, sync;
+    logic         go, sync, began;
     always_comb begin
         h  = rob[head];
         sync = late;
         hw = way[head];
         go = 1'b1; ret = '0; trap = 1'b0; trap_exc = X_NONE; trap_eip = hw.eip[0]; ret_eip = hw.eip[0];
-        ret_cl = hw.cl[0]; old_v = 1'b0; old = '{line: head, place: 2'd0};
+        began = 1'b0; ret_cl = hw.cl[0]; old_v = 1'b0; old = '{line: head, place: 2'd0};
         for (int k = 0; k < 3; k++) if (h[k].v && go) begin
             if (h[k].exc != X_NONE) begin
-                trap = 1'b1; trap_exc = h[k].exc; trap_eip = hw.eip[k]; go = 1'b0;
+                trap = 1'b1; trap_exc = h[k].exc; trap_eip = hw.eip[k]; go = 1'b0; began = 1'b1;
             end else if (h[k].wx || h[k].wm) begin
                 go = 1'b0; old_v = 1'b1; old.place = 2'(k);
             end else begin
@@ -138,6 +139,7 @@ module k7_icu
         trap_soft = trap && hw.multi && trap_exc != X_SYNC;
         trap_load = trap && hw.atom && trap_exc == X_SYNC;
         if (trap_soft) trap_exc = X_SYNC;
+        sent_back = trap && began && trap_exc == X_SYNC;
         if (hw.atom && !go) ret = '0;
         if (go && hw.atom && !hw.mid && sync) begin trap = 1'b1; trap_exc = X_SYNC; trap_eip = ret_eip; end
         safe  = ret;

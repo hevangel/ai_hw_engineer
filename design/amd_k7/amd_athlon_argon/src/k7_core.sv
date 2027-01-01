@@ -93,7 +93,7 @@ module k7_core
     pm_core_t    pc;
     logic [15:0] db;
     logic [31:0] now;
-    logic        sr_we, seq_v, seq_yes, trap_soft, trap_load;
+    logic        sr_we, seq_v, seq_yes, trap_soft, trap_load, sent_back;
     sr_t         sr_i, sr_wi;
     logic        vm;
     logic [7:0][31:0] seg_base, seg_limit;
@@ -119,14 +119,14 @@ module k7_core
     k7_decode u_dec (.clk, .rst_n, .flush, .mode, .in_v(win_v), .in(win), .in_ready(win_ready), .out_v(v), .out(line), .info, .out_ready(ready),
                      .xc_v(exc_v), .xc(exc), .xc_eip(trap_eip), .slow(trap_soft), .again(trap_load), .ret_end, .seq_v, .seq_yes, .seq_d, .xc_code(exc_pf.code), .exact, .rf, .halted, .stopped, .shutdown);
     k7_event u_event (.clk, .rst_n, .pins, .if_(arch[R_EF][9]), .ef_rf(arch[R_EF][16]), .smm, .again, .drop, .mc, .mc_dead, .mc_take, .disp, .mid(info.atom && info.mid), .sti(info.mark.sti), .hold, .empty, .quiet(ls_quiet),
-                      .kill(wrong_b), .trap, .xc_v(exc_v), .xc(exc), .trap_eip, .ret_end, .ret_n, .ret_start, .ret_eip, .ret_mark, .go, .go_eip, .halted, .stopped,
+                      .kill(wrong_b), .trap, .sent_back, .xc_v(exc_v), .xc(exc), .trap_eip, .ret_end, .ret_n, .ret_start, .ret_eip, .ret_mark, .go, .go_eip, .halted, .stopped,
                       .shutdown, .want, .ev_v, .ev, .ev_eip, .rf, .a20, .a20_new, .was_halted,
                       .flush, .step, .tf, .tbit, .met, .here, .on, .db, .db_clear, .now);
     assign drain = sr_drain || (want && empty);
     assign tlb_flush_all = sr_flush || a20_new;
     k7_int u_int (.clk, .rst_n, .in_v(v), .in(line), .info, .in_ready(ready), .stay(hold), .ev_v, .ev, .ev_eip, .disp, .empty, .wrong_b, .acc, .ret_start, .ret_mark, .ls_quiet, .drain(sr_drain), .seg_base, .seg_limit, .seg_attr, .pe(mode.pe), .ac(mode.ac), .cpl(mode.cpl), .init(init_r),
                   .sr_i, .sr_q, .sr_we, .sr_wi, .sr_d, .seq_v, .seq_yes, .seq_d, .redirect, .redirect_eip, .trap, .trap_exc, .trap_eip,
-                  .trap_soft, .trap_load, .ls_free, .lsd, .lsa, .lss, .ldr, .ld_miss, .ld_exc, .st_v, .st_tag, .st_exc, .st_sync, .re_v, .re_tag, .kill,
+                  .trap_soft, .trap_load, .sent_back, .ls_free, .lsd, .lsa, .lss, .ldr, .ld_miss, .ld_exc, .st_v, .st_tag, .st_exc, .st_sync, .re_v, .re_tag, .kill,
                   .kill_cl, .ret_cl, .safe, .old_v, .old, .ret_v, .ret, .ret_st, .ret_end, .ret_n, .ret_eip, .ret_line, .arch, .arch_f,
                   .stall(pc.stall), .ret_br(pc.br), .ret_wrong(pc.wrong), .ret_taken(pc.taken), .sr_rv);
     k7_sreg u_sreg (.clk, .rst_n, .init, .vm, .ri(sr_i), .rd(sr_q0), .we(sr_we), .wi(sr_wi), .wd(sr_d), .xc_v(exc_v), .xc(exc), .xc_pf(exc_pf), .db, .tbit,

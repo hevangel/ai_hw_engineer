@@ -41,7 +41,7 @@ module k7_int
     output logic             trap,
     output exc_t             trap_exc,
     output logic [31:0]      trap_eip,
-    output logic             trap_soft, trap_load,
+    output logic             trap_soft, trap_load, sent_back,
     // Load/store unit
     input  logic [3:0]       ls_free,           // entries of LS1
     output lsd_t [2:0]       lsd,               // places, in program order
@@ -233,7 +233,7 @@ module k7_int
     k7_ffile u_ff (.clk, .rst_n, .init, .rd, .rs, .fs, .disp, .line, .wr, .wd, .fw, .res, .ret, .ret_dv, .ret_d, .ret_val, .ret_fw, .ret_f,
                    .restore, .arch, .arch_f);
     k7_icu u_icu (.clk, .rst_n, .ready(icu_ready), .line, .disp, .mop(in), .wx, .wm, .wr, .wd, .fw, .info, .res, .ld_exc,
-                  .st_v, .st_tag, .st_exc, .st_sync, .re_v, .re_tag, .flt, .ret_end, .ret_n, .ret_sr(sr_we), .ret_sr_i(sr_wi), .ret_sr_d(sr_d), .trap_soft, .trap_load, .empty(none), .settled(empty), .full, .ret_br, .ret_wrong, .ret_taken, .ret_start, .ret_mark, .ev_v, .ev, .ev_eip, .kill_cl, .ret_cl, .safe, .old_v, .old,
+                  .st_v, .st_tag, .st_exc, .st_sync, .re_v, .re_tag, .flt, .ret_end, .ret_n, .ret_sr(sr_we), .ret_sr_i(sr_wi), .ret_sr_d(sr_d), .trap_soft, .trap_load, .sent_back, .empty(none), .settled(empty), .full, .ret_br, .ret_wrong, .ret_taken, .ret_start, .ret_mark, .ev_v, .ev, .ev_eip, .kill_cl, .ret_cl, .safe, .old_v, .old,
                   .br_tag(x_tag), .br_pred(pred), .kill(wrong_q), .kill_eip(redirect_eip), .head,
                   .ret_v, .ret, .ret_dv, .ret_st, .ret_d, .ret_val, .ret_fw, .ret_f, .ret_eip, .restore, .trap, .trap_exc, .trap_eip);
     assign ret_line = head;

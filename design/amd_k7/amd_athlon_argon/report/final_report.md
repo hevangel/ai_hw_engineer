@@ -1,14 +1,15 @@
 # Verification report: AMD Athlon Model 1
 
-Interim report of 1 January 2027, for steps 1 to 7b of the [plan](../plans/implementation_plan.md): the decoders, from a
+Interim report of 1 January 2027, for steps 1 to 7c of the [plan](../plans/implementation_plan.md): the decoders, from a
 window of 16 bytes with predecode bits to lines of three MacroOps (specification section 7), the integer core that
 executes these lines out of order (section 8), loads and stores with caches, translation, memory types and L2 (section 9),
 the system bus (sections 5 and 9.10),
 the microcode for all integer instructions in real mode (sections 8.5 to 8.9), and protected mode with levels, gates,
-tasks, V86 mode and fast system calls (section 8.10).
+tasks, V86 mode and fast system calls (section 8.10), and interrupts, debugging, SMM, CPUID, MSRs, counters, machine check and
+LOCK (sections 8.14 to 8.17 and 9.11).
 
 Commands, from the design folder: `scripts/run_all.sh` (lint, proofs, simulation, synthesis), and
-`python3 tb/debug/planted_2.py` to `planted_8.py` for the planted faults. `run_all.sh` ends with `scripts/run_bios.sh`, which needs a video BIOS. `SEED` and `COUNT` change the random programs.
+`python3 tb/debug/planted_2.py` to `planted_9.py` for the planted faults. `run_all.sh` ends with `scripts/run_bios.sh`, which needs a video BIOS. `SEED` and `COUNT` change the random programs.
 
 # Step 2: decoders
 
@@ -525,3 +526,64 @@ In the directed cases QEMU differs in four places, where the manuals decide or a
 - QEMU is one implementation. Where it and the manuals are silent or differ, assumptions A79 to A99 hold.
 - What a task switch, a far call or an exception between levels costs in clocks is not published in OPT as a rule for the microcode; the clocks were not compared.
 - The suites of the K6 were written in this repository, though not from this design. A misreading that both share is only found where QEMU runs the same programs: `levels`, `tasks` and most of `calls`.
+
+## Step 7c: interrupts, debugging, SMM, CPUID, MSRs, machine check and LOCK
+
+New modules: `k7_event` (which event comes next, and when it may), `k7_debug` (breakpoints), `k7_smm`, `k7_msr` (time-stamp counter, machine check, other MSRs) and `k7_perf` (four counters). LOCK holds the lines of an operand in the
+D-cache until its store is done (specification 9.11). The microcode has 1,060 words now. Assumptions A100 to A118.
+
+## Simulation of step 7c
+
+`tb/test_events.py` runs directed programs with edges at the pins and compares everything they write to a port. The rules come from the K6 suite (written from the data sheet and PRM), except those that this processor changes, and from
+`tb/event_rules.py`: identification, MSRs, counters, machine check with wrong bits put into the L2 and onto the bus, INIT, and LOCK against a second processor. Each rule names its source, and runs with several delays of the edges.
+
+| Part | Reference | Result |
+| --- | --- | --- |
+| Rules with the simple memory: 581 | Data sheet, PRM, ID, OPT table 11 | 0 wrong |
+| Rules with the bus: 606 | The same, and the order of the special cycles at the pins | 0 wrong |
+| `steps`, random programs with TF and breakpoints | Unicorn, and the rules of DR6 in the test | see the ten seeds |
+| Random SMI# and STPCLK# in one of five random programs of real and protected mode. The handler changes every register and returns | The same program without them | see the ten seeds |
+| Two processors that add to the same counters with LOCK | The sum. Without LOCK the same test has to lose some, and does | 0 wrong |
+
+@SEEDS@
+
+**Real software.** The video BIOSes of step 7a agree with Unicorn as before: `vgabios.bin` the whole run, 210,980 instructions, `vgabios-isavga.bin` the first 300,000.
+
+## Proofs of step 7c
+
+| Module | Shown | Assumed |
+| --- | --- | --- |
+| `k7_event` | Edges of NMI and SMI# are not lost, and wait while they are masked; events come between instructions only, never in the shadow of STI or SS, in Stop Grant or where SMM forbids them | RSM does not end in the clock of an event |
+| `k7_debug` | A breakpoint is met if and only if an access of its kind touches one of its bytes; a match is not lost before it is reported | |
+| `k7_msr` | An error with UC in the log is not overwritten by another one | |
+| `k7_miss` | While a locked instruction asks for standstill, `steady` comes and stays: nothing that could take a line away from the D-cache starts or is under way | WBINVD and INVD come when everything before them is complete |
+
+The proofs of the ICU, scheduler, future file, LS2, TLB, D-cache, write buffers and bus unit ran again. All covers are reached. Two needed a better contract: the ICU an assumption on when an event may come, and the D-cache one on the three bits
+of its command, which have five values now.
+
+## Planted faults of step 7c
+
+`tb/debug/planted_9.py` puts 37 faults into the design. All are found, but not at first. Three showed gaps in the rules, which now have programs for RDTSC while the lower half wraps, exceptions in the count of instructions, and a port instruction repeated by
+RSM with a breakpoint on its port. Six had been looked for in the wrong place by the script. A thirty-eighth changed nothing because its logic was redundant; the logic is gone. Three faults of older steps whose place in the source
+had changed were planted again and are found.
+
+## Lint and synthesis of step 7c
+
+Lint gives no warnings. It asks the front end of the synthesis, too, which refuses a use in front of the declaration; Verilator accepts that, and eight signals had it. `scripts/run_synth.sh` has the five new modules. @SYNTH@ No timing was looked at.
+
+## Defects found on the way in step 7c
+
+| Found by | Defect |
+| --- | --- |
+| Random SMI# | RSM lost DF |
+| Random SMI# | A second SMI# before the return to Halt stopped the processor in its own handler |
+| LOCK rules | LOCK CMPXCHG8B whose second half lies in two lines never ended |
+| Seed 121, `faults` | MOV with control and debug registers took a mod other than 11 for a memory operand: wrong length and exception 6 (A118) |
+
+## Limits of step 7c
+
+- No SMI# from a port access can be timed as on a board; the rule for when it counts for that access is ours (A112).
+- The local APIC comes with step 11: counters overflow without an interrupt, and INTR and NMI are the pins.
+- Memory of SMM is not hidden from other programs: the MSRs for that are in a document that is not available (A108).
+- FERR# and IGNNE# come with the x87 unit, step 8.
+- LOCK with memory that is not write-back is not atomic for other processors (A116).

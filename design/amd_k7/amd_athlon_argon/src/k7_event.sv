@@ -17,6 +17,7 @@ module k7_event
     input  logic         empty, quiet,          // nothing is in the ICU, and no recovery; all stores have left
     input  logic         kill,                  // of a wrong branch
     input  logic         trap, xc_v,
+    input  logic         sent_back,             // the instruction at trap_eip has begun, and begins again
     input  exc_t         xc,
     input  logic [31:0]  trap_eip,
     input  logic         ret_end,               // of an instruction, an element of a string, or the start of a handler
@@ -53,6 +54,7 @@ module k7_event
     logic        tf_q, bs, bt, t_new;           // TF when the instruction began; for DR6; bt is for the next end of an instruction
     logic        ready;                         // nothing was in flight one clock ago
     logic        smm_q, nmi_was, rehalt, rsm;   // nmi_was: nmi_off outside of SMM; RSM returns to Halt; RSM is not complete yet
+    logic        again_q;                       // it has not ended since then
     logic [5:0]  held;                          // what an SMI# came in front of: BT, BS, B3 to B0
 
     logic stop_, soon, data, code;
@@ -66,6 +68,7 @@ module k7_event
         stop_ = stopped && p.stpclk;            // what comes in Stop Grant is remembered
         if (stop_)                                                    want = 1'b0;
         else if (mc && !shutdown)                                     ev = mc_dead ? X_SHUT : X_MC;
+        else if (again_q)                                             want = 1'b0;         // events that come often must not stop it for ever
         else if (smi && !smm)                                         ev = X_SMI;
         else if (init && !smm)                                        ev = X_INIT;
         else if (rehalt)                                              ev = X_HALT;         // ASSUMPTION A101
@@ -124,6 +127,8 @@ module k7_event
                 default: ;
             endcase
         end
+        if (ret_end || xc_v || go) again_q <= 1'b0;
+        if (sent_back) again_q <= 1'b1;
         if (tbit) t_new <= 1'b1;
         smm_q <= smm;
         if (smm_q && !smm) begin nmi_off <= nmi_was; a20 <= p.a20m; rsm <= 1'b1; end
@@ -131,7 +136,7 @@ module k7_event
         if (drop) held <= '0;
         if (go) begin inside_ <= 1'b0; now <= go_eip; end
         if (!rst_n) begin
-            {p0, p, q} <= '0; {nmi, smi, init, nmi_off, inside_, d_sti, sh_ss, sh_sti, rf_on, a20, was_halted, step_q, tf_q, bs, bt, t_new, ready, smm_q, nmi_was, rehalt, rsm, held} <= '0; now <= '0;
+            {p0, p, q} <= '0; {nmi, smi, init, nmi_off, inside_, d_sti, sh_ss, sh_sti, rf_on, a20, was_halted, step_q, tf_q, bs, bt, t_new, ready, smm_q, nmi_was, rehalt, rsm, again_q, held} <= '0; now <= '0;
         end
     end
 `ifdef FORMAL
@@ -152,6 +157,9 @@ module k7_event
     logic f_halt;
     initial f_halt = 1'b0;
     always_ff @(posedge clk) f_halt <= rst_n && (again || (f_halt && !ev_v));
+    logic f_back;                               // an instruction that was sent back ends first
+    initial f_back = 1'b0;
+    always_ff @(posedge clk) f_back <= rst_n && (sent_back || (f_back && !ret_end && !xc_v && !go));
     always_comb begin
         assume (rst_n == f_on);
         assume (!(again && ev_v));                      // RSM is an instruction in flight
@@ -172,6 +180,8 @@ module k7_event
             if (f_irq && !nmi_off) assert (f_ret || f_smm || (f_take && f_ev == X_INIT));
         end
         assert (!f_on || rehalt == f_halt);
+        assert (!f_on || again_q == f_back);
+        if (ev_v && f_back) assert (ev inside {X_MC, X_SHUT});
         if (ev_v && ev == X_HALT) assert (f_halt || stopped);
     end
     (* keep *) logic cov;
