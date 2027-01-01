@@ -63,9 +63,6 @@ module p6_sys
     output logic          halted_if0,            // HLT with interrupts off: NMI or #MC can wake it
     // The oldest micro-op
     input  logic          fault,
-`ifdef PENTIUM_II
-    input  logic [21:0]   mmx_arg,
-`endif
     input  logic [7:0]    port_imm,
     input  logic [9:0]    code,                  // vector, V_SOFT | vector, V_SYS | {field, SY_*}
     input  logic [3:0]    f_err,                 // page fault: {RSVD, U, W, P}
@@ -149,9 +146,6 @@ module p6_sys
     output logic [31:0]   ev_err, ev_eip
 );
     typedef enum logic [6:0] {
-`ifdef PENTIUM_II
-        MM_R, MM_RM, MM_ACCESS, MM_CHECK, MM_COMMIT,
-`endif
         IDLE, DRAIN, START, MT, MA, RECHECK, TR_COMMIT,
         GATE, GATEC, CSC, TSSR, TSSC, SSC, ACC1, ACC2, ARG, PUSH, COMMIT,
         POPC, RCS, ROUT, RSS, RACC1, RACC2, RET,
@@ -563,45 +557,7 @@ module p6_sys
         .op(rcode[4:0]), .control(fcw), .status(sword), .empty(fps.empty), .rd(frd),
         .slot(math_slot), .write_slot(math_we), .done(math_done), .wr(math_value),
         .new_status(math_status), .new_empty(math_empty));
-`ifdef PENTIUM_II
-    logic [21:0] mm_arg;
-    wire [2:0] mm_r = mm_arg[12:10];
-    wire [2:0] mm_rm = mm_arg[9:7];
-    logic [63:0] mm_left, mm_right;
-    logic [7:0][63:0] mm_inputs;
-    always_comb begin
-        mm_inputs = '0;
-        mm_inputs[mm_r] = mm_left;
-        mm_inputs[mm_rm] = mm_right;
-    end
-    always_ff @(posedge clk) begin
-        if (st == MM_R) mm_left <= frd[63:0];
-        if (st == MM_RM) mm_right <= frd[63:0];
-    end
-    logic [2:0] mm_dst;
-    logic [3:0] mm_size;
-    logic [4:0] mm_fault;
-    logic [79:0] mm_data;
-    logic [7:0] mm_empty;
-    logic [15:0] mm_status;
-    logic mm_store, mm_fp, mm_gpr;
-    wire mm_unaligned = |(fea[2:0] & (mm_size[2:0] - 3'd1));
-    wire mm_cross = {1'b0, fea[11:0]} + 13'(mm_size) > 13'd4096;
-    /* verilator lint_off PINCONNECTEMPTY */
-    p2_mmx_exec mmx (
-        .opcode(mm_arg[21:14]), .modrm({mm_arg[13] ? 2'b00 : 2'b11, mm_r, mm_rm}),
-        .imm({1'b0,mm_arg[6:0]}), .mm(mm_inputs), .gpr(integer_regs[mm_rm]),
-        .load_data(mrd), .em(cr0[2]), .ts(cr0[3]), .pending_mf(pending && cr0[5]),
-        .retire(st == MM_COMMIT), .status(sword), .empty(fps.empty),
-        .recognized(), .fault(mm_fault), .mem_bytes(mm_size), .mem_store(mm_store),
-        .fp_we(mm_fp), .gpr_we(mm_gpr), .store_we(), .dst(mm_dst),
-        .write_data(mm_data), .next_status(mm_status), .next_empty(mm_empty));
-    /* verilator lint_on PINCONNECTEMPTY */
-`endif
     assign fsel = fps.map[
-`ifdef PENTIUM_II
-        st == MM_R ? mm_r : st == MM_RM ? mm_rm : st == MM_COMMIT ? mm_dst :
-`endif
         st == MATH ? math_slot : st == FTAG ? fi : (fload ? nsw[13:11] : fps.top) + fi];
     /* verilator lint_off UNUSEDSIGNAL */
     function automatic logic [1:0] tag_of(input logic [79:0] x);
@@ -635,34 +591,15 @@ module p6_sys
         end
         if ((!rst_n && !warm) || fsw_init) begin fip <= 0; fdp <= 0; fop <= 0; fcs <= 0; fds <= 0; end
     end
-    assign fpwe =
-`ifdef PENTIUM_II
-        mm_fp ||
-`endif
-        math_we || (st == FREGH && fload);
-    assign fpd =
-`ifdef PENTIUM_II
-        mm_fp ? mm_data :
-`endif
-        math_we ? math_value : {mrd[15:0], flo};
-    assign fsw_we =
-`ifdef PENTIUM_II
-        st == MM_COMMIT ||
-`endif
-        math_done || (st == FEND && fload);
-    assign restore_status =
-`ifdef PENTIUM_II
-        st == MM_COMMIT ? mm_status :
-`endif
-        math_done ? math_status : nsw;
+    assign fpwe = math_we || (st == FREGH && fload);
+    assign fpd = math_we ? math_value : {mrd[15:0], flo};
+    assign fsw_we = math_done || (st == FEND && fload);
+    assign restore_status = math_done ? math_status : nsw;
     assign fsw_d = {restore_status[5:0], restore_status[6], restore_status[9],
                     restore_status[14], restore_status[10], restore_status[8]};
     assign fps_we = fsw_we;
     assign fps_top = restore_status[13:11];
     always_comb for (int i = 0; i < 8; i++) fps_empty[i] =
-`ifdef PENTIUM_II
-        st == MM_COMMIT ? mm_empty[i] :
-`endif
         math_done ? math_empty[i] : ftw[2*i +: 2] == 2'b11;
 
     // Where things are written
@@ -736,9 +673,6 @@ module p6_sys
 `ifdef PENTIUM_II
         if (st == START && !hw && rcode == V_SEP && !sep_fault) begin
             reg_we = 1; reg_d = sep_exit ? ecx : sep_esp;
-        end
-        if (mm_gpr) begin
-            reg_we = 1; reg_r = {2'b0, mm_dst}; reg_d = mm_data[31:0];
         end
 `endif
         if (st == CPU_WRITE) begin
@@ -831,7 +765,6 @@ module p6_sys
                 rcode <= code; reip <= eip; rnext <= next; rdst <= dst; wide <= osz == 2; rseg <= oseg; ra16 <= a16; dlv <= 0; swi <= 0; st <= DRAIN;
 `ifdef PENTIUM_II
                 if (code == V_SEP) sep_exit <= port_imm[0];
-                if (code == V_MMX) mm_arg <= mmx_arg;
 `endif
                 io_rep <= port_imm[0]; int_imm <= port_imm[0];
                 if (code[9:4] == V_STRIO[9:4] && code[3]) begin
@@ -879,7 +812,6 @@ module p6_sys
                             if (!sep_exit) begin ifl <= 0; eflh[3] <= 0; end
                         end
                     end
-                    else if (rcode == V_MMX) begin ev <= 0; st <= MM_R; end
 `endif
                     else if (io_string && io_rep && io_count == 0) ;
                     else if (io_string || (rcode[9:4] == V_IO[9:4] && |rcode[1:0])) begin
@@ -1042,29 +974,6 @@ module p6_sys
                 if (io_count != 1) go_la <= base[1] + reip;
                 ev <= 1; st <= DONE;
             end
-`ifdef PENTIUM_II
-            MM_R: st <= MM_RM;
-            MM_RM: st <= MM_ACCESS;
-            MM_ACCESS: begin
-                if (mm_fault != 0) `RAISE({3'b0,mm_fault}, 32'd0)
-                else if (mm_size == 0) st <= MM_COMMIT;
-                else if (seg_fault(table_offset, slim[rseg], sattr[rseg], mm_store, 8'(mm_size)))
-                    `RAISE(rseg == 2 ? 8'd12 : 8'd13, 32'd0)
-                else if ((cr0[31] && mm_cross) || (check_alignment && mm_unaligned)) begin
-                    // ASSUMPTION: translations remain stable through the transfer.
-                    // Probe both pages before modifying either one. Resolve
-                    // translation faults before the alignment check.
-                    task_probe <= 1;
-                    `ACCESS(fea, mm_size, mm_store, 64'd0, cpl != 3, MM_CHECK)
-                end else `ACCESS(fea, mm_size, mm_store, mm_data[63:0], cpl != 3, MM_COMMIT)
-            end
-            MM_CHECK: begin
-                task_probe <= 0;
-                if (check_alignment && mm_unaligned) `RAISE(8'd17, 32'd0)
-                else `ACCESS(fea, mm_size, mm_store, mm_data[63:0], cpl != 3, MM_COMMIT)
-            end
-            MM_COMMIT: begin ev <= 1; st <= DONE; end
-`endif
             MATH: if (math_done) begin ev <= 1; st <= DONE; end
             BOUNDS: if (wide ? ($signed(bound_index) < $signed(mrd[31:0]) ||
                                  $signed(bound_index) > $signed(mrd[63:32])) :

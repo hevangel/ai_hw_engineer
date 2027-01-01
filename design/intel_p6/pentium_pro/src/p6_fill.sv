@@ -129,9 +129,6 @@ module p6_fill
                 if (flt[9:8] == 3 && sys.efl[17] && x.op == 8'hcd) u.imm[10] = 1;
 `ifdef PENTIUM_II
                 if (flt == V_SEP) u.imm[10] = x.op[0];
-                // All counts >= 64 overshift, so seven count bits suffice.
-                if (flt == V_MMX) u.imm[31:10] = {x.op, x.mem, x.rg, x.rm,
-                                                   |x.imm[7:6], x.imm[5:0]};
 `endif
                 if (flt == V_BOUND) u.imm[16:10] = {x.rg, x.os, x.seg};
                 if (flt == V_LAR || flt == V_LSL) u.imm[13:10] = {x.os, x.rg};

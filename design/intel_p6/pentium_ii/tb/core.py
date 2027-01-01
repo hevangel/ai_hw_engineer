@@ -19,6 +19,8 @@ def run(name, source, seed=423, require_pair=False):
     assert len(code) < 0x4000
     image[0x3000:0x3000+len(code)] = code
     image[0x8000:0xa000] = rng.randbytes(0x2000)
+    if name == "memory-alias":
+        struct.pack_into("<I", image, 0x9000, 0xb000)
     struct.pack_into("<II", image, 0xffe0, 0x3000, 32)
     path = out / (name + ".bin")
     path.write_bytes(image)
@@ -100,3 +102,12 @@ for seed in (11, 29, 71):
 run("load-redirect", """mov eax,0x3456789a; movd mm0,eax; movd mm1,eax
 mov ecx,[0x9000]; test ecx,ecx; jnz skip; pxor mm0,mm0; paddd mm1,mm0; emms
 skip: movd eax,mm0; movd edx,mm1; emms; fld1; fstp qword ptr [0xb000]""")
+
+# The older store address waits on a cold pointer. A younger load
+# of the same bytes must forward, wait, or replay before consumption.
+run("memory-alias", """movq mm1,[0x8040]; movq mm0,[0xb000]
+mov eax,[0x9000]; movq [eax],mm1; movq mm2,[0xb000]
+paddb mm2,[0xb000]; movq [0xb040],mm2; emms""")
+run("memory-redirect", """movq mm0,[0x8000]; mov ecx,[0x9000]
+test ecx,ecx; jnz keep; movq [0xb000],mm0; pxor mm0,[0x8080]
+keep: movq [0xb020],mm0; emms""")

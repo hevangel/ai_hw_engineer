@@ -72,20 +72,18 @@ delivery, priority against other faults and legacy FERR# handling.
 
 ## Integrated execution build
 
-Define PENTIUM_II for the shared P6 sources and include the member ALU
-and execution unit. The system sequencer still serializes memory forms.
-It reads both physical operands through the
-existing x87 map after draining older operations. Effective addresses
-use the segment and address-size fields from the decoded instruction.
-Memory transfers complete before the register and environment update.
+Define PENTIUM_II for the shared P6 sources and include the member
+packed ALU. The front end uses the physical x87 map. Memory operations
+use the same segment and address-size logic as ordinary loads and stores.
 The reorder buffer handles pending x87 errors as for waiting x87
 instructions. LOCK, REP and operand-size overrides on these forms
 are rejected in this build. This is a conservative prefix assumption.
 The default build keeps the Pentium Pro decoder and identity.
 
-A paged access spanning two pages probes translation of every piece
-before data transfer. The alignment path also probes before reporting
-#AC. This uses the existing system sequencer's translation-only mode.
+A store spanning pages requires both translations before commit.
+For a split device read, check the upper page before consuming the
+first device bytes. Cacheable reads can execute speculatively. The
+memory-order buffer checks both translations before reporting #AC.
 Page-table mappings are assumed stable between probe and transfer.
 The check prevents a partial write on a static missing second page.
 It gives no atomicity guarantee against concurrent remapping or I/O
@@ -139,9 +137,21 @@ the speculative TOP and tag view in decode order, including across
 decoder slots. Commit TOP zero and full tags at retirement, or empty
 tags for EMMS. Preserve flags and check pending x87 exceptions before
 retirement. A redirect restores the surviving instruction's stack view.
-Memory forms retain the serial system path and its translation probes.
 
 ASSUMPTION: model one micro-op per register form. Bind packed multiply
 to port 0, shifts to port 1 and other forms to either port. Use the
 ordinary ALU result latency for this functional issue model, including
 multiply. Exact latencies and port restrictions need hardware evidence.
+
+## Queued MMX memory operations
+
+ASSUMPTION: use three micro-ops per memory form. The first checks
+pending x87 errors at retirement before a side-effecting access can
+reach the head. Independent address generation may proceed earlier.
+Loads write the renamed x87 temporary FT0. The final MMX micro-op
+reads FT0 and, for arithmetic, the old destination. Stores use the
+normal store-address and store-data pair with the mapped MM source.
+Only the final micro-op commits TOP zero and nonempty tags. The
+memory-order buffer owns replay, forwarding and page-split handling.
+MOVD and low unpacks read four bytes. MOVD stores four bytes. Other
+MMX memory forms use eight. Segment, #PF and #AC checks use that width.

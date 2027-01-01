@@ -33,9 +33,9 @@ module p6_decode
     logic [4:0]  fx; fpa_t fa; logic [31:0] fc;
     p6_xlat u_xlat (.x, .sys, .l(first), .flt, .br, .direct, .bt, .fx, .fa, .fc);
 `ifdef PENTIUM_II
-    // The system path still handles all memory forms. A register
-    // operation names the physical slot after FXCH, regardless of TOP.
-    wire mm_reg = flt == V_MMX && !x.mem;
+    // Name the physical slot after FXCH, regardless of TOP.
+    wire mm = flt == V_MMX;
+    wire mm_dword = x.op inside {8'h60,8'h61,8'h62,8'h6e,8'h7e};
     wire mm_shift = x.op inside {[8'h71:8'h73]};
     wire mm_reverse = x.op inside {8'h7e, 8'h7f};
     wire mm_move = mm_reverse || x.op inside {8'h6e, 8'h6f};
@@ -44,7 +44,7 @@ module p6_decode
     wire [4:0] mm_rm = {2'b10, fps.map[x.rm]};
     always_comb begin
         fps_n = N == 1 ? fps : fp_step(fps, fa, x.rm);
-        if (mm_reg) begin fps_n.top = 0; fps_n.empty = {8{x.op == 8'h77}}; end
+        if (mm) begin fps_n.top = 0; fps_n.empty = {8{x.op == 8'h77}}; end
     end
 `else
     assign fps_n = N == 1 ? fps : fp_step(fps, fa, x.rm);
@@ -111,7 +111,12 @@ module p6_decode
         always_comb begin
             u[i] = f[i];
 `ifdef PENTIUM_II
-            if (i == 0 && mm_reg) begin
+            if (i == 1 && mm && x.mem) u[i].op[1:0] = mm_dword ? 2'd2 : 2'd3;
+            if (i == 2 && l == L_MMX_ST) begin
+                u[i].b = '{1'b1, mm_r, 2'd2, 1'b0};
+                u[i].fps = fps_n;
+            end
+            if ((i == 0 && mm && !x.mem) || (i == 2 && l == L_MMX_LD)) begin
                 u[i] = '0;
                 u[i].op = X_MMX;
                 u[i].fps = fps_n;
@@ -127,7 +132,8 @@ module p6_decode
                     u[i].d = '{1'b1, mm_shift || mm_reverse ? mm_rm : mm_r, 2'd2, 1'b0};
                     u[i].a = '{!mm_move, mm_shift ? mm_rm : mm_r, 2'd2, 1'b0};
                     u[i].b = '{!mm_shift, mm_reverse ? mm_r : mm_rm, 2'd2, 1'b0};
-                    if (x.op == 8'h6e) u[i].b.r = {2'b0, x.rm};
+                    if (x.mem) u[i].b.r = 5'd24; // FT0, renamed by the load
+                    else if (x.op == 8'h6e) u[i].b.r = {2'b0, x.rm};
                     if (x.op == 8'h7e) u[i].d.r = {2'b0, x.rm};
                 end
             end

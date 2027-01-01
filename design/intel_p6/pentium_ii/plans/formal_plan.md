@@ -41,3 +41,10 @@ immediate shifts use the count byte without a second register read.
 Require a single waiting micro-op, no flag writes, an unchanged map and
 the expected TOP and tag update. This checks decode metadata. The
 dynamic issue and rollback tests exercise the downstream pipeline.
+
+The four-output decoder also runs with memory operands. Check
+recognized accesses against the standalone unit for width and
+direction. Require the waiting operation first, an address with the
+selected segment and address size, a renamed FT0 dependency for loads
+or a mapped MM source for stores, and tag publication on the last
+operation only. This proof begins after instruction predecode.

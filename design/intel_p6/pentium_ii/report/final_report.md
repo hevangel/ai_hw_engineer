@@ -183,7 +183,7 @@ the expected HLT after WBINVD. Counts matched the preceding revision
 at 6,190,883 clocks, 12,614 line reads, 6,609 writebacks and 8,805
 stalled writeback ticks. This compatibility workload does not use SEP.
 
-## Renamed MMX register execution
+## Renamed MMX register execution at `85509063`
 
 Register instructions now use the existing alias table and 80-bit
 result buses. Each decoder passes the updated x87 TOP, map and tags
@@ -229,3 +229,50 @@ The package boot of FreeDOS reached the prompt after VER and stopped
 after WBINVD at EIP 2CDh. It took 6,190,883 clocks, 12,614 line reads
 and 6,609 writebacks with 8,805 stalled writeback ticks. These are
 component runs. The full historical core suite was not repeated.
+
+## Queued MMX memory execution
+
+The SL264 decoder now expands memory instructions into three micro-ops.
+A guard checks pending x87 errors before a device access can reach the
+head of the queue. Loads write a renamed FT0 for the packed operation.
+Stores use separate address and data operations with the mapped MM
+source. Only the last micro-op publishes the new x87 tag state.
+MOVD and the three low unpacks access four bytes. Other MMX memory
+forms access eight. This removes the serial MMX path from p6_sys.
+
+All 21 Unicorn comparisons and 14 self-checking images passed. A late
+store address aliases a younger load in one test. Another redirects
+around a wrong-path store and memory PXOR. These check architectural
+results. They do not distinguish forwarding from replay or stalling.
+
+| Core workload | Clocks at `85509063` | Queued clocks |
+| --- | ---: | ---: |
+| Two independent chains, 146 instructions | 517 | 327 |
+| Packed seeds 423 through 430, 265 instructions each, total | 52,284 | 9,409 |
+| Shift image, 241 instructions | 5,072 | 1,191 |
+
+Both versions issued two MMX operations on 59 clocks in the two-chain
+test. Miss counts changed from 19 to 18 in that test. These measurements
+describe the core simulator and do not predict original cartridge timing.
+
+All 341 SL264 protection images passed. Twelve new cases cover split
+uncacheable transfers, peer invalidation, missing and read-only upper
+pages, repeated page faults followed by repair and restart, four-byte
+reads at a page boundary and pending #MF before device loads and stores.
+The repeated-fault handler checked the old MM1 on both faults.
+
+The reset ROM now stores, adds from memory and reloads a split MOVQ.
+All 57 package checks passed. Normal and stressed runs reached F020Dh
+in 8,892 and 8,934 clocks. Both member configurations passed core lint.
+All three decoder proofs passed, including memory operand routing and
+width for ModR/M mod=10 with arbitrary slot maps. These are combinational
+checks. Yosys structural checks passed for the ALU, front end, system
+sequencer, memory-order buffer and instruction cache with the math
+assist black-boxed.
+
+FreeDOS returned to the second FreeCOM prompt after VER. WBINVD
+completed at EIP 2CDh after 6,190,883 clocks with 12,614 line reads,
+6,609 writebacks and 8,805 stall ticks, matching the previous run.
+These were component runs. The complete historical suite was not
+repeated. Concurrent remapping, memory-type changes and interrupts
+during split replay still need directed tests.

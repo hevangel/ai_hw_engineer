@@ -270,7 +270,10 @@ module p6_xlat
                     (x.op inside {[8'h71:8'h73]} && (m || !(x.rg inside {2,4,6}) ||
                      (x.op == 8'h73 && x.rg == 4)))) flt = 6;
                 else if (sys.ts) flt = 7;
-                else begin l = m ? L_SYSAS : L_SYS; flt = V_MMX; end
+                else begin
+                    l = !m ? L_SYS : x.op inside {8'h7e, 8'h7f} ? L_MMX_ST : L_MMX_LD;
+                    flt = V_MMX;
+                end
             end
 `endif
             8'ha2: begin l = L_SYS; flt = V_CPUID; end

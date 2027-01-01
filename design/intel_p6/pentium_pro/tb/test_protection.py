@@ -1038,6 +1038,51 @@ image("mt_split_fault", split + "ud2", 14,
 image("mt_split_ok", split + "cmp eax,0x98765432; jne bad; hlt; bad: ud2", 14, "ud2",
       transfers=["direct 0 R 6fe0 c0000000", "direct 0 R 7000 00000003"])
 
+if "--sl264" in sys.argv:
+    # Both halves are UC. Each may be transferred only once, even if
+    # the first line changes while the second grant is withheld.
+    mm_pages = split.split("mov eax,[0x6ffe]")[0]
+    mm_trace = ["direct 0 R 6fe0 f0000000", "direct 0 R 7000 0000000f"]
+    mm_data = {0x6ffc: struct.pack("<II", 0x12345678, 0x98765432)}
+    mm_check = ("movd eax,mm1; cmp eax,0x12345678; jne bad; psrlq mm1,32; "
+                "movd eax,mm1; cmp eax,0x98765432; jne bad; emms; hlt; bad: ud2")
+    image("mt_split_mmx_peer", mm_pages + "movq mm1,[0x6ffc]; " + mm_check, 14, "ud2",
+          transfers=mm_trace, patches=mm_data, snoop_read=0x6fe0, peer_byte=(0x6ffc, 0xac))
+    image("mt_split_mmx_store", mm_pages + "movq mm1,[0x6008]; movq [0x6ffc],mm1; "
+          "movq mm1,[0x6ffc]; " + mm_check, 14, "ud2",
+          transfers=["direct 0 R 6000 0000ff00", "direct 0 W 6fe0 f0000000",
+                     "direct 0 W 7000 0000000f", *mm_trace],
+          patches={0x6008: mm_data[0x6ffc]})
+    # Return once without repairing the missing page. The second
+    # handler installs a UC mapping. Only the successful attempt may
+    # consume device bytes, and the original MM value must survive.
+    image("mt_split_mmx_retry_fault", mm_pages +
+          "xor ebx,ebx; mov eax,0x13579bdf; movd mm1,eax; jmp 0x4080", 14,
+          "cmp dword ptr [esp],0; jne bad; cmp dword ptr [esp+4],0x4080; jne bad; "
+          "movd eax,mm1; cmp eax,0x13579bdf; jne bad; inc ebx; cmp ebx,1; je retry; "
+          "cmp ebx,2; jne bad; mov dword ptr [0xb01c],0x7013; invlpg [0x7000]; "
+          "retry: add esp,4; iretd; bad: ud2", transfers=mm_trace,
+          patches={**mm_data, 0x4080: "movq mm1,[0x6ffc]; cmp ebx,2; jne bad; " + mm_check})
+    image("mt_split_mmx_store_ro", mm_pages +
+          "mov eax,cr0; or eax,0x10000; mov cr0,eax; movq [0x6ffc],mm1", 14,
+          "cmp dword ptr [esp],3; jne bad; mov eax,cr2; cmp eax,0x7000; jne bad; "
+          "hlt; bad: ud2", transfers=[])
+    for op, error in (("movq mm1,[0x6ffc]", 0), ("movq [0x6ffc],mm1", 2)):
+        image(f"mt_split_mmx_{error}_fault", mm_pages + op, 14,
+              f"cmp dword ptr [esp],{error}; jne bad; mov eax,cr2; cmp eax,0x7000; jne bad; "
+              "hlt; bad: ud2", transfers=[])
+    for op in ("punpcklbw", "punpcklwd", "punpckldq", "movd"):
+        image(f"mt_split_mmx_{op}_fault", mm_pages + f"{op} mm1,[0x6ffc]; emms; hlt",
+              14, "ud2", transfers=mm_trace[:1])
+    # No UC read or write is allowed when the waiting operation takes #MF.
+    for direction, op in (("load", "movq mm1,[0x6000]"), ("store", "movq [0x6000],mm1")):
+        image("mt_mmx_pending_" + direction, page_type(6, 0) +
+              "mov eax,0x31; mov cr0,eax; mov word ptr [0x5800],0x37b; fldcw [0x5800]; "
+              "fld1; fldz; .byte 0xde,0xf9; jmp 0x4080", 16,
+              "cmp dword ptr [esp],0x4080; jne bad; hlt; bad: ud2",
+              patches={0x4080: op + "; ud2"}, transfers=[])
+
+
 # Block the second direct grant while another bus agent invalidates
 # the first line. Device bytes are consumed once. Cacheable bytes must
 # be fetched again. The upper page is UC in all four cases.

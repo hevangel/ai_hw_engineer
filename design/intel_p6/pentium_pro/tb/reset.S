@@ -157,8 +157,13 @@ protected:
     jne stop
     mov eax, 0x12345678
     movd mm1, eax
-    paddb mm1, mm1
-    movd eax, mm1
+    # Forward a queued store to a memory-source add, then reload
+    # the packed result across a 32-byte cache-line boundary.
+    movq qword ptr [0x6800], mm1
+    paddb mm1, qword ptr [0x6800]
+    movq qword ptr [0x683d], mm1
+    movq mm2, qword ptr [0x683d]
+    movd eax, mm2
     emms
     cmp eax, 0x2468acf0
     jne stop

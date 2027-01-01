@@ -24,13 +24,13 @@ context. The target does not need FXSAVE support to run this experiment.
 
 ## Shared core
 
-Run `scripts/run_core.sh`. The first 14 images run in Unicorn lockstep,
+Run `scripts/run_core.sh`. The first 21 images run in Unicorn lockstep,
 with a required final HLT address and a complete memory comparison after
 cache snoops. Seeds 423–430 vary physical destinations and operand
 alignment for all 44 register and memory operations. Each result is
 stored separately so a later instruction cannot hide an earlier error.
 
-The 12 protected-mode images install only the expected interrupt gate
+The 14 protected-mode images install only the expected interrupt gate
 and require a single success HLT at 5100h. Check saved EIP and, for
 page faults, CR2, the error code and the first page's sentinel. The
 low-unpack case must read exactly four bytes before a following MOVQ
@@ -111,3 +111,19 @@ and every final memory byte against Unicorn. Force a branch to wait
 for a cold load while a younger write and EMMS are on the wrong path.
 Check the live tag and destination after recovery. A separate #MF case
 requires an older pending error to suppress MOVD to EBX.
+
+### MMX load and store queues
+
+The reset ROM stores MOVQ, reads the same bytes with PADDB, then
+stores and reloads across a line. In core lockstep, delay a store
+address with a cold pointer read and check the younger alias. Resolve
+a branch after a cold load and check that a wrong-path store and
+memory-source PXOR leave memory and the MM destination unchanged.
+
+Run `python tb/test_protection.py work/p2/lockstep --sl264` from
+the Pro directory. Check the UC byte enables and transfer count
+for split reads and writes, invalidation between halves, MOVD and
+all three low unpacks. Require no device transfer on a missing or
+write-protected upper page, or a pending #MF. Return from #PF twice
+before a successful read and require the original destination in
+both handlers and exactly one transfer per half after recovery.

@@ -174,6 +174,13 @@ module p6_urom
             default: begin t = W(A(P_NONE, X_ADD, O_, NO0, NO0, NO0)); t[0].n = N_FLT; end   // L_FAULT
         endcase
         if (N > 1 && l >= L_ALU_M1) case (l)
+`ifdef PENTIUM_II
+            // ASSUMPTION: a waiting no-op precedes the memory address.
+            // Device reads require the head, so #MF can cancel them.
+            // The decoder supplies the width and mapped MM registers.
+            L_MMX_LD: begin c = 2; t = W(MOV(NO2, NO0), EA(P_LD, '{FT0, Z3}, Z3), MOV(NO2, NO0)); end
+            L_MMX_ST: begin c = 2; t = W(MOV(NO2, NO0), EA(P_STA, NO0, Z3), SD(NO0)); end
+`endif
             L_ALU_M1: begin c = 1; t = W(LDW, A(P_01, X_ADD, O_ALU, RGW, RGW, T0W, 3)); end
             L_ALU_M: begin c = 3; t = W(LDW, STW, A(P_01, X_ADD, O_ALU, T0W, T0W, GIW, 3), SD(T0W)); end
             L_CMP_M: begin c = 1; t = W(LDW, A(P_01, X_CMP, O_, NOW, T0W, GIW, 3)); end

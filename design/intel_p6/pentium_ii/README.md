@@ -8,10 +8,12 @@ The datasheet date identifies the document revision. We leave the exact
 launch day unspecified.
 
 [Member #423](https://github.com/hevangel/ai_hw_engineer/issues/423)
-targets SL264, stepping C0. The [MMX unit](src/p2_mmx_exec.sv)
+targets SL264, stepping C0. The [packed ALU](src/p2_mmx_alu.sv)
 now executes programs through the shared P6 fetch, decode and retirement
 path. Register forms use the x87 map, register alias table, reservation
-station and both ALU ports. Memory forms use the system sequencer.
+station and both ALU ports. Memory forms use the P6 load and store
+queues. The [standalone decoder](src/p2_mmx_exec.sv) provides the
+reference for checking access width and register selection.
 The default Pentium Pro build excludes this path. The SL264 build
 reports signature 0633h and MMX, with 16 KiB instruction and data caches
 and 512 KiB unified L2. The package advances L2 every other core clock.

@@ -79,5 +79,8 @@ package p6_ucode_pkg;
         L_FSTR, L_FUN, L_FNOP, L_FSTCW,
         // ... FCOMI, FCMOV, FTST, integer operands, 80-bit operands, the status word to memory
         L_FCOMI, L_FCMOV, L_FTST, L_FXAM, L_FIAM16, L_FIAM16R, L_FIAM32, L_FIAM32R, L_FICM16, L_FICM32, L_FLD80, L_FST80, L_FST80B, L_FBLD, L_FBST, L_SYSAS, L_ARPL_M
+`ifdef PENTIUM_II
+        , L_MMX_LD, L_MMX_ST
+`endif
     } line_t;
 endpackage

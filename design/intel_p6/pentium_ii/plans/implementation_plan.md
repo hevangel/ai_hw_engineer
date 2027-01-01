@@ -6,8 +6,9 @@
    and physical x87 write intents are verified at the unit boundary.
 3. Register MMX now uses the shared rename, issue, bypass and
    retirement paths. Compare against the serial baseline in the report.
-   Next move memory forms onto the load and store queues. Retain the
-   split-access probes, precise fault ordering and rollback of x87 state.
+   Memory forms use the load and store queues with a waiting micro-op
+   ahead of the address. Next verify concurrent remapping, memory-type
+   changes and interrupts during replay of a split operation.
    Check multiply latency and pairing restrictions against C0 evidence.
 4. The SL264 build now selects the C0 signature, MMX feature bit,
    16 KiB L1 caches and 512 KiB L2. The package models half-rate L2 and
