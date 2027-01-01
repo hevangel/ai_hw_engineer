@@ -387,6 +387,13 @@ class Oracle:
 
     def defined(self, i, name, before, after):
         """Flags that the architecture leaves undefined: as the specification has them (A26, A73)."""
+        if name == "bswap" and i.operands[0].size == 2:             # A119
+            n = ("ax", "cx", "dx", "bx", "sp", "bp", "si", "di").index(i.op_str)
+            x = before[1][n]
+            regs = list(after[1])
+            regs[n] = x & 0xFFFF0000 | x >> 24 | (x >> 16 & 255) << 8
+            self.uc.reg_write(REGS[n], regs[n])
+            return after[0], type(after[1])(regs), after[2], after[3]
         if name in ("bsf", "bsr"):
             keep = ALL & ~ZF
         elif name in ("bt", "bts", "btr", "btc"):

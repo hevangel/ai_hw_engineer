@@ -530,7 +530,7 @@ In the directed cases QEMU differs in four places, where the manuals decide or a
 ## Step 7c: interrupts, debugging, SMM, CPUID, MSRs, machine check and LOCK
 
 New modules: `k7_event` (which event comes next, and when it may), `k7_debug` (breakpoints), `k7_smm`, `k7_msr` (time-stamp counter, machine check, other MSRs) and `k7_perf` (four counters). LOCK holds the lines of an operand in the
-D-cache until its store is done (specification 9.11). The microcode has 1,060 words now. Assumptions A100 to A118.
+D-cache until its store is done (specification 9.11). The microcode has 1,060 words now. Assumptions A100 to A119.
 
 ## Simulation of step 7c
 

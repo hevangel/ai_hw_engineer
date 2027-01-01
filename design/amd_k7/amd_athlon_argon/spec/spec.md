@@ -1064,6 +1064,7 @@ Each gets an `ASSUMPTION:` comment where it is built.
 | A116 | LOCK with memory that is not WB | Load and store in order, past the caches, but another processor can come between them | EV6 has no locked commands. Semaphores belong into WB memory |
 | A117 | LOCK CMPXCHG8B with an operand in two lines | The first four bytes are not locked while the line of the second comes | Ours. Operands of the other instructions may cross a line |
 | A118 | mod other than 11 in MOV with control and debug registers | Ignored: a register operand without SIB byte and displacement | The PRM of 1999 says that mod is always 11; later manuals of Intel say that it is ignored, and the reference (Unicorn) does so |
+| A119 | BSWAP with a 16-bit operand | The register's lower half gets its upper half with the bytes exchanged, as the 32-bit operation has it there | PRM: undefined |
 
 A11 and A26 are the only ones that can change a computed result.
 
