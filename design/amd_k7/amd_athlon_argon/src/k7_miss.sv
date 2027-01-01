@@ -154,7 +154,6 @@ module k7_miss
     logic        n_gone;                        // the caches lose the line, so probes will not be asked for here
     assign n_gone  = (nf == F_PROBE && n_inv) || nf == F_FLUSH || (nf == F_CODE && im_nc[ni[0]]);
     assign sn_v    = ns == N_SNOOP;
-    assign steady  = ns == N_IDLE && !l_act;
     pline_t      nl;
     assign sn_line = nl;
     // ---- Victims ----
@@ -208,6 +207,7 @@ module k7_miss
     end
 
     logic       l_fly, l_fill, l_act;           // l_act: chosen, the grant may come
+    assign steady = ns == N_IDLE && !l_act;
     logic       l_out;                          // l_fill is set, too
     logic [10:0] out;                           // set and way that come next
     assign all_done = (!all_v || out[10]) && vc == '0;
@@ -396,4 +396,22 @@ module k7_miss
             pb_done <= 1'b0; last <= '0; rs <= R_IDLE; c_last <= '1;
         end
     end
+`ifdef FORMAL
+    logic f_on, past;
+    initial f_on = 1'b0;
+    initial past = 1'b0;
+    always_ff @(posedge clk) begin f_on <= 1'b1; past <= rst_n; end
+    // A locked instruction: no line comes or leaves while `keep` is there, from the clock on in which nothing was under way
+    logic f_still;
+    initial f_still = 1'b0;
+    always_ff @(posedge clk) f_still <= rst_n && keep && steady;
+    always_comb begin
+        assume (rst_n == f_on);
+        assume (!(keep && all_v));                      // WBINVD and INVD wait for everything before them
+        if (f_on) assert (!l_fly || l_act);
+        if (past && f_still) assert (steady);
+    end
+    (* keep *) logic cov;
+    assign cov = past && f_still && !keep && turn_v;
+`endif
 endmodule

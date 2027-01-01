@@ -134,4 +134,47 @@ module k7_event
             {p0, p, q} <= '0; {nmi, smi, init, nmi_off, inside_, d_sti, sh_ss, sh_sti, rf_on, a20, was_halted, step_q, tf_q, bs, bt, t_new, ready, smm_q, nmi_was, rehalt, rsm, held} <= '0; now <= '0;
         end
     end
+`ifdef FORMAL
+    logic f_on, past;
+    initial f_on = 1'b0;
+    initial past = 1'b0;
+    always_ff @(posedge clk) begin f_on <= 1'b1; past <= rst_n; end
+    // Requests are neither lost nor invented
+    logic f_nmi, f_smi, f_ret, f_irq, f_smm, f_take;
+    exc_t f_ev;
+    always_ff @(posedge clk) begin
+        f_nmi  <= nmi || (p.nmi && !q.nmi);
+        f_smi  <= smi || (p.smi && !q.smi);
+        f_ret  <= ret_end && ret_mark.iret;
+        f_irq  <= nmi_off; f_smm <= smm_q && !smm; f_take <= ev_v; f_ev <= ev;
+    end
+    // A return to Halt is asked for by RSM and is over with the next event, whatever that is
+    logic f_halt;
+    initial f_halt = 1'b0;
+    always_ff @(posedge clk) f_halt <= rst_n && (again || (f_halt && !ev_v));
+    always_comb begin
+        assume (rst_n == f_on);
+        assume (!(again && ev_v));                      // RSM is an instruction in flight
+        if (!f_on) begin end
+        else begin
+            if (ev_v) assert (want && ev != X_NONE && empty && quiet && !inside_ && !sh_ss);
+            if (ev_v && ev == X_INTR) assert (if_ && p.intr && !sh_sti && !shutdown);
+            if (ev_v && ev inside {X_SMI, X_INIT}) assert (!smm);
+            if (ev_v && ev == X_NMI) assert (!nmi_off && nmi);
+            if (ev_v && ev == X_STOP) assert (p.stpclk && !shutdown);
+            if (stopped && p.stpclk) assert (!ev_v);    // nothing happens in Stop Grant
+            if (want) assert (hold || inside_ || ((sh_ss || sh_sti) && empty));
+        end
+        if (past) begin
+            if (f_nmi) assert (nmi || (f_take && f_ev inside {X_NMI, X_INIT}));
+            if (f_smi) assert (smi || (f_take && f_ev == X_SMI));
+            if (f_take && f_ev inside {X_NMI, X_SMI}) assert (nmi_off || f_ret || f_smm);
+            if (f_irq && !nmi_off) assert (f_ret || f_smm || (f_take && f_ev == X_INIT));
+        end
+        assert (!f_on || rehalt == f_halt);
+        if (ev_v && ev == X_HALT) assert (f_halt || stopped);
+    end
+    (* keep *) logic cov;
+    assign cov = past && f_take && f_ev == X_SMI && was_halted && nmi;
+`endif
 endmodule

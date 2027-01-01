@@ -2,7 +2,7 @@
 
 Tools: Yosys with `read_slang` and its SAT solver, as for the K6. Each proof has a cover that must be reachable.
 
-**State:** alignment, ICU, future file, integer scheduler, LS2, D-cache, TLBs, write buffers, check bits, order of loads and the bus unit are proved (`scripts/run_formal.sh`, [report](../report/final_report.md)).
+**State:** alignment, ICU, future file, integer scheduler, LS2, D-cache, TLBs, write buffers, check bits, order of loads, the bus unit, events between instructions, breakpoints, the machine-check log and the hold of a locked instruction are proved (`scripts/run_formal.sh`, [report](../report/final_report.md)).
 The rest has not run yet.
 
 | Module | Property | Method |
@@ -22,6 +22,10 @@ The rest has not run yet.
 | Probes (`k7_bprb`) | Each is answered once, in order, with what it found | Induction, an arbitrary one of the first eight probes |
 | Packets (`k7_btx`) | Four transfers, clocks with the data, an answer in one packet only | Induction |
 | Check bits of the bus | One wrong bit of 72 is corrected, two are found | SAT over all pairs |
+| Events (`k7_event`) | None inside an instruction, behind MOV SS or in Stop Grant; INTR only with IF; SMI# and INIT# not in SMM, NMI not before IRET; no request is lost; a return to Halt is over with the next event | Induction |
+| Breakpoints (`k7_debug`) | An access meets a breakpoint exactly if they have a byte in common | Induction, any byte |
+| Machine check (`k7_msr`) | The first uncorrected error stays in the log until software clears it; no exception is lost | Induction |
+| LOCK (`k7_miss`) | While a locked instruction holds its lines, none comes or leaves | Induction |
 | Connection | Only the transitions of DS-G figure 7 | Induction |
 
 Sequencer and microcode have no proof of their own. That a line of microcode retires as a whole or not at all is part of the proof of the ICU; what the words do

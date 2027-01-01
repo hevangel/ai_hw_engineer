@@ -238,6 +238,7 @@ module k7_icu
         return 5'(age('{line: l, place: 2'd0}, head) >> 2) < count;
     endfunction
     always_comb begin                           // tb_core.sv checks what is assumed here
+        assume (!ev_v || (settled && ev != X_NONE));            // k7_event.sv proves it
         assume (!disp || (ready && (mop[0].v || mop[1].v || mop[2].v)));
         assume (!kill.v || (!kill.all && inside_(kill.tag.line) && kill.tag.place != 2'd3 && kill.tag.line < 5'(LINES)));
         for (int i = 0; i < 8; i++) assume (!res[i].v || (res[i].tag.line < 5'(LINES) && res[i].tag.place != 2'd3 &&
@@ -310,6 +311,7 @@ module k7_icu
         if (count != 5'd0 && !kill.v && !(h[0].v && (h[0].wx || h[0].wm)) && !(h[1].v && (h[1].wx || h[1].wm)) &&
             !(h[2].v && (h[2].wx || h[2].wm))) `F_RULE(ret_v)
         if (restore) `F_RULE(count == 5'd0)
+        if (ev_v) `F_RULE(trap && trap_exc == ev && trap_eip == ev_eip && ret == '0)
         // Microcode: a line retires as a whole or leaves nothing; what it changed in the code of others is not forgotten
         if (ret_v && hw.atom && ret != '0) `F_RULE(ret == {h[2].v, h[1].v, h[0].v} && (h[0].exc == X_NONE || !h[0].v))
         if (ret_v && hw.atom && ret == '0) `F_RULE(trap || !(h[0].v || h[1].v || h[2].v))

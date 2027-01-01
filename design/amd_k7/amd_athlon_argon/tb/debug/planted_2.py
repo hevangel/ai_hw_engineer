@@ -4,6 +4,7 @@
 usage: planted_2.py [NUMBER ...]          run_sim.sh has to have worked before. Needs what that script needs.
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -50,11 +51,13 @@ def attempt(i):
     shutil.rmtree(where, ignore_errors=True)
     for d in ("src", "tb", "scripts", "ucode"):
         shutil.copytree(os.path.join(HERE, d), os.path.join(where, d))
-    path = os.path.join(where, "src", file + ".sv")
+    path = os.path.join(where, "ucode/k7.uc" if file == "k7.uc" else "src/" + file + ".sv")
     text = open(path).read()
     if text.count(old) != 1:
         return i, "text found %d times" % text.count(old)
     open(path, "w").write(text.replace(old, new))
+    if file == "k7.uc":
+        subprocess.run([sys.executable, "ucode/uasm.py"], cwd=where, check=True, capture_output=True)
     env = dict(os.environ, JOBS="1" if i else "4", COUNT=COUNT, PART=part)
     if part.startswith("prove "):                               # these parts of run_formal.sh
         env.update(PART=part[6:], LIMIT="600")
@@ -68,8 +71,8 @@ def attempt(i):
     out = (r.stdout + r.stderr).strip().splitlines()
     if i == 0 and r.returncode:
         return i, "\n".join(out[-5:])
-    found = r.returncode != 0 and any("AssertionError" in l and "never run" not in l and "never seen" not in l or "proof did fail" in l for l in out)
-    reason = next((l for l in out if l.startswith("AssertionError")), out[-1] if out else "")
+    found = r.returncode != 0 and any("AssertionError" in l and "never run" not in l and "never seen" not in l or "proof did fail" in l or re.fullmatch(r"pins: .* [1-9]\d* wrong", l) for l in out)
+    reason = next((l for l in out if l.startswith("AssertionError") or ": want " in l), out[-1] if out else "")
     return i, ("found: " if found else "NOT FOUND: ") + reason[:110]
 
 

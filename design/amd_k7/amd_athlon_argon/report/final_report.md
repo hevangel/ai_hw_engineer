@@ -215,7 +215,7 @@ of the TLBs behind the end of a comparison.
 ## Limits of step 4
 
 - All memory is cached (WB). Memory types, write combining and L2 are step 5; the bus with its own rules for states is step 6.
-- The right to order: loads are not checked again when a probe takes their line before they retire. LOCK does not lock yet (step 7c).
+- The right to order: loads are not checked again when a probe takes their line before they retire. LOCK came with step 7c.
 - 64-bit accesses come from a stand-in for the FPU, which knows MOVD and MOVQ only.
 - There is no prediction: every taken branch costs a restart, so the fetch is mostly late. Step 10.
 - The limits in A29 to A38 (when stores go first, how LS2 frees places, where a second try begins) are our choices. They change timing only.
@@ -387,7 +387,7 @@ result; and a probe was made while the bus was about to be disconnected, so that
 into `k7_urom`. `k7_sreg` holds bases, limits, control, debug and table registers, `k7_idiv` divides, and `k7_core` puts fetch, decoders and integer core together. The limits of the segments
 are checked in the AGUs, the fetch and the branch units; exceptions start their handlers through microcode (specification 8.5 to 8.9).
 
-CPUID, HLT, MSRs, RDTSC, INVD and WBINVD still raise invalid opcode; they come with step 7c, as do single steps and breakpoints. Instructions of protected mode are step 7b, the vector path of x87 and MMX is steps 8 and 9.
+CPUID, HLT, MSRs, RDTSC, INVD and WBINVD raised invalid opcode in this step; they came with step 7c, as did single steps and breakpoints. Instructions of protected mode are step 7b, the vector path of x87 and MMX is steps 8 and 9.
 
 ## Simulation of step 7a
 
@@ -449,7 +449,7 @@ generator gave up too early on a rare prefix.
 
 - Unicorn is QEMU's code. Where it and the manuals say nothing or differ, assumptions A67 to A77 hold.
 - MOVS needs 1.5 clocks per element from the first-level cache, OPT prints 4/3.
-- The special cycle on the bus at a shutdown and the ways out of it follow in step 7c.
+- The special cycle on the bus at a shutdown and the ways out of it came with step 7c.
 - No interrupts from outside yet, so a repeated string instruction was only interrupted by faults.
 
 ## Step 7b: protected mode
@@ -457,7 +457,7 @@ generator gave up too early on a rare prefix.
 `k7_prot` holds the rules for descriptors, `k7_agu` those for accesses, `k7_sreg` the hidden parts of the segment registers, CPL and the registers of the fast system calls; order and effects are microcode (now 837
 words). Specification 8.10 to 8.13, assumptions A79 to A99.
 
-HLT stops the processor; what wakes it, breakpoints, single steps and the T bit of a task, CPUID, the other MSRs, RDTSC, INVD, WBINVD, interrupts from outside, INIT and SMM come with step 7c.
+In this step HLT only stopped the processor; what wakes it, breakpoints, single steps and the T bit of a task, CPUID, the other MSRs, RDTSC, INVD, WBINVD, interrupts from outside, INIT and SMM came with step 7c.
 
 ## Simulation of step 7b
 

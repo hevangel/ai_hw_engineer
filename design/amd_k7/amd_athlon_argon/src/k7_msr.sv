@@ -112,4 +112,33 @@ module k7_msr
             tsc <= '0; a <= '0; hi <= '0; lo <= '0; high <= '0; all_v <= 1'b0; all_drop <= 1'b0; ctl <= '0; banks <= '0; status <= '0; lg <= '0; mc <= 1'b0;
         end
     end
+`ifdef FORMAL
+    logic f_on, past;
+    initial f_on = 1'b0;
+    initial past = 1'b0;
+    always_ff @(posedge clk) begin f_on <= 1'b1; past <= rst_n; end
+    // The log: an error for good is never replaced, not even by another one; only software clears it. And its exception is not lost
+    log_t f_lg;
+    logic f_err, f_clr, f_mc;
+    always_ff @(posedge clk) begin
+        f_lg <= lg; f_err <= one || two;
+        f_clr <= we && wi == S_MSRW && wd[1] && a == 32'h409;
+        f_mc <= fatal || (mc && !mc_take);
+    end
+    always_comb begin
+        assume (rst_n == f_on);
+        if (past && !f_clr) begin
+            if (f_lg.val && f_lg.uc) assert (lg.val && lg.uc && lg.code == f_lg.code && lg.en == f_lg.en);
+            if (f_lg.val || f_err) assert (lg.val);
+            if (f_lg.val && f_err) assert (lg.over);
+            if (f_lg.over) assert (lg.over);
+        end
+        if (f_on && !past) assert (lg == '0 && !mc);
+        if (f_on) assert (lg.val || !lg.over);
+        if (past) assert (mc == f_mc);
+        if (ri == S_MSRA && known) assert (32'(mine) + 32'(ty_known) + 32'(pc_known) == 32'd1 || ty_known || pc_known);
+    end
+    (* keep *) logic cov;
+    assign cov = past && lg.uc && lg.over && mc;
+`endif
 endmodule

@@ -1,7 +1,7 @@
 # AMD Athlon Model 1: test plan
 
 **State:** decode path, pipe, lengths, MacroOps, integer latencies and timing, forwarding, caches, TLBs, paging, code that changes
-itself, disputes for lines, memory types, write buffers, L2, bus, random integer programs, all integer instructions in real mode with their faults, and protected mode with levels, gates, tasks, V86 mode and fast system calls are tested
+itself, disputes for lines, memory types, write buffers, L2, bus, random integer programs, all integer instructions in real mode with their faults, and protected mode with levels, gates, tasks, V86 mode and fast system calls, interrupts, debugging, SMM, CPUID, MSRs, counters, machine check and LOCK are tested
 (`scripts/run_sim.sh`, [report](../report/final_report.md)). All else here has not run yet.
 
 ## References, all independent of the RTL
@@ -19,7 +19,10 @@ itself, disputes for lines, memory types, write buffers, L2, bus, random integer
 | Real mode | Unicorn, one instruction at a time. Limits, delivery of exceptions, ports and RETF are computed in `tb/test_real.py` from the manuals, because Unicorn does not check them or does it otherwise |
 | Protected mode | The cases, rules and random programs of the K6 suites, unchanged (`tb/test_prot.py`): expected results from Intel's manuals, and QEMU, which runs the same bytes. `tb/calls_cases.py` for what the K6 does not have; QEMU has to agree there, too |
 | Real software | Two video BIOSes from Linux distributions, next to Unicorn after each instruction (`scripts/run_bios.sh`) |
-| CPUID | ID table 19 |
+| Interrupts, debugging, SMM | The rules of the K6 suite for its pins (`tb/test_events.py`), with expected results from AMD's and Intel's manuals, changed where the PRM or the specification differs; single steps next to Unicorn (`steps` in `tb/test_real.py`) |
+| CPUID, MSRs, counters, machine check | ID table 19, OPT, DS and volume 3 of 243192 (`tb/event_rules.py`); what a counter has to show follows from the program |
+| SMI# and STPCLK# at random | No program may see them: one fifth of the random programs runs with pulses, against the same reference |
+| LOCK | A second processor adds to the same words; the sums have to agree, and do not without LOCK |
 
 Known gaps of the references, from the K6: undefined flags, Unicorn with LOCK and x87, QEMU's signed task limit. A
 difference is always traced to its cause.
@@ -40,6 +43,8 @@ difference is always traced to its cause.
 - String counts of more than 8 and more than 16 bits; operands of two parts, frames and strings that run over the end of 64K.
 - Every type and level of a descriptor with every level of a selector, for each instruction that looks at them, at levels 0 and 3.
 - Microcode whose loads need three lines of one set of the L2: it has to end.
+- Each pin that interrupts, at every clock of a short program, in front of and behind MOV SS, STI, HLT and RSM; two at once; each inside the handler of another.
+- Wrong bits in the L2 and on the bus, in data, code and page tables, with the exception on and off.
 - Each planted fault must be found by the bench of its module.
 
 From step 7 on, real software is part of the regression, as AGENTS.md demands of processors.
