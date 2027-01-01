@@ -697,7 +697,7 @@ chip has no SMIACT#; how memory of SMM is hidden is a matter of its MSRs (21656)
   restart slot, RSM repeats it (A112).
 - **Halt.** An entry from Halt says so in its slot; RSM goes back to Halt unless the slot was cleared.
 - **RSM with a bad map** is a shutdown: reserved bits of CR4, PG without PE, NW without CD, SMBASE that is not a multiple of 32 KB (GUIDE),
-  and with PAE page directory pointers that have reserved bits.
+  and with PAE page directory pointers that have reserved bits. Nothing else is checked. EIP beyond the limit of CS is #GP of the program, when it is fetched there.
 - **The map** has the revision 0003_0002h. Limits are in pages if the descriptor has them so (A113). CPL after RSM is that of SS (A114). A trap of debugging that waits at the
   entry comes after RSM.
 

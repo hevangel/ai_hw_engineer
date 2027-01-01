@@ -240,6 +240,11 @@ def saved_flags(rule):
         rule("rsm.flags-" + name, "PRM table 31", "pushw $2\n popfw\n %s\n go\n spin\n pushfw\n popw %%ax\n movzwl %%ax, %%eax\n cld\n say %%eax" % before, "S s %#x" % want,
              [("smi", 20, 4)], smm="xorl %eax, %eax\n rsm\n")
 
+    # It does not check EIP: the fetch faults, in the program. Found in the same way after an instruction that ends at FFFFh
+    for eip in 0x10000, 0x12345678:
+        rule("rsm.eip-%x" % eip, "8.16; GUIDE: RSM knows no fault", "movw $gp, 13 * 4\n go\n spin\n say $0xBAD", "S s %#x" % (eip & 0xFFFF), [("smi", 20, 4)], extra="gp: popw %ax\n movzwl %ax, %eax\n say %eax\n done",
+             smm="movl $0x3FF00, %%ebx\n movl $%#x, 0xF0(%%ebx)\n rsm\n" % eip)
+
 
 def halt_again(rule):
     """The second SMI# is there before RSM has gone back to Halt: that one came out of Halt too. Found by SMI# at random in test_prot.py"""

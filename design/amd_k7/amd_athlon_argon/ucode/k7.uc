@@ -1186,7 +1186,7 @@ RSM1:   wsr T2, #SMBASE
 RSM2:   wrf.d/ozc T11 | and.d T7, T11, #K | or.d T7, T7, #2 ; k=0x3f7700
         dfs DF, T11 | wsr T0, #CR0 | mov.d EF, T7
         wsr T8, #SMM ; drain after
-        jmpf.d T6 ; end
+        resume.d T6 ; end
 RSMBAD: nop exc=SHUT
 
 // ---- System calls (specification 8.13) ----
