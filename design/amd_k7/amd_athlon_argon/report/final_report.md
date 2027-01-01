@@ -539,8 +539,8 @@ D-cache until its store is done (specification 9.11). The microcode has 1,060 wo
 
 | Part | Reference | Result |
 | --- | --- | --- |
-| Rules with the simple memory: 581 | Data sheet, PRM, ID, OPT table 11 | 0 wrong |
-| Rules with the bus: 606 | The same, and the order of the special cycles at the pins | 0 wrong |
+| Rules with the simple memory: 583 | Data sheet, PRM, ID, OPT table 11 | 0 wrong |
+| Rules with the bus: 608 | The same, and the order of the special cycles at the pins | 0 wrong |
 | `steps`, random programs with TF and breakpoints | Unicorn, and the rules of DR6 in the test | see the ten seeds |
 | Random SMI# and STPCLK# in one of five random programs of real and protected mode. The handler changes every register and returns | The same program without them | see the ten seeds |
 | Two processors that add to the same counters with LOCK | The sum. Without LOCK the same test has to lose some, and does | 0 wrong |
@@ -558,18 +558,20 @@ Ten new seeds (121 to 130) with 700 programs each: still running; the result wil
 | `k7_msr` | An error with UC in the log is not overwritten by another one | |
 | `k7_miss` | While a locked instruction asks for standstill, `steady` comes and stays: nothing that could take a line away from the D-cache starts or is under way | WBINVD and INVD come when everything before them is complete |
 
+`k7_biu` shows one thing more: no special cycle is sent while a victim buffer holds a line. The longest proof, part 3 of the ICU, takes 34 minutes, so the time limit of `scripts/run_formal.sh` is 90 minutes now.
+
 The proofs of the ICU, scheduler, future file, LS2, TLB, D-cache, write buffers and bus unit ran again. All covers are reached. Two needed a better contract: the ICU an assumption on when an event may come, and the D-cache one on the three bits
 of its command, which have five values now.
 
 ## Planted faults of step 7c
 
-`tb/debug/planted_9.py` puts 38 faults into the design. All are found, but not at first. Three showed gaps in the rules, which now have programs for RDTSC while the lower half wraps, exceptions in the count of instructions, and a port instruction repeated by
+`tb/debug/planted_9.py` puts 39 faults into the design. All are found, but 10 of the first 38 not at first. Three showed gaps in the rules, which now have programs for RDTSC while the lower half wraps, exceptions in the count of instructions, and a port instruction repeated by
 RSM with a breakpoint on its port. Six had been looked for in the wrong place by the script. One more changed nothing because its logic was redundant; the logic is gone. Three faults of older steps whose place in the source
 had changed were planted again and are found.
 
 ## Lint and synthesis of step 7c
 
-Lint gives no warnings. It asks the front end of the synthesis, too, which refuses a use in front of the declaration; Verilator accepts that, and eight signals had it. `scripts/run_synth.sh` has the five new modules. No timing was looked at.
+Lint gives no warnings. It asks the front end of the synthesis, too, which refuses a use in front of the declaration; Verilator accepts that, and eight signals had it. `scripts/run_synth.sh` has the five new modules: `k7_event` 484 cells, `k7_debug` 7,298, `k7_smm` 724, `k7_msr` 1,551, `k7_perf` 2,863. `k7_core` (without its parts) has 44,906 and `k7_biu` 40,762. No timing was looked at.
 
 ## Defects found on the way in step 7c
 
@@ -578,7 +580,8 @@ Lint gives no warnings. It asks the front end of the synthesis, too, which refus
 | Random SMI# | RSM lost DF |
 | Random SMI# | A second SMI# before the return to Halt stopped the processor in its own handler |
 | LOCK rules | LOCK CMPXCHG8B whose second half lies in two lines never ended |
-| Seed 121, `tasks` with an L2 of 16 sets | SMI# that came more often than a task switch takes could stop it for ever: the switch lost a load to the order of loads, and the event was taken before it began again. What was sent back is completed first now |
+| Seed 121, `tasks` with an L2 of 16 sets | SMI# that came more often than a task switch takes could stop it for ever: the switch lost a load to the order of loads, and the event was taken before it began again. What was sent back is completed first now. Seed 123 showed the same after a page fault that was confirmed by a second walk |
+| Seed 129, `tasks` with an L2 of 16 sets | The special cycle of WBINVD could overtake the last lines in the victim buffers, so the system heard that memory was up to date too early. Special cycles wait for these buffers now; the rules `wbinvd.*-last` fail without that |
 | Seed 121, `faults` | MOV with control and debug registers took a mod other than 11 for a memory operand: wrong length and exception 6 (A118) |
 
 ## Limits of step 7c
