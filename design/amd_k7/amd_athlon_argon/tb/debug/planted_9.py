@@ -50,6 +50,7 @@ planted_2.FAULTS = [
     ("k7_lsu", "keep = lock_q || soon_q;", "keep = 1'b0;", "bus-ev-lock.*"),
     ("k7_lsu", "if (d[n].o.t.lock && wb[n]) miss[n] = !d[n].able;", "if (0) miss[n] = 1'b0;", "bus-ev-lock.*"),
     ("k7_align2", "if (!out.two && out.op inside {8'h86, 8'h87}) out.lock = 1'b1;", "", "bus-ev-lock.*"),
+    ("k7_biu", "!(out && !wrb[wh].view", "!(1'b0 && !wrb[wh].view", "bus-ev-wbinvd.l2-last bus-ev-wbinvd.no-l2-last"),
     ("k7_miss", "probe_ok = pb_v && !keep && ", "probe_ok = pb_v && ", "prove ^miss[|]"),
     ("k7_miss", "if (full != '0 && !vc[3] && !keep) begin", "if (full != '0 && !vc[3]) begin", "prove ^miss[|]"),
 ]

@@ -262,6 +262,15 @@ def compare(image, lines, memory, *more):
         for a in range(0x2805, 0x2880, 8):
             if mine[a] == theirs[a] | 1 and not mine[a] & 0x10 and mine[a - 2] & 0x2A == 2 and mine[a - 4:a - 2] == b"\0\0":
                 theirs[a] = mine[a]
+        # PUSHA over a page that is missing: EAX comes first (PRM), at the highest address. QEMU begins with EDI, at the lowest one
+        for w in lines:
+            if w[0] == "x" and int(w[3], 16) & 2:
+                top = int(w[2], 16)
+                for down, n in ((28, 4), (28, 2), (14, 4), (14, 2)):
+                    a = -1
+                    while (a := mine.find((top & (1 << 8 * n) - 1).to_bytes(n, "little"), a + 1)) >= 0:
+                        if theirs[a:a + n] == (top - down & (1 << 8 * n) - 1).to_bytes(n, "little"):
+                            theirs[a:a + n] = mine[a:a + n]
         message = compare_k6(image, lines, bytes(theirs), *more)
     # Differences that QEMU 8.2 makes: it reads back nothing that was written beyond its memory, and after a fault in a new task it builds
     # EIP from the page of the new instruction and the offset of the one that switched. The switches have their rules in test_switch.py

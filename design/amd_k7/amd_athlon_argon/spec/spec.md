@@ -717,7 +717,7 @@ or a type that does not exist is exception 13.
 ### 8.18 WBINVD and INVD
 
 WBINVD removes each line of the D-cache and the L2, modified ones to memory, and empties the I-cache. INVD empties all three at once without writing. Both then send
-their special cycle and fetch again. Both are for level 0. Nothing else is in flight meanwhile, and an interrupt waits for the end.
+their special cycle and fetch again. The bus unit sends a special cycle only when its victim buffers are empty, so memory has everything by then. Both are for level 0. Nothing else is in flight meanwhile, and an interrupt waits for the end.
 
 ## 9. Load/store unit, caches and translation
 

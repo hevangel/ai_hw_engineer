@@ -188,6 +188,8 @@ def flushes(rule):
     LOOK = "xorw %si, %si\n xorl %ebx, %ebx\n 1: cmpl $0xA5A5A5A5, %fs:(%si)\n jne 2f\n incl %ebx\n 2: addw $64, %si\n cmpw $0x1000, %si\n jne 1b\n say %ebx\n"
     for off, name in (0, "l2"), (NO_L2, "no-l2"):
         rule("wbinvd.%s" % name, "243192; 8.18", FILL + "wbinvd\n outb %al, $0x9A\n" + LOOK + "say %fs:0x1040", "W 64 0x11223344", flags=off, seeds=3)
+        # Lines of the last sets leave at last, and are still in the bus unit when the special cycle gets there
+        rule("wbinvd.%s-last" % name, "8.18: memory has everything before the special cycle", "movw $0x3000, %ax\n movw %ax, %fs\n movw $0xFC00, %si\n 1: movl %esi, %fs:(%si)\n addw $64, %si\n jnz 1b\n wbinvd\n say $1", "W 1", flags=off, seeds=6)
         rule("wbinvd.%s-control" % name, "without it the caches keep the lines", FILL + "outb %al, $0x9B\n" + LOOK + "say %fs:0x1040", "0 0x11223344", flags=off, seeds=1)
         rule("invd.%s" % name, "243192; 8.18: nothing is written", BIG + "movl $0x55555555, %fs:0x40\n wbinvd\n movl $0x66666666, %fs:0x40\n movl $0x77777777, %fs:0x3040\n invd\n say %fs:0x40\n say %fs:0x3040",
              "W I 0x55555555 0", flags=off, seeds=3)

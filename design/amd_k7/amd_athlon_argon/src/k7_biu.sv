@@ -202,9 +202,12 @@ module k7_biu
     logic [2:0] kwho, mr, vr;                   // mr, vr: where the search starts
     logic [2:0] can;
     logic [2:0] mi, vi;
+    logic       out;                            // lines are on their way to memory
     always_comb begin
-        can = '0; mi = '0; vi = '0;
-        can[0] = wrb[wh].v && wrb[wh].need;
+        can = '0; mi = '0; vi = '0; out = 1'b0;
+        for (int i = 0; i < 8; i++) out = out || vdb[i].v || vdb[i].tx;
+        // A special cycle tells the system about WBINVD, Halt or Stop Grant: what was written before it must have arrived
+        can[0] = wrb[wh].v && wrb[wh].need && !(out && !wrb[wh].view && wrb[wh].a[35:6] == SPECIAL);
         for (int i = 7; i >= 0; i--) begin
             if (maf[3'(mr + 3'(i))].v && maf[3'(mr + 3'(i))].need) begin can[1] = 1'b1; mi = mr + 3'(i); end
             if (vdb[3'(vr + 3'(i))].v && vdb[3'(vr + 3'(i))].need) begin can[2] = 1'b1; vi = vr + 3'(i); end
@@ -468,6 +471,7 @@ module k7_biu
         for (int i = 0; i < 4; i++) if (wrb[i].v && ((wrb[i].tx && wrb[i].need) || (wrb[i].rel && !wrb[i].tx))) f_bad[2] = 1'b1;
         for (int i = 0; i < 4; i++) if (wrb[2'(wh + 2'(i))].v && wrb[2'(wh + 2'(i))].need)
             for (int j = 0; j < i; j++) if (!(wrb[2'(wh + 2'(j))].v && wrb[2'(wh + 2'(j))].need)) f_bad[2] = 1'b1;
+        if (k_take && kind == 2'd0 && !wrb[wh].view && wrb[wh].a[35:6] == SPECIAL) for (int i = 0; i < 8; i++) if (vdb[i].v) f_bad[2] = 1'b1;
         if (w_mid && !(wrb[wt].v && !wrb[wt].need && !wrb[wt].tx && !wrb[wt].rel)) f_bad[2] = 1'b1;
         if (!past || !rst_n) f_bad = '0;
     end
