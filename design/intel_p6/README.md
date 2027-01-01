@@ -8,6 +8,6 @@ in program order.
 | Member | Tracker | State |
 |---|---|---|
 | [Pentium Pro](pentium_pro/) | [#422](https://github.com/hevangel/ai_hw_engineer/issues/422) | [Transaction-level model ready for review](pentium_pro/report/chip_acceptance.md) |
-| Pentium II | [#423](https://github.com/hevangel/ai_hw_engineer/issues/423) | Not started |
+| [Pentium II](pentium_ii/) | [#423](https://github.com/hevangel/ai_hw_engineer/issues/423) | SL264 specification and standalone MMX execution unit |
 | Celeron (P6) | [#424](https://github.com/hevangel/ai_hw_engineer/issues/424) | Not started |
 | Pentium III | [#425](https://github.com/hevangel/ai_hw_engineer/issues/425) | Not started |
