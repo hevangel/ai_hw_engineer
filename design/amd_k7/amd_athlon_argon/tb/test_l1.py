@@ -34,7 +34,8 @@ MEMORY.update({a: 0x1E1E1E1E1E1E1E1E for a in (0x250, 0x258, 0x259, *range(0x268
 class Program:
     def __init__(self, flags, eip, seed, modes=0, cr3=0, bases=(0,) * 6):
         self.flags, self.eip, self.seed, self.modes, self.cr3, self.bases = flags, eip, seed, modes, cr3, bases
-        self.types, self.devs, self.typed, self.litmus = dict(MEMORY), [], False, None
+        self.types, self.typed, self.litmus = dict(MEMORY), False, None
+        self.devs = [(MEMORY[0xC001001A] >> 6, 1 << 30, 3)]     # a wrong page table can lead above TOP_MEM
         self.count, self.pred, self.handlers, self.zero, self.memory, self.sels = 1 << 30, {}, [], [], [], [0] * 6
 
     stop = None                                 # where a program ends, for models that look at it
