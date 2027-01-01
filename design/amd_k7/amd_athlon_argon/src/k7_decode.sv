@@ -69,6 +69,7 @@ module k7_decode
         about.entry = ed_entry;
         about.rep   = ed[0].rep;
         about.opc   = ed[0].op;
+        about.lock  = ed[0].lock;
         about.modrm = ed[0].m;
         about.imm2  = ed[0].d32 ? ed[0].imm[47:32] : ed[0].imm[31:16];
     end

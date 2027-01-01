@@ -121,6 +121,7 @@ package k7_pkg;
         logic [8:0]       entry;
         logic [1:0]       rep;                  // 2: REPNE, 3: REP
         logic [7:0]       opc, modrm;
+        logic             lock;
         logic [15:0]      imm2;                 // selector of a far pointer
         logic             redo;                 // fetch again, with new predecode bits
         logic [31:0]      redo_eip;
@@ -529,6 +530,7 @@ package k7_pkg;
     typedef struct packed {
         tag_t        tag;
         logic        ld, st, pref, own, hb, nt, io;
+        logic        lock;                      // a store: the last one of the instruction
         logic        pw;                        // PREFETCHW
         logic        wr, sup;
         reg_t        d;
@@ -556,6 +558,7 @@ package k7_pkg;
         logic        nt;
         logic        bad;                       // page fault
         logic        half;                      // the first part is written already
+        logic        lock, turn;                // turn: a locked load may begin
         logic [63:0] sd;
     } try_t;
     typedef struct packed {

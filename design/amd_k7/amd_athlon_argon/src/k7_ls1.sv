@@ -46,7 +46,7 @@ module k7_ls1
             av[i] <= i + 32'(gone) < N && ca[i + 32'(gone)];
         end
         for (int k = 0; k < 3; k++) if (in[k].v && !killed(in[k].tag, kill)) begin
-            q[at]  <= '{tag: in[k].tag, ld: in[k].ld, st: in[k].st, pref: in[k].pref, own: in[k].own, hb: in[k].hb, nt: in[k].nt, io: in[k].io,
+            q[at]  <= '{tag: in[k].tag, ld: in[k].ld, st: in[k].st, pref: in[k].pref, own: in[k].own, hb: in[k].hb, nt: in[k].nt, io: in[k].io, lock: in[k].lock,
                         pw: in[k].pref && in[k].kind == 4'd5, wr: in[k].wr, sup: in[k].sup, d: in[k].d,
                         msz: in[k].msz, lin: '0, sdv: 1'b0, sd: '0};
             av[at] <= 1'b0;

@@ -87,6 +87,9 @@ module k7_lsu
     input  pline_t             cs_line, cb_line,
     output logic               cs_busy, cb_busy,
     input  logic               cs_wait,
+    // Locked instructions (specification 9.11): the lines stay as they are; nothing is moving; the write buffers are empty, or should be
+    output logic               keep, lk_wait,
+    input  logic               steady, wb_none,
     output pm_ls_t             pm               // for the counters
 );
     // An access, or one half of it, on its way through a port
@@ -133,7 +136,7 @@ module k7_lsu
     function automatic try_t fresh(lsq_t a);
         return '{tag: a.tag, own: a.own, d: a.d, msz: a.msz, lin: a.lin, load: a.ld, st: a.st, pref: a.pref, pw: a.pw, wr: a.wr, sup: a.sup, senior: 1'b0,
                  io: a.io, pv: a.io, page: {port_page(a.lin[31], 17'(a.lin[15:0]) + 17'd8), port_page(a.lin[31], 17'(a.lin[15:0]))},
-                 mem: {2{mem_t'{t: T_UC, rd: 1'b0, wr: 1'b0}}}, nt: a.nt, bad: 1'b0, half: 1'b0, sd: a.sd};
+                 mem: {2{mem_t'{t: T_UC, rd: 1'b0, wr: 1'b0}}}, nt: a.nt, bad: 1'b0, half: 1'b0, lock: a.lock, turn: 1'b0, sd: a.sd};
     endfunction
 
     // ---- S: who gets the ports ----
@@ -252,6 +255,7 @@ module k7_lsu
         op_t        o;
         logic       ok, clean, hit, able;       // able: it may be written
         logic       take, wait_, data, sync;
+        logic       calm;                       // no line was moving
         logic       mine, past, order;          // `uh_d` is for it; uncached; a WB store waits for the others, or the line may be there
         logic [4:0] on;
         page_t      page;
@@ -339,7 +343,7 @@ module k7_lsu
             low[n] <= q64[n];
             d[n] <= '{v: cv[n], last: last[n], o: c[n], ok: c_ok[n], clean: c_clean[n], hit: hit[n], able: hit[n] && st[n] inside {L_M, L_E},
                       take: s_take[n], wait_: s_wait[n], data: s_data[n], sync: cl_hit[n][0] || (c[n].split && cl_hit[n][1]), on: s_on[n],
-                      mine: u_take[n], past: past[n], order: c_mem[n].t == T_WB ? wb_strict : c_mem[n].t == T_WT ? have || !wt_ok || !other : have || wb_fits || !(c_mem[n].t inside {T_WC, T_CD}),
+                      calm: steady, mine: u_take[n], past: past[n], order: c_mem[n].t == T_WB ? wb_strict : c_mem[n].t == T_WT ? have || !wt_ok || !other : have || wb_fits || !(c_mem[n].t inside {T_WC, T_CD}),
                       page: c_page[n], mem: c_mem[n], done: c[n].k == K_WALK && !writes(c[n]) ? hit[n] : stored[n]};
             d[n].o.t.sd <= q64[n];              // the walker takes it from here
         end
@@ -353,7 +357,7 @@ module k7_lsu
 
     // ---- RESP ----
     // What the first part found out
-    typedef struct packed {logic ok, clean, past, miss, got, wait_, data; logic [2:0] id; logic [4:0] on;} half_t;
+    typedef struct packed {logic ok, clean, past, miss, got, wait_, data, wb, calm; logic [2:0] id; logic [4:0] on;} half_t;
     half_t [1:0]   h, h_q;
     logic [1:0]    r_v;
     result_t [1:0] r;
@@ -364,13 +368,14 @@ module k7_lsu
             alive[n] = d[n].v && !(d[n].o.k inside {K_LOAD, K_PROBE} && !d[n].o.t.senior && killed(d[n].o.t.tag, kill));
             wb[n] = d[n].mem.t == T_WB;
             unique case (d[n].o.k)
-                K_LOAD:  miss[n] = !d[n].hit && !(d[n].last && d[n].take) && !d[n].mine && !d[n].past;
+                K_LOAD:  if (d[n].o.t.lock && wb[n]) miss[n] = !d[n].able;
+                         else miss[n] = !d[n].hit && !(d[n].last && d[n].take) && !d[n].mine && !d[n].past;
                 K_PROBE: miss[n] = !d[n].past && (d[n].o.t.st ? wb[n] && !d[n].able : d[n].o.t.pw && wb[n] ? !d[n].able : !d[n].hit);
                 K_WRITE: miss[n] = wb[n] && !d[n].able;
                 default: miss[n] = !d[n].done;
             endcase
             rq_v[n]    = alive[n] && d[n].ok && !d[n].o.t.bad && miss[n];
-            rq_mod[n]  = wb[n] && (d[n].o.k == K_WRITE || d[n].o.t.st || d[n].o.t.pw || (d[n].o.k == K_WALK && writes_q[n]));
+            rq_mod[n]  = wb[n] && (d[n].o.k == K_WRITE || d[n].o.t.st || d[n].o.t.pw || d[n].o.t.lock || (d[n].o.k == K_WALK && writes_q[n]));
             rq_sh[n]   = !wb[n];
             rq_io[n]   = !d[n].mem.rd;
             rq_up[n]   = d[n].hit;
@@ -396,10 +401,11 @@ module k7_lsu
     always_comb
         for (int n = 0; n < 2; n++) begin
             half_t f;                           // both parts together
-            h[n] = '{ok: d[n].ok, clean: d[n].clean, past: d[n].past, miss: miss[n], got: rq_got[n], wait_: d[n].wait_, data: d[n].data, id: rq_id[n], on: d[n].on};
+            h[n] = '{ok: d[n].ok, clean: d[n].clean, past: d[n].past, miss: miss[n], got: rq_got[n], wait_: d[n].wait_, data: d[n].data, wb: wb[n], calm: d[n].calm, id: rq_id[n], on: d[n].on};
             f = h[n];
             if (d[n].o.split && d[n].o.k != K_WRITE) begin
                 f.ok = f.ok && h_q[n].ok; f.clean = f.clean || h_q[n].clean; f.past = f.past || h_q[n].past; f.miss = f.miss || h_q[n].miss;
+                f.wb = f.wb && h_q[n].wb; f.calm = f.calm && h_q[n].calm;
                 if (h_q[n].miss) begin f.got = h_q[n].got; f.id = h_q[n].id; end
                 // The store may have written between the parts
                 if (h_q[n].wait_ || h_q[n].data) begin f.wait_ = h_q[n].wait_; f.data = h_q[n].data; f.on = h_q[n].on; end
@@ -407,6 +413,8 @@ module k7_lsu
             // The result
             r[n] = '{i: d[n].o.i, w: W_NONE, on: f.on, part: d[n].o.split && h_q[n].ok && !(h[n].ok && h_q[n].clean), default: '0};
             r_v[n] = alive[n] && d[n].last && d[n].o.k inside {K_LOAD, K_PROBE};
+            lk_got[n] = 1'b0; lk_soon[n] = 1'b0;
+            lk_try[n] = r_v[n] && d[n].o.k == K_LOAD && d[n].o.t.lock && d[n].o.t.turn;
             ld_miss[n] = 1'b0; ld_exc[n] = X_NONE;
             if (d[n].o.k == K_LOAD) begin
                 if (d[n].o.t.bad) begin r[n].loaded = 1'b1; ld_exc[n] = r_v[n] ? X_DPAGE : X_NONE; end
@@ -417,7 +425,10 @@ module k7_lsu
                     // The dirty bit first: the bytes are read only once
                     else if (f.past && !d[n].mine) r[n].w = d[n].o.t.st && f.clean ? W_TLB : W_UNC;
                     else if (f.miss) begin r[n].w = f.got ? W_MAB : W_ANY; r[n].on = 5'(f.id); end
-                    else r[n].loaded = 1'b1;
+                    else if (d[n].o.t.lock && f.clean) r[n].w = W_TLB;
+                    else if (d[n].o.t.lock && !d[n].o.t.turn) ;             // not yet
+                    else if (d[n].o.t.lock && f.wb && !f.calm) lk_soon[n] = r_v[n];
+                    else begin r[n].loaded = 1'b1; lk_got[n] = lk_try[n] && f.wb; end
                     ld_miss[n] = r_v[n] && !r[n].loaded;
                 end
             end else begin
@@ -439,6 +450,23 @@ module k7_lsu
                 else r[n].w = !d[n].order ? W_UNC : !wb_room ? W_BUF : W_NONE;
             end
         end
+    // ---- The lock ----
+    logic [1:0] lk_got, lk_soon, lk_try;        // a locked load: done; the lines were moving; it was here
+    logic       lock_q, soon_q, lk_left, lk_end;
+    always_comb begin
+        keep = lock_q || soon_q; lk_end = 1'b0;
+        for (int n = 0; n < 2; n++) begin
+            if (a[n].v && a[n].k == K_LOAD && a[n].t.lock && a[n].t.turn) keep = 1'b1;
+            if (c[n].v && c[n].k == K_LOAD && c[n].t.lock && c[n].t.turn) keep = 1'b1;
+            if (d[n].v && d[n].o.k == K_LOAD && d[n].o.t.lock && d[n].o.t.turn) keep = 1'b1;
+            if (w_v[n] && !w_part[n] && c[n].t.lock) lk_end = 1'b1;
+        end
+    end
+    always_ff @(posedge clk) begin
+        if (lk_try != '0) begin lock_q <= lk_got != '0; soon_q <= lk_soon != '0; end
+        if (lk_end || (kill.v && kill.all && !lk_left)) begin lock_q <= 1'b0; soon_q <= 1'b0; end
+        if (!rst_n) begin lock_q <= 1'b0; soon_q <= 1'b0; end
+    end
     always_ff @(posedge clk) begin h_q <= h; for (int n = 0; n < 2; n++) writes_q[n] <= writes(c[n]); end
     always_comb begin
         logic n;
@@ -480,7 +508,7 @@ module k7_lsu
     k7_ls2 u_ls2 (.clk, .rst_n, .kill, .line(kill.head), .safe, .old_v, .old, .room, .next, .in_v, .in, .lss, .lsf,
                   .try_v, .try_i, .try_(tries), .try_go, .wr_v, .wr_i, .wr(wrs), .wr_go, .urgent,
                   .tr_v, .tr_part({a[1].part, a[0].part}), .tr_i(a_i), .tr_page(a_page), .tr_mem(a_mem), .tr_ok,
-                  .un_v, .un_strict, .un_i, .un, .uh_v, .uh_st, .uh_i, .un_keep, .wb_strict, .wb_room,
+                  .un_v, .un_strict, .un_i, .un, .uh_v, .uh_st, .uh_i, .un_keep, .wb_strict, .wb_room, .wb_none, .lk_wait, .lk_left,
                   .s_i(c_i), .s_take, .s_wait, .s_data, .s_on, .s_d, .s_line(cl_line),
                   .w_v, .w_part, .w_i(c_i), .w_here, .w_fail, .r_v, .r, .ready(mab_ready), .free(mab_free), .gave_up,
                   .tm_v(tn.v), .tm_lin(tn.lin), .tm_wr(tn.wr), .tm_sup(tn.sup), .tm_dirty(tn.dirty), .tm_pref(tn.pref), .tm_tag(tn.tag),

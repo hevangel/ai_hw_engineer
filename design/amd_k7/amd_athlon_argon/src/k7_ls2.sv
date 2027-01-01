@@ -56,7 +56,10 @@ module k7_ls2
     input  logic               uh_v, uh_st,
     input  logic [4:0]         uh_i,            // also while it is under way
     output logic               un_keep,
-    input  logic               wb_strict, wb_room,      // write buffers
+    input  logic               wb_strict, wb_room, wb_none,     // write buffers
+    // Locked instructions (specification 9.11)
+    output logic               lk_wait,         // a load would like to begin
+    output logic               lk_left,         // a store that ends a lock is permitted, but not written
     // Translation again
     output logic               tm_v,
     output logic [31:0]        tm_lin,
@@ -133,7 +136,7 @@ module k7_ls2
     endfunction
     function automatic try_t what(ent_t2 e);
         return '{tag: e.a.tag, own: e.a.own, d: e.a.d, msz: e.a.msz, lin: e.a.lin, load: e.a.ld && !e.loaded, st: e.a.st, pref: e.a.pref,
-                 pw: e.a.pw, wr: e.a.wr, sup: e.a.sup, senior: e.senior, pv: e.pv, page: e.page, mem: e.mem, nt: e.a.nt, io: e.a.io, bad: e.bad, half: e.half, sd: e.a.sd};
+                 pw: e.a.pw, wr: e.a.wr, sup: e.a.sup, senior: e.senior, pv: e.pv, page: e.page, mem: e.mem, nt: e.a.nt, io: e.a.io, bad: e.bad, half: e.half, lock: e.a.lock, turn: 1'b1, sd: e.a.sd};
     endfunction
 
     // Uncached as a whole if one part is
@@ -155,7 +158,19 @@ module k7_ls2
     assign empty = count == '0;
 
     // ---- What may try again ----
-    logic [N-1:0] can, need, awake, store;
+    logic [N-1:0] can, need, awake, store, turn;
+    always_comb begin
+        logic stores;
+        turn = '1; stores = 1'b0; lk_wait = 1'b0; lk_left = 1'b0;
+        for (int i = 0; i < N; i++) if (6'(i) < count && q[at[i]].v) begin
+            if (q[at[i]].a.lock && q[at[i]].a.ld && !q[at[i]].loaded && !q[at[i]].bad) begin
+                turn[at[i]] = old_v && old == q[at[i]].a.tag && !stores;
+                if (turn[at[i]] && !wb_none) begin lk_wait = 1'b1; turn[at[i]] = 1'b0; end
+            end
+            if (q[at[i]].a.lock && q[at[i]].a.st && (q[at[i]].senior || permitted(32'(at[i])))) lk_left = 1'b1;
+            stores = stores || q[at[i]].a.st;
+        end
+    end
     always_comb
         for (int i = 0; i < N; i++) begin
             logic older;                        // the store that it waits for is still there
@@ -172,7 +187,7 @@ module k7_ls2
             endcase
             store[i] = q[i].v && q[i].a.st && !q[i].bad;
             need[i]  = q[i].v && !q[i].busy && !(q[i].bad && (!q[i].a.ld || q[i].loaded)) && ((q[i].a.ld && !q[i].loaded) || !q[i].probed);
-            can[i]   = need[i] && awake[i] && !killed_(i);
+            can[i]   = need[i] && awake[i] && turn[i] && !killed_(i);
         end
     // It is complete, and so is everything before it: it stays, also if the next place traps in this clock
     function automatic logic permitted(int i);
@@ -283,7 +298,7 @@ module k7_ls2
         tm_wr    = q[ti].a.wr;
         tm_sup   = q[ti].a.sup;
         tm_pref  = q[ti].a.pref;
-        tm_dirty = q[ti].a.st && old_v && old == q[ti].a.tag && (q[ti].pv || !split(q[ti].a));   // the other page may fault
+        tm_dirty = (q[ti].a.st || q[ti].a.lock) && old_v && old == q[ti].a.tag && (q[ti].pv || !split(q[ti].a));   // the other page may fault
         tm_tag   = q[ti].a.tag;
     end
 

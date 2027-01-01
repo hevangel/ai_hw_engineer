@@ -78,5 +78,6 @@ module k7_align2
             out.bad = out.bad || total != 5'(in.len) || in.vec != kind[0] ||
                 (in.taken && branch_kind(out.two, out.op, out.m) == B_NONE);
         if (out.exc == X_NONE && (kind[1] || (out.lock && !lockable(out.two, out.op, out.m)))) out.exc = X_UD;
+        if (!out.two && out.op inside {8'h86, 8'h87}) out.lock = 1'b1;         // XCHG with memory always (PRM)
     end
 endmodule

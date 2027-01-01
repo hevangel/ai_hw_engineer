@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Interrupts, Halt, Stop Grant, shutdown, INIT#, A20M#, debugging, SMM, CPUID and model-specific registers (specification 8.14 to 8.18).
 
-usage: test_events.py SIMULATOR SEED COUNT [-v] [NAME..]          a name may end with *
+usage: test_events.py SIMULATOR SEED COUNT [-v] [NAME.. | I/N]    a name may end with *; I/N: each Nth rule from rule I on. COUNT is not used
 
 The rules are programs with changes of pins and what has to be seen at the bus, in order. Most are those of the K6
 (test_pins.py there, with sources); CHANGED and OWN below have what is different or new, from the documents that the specification names.
@@ -27,6 +27,7 @@ NAMES = re.findall(r"X_\w+", re.sub(r"//.*", "", re.search(r"typedef enum logic 
 PINS = ["intr", "nmi", "smi", "init", "stpclk", "a20m", "one", "two"]                     # the last: wrong bits in the L2 and on the bus
 K6_A20M = 0x2000                                # a flag of its programs: A20M# is low
 NO_L2, FLIPS = 0x4000000, 0x8000000             # new flags
+RACE, RACE2 = 0x10000000, 0x40000000            # another processor adds to the words at 2E000h and 2E002h; 2E03Eh and 2E040h, in two lines
 # No FLUSH#, no EWBE#, no inquiries; registers, bits and numbers that only the K6 has; the coprocessor comes with step 8
 LEAVE = re.compile(r"^(stpclk\.twice|model7\.(not-in|cpuid|init)|clock\.|flush\.|stpclk\.after-writes|mmx\.|x87|ferr|ignne|fpu|nm\.|esc\.|env\.|smc\.|db\.|mf\.|reset$|hlt\.stpclk$|cpuid\.[0-9a-f]+$|init\.keeps|rsm\.bad-cr4-bit5|msr\.(mcar|mctr|tr12|whcr)|ret\.count)")
 IDEAL = 0x40
@@ -45,6 +46,8 @@ def command(text):
     out = ["P %d %s %d %d 0 0 0 0 0 0 0 0" % (flags, p[2], seed + 1000 * SEED + wait, count * 4)]
     if k6 & K6_A20M:
         out.append("A 5 w 90 1 0")
+    if k6 & (RACE | RACE2):
+        out.append("N 3 2e000 2e002" if k6 & RACE else "N 3 2e03e 2e040")
     for x in lines:
         if x[0] == "M":
             a, data = x[1:].split()
@@ -162,6 +165,7 @@ def own(p):
     event_rules.flushes(rule)
     event_rules.init(rule, p.BIG, p.AT_RESET, p.GDT)
     event_rules.machine_check(rule, p.pmx, BUS)
+    event_rules.locks(rule, BUS)
     # DS figure 3: from Halt to Stop Grant and back. ASSUMPTION A101
     rule("hlt.stpclk", "DS figure 3, A101", "go\n hlt\n n: say $1", "H G H 2:n 1", [("stpclk", 40, 400), ("nmi", 3000, 4)])
     rule("hlt.stpclk-intr", "DS figure 3", "sti\n go\n hlt\n n: say $1", None, [("stpclk", 40, 900), ("intr", 300, 9000)],
@@ -183,7 +187,7 @@ def main():
         def call(got, *more):
             try:
                 return check(got, *more)
-            except (ValueError, IndexError, StopIteration) as e:
+            except (ValueError, IndexError, StopIteration, TypeError) as e:
                 return "%s: got %s" % (e, got)
         return call
     if BUS:                                     # slower, and the bus has times of its own
@@ -195,6 +199,11 @@ def main():
                 r["pins"] = [(n, 5 * d, w) for n, d, w in r["pins"]]
             # Behind the write that says `go`: it is complete some 100 clocks after it began
             r["pins"] = [(x[0], x[1] + 300, x[2]) if len(x) == 3 else x for x in r["pins"]]
+    part = [a for a in sys.argv[4:] if re.fullmatch(r"\d+/\d+", a)]
+    if part:
+        i, n = map(int, part[0].split("/"))
+        p.RULES[:] = p.RULES[i::n]
+        sys.argv.remove(part[0])
     for r in p.RULES:
         r["check"] = r["check"] and safe(r["check"])
     if "-l" in sys.argv:

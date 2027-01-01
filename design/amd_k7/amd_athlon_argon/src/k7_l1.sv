@@ -123,7 +123,7 @@ module k7_l1
     logic [1:0][1:0][35:6] cl_line;
     logic [1:0][1:0]       cl_hit, cl_v;
     moesi_t                ln_st;
-    logic                  sn_v, wc_none;
+    logic                  sn_v, wc_none, keep, steady, lk_wait;
     pline_t                sn_line;
     pline_t                cs_line, cb_line, look, ln_a, ic_line;
     logic                  cs_busy, cb_busy, cs_wait;
@@ -188,7 +188,7 @@ module k7_l1
         .m_v, .m_a, .m_or, .m_go, .m_rv, .m_rok, .m_rgot, .m_rd, .m_rid, .rq_v, .rq_mod, .rq_up, .rq_sh, .rq_io, .rq_move, .rq_alone, .rq_line, .rq_col, .rq_got, .rq_id,
         .un_v, .un_strict, .un_i, .un, .un_keep, .un_took, .uh_v, .uh_st, .uh_i, .uh_d, .wb_v, .wb_io, .wb_kind, .wb_a, .wb_be, .wb_d,
         .wb_ok, .wb_fits, .wb_strict(wb_strict || bh_strict), .wb_room, .wt_v, .wt_line, .wt_ok, .mab_ready(ready), .mab_free(free), .gave_up, .ln_v, .ln, .ln_go, .ln_r, .ln_hit, .ln_m, .ln_st, .sn_v, .sn_line, .re_v, .re_tag, .ln_a, .ln_d, .look, .found, .found_set,
-        .cl_line, .cl_v, .cl_hit, .cs_line, .cb_line, .cs_busy, .cb_busy, .cs_wait, .pm(pm_ls));
+        .cl_line, .cl_v, .cl_hit, .cs_line, .cb_line, .cs_busy, .cb_busy, .cs_wait, .keep, .lk_wait, .steady, .wb_none(wc_empty), .pm(pm_ls));
     k7_walk u_walk (.clk, .rst_n, .mode, .rq_v(tw_v), .rq_lin(tw_lin), .rq_wr(tw_wr), .rq_sup(tw_sup), .rq_dirty(tw_dirty), .rq_done(tw_done),
         .fault(tw_fault), .code(tw_code), .t(tw_t), .pd_v, .pd_a, .pd, .m_v, .m_a, .m_or, .m_go, .r_v(m_rv), .r_ok(m_rok), .r_d(m_rd), .r_got(m_rgot),
         .r_id(m_rid), .mab_ready(ready), .mab_free(free1), .u_v, .u_set, .u_mem, .u_be, .u_go, .u_done, .u_d, .setting, .ty_page,
@@ -197,7 +197,7 @@ module k7_l1
         .ln_hit, .ln_m, .ln_st, .sn_v, .sn_line, .ln_a, .ln_d, .look, .found, .found_set, .im_v, .im_line, .im_nc, .im_io, .im_ask(cb_line), .im_busy(cb_busy), .im_dv, .im_did,
         .im_dn, .im_d, .ic_inv, .ic_line, .fl_v, .fl_line, .fl_done, .wt_v, .wt_line, .wt_ok, .wb_v({bh_v, hb_v}),
         .wb_line({bh_line, hb_line}), .wb_open, .wb_last, .wb_close, .mr_v, .mr_cmd, .mr_id, .mr_line, .mr_io, .mr_ready, .ma_v, .ma_id, .ma_n, .ma_d, .ma_st, .mw_v,
-        .mw_probe, .mw_sh, .mw_line, .mw_n, .mw_d, .mw_ready, .pb_v, .pb_inv, .pb_to, .pb_rd, .pb_line, .pb_done, .pb_hit, .pb_data, .pb_st, .all_v, .all_drop, .all_done, .pm(pm_ms));
+        .mw_probe, .mw_sh, .mw_line, .mw_n, .mw_d, .mw_ready, .pb_v, .pb_inv, .pb_to, .pb_rd, .pb_line, .pb_done, .pb_hit, .pb_data, .pb_st, .all_v, .all_drop, .all_done, .keep, .steady, .pm(pm_ms));
 
     k7_mtrr #(.N(1)) u_mtrr (.clk, .rst_n, .cd, .we(ty_we), .a(ty_a), .d(ty_d), .q(ty_q), .known(ty_known), .bad(ty_bad),
         .changed(ty_changed), .page(ty_page), .pat(ty_pat), .flat(!mode.pg), .four(ty_four), .mem(ty_mem), .whole(ty_whole));
@@ -206,7 +206,7 @@ module k7_l1
         .wk_be(u_be), .wk_go(u_go), .wk_done(u_done), .wk_d(u_d), .fl_v, .fl_line, .fl_done, .wb_v({bh_v, hb_v}), .wb_line({bh_line, hb_line}),
         .wb_empty(wc_empty), .close, .x_v, .x, .x_n, .x_be, .x_d, .x_go, .ur_v, .ur, .ur_ready, .ua_v, .ua_d);
     k7_wcb u_wcb (.clk, .rst_n, .w_v(wb_v), .w_kind(wb_kind), .w_io(wb_io), .w_a(wb_a), .w_be(wb_be), .w_d(wb_d), .w_ok(wb_ok),
-        .w_fits(wb_fits), .close(close || wb_close || wc_close || setting), .h_v(hb_v), .h_line(hb_line), .open(wb_open),
+        .w_fits(wb_fits), .close(close || wb_close || wc_close || setting || lk_wait), .h_v(hb_v), .h_line(hb_line), .open(wb_open),
         .open_line(wb_last), .strict(wb_strict), .empty(wc_none), .room(wb_room), .mg_v, .mg_a, .mg_be, .mg_d, .mg_done,
         .x_v, .x, .x_n, .x_be, .x_d, .x_go, .pw_v, .pw_strict, .pw, .pw_n, .pw_be, .pw_d, .pw_last, .pw_ready);
 endmodule

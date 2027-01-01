@@ -78,35 +78,35 @@ entry BTS r
         bts.v/c RM, RM, REG ; end
 entry BTS m
         lea T1, [OP] | bto.v T0, REG
-        load.v T2, [DSO:T1+T0*o]a
-        bts.v/c T3, T2, REG | store.v [DSO:T1+T0*o]a, T3 ; end
+        loadl.v T2, [DSO:T1+T0*o]a
+        bts.v/c T3, T2, REG | storel.v [DSO:T1+T0*o]a, T3 ; end
 entry BTR r
         btr.v/c RM, RM, REG ; end
 entry BTR m
         lea T1, [OP] | bto.v T0, REG
-        load.v T2, [DSO:T1+T0*o]a
-        btr.v/c T3, T2, REG | store.v [DSO:T1+T0*o]a, T3 ; end
+        loadl.v T2, [DSO:T1+T0*o]a
+        btr.v/c T3, T2, REG | storel.v [DSO:T1+T0*o]a, T3 ; end
 entry BTC r
         btc.v/c RM, RM, REG ; end
 entry BTC m
         lea T1, [OP] | bto.v T0, REG
-        load.v T2, [DSO:T1+T0*o]a
-        btc.v/c T3, T2, REG | store.v [DSO:T1+T0*o]a, T3 ; end
+        loadl.v T2, [DSO:T1+T0*o]a
+        btc.v/c T3, T2, REG | storel.v [DSO:T1+T0*o]a, T3 ; end
 entry BTSI r
         bts.v/c RM, RM, #IMM ; end
 entry BTSI m
-        load.v T2, [OP]
-        bts.v/c T3, T2, #IMM | store.v [OP], T3 ; end
+        loadl.v T2, [OP]
+        bts.v/c T3, T2, #IMM | storel.v [OP], T3 ; end
 entry BTRI r
         btr.v/c RM, RM, #IMM ; end
 entry BTRI m
-        load.v T2, [OP]
-        btr.v/c T3, T2, #IMM | store.v [OP], T3 ; end
+        loadl.v T2, [OP]
+        btr.v/c T3, T2, #IMM | storel.v [OP], T3 ; end
 entry BTCI r
         btc.v/c RM, RM, #IMM ; end
 entry BTCI m
-        load.v T2, [OP]
-        btc.v/c T3, T2, #IMM | store.v [OP], T3 ; end
+        loadl.v T2, [OP]
+        btc.v/c T3, T2, #IMM | storel.v [OP], T3 ; end
 // The count is CL or a constant: the sequencer looks at the opcode
 entry SHLD r
         shld.v/ozc RM, RM, REG, CX, #IMM ; end
@@ -129,29 +129,29 @@ entry RCR m
 entry XCHG r
         mov.o T0, RM | mov.o RM, REG | mov.o REG, T0 ; end
 entry XCHG m
-        load.o T0, [OP]
-        store.o [OP], REG | mov.o REG, T0 ; end
+        loadl.o T0, [OP]
+        storel.o [OP], REG | mov.o REG, T0 ; end
 entry XCHGA r
         mov.v T0, OPR | mov.v OPR, AX | mov.v AX, T0 ; end
 entry XADD r
         mov.o T0, RM | add.o/ozc T1, RM, REG | mov.o REG, T0
         mov.o RM, T1 ; end
 entry XADD m
-        load.o T0, [OP]
-        add.o/ozc T1, T0, REG | store.o [OP], T1 | mov.o REG, T0 ; end
+        loadl.o T0, [OP]
+        add.o/ozc T1, T0, REG | storel.o [OP], T1 | mov.o REG, T0 ; end
 entry CMPXCHG r
         mov.o T0, RM | cmp.o/ozc AX, RM | cmov.o?4 RM, RM, REG
         cmov.o?5 AX, AX, T0 ; end
 entry CMPXCHG m
-        load.o T0, [OP] | xor.o T2, T0, AX
-        sel.o T1, T0, REG, T2 | cmp.o/ozc AX, T0 | store.o [OP], T1
+        loadl.o T0, [OP] | xor.o T2, T0, AX
+        sel.o T1, T0, REG, T2 | cmp.o/ozc AX, T0 | storel.o [OP], T1
         cmov.o?5 AX, AX, T0 ; end
 entry CMPXCHG8B m
-        lea T6, [OP] | load.d T0, [OP] | load.d T1, [DSO:T6+4]d
+        lea T6, [OP] | loadl.d T0, [OP] | loadl.d T1, [DSO:T6+4]d
         xor.d T2, T0, AX
         xor.d T3, T1, DX | or.d T2, T2, T3 | sel.d T4, T0, BX, T2
         sel.d T5, T1, CX, T2
-        store.d [OP], T4 | store.d [DSO:T6+4]d, T5 | setz.d/z T2
+        store.d [OP], T4 | storel.d [DSO:T6+4]d, T5 | setz.d/z T2
         cmov.d?5 AX, AX, T0 | cmov.d?5 DX, DX, T1 ; end
 
 // ---- Flags ----

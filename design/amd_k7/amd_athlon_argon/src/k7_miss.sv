@@ -84,6 +84,9 @@ module k7_miss
     // WBINVD and INVD without the L2: every line of the D-cache leaves (specification 8.18)
     input  logic               all_v, all_drop, // until `all_done`; nothing is written back. Not with the L2
     output logic               all_done,
+    // A locked instruction (specification 9.11): nothing new begins; nothing is under way
+    input  logic               keep,
+    output logic               steady,
     output pm_ms_t             pm,
     // LS2: loads of this line have to be done again (specification 9.10)
     output logic               sn_v,
@@ -151,6 +154,7 @@ module k7_miss
     logic        n_gone;                        // the caches lose the line, so probes will not be asked for here
     assign n_gone  = (nf == F_PROBE && n_inv) || nf == F_FLUSH || (nf == F_CODE && im_nc[ni[0]]);
     assign sn_v    = ns == N_SNOOP;
+    assign steady  = ns == N_IDLE && !l_act;
     pline_t      nl;
     assign sn_line = nl;
     // ---- Victims ----
@@ -178,9 +182,9 @@ module k7_miss
     logic code_ok, probe_ok;
     logic [1:0] im_on;                          // this miss of the I-cache is under way
     always_comb begin
-        code_ok = im_v[ic] && is[ic] == IM_LOOK && !im_busy && !(fl_v && fl_line == im_line[ic]);
-        fl_ok   = fl_v && rs == R_IDLE;
-        probe_ok = pb_v && !waits(pb_line);
+        code_ok = im_v[ic] && is[ic] == IM_LOOK && !keep && !im_busy && !(fl_v && fl_line == im_line[ic]);
+        fl_ok   = fl_v && rs == R_IDLE && !keep;
+        probe_ok = pb_v && !keep && !waits(pb_line);
         for (int i = 0; i < 6; i++) begin
             if (m[i].v && m[i].line == im_line[ic]) code_ok = 1'b0;
             if (m[i].v && m[i].line == fl_line) fl_ok = 1'b0;
@@ -199,7 +203,7 @@ module k7_miss
             logic [3:0] i;
             i = 4'(last) + 4'(k);
             if (i >= 4'd6) i = i - 4'd6;
-            if (m[i[2:0]].v && m[i[2:0]].s == M_LOOK) begin turn_v = 1'b1; turn = i[2:0]; end
+            if (m[i[2:0]].v && m[i[2:0]].s == M_LOOK && !keep) begin turn_v = 1'b1; turn = i[2:0]; end
         end
     end
 
@@ -326,7 +330,7 @@ module k7_miss
         if (!l_act) begin
             if (all_v && !out[10] && !vc[3]) begin l_act <= 1'b1; l_fill <= 1'b1; l_out <= 1'b1; end
             if (ns == N_REMOVE && !vc[3]) begin l_act <= 1'b1; l_fill <= 1'b0; l_out <= 1'b0; end
-            if (full != '0 && !vc[3]) begin                             // a victim needs a buffer
+            if (full != '0 && !vc[3] && !keep) begin                             // a victim needs a buffer
                 l_act <= 1'b1; l_fill <= 1'b1; l_out <= 1'b0;
                 for (int i = 5; i >= 0; i--) if (full[i]) l_id <= 3'(i);
             end

@@ -907,7 +907,7 @@ Four of 64 bytes (SP), sent in order. Each store that is not WB enters one, eigh
 
 Five channels inside, between the L2 and the bus unit, each with one request at a time; answers in any order, eight bytes per clock each way:
 read of a line (to read, to write, of code), right to write, read of up to eight bytes, write of parts of a line, write of a line; and probes from the other side.
-Each says if it goes to memory or to devices; a line from devices is read with RdQWs. Open until later: LOCK (7c), APIC space, which is CD (11).
+Each says if it goes to memory or to devices; a line from devices is read with RdQWs. Open until later: APIC space, which is CD (11).
 
 ### 9.10 Order of loads
 
@@ -920,6 +920,20 @@ Other processors must not see that loads are done out of order. As in the K7 (LS
 - The oldest load is never removed, so a program of direct-path instructions goes on. A microcoded instruction starts again as a whole. If it needs three lines of one set of
   the L2, e.g. a task switch with two task state segments and the GDT, it could lose one in each try. So after such a restart each of its lines waits until the one before has
   retired, until an instruction is complete (A98).
+
+### 9.11 Locked instructions
+
+The bus has no signal for LOCK#: commands are for lines, and who has a line in E or M is its only owner (EV6 chapter 4). So LOCK, and XCHG with memory also without it (PRM), is
+a matter of the D-cache:
+
+- The locked load waits until it is the oldest MacroOp, all stores are written and the write buffers are empty; it closes the open one (OPT table 9: "closes write combining before
+  starting the lock").
+- It needs all its lines in E or M, like a store, a page that may be written, and the dirty bit. So nothing but the store is missing when it is done.
+- From then on until the store is written, **no line comes into the L1 caches or leaves them**; probes and misses wait. That takes some ten clocks, and the store needs nothing
+  that could wait for a probe: its page, its line and its place in the order are there.
+- A trap ends the lock, unless the store is already permitted.
+- Only WB memory is locked. With another type the accesses stay apart, as the bus does not offer more (A116). CMPXCHG8B has two loads and two stores of four bytes; the lock reaches
+  from the second load to the second store, or from the first one if all are in one line (A117).
 
 ## 10. Assumptions
 
@@ -1042,6 +1056,8 @@ Each gets an `ASSUMPTION:` comment where it is built.
 | A113 | Segment attributes in the map of SMM | G stays, and the limit counts pages then | The K6 has bytes and no G. AMD's map for the K7 is not published |
 | A114 | CPL after RSM | The DPL of SS, 3 in V86 mode | As in the K6: the map has no field for it |
 | A115 | What one event of a counter is, and bits of PerfEvtSel without a meaning | Each clock of a condition, each time something happens. A load that waits for its line and asks the D-cache again counts again. Wrongly predicted branches are those that redirect the fetch. Reserved bits are ignored and read 0. 65h, 75h, 88h, 89h, C8h to CAh, D4h, D7h and DAh count nothing yet | OPT has names only |
+| A116 | LOCK with memory that is not WB | Load and store in order, past the caches, but another processor can come between them | EV6 has no locked commands. Semaphores belong into WB memory |
+| A117 | LOCK CMPXCHG8B with an operand in two lines | The first four bytes are not locked while the line of the second comes | Ours. Operands of the other instructions may cross a line |
 
 A11 and A26 are the only ones that can change a computed result.
 

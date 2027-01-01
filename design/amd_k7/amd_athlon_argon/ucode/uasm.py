@@ -85,7 +85,7 @@ READS = {"ADC": "c", "RCL": "oc", "RCR": "oc", "SBB": "c", "SETZ": "z", "BSF": "
 FORMS = {"": "NONE TSTF", "db": "MOV MOVZX MOVSX SIGN BSWAP RDF BTO DFS RSR", "ab": "CMP TEST BT TSTS TSTA", "a": "CTR", "b": "SETZ WRF JMPR JCCR JMPF",
          "i": "JMP TRPF", "ai": "JCX", "abi": "TRPS", "bi": "WSR", "da": "INC DEC NOT NEG DAA DAS AAA AAS", "dabi": "STEP RCL RCR", "d": "MULR",
          "dabc": "SEL DIV IDIV MUL IMUL", "dabci": "SHLD SHRD PROT"}
-ALIAS = {"LOAD": "MOV", "LOADW": "MOV", "STORE": "MOV", "PUSH": "MOV", "NOP": "NONE", "RESUME": "JMPF"}
+ALIAS = {"LOAD": "MOV", "LOADW": "MOV", "LOADL": "MOV", "STORE": "MOV", "STOREL": "MOV", "PUSH": "MOV", "NOP": "NONE", "RESUME": "JMPF"}
 
 
 class Error(Exception):
@@ -179,13 +179,14 @@ def operation(text):
             u["kb"] = constant(x[1:], u)
         else:
             u[slot] = REGS[x]
-    if name in ("LOAD", "LOADW"):
+    u["lock"] = int(name in ("LOADL", "STOREL"))  # with LOCK: a load that begins the lock, the store that ends it
+    if name in ("LOAD", "LOADW", "LOADL"):
         u["wchk"] = int(name == "LOADW")
         u["d"] = REGS[ops[0]]
         memory(ops[1], u)
         u["ld"] = u["mb"] = 1
         u["sz"] = ENUMS["usz_t"]["Z_D"]         # the rest of the register is 0 without the IEU
-    elif name == "STORE":
+    elif name in ("STORE", "STOREL"):
         memory(ops[0], u)
         u["st"] = 1
         source("b", ops[1])

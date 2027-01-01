@@ -122,6 +122,9 @@ int main() {
         struct Edge { int at, pin; bool on; };
         std::vector<Edge> edges;
         const int PORT_TIME = 10; int port_wait = 0;
+#ifdef BUS
+        Sys *sys_ = nullptr;
+#endif
         // WBINVD and INVD before their special cycle: memory has everything; what was not written is forgotten
         auto emptied = [&](u32 y) -> const char * {
             if (y == 0x00010002) for (auto &p : ref.pages) if (memcmp(p.second.data(), mem.at(p.first << 12), 4096)) return "WBINVD is ready, but memory is not";
@@ -129,6 +132,9 @@ int main() {
             return nullptr;
         };
         auto port = [&](u32 p, bool read, int c) {          // each change happens once
+#ifdef BUS
+            if (p == 0x9c && !read) sys_->enough = true;
+#endif
             // A device that no cache sees writes 64 bytes of each line from 20000h to 20FFFh
             if ((p == 0x9a || p == 0x9b) && !read) for (u64 a = 0x20000; a < 0x21000; a++) { *mem.at(a) = 0xa5; if (p == 0x9a) *ref.at(a) = 0xa5; }     // 9Bh: the caches have all of them, changed
             for (size_t i = 0; i < changes.size(); i++) if (changes[i].port == p && changes[i].read == read) {
@@ -158,7 +164,7 @@ int main() {
         Sys sys(t, mem, ref, seed);
         sys.slow = sys.gaps = flags & SLOW; sys.share = flags & SHARED; sys.other = flags & PROBES; sys.flips = flags & FLIPS;
         sys.discon = flags & DISCON; sys.own = flags & OWN; sys.litmus = litmus; sys.lx = lx; sys.ly = ly;
-        sys.emptied = emptied;
+        sys.emptied = emptied; sys_ = &sys;
         sys.log = flags & TRACE; sys.wt = flags & L2_OFF && types.size();
         sys.reset(10 + seed % 11);                      // the core clock is 5 to 10 times SYSCLK
         t.wake = 0;

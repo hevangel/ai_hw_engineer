@@ -201,3 +201,33 @@ def init(rule, BIG, AT_RESET, GDT):
     want = ["0x10", "0xABCD", "5"] + [x for n, v in regs[1:] for x in halves(v)]
     rule("init.keeps", "DS table 10; 8.14", BIG + AT_RESET + code + "movl $0xABCD, 0xB40\n go\n spin\n say $1", want, [("init", 20, 4)], limit=0x8000, seeds=2,
          extra=GDT + "init:\n say %cr0\n say 0xB40\n movl $0x10, %ecx\n rdmsr\n say %edx\n" + "".join(rd(n) for n, v in regs[1:]) + "done")
+
+
+def locks(rule, bus):
+    """LOCK and XCHG while another processor adds to the same words, each one time in each round"""
+    N = 1500
+    END = "outb %al, $0x9C\n movw $3000, %cx\n 1: loop 1b\n"
+    for flag, x, name in ((0x10000000, 0xE000, "line"), (0x40000000, 0xE03E, "two-lines")):
+        def race(op, code, mine, before="", lock=True, **more):
+            """mine: what the program adds to both words"""
+            def check(got, n, m, w):
+                lo, hi, rounds = got[-1] & 0xFFFF, got[-1] >> 16, got[-2]
+                other = rounds + mine
+                # Without LOCK something has to be lost, or the test would show nothing
+                good = lo == other and hi == other if lock else lo < other or hi < other
+                return None if rounds > 20 and good else "got %s, %d rounds, want %d" % ([lo, hi], rounds, other)
+            rule("lock.%s-%s" % (op, name), "PRM LOCK; 9.11", "movw $0x2000, %%ax\n movw %%ax, %%fs\n xorl %%ebp, %%ebp\n %s movl $%d, %%edi\n 3: %s decl %%edi\n jnz 3b\n %s say %%fs:0xF000\n addl %%fs:%#x, %%ebp\n say %%ebp\n"
+                 % (before, N, code.replace("X", "%%fs:%#x" % x).replace("%%", "%"), END, x), None, flags=flag, seeds=4, check=check, **more)
+        if not bus:
+            continue
+        race("none", "addl $0x10001, X\n", N, lock=False)
+        race("add", "lock addl $0x10001, X\n", N)
+        race("sub", "lock subl $0xFFFEFFFF, X\n", N)
+        race("xadd", "movl $0x10001, %eax\n lock xaddl %eax, X\n", N)
+        race("cmpxchg", "movl X, %eax\n 4: leal 0x10001(%eax), %ebx\n lock cmpxchgl %ebx, X\n jnz 4b\n", N)
+        race("xchg", "xorl %eax, %eax\n xchgl %eax, X\n addl %eax, %ebp\n", 0)                        # takes what is there
+        race("bits", "lock btsl $31, X\n lock btrl $31, X\n lock btcl $15, X\n lock btcl $15, X\n", 0)
+        race("bits-reg", "movl $31, %eax\n lock btsl %eax, X\n lock btrl %eax, X\n lock btcl %eax, X\n lock btcl %eax, X\n", 0)
+        race("inc", "lock incw X\n lock addw $1, %fs:0xE002\n", N) if name == "line" else None
+        if name == "line":                      # ASSUMPTION A117: not in two lines
+            race("cmpxchg8b", "movl X, %eax\n movl %fs:0xE004, %edx\n 4: leal 0x10001(%eax), %ebx\n movl %edx, %ecx\n lock cmpxchg8b X\n jnz 4b\n", N)

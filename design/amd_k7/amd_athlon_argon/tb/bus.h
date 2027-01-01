@@ -522,7 +522,7 @@ struct Sys {
                     if (busy2(l)) flush.insert(flush.begin(), l);
                     else { give_up2(l); auto o = std::make_shared<Op>(); o->line = l; o->type = 0x15; o->write = false; o->dma = true; locked_.insert(l); ops.push_back(o); }
                 }
-                else if (!ending && con == CONNECT) { if (litmus) in_order(); else if (other && !recent.empty() && !r(slow ? 12 : 30)) act(); }
+                else if (!ending && con == CONNECT) { if (litmus == 3) adds(); else if (litmus) in_order(); else if (other && !recent.empty() && !r(slow ? 12 : 30)) act(); }
                 bool sent = false;
                 if (con != DIS_PEND && !ops.empty() && (int)out.size() < limit) {
                     auto o = ops.front(); auto nb = not_before.find(o->line);
@@ -553,6 +553,19 @@ struct Sys {
     }
     bool ending = false;
     int writes2 = 0;
+    // 3: adds 1 to the words at X and at Y again and again, and counts that at COUNT; until port 9Ch is written
+    static const u64 COUNT = 0x2f000;
+    void adds() {
+        if (under_way || pause-- > 0 || (enough && !turn3)) return;
+        u64 a = turn3 == 0 ? lx : turn3 == 1 ? ly : COUNT;
+        under_way = true;
+        if (!access2(a >> 6, true, [this, a](Copy &c) {
+            u32 v = 0; memcpy(&v, &c.d[a & 63], turn3 == 2 ? 4 : 2); v++; int n = turn3 == 2 ? 4 : 2;
+            memcpy(&c.d[a & 63], &v, n); memcpy(ref.at(a), &v, n);
+            turn3 = (turn3 + 1) % 3; under_way = false; pause = r(4) ? 0 : r(100);
+        })) under_way = false;
+    }
+    int turn3 = 0; bool enough = false;
     // Order of memory: 1: writes X = k, then Y = k, for ever; 2: reads Y, then X, and X must not be older
     int litmus = 0; u64 lx = 0, ly = 0; u32 lk = 0, got_y = 0; bool step_ = false, under_way = false; int pause = 0;
     void in_order() {

@@ -160,7 +160,7 @@ module k7_useq
         m.msz = 3'(size(u.msz));
         // Of the register of a product only 16 bits keep a part
         {m.basev, m.base} = {c.v && !(u.op inside {I_MUL, I_IMUL} && m.sz != 2'd1), c.r};
-        m.agu = u.mem != M_NONE; m.ld = u.ld; m.st = u.st; m.lock = u.lock; m.wchk = u.wchk; m.io = u.mem == M_IO;
+        m.agu = u.mem != M_NONE; m.ld = u.ld; m.st = u.st; m.lock = u.lock && i.lock; m.wchk = u.wchk || m.lock; m.io = u.mem == M_IO;
         if (u.mem == M_OP) begin
             {m.seg, m.basev, m.base, m.idxv, m.idx, m.scale, m.a32} = {o.seg, o.basev, o.base, o.idxv, o.idx, o.scale, o.a32};
             m.disp = o.disp + constant(u.kd, u.k8);
