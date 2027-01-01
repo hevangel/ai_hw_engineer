@@ -12,7 +12,7 @@ out = Path("work/p2-images")
 out.mkdir(parents=True, exist_ok=True)
 
 
-def run(name, source, seed=423):
+def run(name, source, seed=423, require_pair=False):
     rng = random.Random(seed)
     image = bytearray(0x20000)
     code = bytes(ks.asm(source + "; hlt", 0x3000)[0])
@@ -22,9 +22,24 @@ def run(name, source, seed=423):
     struct.pack_into("<II", image, 0xffe0, 0x3000, 32)
     path = out / (name + ".bin")
     path.write_bytes(image)
-    subprocess.run([sys.argv[1], "-r", str(seed), "-expect-hlt",
-                    hex(0x3000+len(code)-1), str(path)], check=True)
+    cmd = [sys.argv[1], "-r", str(seed), "-expect-hlt", hex(0x3000+len(code)-1), str(path)]
+    if require_pair:
+        result = subprocess.run(cmd, text=True, stdout=subprocess.PIPE)
+        print(result.stdout, end="", flush=True)
+        result.check_returncode()
+        if "Dual MMX issue clocks:" not in result.stdout:
+            raise AssertionError(f"{name} never issued two MMX operations in one clock")
+    else:
+        subprocess.run(cmd, check=True)
 
+
+# The two halves of each pair are independent. Successive pairs
+# consume renamed results before the final stores expose every lane.
+pairs = [f"movd mm{i},eax" for i in range(8)]
+for i in range(64):
+    pairs += [f"paddd mm{i%4},mm{(i+1)%4}", f"pxor mm{4+i%4},mm{4+(i+1)%4}"]
+pairs += [f"movq [{0xb000+i*8}],mm{i}" for i in range(8)]
+run("parallel", ";".join(["mov eax,0x12345678", *pairs, "emms"]), require_pair=True)
 
 run("moves", """mov eax,0x807f0134; movd mm2,eax; movq mm7,mm2; movd ebx,mm7
 movq qword ptr [0xb01f],mm7; movd mm3,dword ptr [0xb01f]
@@ -65,3 +80,23 @@ skip: movq [0xb000],mm4; emms; fld1; fstp dword ptr [0xb020]""")
 # Address-size override in a 32-bit segment. BX+SI wraps to 8002h.
 run("address16", """mov ebx,0xfffffff0; mov esi,0x8012
 .byte 0x67,0x0f,0x6f,0x00; movq [0xb020],mm0; emms""")
+
+# Carry live aliases across several ROB wraps, including RAW, WAW,
+# GPR interlocks, reverse MOVQ, full-width shifts and self operations.
+for seed in (11, 29, 71):
+    rng = random.Random(seed)
+    seq = [f"movq mm{i},[{0x8000+8*i}]" for i in range(8)]
+    for i in range(256):
+        d, s = rng.randrange(8), rng.randrange(8)
+        seq.append(f"{rng.choice(ops)} mm{d},mm{s}")
+        if i % 8 == 7:
+            seq += [f"movd eax,mm{d}", "add eax,0x12345", f"movd mm{s},eax",
+                    f".byte 0x0f,0x7f,{0xc0+8*s+d}", f"movq [{0xb000+i*8}],mm{d}"]
+    seq += [f"movq [{0xc000+8*i}],mm{i}" for i in range(8)]
+    run(f"rename-{seed}", ";".join(seq+["emms"]), seed, require_pair=True)
+
+# Wait for a cold load before resolving the branch. Younger writes
+# and EMMS must disappear along with the wrong path.
+run("load-redirect", """mov eax,0x3456789a; movd mm0,eax; movd mm1,eax
+mov ecx,[0x9000]; test ecx,ecx; jnz skip; pxor mm0,mm0; paddd mm1,mm0; emms
+skip: movd eax,mm0; movd edx,mm1; emms; fld1; fstp qword ptr [0xb000]""")

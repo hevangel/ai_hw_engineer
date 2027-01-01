@@ -2,6 +2,7 @@
 module tb_core
     import p6_pkg::*;
 #(parameter bit BP = 1, parameter int DECODERS = 3, parameter bit INORDER = 0, parameter int MSHR = 4, parameter bit FORWARD = 1, parameter bit L2 = 1, parameter bit BUS = 0, parameter int IOQ = 4) (
+    output logic dual_mmx,
     output logic lock_req,                       // exclusive access until deasserted
     input  logic lock_grant,
     // Non-allocating memory cycle. The agent supplies the addressed bytes
@@ -232,4 +233,10 @@ module tb_core
         t_fw[i] = dut.rt_u[i].fw; t_f[i] = dut.u_ooo.u_rob.rob[dut.rt_tag[i]].f; t_d[i] = dut.u_ooo.u_rob.rob[dut.rt_tag[i]].d[31:0];
         t_eip[i] = dut.rt_u[i].eip;
     end
+`ifdef PENTIUM_II
+    assign dual_mmx = dut.iss[0].v && dut.iss[0].u.op == X_MMX &&
+                      dut.iss[1].v && dut.iss[1].u.op == X_MMX;
+`else
+    assign dual_mmx = 0;
+`endif
 endmodule

@@ -31,3 +31,13 @@ Run `scripts/prove_sep.sh` for 24 checks of the SYSENTER MSR decoder.
 For each index and each of RDMSR and WRMSR, require #GP exactly at
 CPL 1, 2 and 3 with arbitrary operands and register state. Guest
 programs check committed state, fault frames and control flow.
+
+Run `scripts/prove_rename.sh` on the four-output decoder and the simple
+decoder shared by slots 1 and 2. For a fault-free unprefixed register
+encoding, vary opcode, ModR/M fields, immediate and the full x87 map.
+Compare acceptance and destination against the standalone MMX decoder.
+Check both source names and valid bits by instruction class. Verify that
+immediate shifts use the count byte without a second register read.
+Require a single waiting micro-op, no flag writes, an unchanged map and
+the expected TOP and tag update. This checks decode metadata. The
+dynamic issue and rollback tests exercise the downstream pipeline.

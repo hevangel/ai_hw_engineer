@@ -182,3 +182,50 @@ The package FreeDOS boot returned to FreeCOM after VER and reached
 the expected HLT after WBINVD. Counts matched the preceding revision
 at 6,190,883 clocks, 12,614 line reads, 6,609 writebacks and 8,805
 stalled writeback ticks. This compatibility workload does not use SEP.
+
+## Renamed MMX register execution
+
+Register instructions now use the existing alias table and 80-bit
+result buses. Each decoder passes the updated x87 TOP, map and tags
+to the next decoder. The ROB commits each surviving instruction's
+state in order. Register-source dependencies use the existing bypass
+paths, including MOVD transfers between MMX and integer registers.
+Memory forms still use the system sequencer.
+
+The same 146-instruction program ran on the serialized simulator at
+`127b1a5c` and the updated simulator with seed 423. It starts with eight
+MOVD instructions after loading EAX, runs two independent chains of
+64 packed operations each, stores the eight results and executes EMMS.
+Both runs passed Unicorn comparison and had 19 misses.
+
+| Workload | Core clocks | Clocks issuing MMX on both ports |
+| --- | ---: | ---: |
+| Serialized baseline | 2,330 | 0 by construction |
+| Renamed register forms | 517 | 59 |
+| Alias stream, seed 11 | 2,100 | 97 |
+| Alias stream, seed 29 | 2,251 | 91 |
+| Alias stream, seed 71 | 2,168 | 89 |
+
+The counter samples the reservation station outputs, including
+speculative issue. It does not count retirement. The simulated
+reduction applies to this workload. Multiply uses the simple ALU
+latency and the port choices are assumptions. Neither the counts nor
+the resulting ratio predict silicon performance.
+
+All 33 integrated images passed. These included a pending #MF that
+prevented MOVD from writing EBX, and a mispredicted branch that
+discarded both a register write and EMMS. The 57 package checks also
+passed. The reset ROM reached F01F4h at 8,808 clocks, or 8,871 with
+retry and deferral. Core lint passed for both family members.
+
+Both decoder widths passed the combinational rename proof. It checks
+acceptance, source dependencies, destination, pending-error checks and
+tag updates with arbitrary slot maps. The proof does not cover issue
+or retirement over time. Yosys structural checks passed on the ALU,
+front end, system sequencer, memory-order buffer and instruction cache.
+The SL264 protection suite passed all 329 images.
+
+The package boot of FreeDOS reached the prompt after VER and stopped
+after WBINVD at EIP 2CDh. It took 6,190,883 clocks, 12,614 line reads
+and 6,609 writebacks with 8,805 stalled writeback ticks. These are
+component runs. The full historical core suite was not repeated.

@@ -100,3 +100,14 @@ Repeat both instructions after clearing PE and loading real-mode CS.
 The #GP vector in the real-mode IVT checks the saved IP. With last
 branch recording enabled, check the entry address and kernel target
 before any taken branch in the handler.
+
+### Register rename and issue
+
+Run `scripts/run_core.sh`. Require simultaneous MMX issue on ports 0
+and 1 for the fixed two-chain workload and three seeded alias streams.
+Each stream mixes 256 register operations with dependent MOVD, an
+integer add and reverse MOVQ. Check the registers transferred to GPRs
+and every final memory byte against Unicorn. Force a branch to wait
+for a cold load while a younger write and EMMS are on the wrong path.
+Check the live tag and destination after recovery. A separate #MF case
+requires an older pending error to suppress MOVD to EBX.

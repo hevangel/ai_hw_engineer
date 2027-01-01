@@ -32,7 +32,23 @@ module p6_decode
     logic [31:0] ip, nip, tgt, off, ret, it0, it1, ent;
     logic [4:0]  fx; fpa_t fa; logic [31:0] fc;
     p6_xlat u_xlat (.x, .sys, .l(first), .flt, .br, .direct, .bt, .fx, .fa, .fc);
+`ifdef PENTIUM_II
+    // The system path still handles all memory forms. A register
+    // operation names the physical slot after FXCH, regardless of TOP.
+    wire mm_reg = flt == V_MMX && !x.mem;
+    wire mm_shift = x.op inside {[8'h71:8'h73]};
+    wire mm_reverse = x.op inside {8'h7e, 8'h7f};
+    wire mm_move = mm_reverse || x.op inside {8'h6e, 8'h6f};
+    wire [7:0] mm_op = mm_shift ? {2'b11, x.rg[2:1], x.op[3:0]} : x.op;
+    wire [4:0] mm_r = {2'b10, fps.map[x.rg]};
+    wire [4:0] mm_rm = {2'b10, fps.map[x.rm]};
+    always_comb begin
+        fps_n = N == 1 ? fps : fp_step(fps, fa, x.rm);
+        if (mm_reg) begin fps_n.top = 0; fps_n.empty = {8{x.op == 8'h77}}; end
+    end
+`else
     assign fps_n = N == 1 ? fps : fp_step(fps, fa, x.rm);
+`endif
     assign one = first < L_ALU_M1;
     assign l = N == 1 ? line_t'({2'b0, first[5:0]}) : go_on ? line : first;
     p6_urom #(.N(N)) u_rom (.l, .w(t), .n, .seq, .next(rnext));
@@ -94,6 +110,28 @@ module p6_decode
         p6_fill #(.SIMPLE(N == 1)) u_fill (.t(t[i]), .x, .sys, .df, .nip, .tgt, .off, .ret, .it0, .it1, .ent, .flt, .fps, .fx, .fa(N == 1 ? FA_NONE : fa), .fc, .u(f[i]));
         always_comb begin
             u[i] = f[i];
+`ifdef PENTIUM_II
+            if (i == 0 && mm_reg) begin
+                u[i] = '0;
+                u[i].op = X_MMX;
+                u[i].fps = fps_n;
+                u[i].imm = {15'b0, mm_shift, x.imm[7:0], mm_op};
+                // ASSUMPTION: simple operations share the two ALU ports.
+                case (mm_op)
+                    8'hd5, 8'he5, 8'hf5: u[i].port = P_0;
+                    8'hd1, 8'hd2, 8'hd3, 8'he1, 8'he2,
+                    8'hf1, 8'hf2, 8'hf3: u[i].port = P_1;
+                    default: u[i].port = P_01;
+                endcase
+                if (x.op != 8'h77) begin
+                    u[i].d = '{1'b1, mm_shift || mm_reverse ? mm_rm : mm_r, 2'd2, 1'b0};
+                    u[i].a = '{!mm_move, mm_shift ? mm_rm : mm_r, 2'd2, 1'b0};
+                    u[i].b = '{!mm_shift, mm_reverse ? mm_r : mm_rm, 2'd2, 1'b0};
+                    if (x.op == 8'h6e) u[i].b.r = {2'b0, x.rm};
+                    if (x.op == 8'h7e) u[i].d.r = {2'b0, x.rm};
+                end
+            end
+`endif
             if (l == L_SYSA && i == 1) u[i].a16 = !x.as;
             // Keep stores and register updates speculative until a taken
             // near transfer has passed the CS check. Let operand loads retire

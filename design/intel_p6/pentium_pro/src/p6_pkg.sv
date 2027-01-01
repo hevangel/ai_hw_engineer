@@ -80,6 +80,9 @@ package p6_pkg;
         FX_COMI = 21, FX_UCOMI = 22,             // compare into EFLAGS
         FX_XAM = 23,
         FX_CMOV = 24, FX_JOIN = 25, FX_HIGH = 26, FX_BLD = 27, FX_BST = 28; // port 0 only: select, 80 bits from two loads, bits 79-64
+`ifdef PENTIUM_II
+    localparam logic [6:0] X_MMX = 7'd47;
+`endif
     localparam logic [6:0] X_FP = 7'd96;
 
     typedef struct packed {

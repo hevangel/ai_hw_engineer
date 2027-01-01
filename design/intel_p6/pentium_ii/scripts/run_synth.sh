@@ -14,7 +14,7 @@ cd ../pentium_pro
 mkdir -p work/p2-synth
 cp ../../intel_pentium/p5/src/p5_fpu{_pkg,_trans,}.sv work/p2-synth/
 cp ../pentium_ii/src/p2_mmx_{alu,exec}.sv work/p2-synth/
-for block in p6_sys p6_front p6_mob p6_icache; do
+for block in p6_alu p6_front p6_sys p6_mob p6_icache; do
     params=
     if [[ $block == p6_icache ]]; then params=-GSETS=128; fi
     log="work/p2-synth/$block.log"

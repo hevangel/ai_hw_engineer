@@ -73,8 +73,8 @@ delivery, priority against other faults and legacy FERR# handling.
 ## Integrated execution build
 
 Define PENTIUM_II for the shared P6 sources and include the member ALU
-and execution unit. The initial implementation serializes MMX through
-the system sequencer. It reads both physical operands through the
+and execution unit. The system sequencer still serializes memory forms.
+It reads both physical operands through the
 existing x87 map after draining older operations. Effective addresses
 use the segment and address-size fields from the decoded instruction.
 Memory transfers complete before the register and environment update.
@@ -128,3 +128,20 @@ descriptors nor saves a return frame. Require PE and nonzero masked
 CS for both and CPL zero for exit, otherwise raise #GP(0). LOCK
 raises #UD. ASSUMPTION: reset all three MSRs to zero, preserve on
 INIT, and keep only the implemented 16/32/32 bits on writes.
+
+## Renamed MMX register operations
+
+Use the physical x87 slot map after FXCH, ignoring TOP for MM numbers.
+A register operation publishes its result through the reorder buffer
+with bits 79:64 set to FFFFh for MM destinations. MOVD from a GPR
+zero-extends its source. MOVD to a GPR writes a full dword. Update
+the speculative TOP and tag view in decode order, including across
+decoder slots. Commit TOP zero and full tags at retirement, or empty
+tags for EMMS. Preserve flags and check pending x87 exceptions before
+retirement. A redirect restores the surviving instruction's stack view.
+Memory forms retain the serial system path and its translation probes.
+
+ASSUMPTION: model one micro-op per register form. Bind packed multiply
+to port 0, shifts to port 1 and other forms to either port. Use the
+ordinary ALU result latency for this functional issue model, including
+multiply. Exact latencies and port restrictions need hardware evidence.

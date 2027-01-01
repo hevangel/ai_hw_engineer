@@ -9,7 +9,8 @@ executes them out of order. The L2 cache sits in the same package on its own ful
 The Pro package asserts the shared L2 advance input every clock.
 The [SL264 package](../pentium_ii/) enables it every other clock.
 Only the Pentium II build enables the fast system call instructions
-and the three SYSENTER model-specific registers.
+and the three SYSENTER model-specific registers. That build also
+uses the two ALU ports and the shared x87 aliases for MMX registers.
 The Pentium II and III, and much later the Core line, build on this design.
 
 **Transaction-level model ready for review.** See the [acceptance criteria and limits](report/chip_acceptance.md).

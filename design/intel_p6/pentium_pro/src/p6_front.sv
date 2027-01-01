@@ -29,7 +29,7 @@ module p6_front
     insn_t iq [IQ], iqn [IQ]; logic [2:0] in_, inn;
     uop_t  uq [UQ], uqn [UQ]; logic [2:0] un, unn;
     logic  df;
-    fps_t  fps, fps0;                            // x87 stack; after the instruction of D0
+    fps_t  fps, fps0, fps1, fps2;               // x87 stack before D0 and after each decoder
 
     // Decoders. D0 is the microcode sequencer too: an instruction of more than
     // one line stays in place 0 until its last line has gone out
@@ -46,9 +46,9 @@ module p6_front
     p6_decode #(.N(4)) d0 (.x(iq[0]), .sys, .df(dfs[0]), .df_n(dfs[1]), .fps, .fps_n(fps0), .go_on(ms_v), .line(ms_l), .it(ms_it), .u(u0), .one(), .n(n0), .more, .pass, .next,
         .br(br[0]), .direct(dir[0]), .bt(bt[0]), .tl(tl[0]), .tl_ok(tl_ok[0]));
     // Only string instructions and PUSHF look at the flag before them
-    p6_decode #(.N(1)) d1 (.x(iq[1]), .sys, .df(1'b0), .df_n(dfs[2]), .fps(fps0), .fps_n(), .go_on(1'b0), .line(L_FAULT), .it(6'd0), .u(u1), .one(one[1]), .n(), .more(), .pass(), .next(),
+    p6_decode #(.N(1)) d1 (.x(iq[1]), .sys, .df(1'b0), .df_n(dfs[2]), .fps(fps0), .fps_n(fps1), .go_on(1'b0), .line(L_FAULT), .it(6'd0), .u(u1), .one(one[1]), .n(), .more(), .pass(), .next(),
         .br(br[1]), .direct(dir[1]), .bt(bt[1]), .tl(tl[1]), .tl_ok(tl_ok[1]));
-    p6_decode #(.N(1)) d2 (.x(iq[2]), .sys, .df(1'b0), .df_n(dfs[3]), .fps(fps0), .fps_n(), .go_on(1'b0), .line(L_FAULT), .it(6'd0), .u(u2), .one(one[2]), .n(), .more(), .pass(), .next(),
+    p6_decode #(.N(1)) d2 (.x(iq[2]), .sys, .df(1'b0), .df_n(dfs[3]), .fps(fps1), .fps_n(fps2), .go_on(1'b0), .line(L_FAULT), .it(6'd0), .u(u2), .one(one[2]), .n(), .more(), .pass(), .next(),
         .br(br[2]), .direct(dir[2]), .bt(bt[2]), .tl(tl[2]), .tl_ok(tl_ok[2]));
     /* verilator lint_on PINCONNECTEMPTY */
 
@@ -131,7 +131,7 @@ module p6_front
         uq <= uqn; un <= unn; iq <= iqn; in_ <= inn;
         dgo <= rd; dgo_la <= rd_la; dgo_rsp <= rd_rsp;
         df <= dfs[eat];                          // it goes along with every micro-op
-        if (ok[0] && !more) fps <= fps0;   // once for an instruction of two lines
+        if (ok[0] && !more) fps <= ok[2] ? fps2 : ok[1] ? fps1 : fps0;
         if (ok[0]) begin
             ms_v <= more; ms_l <= next;
             // The level of ENTER needs five bits; a repeated instruction needs none

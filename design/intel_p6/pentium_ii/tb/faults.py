@@ -79,3 +79,16 @@ fnstenv [0x6200]""", "ud2", 6, """cmp ebx,0x13579bdf; jne bad
 cmp word ptr [0x6142],0xffff; jne bad; cmp word ptr [0x6208],0xffff; jne bad""")
 test("operand-prefix", "nop", ".byte 0x66,0x0f,0x6f,0xc0", 6)
 test("rep-prefix", "nop", ".byte 0xf3,0x0f,0x6f,0xc0", 6)
+# A completed register result must stay speculative behind a pending
+# unmasked x87 divide by zero. Neither the GPR nor TOP may change.
+test("pending-movd", """mov eax,0x31; mov cr0,eax; mov word ptr [0x6100],0x37b
+fldcw [0x6100]; fld1; fldz; .byte 0xde,0xf9; mov ebx,0x13579bdf""",
+     "movd ebx,mm0", 16, """cmp ebx,0x13579bdf; jne bad
+fnstsw ax; and eax,0xb884; cmp eax,0xb084; jne bad""")
+# The taken branch waits for a load. Wrong-path EMMS must leave the
+# live tag word intact. Read it before another MMX instruction resets it.
+test("rename-redirect", """mov eax,0x12345678; movd mm2,eax
+mov ecx,[0x6ffc]; test ecx,ecx; jnz keep; pxor mm2,mm2; emms
+keep: fnstenv [0x6200]; movd ebx,mm2; emms""", "ud2", 6,
+     """cmp ebx,0x12345678; jne bad; test word ptr [0x6204],0x3800; jnz bad
+mov ax,[0x6208]; and ax,0x30; cmp ax,0x20; jne bad""")

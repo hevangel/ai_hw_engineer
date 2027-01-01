@@ -4,11 +4,11 @@
    MMX results before changing the Pentium Pro pipeline.
 2. Standalone opcode and ModR/M decode, immediate shifts, moves, EMMS
    and physical x87 write intents are verified at the unit boundary.
-3. The serialized build now connects both register and memory forms,
-   immediate shifts, MOVD/Q and EMMS through the shared core. It checks
-   faults, physical x87 state, FNSAVE/FRSTOR and branch recovery. Next
-   compare the serialized baseline with renamed MMX dependencies, issue
-   and bypass. Test cancellation with pending loads and repeated faults.
+3. Register MMX now uses the shared rename, issue, bypass and
+   retirement paths. Compare against the serial baseline in the report.
+   Next move memory forms onto the load and store queues. Retain the
+   split-access probes, precise fault ordering and rollback of x87 state.
+   Check multiply latency and pairing restrictions against C0 evidence.
 4. The SL264 build now selects the C0 signature, MMX feature bit,
    16 KiB L1 caches and 512 KiB L2. The package models half-rate L2 and
    the 233/66 clock relationship. The single-line and split lock tests

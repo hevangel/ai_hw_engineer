@@ -10,14 +10,15 @@ launch day unspecified.
 [Member #423](https://github.com/hevangel/ai_hw_engineer/issues/423)
 targets SL264, stepping C0. The [MMX unit](src/p2_mmx_exec.sv)
 now executes programs through the shared P6 fetch, decode and retirement
-path. It uses the x87 register map and the system sequencer for serialized
-execution. The default Pentium Pro build excludes this path. The SL264 build
+path. Register forms use the x87 map, register alias table, reservation
+station and both ALU ports. Memory forms use the system sequencer.
+The default Pentium Pro build excludes this path. The SL264 build
 reports signature 0633h and MMX, with 16 KiB instruction and data caches
 and 512 KiB unified L2. The package advances L2 every other core clock.
 Sample bus handshakes on `bus_tick`, which alternates three and four
 core clocks between transfers when ready. The core-only fixtures keep
 full-rate memory. SYSENTER and SYSEXIT use the legacy 32-bit privilege
-transition path. CPUID reports SEP and MMX. Parallel MMX issue remains open.
+transition path. CPUID reports SEP and MMX. Multiply latency remains an estimate.
 
 Run `bash scripts/run_reset.sh` for bootstrap and secondary processor
 startup and `bash scripts/run_cache.sh` for both data-cache configurations

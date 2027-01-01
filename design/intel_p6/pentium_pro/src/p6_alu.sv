@@ -13,6 +13,12 @@ module p6_alu
     output logic [DW-1:0] d,
     output logic [5:0]    fo
 );
+`ifdef PENTIUM_II
+    logic [63:0] mm_result;
+    logic mm_valid;
+    p2_mmx_alu mmx (.opcode(imm[7:0]), .a(a[63:0]),
+        .b(imm[16] ? {56'b0, imm[15:8]} : b[63:0]), .valid(mm_valid), .result(mm_result));
+`endif
     logic [31:0] x, y, m, r;                     // operands, size mask, result
     logic [4:0]  top;                            // sign bit
     logic [5:0]  n;                              // bits
@@ -187,6 +193,12 @@ module p6_alu
         if (logicop) fo = {1'b0, r[top], (r & m) == 0, 1'b0, ~^r[7:0], 1'b0};
         d[31:0] = r & m;
         case (op)
+`ifdef PENTIUM_II
+            X_MMX: begin
+                d = {16'hffff, mm_valid ? mm_result : b[63:0]};
+                if (imm[7:0] == 8'h6e) d[63:32] = 0;
+            end
+`endif
             X_CMOV: if (sz == 3) d[63:0] = cond(imm[3:0], fa) ? b[63:0] : a[63:0];
             X_CC: begin d[63:0] = a[63:0]; d[69:64] = f; end
             X_CAT: d[63:0] = sz == 0 ? {48'b0, a[7:0], b[7:0]} : sz == 1 ? {32'b0, a[15:0], b[15:0]} : {a[31:0], b[31:0]};

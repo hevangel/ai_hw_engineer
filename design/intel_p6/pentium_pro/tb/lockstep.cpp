@@ -294,7 +294,8 @@ int main(int argc, char **argv) {
             if (t->ev_v && t->ev_ready) memcpy(&mem[t->ev_pa & (SIZE - 1)], &t->ev_d, 32);
         }
     };
-    auto edge = [&] { t->clk = 1; t->eval(); clk++; };
+    unsigned dual_mmx = 0;
+    auto edge = [&] { if (t->rst_n && t->dual_mmx) ++dual_mmx; t->clk = 1; t->eval(); clk++; };
     t->rst_n = 0; t->mode32 = mode == 32; t->base = base; t->rst_eip = upc; t->sn_v = 0; t->cr3 = cr3; t->paging = ctl & 63; t->intr = 0; t->nmi = 0; t->inta_ready = 1;
     for (int i = 0; i < 3; i++) { tick(); edge(); }
     t->rst_n = 1; t->eval();
@@ -627,6 +628,7 @@ int main(int argc, char **argv) {
     }
     if (irq_image) printf("interrupts: %zu taken, %zu NMI\n", ints, nmis);
     if (faulted) printf("page fault: cr2 %08x error %x at %08x\n", t->cr2, t->pf_err, t->vector_eip);
+    if (dual_mmx) printf("Dual MMX issue clocks: %u\n", dual_mmx);
     printf("PASS %s: %lu instructions, %lu micro-ops, %lu clocks, %.2f per clock, %lu branches, %lu mispredicted, %lu+%lu misses\n", image, (unsigned long)n, (unsigned long)uops, (unsigned long)c1,
            double(n) / c1, (unsigned long)brs, (unsigned long)bads, (unsigned long)miss, (unsigned long)imiss);
     return 0;
