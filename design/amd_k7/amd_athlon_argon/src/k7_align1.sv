@@ -5,6 +5,7 @@ module k7_align1
     import k7_pkg::*;
 (
     input  logic        clk, rst_n, flush,
+    input  logic        one,                // one instruction alone
     input  logic [1:0]  in_v,
     input  quad_t [1:0] in,
     output logic [1:0]  room,
@@ -84,7 +85,7 @@ module k7_align1
                 if (!pf[i]) run = 1'b0;
                 if (run) out[k].npfx = 4'(i + 1);
             end
-            ok = ok && full[k] && !over[k] && !(k != 0 && (out[k].vec || out[0].vec));
+            ok = ok && full[k] && !over[k] && !(k != 0 && (one || out[k].vec || out[0].vec));
             out[k].v = ok;
             if (ok) behind = to[k] + 5'd1;
         end

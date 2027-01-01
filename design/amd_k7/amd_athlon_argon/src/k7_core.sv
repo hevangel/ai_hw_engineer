@@ -73,6 +73,11 @@ module k7_core
     exc_t        ev;
     logic [31:0] ev_eip;
     mark_t       ret_mark;
+    dacc_t [2:0] acc;
+    logic        step, tf, tbit, db_clear;
+    logic [3:0]  met, here, on;
+    logic [15:0] db;
+    logic [31:0] now;
     logic        sr_we, seq_v, seq_yes, trap_soft, trap_load;
     sr_t         sr_i, sr_wi;
     logic        vm;
@@ -82,7 +87,10 @@ module k7_core
     // D of the attributes is bit 14, as in a descriptor
     assign mode = '{d32: sreg.attr[1][14], ss32: sreg.attr[2][14], em: sreg.cr0[2], ts: sreg.cr0[3], mp: sreg.cr0[1], pe: sreg.cr0[0],
                     stk32: sreg.stk_attr[14], vm: vm, vme: sreg.cr4[0], pvi: sreg.cr4[1], ac: sreg.cr0[18] && arch[R_EF][18] && sreg.cpl == 2'd3 && sreg.cr0[0],
-                    cpl: sreg.cpl, iopl: arch[R_EF][13:12]};
+                    step: step, gd: sreg.dr[7][13], de: sreg.cr4[3], cpl: sreg.cpl, iopl: arch[R_EF][13:12]};
+    assign tf   = arch[R_EF][8];
+    assign step = tf || sreg.dr[7][7:0] != '0;
+    k7_debug u_debug (.clk, .rst_n, .dr(sreg.dr), .de(sreg.cr4[3]), .acc, .clear(db_clear), .code(sreg.base[1] + now), .met, .here, .on);
     assign vm   = arch[R_EF][17];
     // For addresses: 6 is the whole space, 7 the stack of an inner level
     always_comb begin
@@ -97,13 +105,14 @@ module k7_core
                      .xc_v(exc_v), .xc(exc), .xc_eip(trap_eip), .slow(trap_soft), .again(trap_load), .ret_end, .seq_v, .seq_yes, .seq_d, .xc_code(exc_pf.code), .exact, .rf, .halted, .stopped, .shutdown);
     k7_event u_event (.clk, .rst_n, .pins, .if_(arch[R_EF][9]), .ef_rf(arch[R_EF][16]), .smm(1'b0), .disp, .mid(info.atom && info.mid), .sti(info.mark.sti), .hold, .empty, .quiet(ls_quiet),
                       .kill(wrong_b), .trap, .xc_v(exc_v), .xc(exc), .trap_eip, .ret_end, .ret_n, .ret_start, .ret_eip, .ret_mark, .go, .go_eip, .halted, .stopped,
-                      .shutdown, .want, .ev_v, .ev, .ev_eip, .rf, .a20, .a20_new, .was_halted);
+                      .shutdown, .want, .ev_v, .ev, .ev_eip, .rf, .a20, .a20_new, .was_halted,
+                      .flush, .step, .tf, .tbit, .met, .here, .on, .db, .db_clear, .now);
     assign drain = sr_drain || (want && empty);
     assign tlb_flush_all = sr_flush || a20_new;
-    k7_int u_int (.clk, .rst_n, .in_v(v), .in(line), .info, .in_ready(ready), .stay(hold), .ev_v, .ev, .ev_eip, .disp, .empty, .wrong_b, .ret_start, .ret_mark, .ls_quiet, .drain(sr_drain), .seg_base, .seg_limit, .seg_attr, .pe(mode.pe), .ac(mode.ac), .cpl(mode.cpl), .init(init_r),
+    k7_int u_int (.clk, .rst_n, .in_v(v), .in(line), .info, .in_ready(ready), .stay(hold), .ev_v, .ev, .ev_eip, .disp, .empty, .wrong_b, .acc, .ret_start, .ret_mark, .ls_quiet, .drain(sr_drain), .seg_base, .seg_limit, .seg_attr, .pe(mode.pe), .ac(mode.ac), .cpl(mode.cpl), .init(init_r),
                   .sr_i, .sr_q, .sr_we, .sr_wi, .sr_d, .seq_v, .seq_yes, .seq_d, .redirect, .redirect_eip, .trap, .trap_exc, .trap_eip,
                   .trap_soft, .trap_load, .ls_free, .lsd, .lsa, .lss, .ldr, .ld_miss, .ld_exc, .st_v, .st_tag, .st_exc, .st_sync, .re_v, .re_tag, .kill,
                   .kill_cl, .ret_cl, .safe, .old_v, .old, .ret_v, .ret, .ret_st, .ret_end, .ret_n, .ret_eip, .ret_line, .arch, .arch_f);
-    k7_sreg u_sreg (.clk, .rst_n, .init, .vm, .ri(sr_i), .rd(sr_q), .we(sr_we), .wi(sr_wi), .wd(sr_d), .xc_v(exc_v), .xc(exc), .xc_pf(exc_pf),
+    k7_sreg u_sreg (.clk, .rst_n, .init, .vm, .ri(sr_i), .rd(sr_q), .we(sr_we), .wi(sr_wi), .wd(sr_d), .xc_v(exc_v), .xc(exc), .xc_pf(exc_pf), .db, .tbit,
                     .s(sreg), .tlb_flush, .tlb_flush_all(sr_flush), .tlb_inv, .tlb_lin, .pd_v, .pd_a, .pd);
 endmodule

@@ -28,12 +28,11 @@ LONGER = 1                                      # more instructions than test_pr
 BUS = pathlib.Path(SIM).parent.name[:3] == "bus"
 REAL_HALT, CALM = 32768 + 65536, 64
 PORTS = 0x1FC000000
-VECTOR = {"X_UD": 6, "X_NM": 7, "X_LONG": 13, "X_GP": 13, "X_SS": 12, "X_DE": 0, "X_BR": 5, "X_AC": 17, "X_GPS": 13, "X_SSS": 12, "X_NPS": 11, "X_TS": 10}
+VECTOR = {"X_UD": 6, "X_NM": 7, "X_LONG": 13, "X_GP": 13, "X_SS": 12, "X_DE": 0, "X_BR": 5, "X_AC": 17, "X_GPS": 13, "X_SSS": 12, "X_NPS": 11, "X_TS": 10, "X_DB": 1, "X_GD": 1}
 NAMES = re.findall(r"X_\w+", re.sub(r"//.*", "", re.search(r"typedef enum logic \[4:0\] \{([^}]*)\} exc_t", (HERE.parent / "src/k7_pkg.sv").read_text()).group(1)))
 os.environ["GEN"] = "2"                         # CR4 has the bits of the K6-2 of that kind, and more
-# Not here yet: debugging, time stamps and INVD come with step 7c, the coprocessor with step 8
-LATER_CASES = re.compile(r"dbg\.|x87\.|task\.(t-bit|dr7)|p5\.(rdtsc|dr4)|sys\.cache")
-LATER_RULES = re.compile(r"T bit|^RF |loads RF$|INT: RF|RF comes from the frame")
+# Not here yet: time stamps and INVD; the coprocessor comes with step 8
+LATER_CASES = re.compile(r"x87\.|p5\.rdtsc|sys\.cache")
 stopped = []
 excused = []
 total = [0, 0]                                  # instructions, exceptions
@@ -71,7 +70,7 @@ def translate(text, output):
             if 0 <= a + i - base < len(now):
                 now[a + i - base] = v
     ended, start = False, None
-    pcs, here, marks = [], None, set()          # here: EIP of the next instruction, None after an exception
+    pcs, here, marks, rf = [], None, set(), 0          # here: EIP of the next instruction, None after an exception
     for w in output:
         if w[0] == "C":
             pcs = [int(x) for x in w[2:]]
@@ -81,12 +80,19 @@ def translate(text, output):
             start = regs = [int(x) for x in w[1:9]]     # c: the state after the instruction, but before the first one of a handler
         elif w[0] == "S":
             sels, ef = [int(x) for x in w[1:7]], int(w[7])
-            if (ef, sels) != k:
-                k = ef, sels
-                lines.append(["k"] + ["%x" % x for x in [ef] + sels])
-            for pc in pcs:
+            # RF counts for the one instruction behind its loader: both are complete while it is set, but INT ends it
+            if rf and pcs:
+                a = pcs[0] + (k[1][1] * 16 if k[0] & 0x20000 else 0) - base
+                if 0 <= a < len(now) and now[a] == 0xCD:
+                    rf = 0
+            for i, pc in enumerate(pcs):
+                now_ = ef & ~0x10000 | (rf if i == 0 else 0) | (ef & 0x10000 if i == len(pcs) - 1 else 0), sels
+                if now_ != k:
+                    k = now_
+                    lines.append(["k"] + ["%x" % x for x in [k[0]] + sels])
                 lines.append(["c", "%x" % len(pcs), "%x" % pc, "0"] + ["%x" % x for x in start or regs])
                 start = None
+            rf = ef & 0x10000
         elif w[0] == "E":
             name, eip, cr2, code, by, what = NAMES[int(w[1])], *map(int, w[2:7])
             total[1] += 1
@@ -260,7 +266,7 @@ def compare(image, lines, memory, *more):
 def rules(part):
     """Those of the K6 are its choice where the manual is silent, except"""
     t = load(FILES[part][:-3])
-    todo = [r for r in t.rules if not LATER_RULES.search(r[0])]
+    todo = [r for r in t.rules if re.search(os.environ.get("RULES", ""), r[0])]
     for r in todo:
         if r[0] == "stack: far RET needs six bytes; the selector is null":      # PRM, RET: the second doubleword has to be within the limit
             r[-1].update(v=12)

@@ -130,7 +130,7 @@ module k7_useq
             C_RFM:   return {15'd0, !hx_ev || hx_rf, 16'd0};
             C_IOM:   return o.sz == 2'd0 ? 32'h1 : o.sz == 2'd1 ? 32'h3 : 32'hf;
             C_CRN:   return 32'(S_CR0) + 32'(i.modrm[5:3]);
-            C_DRN:   return 32'(S_DR0) + 32'(i.modrm[5:3]);
+            C_DRN:   return 32'(S_DR0) + 32'({i.modrm[5], i.modrm[5] | i.modrm[4], i.modrm[3]});        // DR4 and DR5 are 6 and 7
             default: return '0;
         endcase
     endfunction
@@ -201,7 +201,9 @@ module k7_useq
             N_S32:   yes = mode.ss32;
             N_PE:    yes = mode.pe;
             N_BYTE:  yes = o.sz == 2'd0;
-            N_SLOW:  yes = element;
+            N_SLOW:  yes = element || mode.step;
+            N_DR45:  yes = mode.de && i.modrm[5:4] == 2'b10;
+            N_GD:    yes = mode.gd;
             N_PROT:  yes = mode.pe && !mode.vm;
             N_VM:    yes = mode.vm;
             N_SS:    yes = seg_x() == 3'd2;
@@ -236,6 +238,7 @@ module k7_useq
             info.mark.rf   = hx || exact || i.opc == 8'hcf;
             info.mark.ss   = !hx && (i.opc == 8'h17 || (i.opc == 8'h8e && i.modrm[5:3] == 3'd2));
             info.mark.sti  = !hx && i.opc == 8'hfb;
+            info.mark.swint = !hx && (i.opc inside {8'hcc, 8'hcd, 8'hf1} || (i.opc == 8'hce && line[0].op != I_NONE));
         end
         for (int k = 0; k < 3; k++) begin
             info.eip[k]   = i.eip[0]; info.cl[k] = i.cl[0];
@@ -258,6 +261,7 @@ module k7_useq
             X_AC:            return 8'd17;
             X_PAGE, X_DPAGE: return 8'd14;
             X_NMI:           return 8'd2;
+            X_DB, X_GD:      return 8'd1;
             X_INTR, X_SMI, X_INIT, X_STOP, X_SHUT, X_HALT: return 8'd32;        // no exception has it
             default:         return 8'd13;
         endcase
@@ -269,7 +273,7 @@ module k7_useq
     logic [10:0] start;                         // where the microcode begins
     always_comb begin
         vec   = number(xc);
-        event_ = xc inside {X_NMI, X_INTR, X_SMI, X_INIT, X_STOP, X_SHUT, X_HALT};
+        event_ = xc inside {X_NMI, X_INTR, X_SMI, X_INIT, X_STOP, X_SHUT, X_HALT, X_DB};
         twice = hx && ((serious(hx_vec) && serious(vec)) || (hx_vec == 8'd14 && (serious(vec) || vec == 8'd14)));
         dead  = hx && hx_vec == 8'd8 && (serious(vec) || vec == 8'd14);
         unique case (xc)

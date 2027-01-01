@@ -47,7 +47,7 @@ module k7_idec
             {e.op, e.sz, e.ssz, e.ah, e.bh, e.dh, e.bi, e.ma, e.mb} = {m.op, m.sz, m.ssz, m.ah, m.bh, m.dh, m.bi, m.ma, m.mb};
             {e.agu, e.push, e.st, e.cc, e.fw, e.dv, e.d} = {m.agu, m.push, m.st, m.cc, m.fw, m.dv, m.d};
             {e.seg, e.scale, e.basev, e.idxv, e.a32, e.disp, e.imm} = {m.seg, m.scale, m.basev, m.idxv, m.a32, m.disp, m.imm};
-            {e.msz, e.ld, e.wchk} = {m.msz, m.ld, m.wchk};
+            {e.msz, e.ld, e.wchk, e.io} = {m.msz, m.ld, m.wchk, m.io};
             // Registers
             rv    = {m.basev, m.agu ? m.idxv : m.bv, m.av || (m.agu && m.bv)};
             e.nx  = m.push ? 4'b0100 : m.agu ? {m.ma || m.mb, 2'b00, rv[0]} : {1'b0, rv};

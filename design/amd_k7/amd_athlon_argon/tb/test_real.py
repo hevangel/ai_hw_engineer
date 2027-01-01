@@ -25,7 +25,7 @@ SIM = sys.argv[1]
 REAL = 32768                                    # flag of l1.cpp
 PORTS = 0x1FC000000
 IF, TF, DF, NT, RF, AC = 0x200, 0x100, 0x400, 0x4000, 0x10000, 0x40000
-SYSTEM = 0x247700 | 2                           # the bits of EFLAGS that can change, besides the arithmetic ones. RF: step 7c
+SYSTEM = 0x247700 | 2                           # the bits of EFLAGS that can change, besides the arithmetic ones. RF: test_events.py
 FULL = 0xFFFFFFFF
 SIZE = 0x110000                                 # what real mode can reach
 STACK = set("push pop pusha pushal pushaw popa popal popaw pushf pushfd popf popfd call ret lcall retf enter leave iret iretd".split())
@@ -313,7 +313,7 @@ class Oracle:
         self.restore(now)
         self.ports, self.out, self.log, self.traps, self.elements, self.shutdown = {}, [], [], [], {}, False
         self.states, self.outs, self.names = [now], [0], []         # names: what ran, with the state in front of it
-        steps = 0
+        steps = step = 0                                            # step: a trap of TF is due
         while len(self.states) <= limit and steps < 10 * limit and (now[3][1] << 4) + now[0] != p.stop:
             self.undo, self.reads_ports, name, rep = [], False, "?", False
             outs = len(self.out)
@@ -328,6 +328,11 @@ class Oracle:
                     steps += 1
                     before, outs = now, len(self.out)
                     after = self.one(i, name, before)
+                    soft = name in ("int", "int3", "int1", "into") and self.number is not None
+                    if before[2] & TF and not soft:
+                        step = 1
+                        if self.number == 1:                        # Unicorn stops there, too
+                            self.number = None
                     if self.number is not None and name in ("int", "int3", "int1", "into"):
                         after = self.deliver(self.number, before, before[0] + i.size)
                     elif self.number is not None:
@@ -343,9 +348,8 @@ class Oracle:
                     if not rep or now[0] != before[0] or now[1][1] == before[1][1]:
                         break
                     self.elements.setdefault(len(self.states) - 1, []).append((now[1], now[2] & ALL))
-                if now[2] & TF:                                     # step 7c
-                    self.log = [x for x in self.log if x[0] < len(self.states)]
-                    break
+                    if step:
+                        break
             except Stop:
                 if rep:
                     self.elements[len(self.states) - 1] = None      # in the middle of a string: what follows is not known
@@ -358,13 +362,25 @@ class Oracle:
                 del self.out[outs:]
                 self.forget()
                 self.restore(before)
+                step = 0
                 now = self.exception(f.vector, before)
                 if now is None:
                     self.shutdown = True
                     break
                 continue
-            self.states.append(now)
-            self.outs.append(len(self.out))
+            # In the middle of a string (now[0] is still that of the string) the state counts as one of its elements
+            if not (rep and step and now[0] == before[0] and now[1][1] != before[1][1]):
+                self.states.append(now)
+                self.outs.append(len(self.out))
+            # The trap after MOV SS comes with the next instruction's (A105)
+            if step and not (name in ("mov", "pop") and i.operands and i.operands[0].type == cx.X86_OP_REG and i.reg_name(i.operands[0].reg) == "ss"):
+                step = 0
+                self.forget()
+                self.restore(now)
+                now = self.exception(1, now)
+                if now is None:
+                    self.shutdown = True
+                    break
         return self.states
 
     def defined(self, i, name, before, after):
@@ -473,6 +489,10 @@ class Builder:
             p += b"\xf3"
         return out + p + bytes([op])
 
+    def tf(self):
+        """Single step for the part of that name alone"""
+        return TF if self.part == "steps" and self.rng.random() < 0.7 else 0
+
     def transfer(self):
         """CALL, RET, JMP, LOOP, INT, IRET with a target in the program."""
         rng = self.rng
@@ -497,8 +517,8 @@ class Builder:
             return [o + rng.choice([b"\x9a", b"\xea"]), near, ("sel", t)]
         if k in (8, 9):                                 # PUSH selector, offset; RETF
             return [o + b"\x68", ("sel32" if big else "sel", t), o + b"\x68", near, o + (b"\xcb" if k == 8 else b"\xca" + rng.choice([0, 2, 6]).to_bytes(2, "little"))]
-        if k in (10, 11):                               # flags without T
-            f = rng.getrandbits(32) & ~TF & (0xFFFFFFFF if big else 0xFFFF) & ~0x3A0000
+        if k in (10, 11):
+            f = (rng.getrandbits(32) & ~TF | self.tf()) & (0xFFFFFFFF if big else 0xFFFF) & ~0x3A0000
             return [o + b"\x68" + f.to_bytes(4 if big else 2, "little"), o + b"\x68", ("sel32" if big else "sel", t), o + b"\x68", near, o + b"\xcf"]
         if k == 12:                                     # through memory
             a = rng.randrange(0x100, 0xFF00)
@@ -573,9 +593,9 @@ class Builder:
         k = rng.randrange(9)
         a = rng.randrange(0x100, 0xFF00).to_bytes(2, "little")
         if k == 0:
-            return b"\x66\x68" + (rng.getrandbits(32) & 0x244CD7).to_bytes(4, "little") + b"\x66\x9d"
+            return b"\x66\x68" + (rng.getrandbits(32) & 0x244CD7 | self.tf()).to_bytes(4, "little") + b"\x66\x9d"
         if k == 1:
-            return b"\x68" + (rng.getrandbits(16) & ~TF).to_bytes(2, "little") + b"\x9d"
+            return b"\x68" + (rng.getrandbits(16) & ~TF | self.tf()).to_bytes(2, "little") + b"\x9d"
         if k == 2:
             return b"\x0f\x20" + bytes([0xC0 | rng.choice([0, 2, 3]) << 3 | r])
         if k == 3:                                      # MOV CR2, CR3 and back
@@ -594,7 +614,7 @@ class Builder:
     def unit(self):
         rng = self.rng
         w = {"mixed": (30, 12, 25, 6, 3, 10, 3, 4, 3), "vector": (8, 14, 70, 2, 0, 4, 1, 2, 1), "strings": (8, 6, 6, 60, 0, 3, 3, 6, 1),
-             "faults": (10, 10, 15, 5, 1, 8, 30, 5, 2), "ports": (10, 8, 8, 6, 50, 3, 1, 3, 1)}[self.part]
+             "faults": (10, 10, 15, 5, 1, 8, 30, 5, 2), "ports": (10, 8, 8, 6, 50, 3, 1, 3, 1), "steps": (20, 8, 18, 10, 4, 14, 3, 8, 15)}[self.part]
         k = rng.choices(range(9), w)[0]
         if k == 0:
             while True:
@@ -676,6 +696,8 @@ def program(rng, part):
             p.pred[(cs << 4) + eip + rng.randrange(len(code))] = eip + at[rng.randrange(len(units))] & 0xFFFF
     p.sels, p.bases = sels, [s << 4 for s in sels]
     vectors = [rng.randrange(4) if v in (0, 5, 6, 7, 8, 12, 13) else rng.randrange(4, 8) if rng.random() < 0.9 else rng.randrange(8) for v in range(256)]
+    if part == "steps":
+        vectors[1] = rng.randrange(4, 8)
     where = [eip + at[b.units + 1 + h] & 0xFFFF for h in range(8)]
     p.memory = [(0, b"".join(where[h].to_bytes(2, "little") + cs.to_bytes(2, "little") for h in vectors)), ((cs << 4) + eip, code)]
     return p
@@ -689,7 +711,7 @@ def codes():
     text = (pathlib.Path(__file__).resolve().parent.parent / "src/k7_pkg.sv").read_text()
     names = re.findall(r"X_\w+", re.sub(r"//.*", "", re.search(r"typedef enum logic \[4:0\] \{([^}]*)\} exc_t", text).group(1)))
     v = {"X_UD": 6, "X_NM": 7, "X_LONG": 13, "X_LIMIT": 13, "X_PAGE": 14, "X_DPAGE": 14, "X_GP": 13, "X_SS": 12, "X_DE": 0, "X_BR": 5, "X_AC": 17,
-         "X_GPS": 13, "X_SSS": 12, "X_NPS": 11, "X_TS": 10}
+         "X_GPS": 13, "X_SSS": 12, "X_NPS": 11, "X_TS": 10, "X_DB": 1}
     return {i: v[n] for i, n in enumerate(names) if n in v}
 
 
@@ -812,6 +834,7 @@ REQUIRED = {
         popal popaw pushaw pushf pushfd rcl rcr ret retf sahf scasb scasd scasw prefetch prefetchw prefetchnta sgdt shld shrd std sti stosb stosd stosw ud2 xadd xchg xlatb""",
     "strings": """rep_movsb rep_movsd rep_movsw rep_stosb rep_stosd rep_stosw rep_lodsb rep_lodsd rep_lodsw repe_cmpsb repe_cmpsd repe_cmpsw
         repne_cmpsb repne_cmpsd repne_cmpsw repe_scasb repe_scasd repe_scasw repne_scasb repne_scasd repne_scasw""",
+    "steps": "rep_movsb rep_stosw pushf popf popfd iret iretd int3 int mov pop in out ret retf ljmp",
     "ports": "in out insb insw insd outsb outsw outsd rep_insb rep_insw rep_insd rep_outsb rep_outsw rep_outsd",
 }
 
@@ -1009,7 +1032,7 @@ def main():
     seed, count = int(sys.argv[2]), int(sys.argv[3])
     if sys.argv[4:5] == ["show"]:
         return show(seed, sys.argv[5], int(sys.argv[6]))
-    for name in sys.argv[4:] or "rules speed mixed vector strings faults ports".split():
+    for name in sys.argv[4:] or "rules speed mixed vector strings faults ports steps".split():
         rng = random.Random("%d %s" % (seed, name))
         {"rules": test_rules, "speed": test_speed}[name](rng, count) if name in ("rules", "speed") else part_(rng, count, name)
 

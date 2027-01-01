@@ -48,13 +48,14 @@ package k7_pkg;
         X_AC,
         X_GPS, X_SSS, X_NPS, X_TS,              // #GP, #SS, #NP, #TS with the selector in R_ER
         // Events between two instructions (specification 8.14)
-        X_NMI, X_INTR, X_SMI, X_INIT, X_STOP, X_SHUT, X_HALT
+        X_NMI, X_INTR, X_SMI, X_INIT, X_STOP, X_SHUT, X_HALT, X_DB,
+        X_GD                                    // access to a debug register that DR7.GD protects
     } exc_t;
 
     // Pins that act between instructions
     typedef struct packed {logic intr, nmi, smi, init, stpclk, a20m;} pins_t;
-    // What the end of an instruction means for them: IRET; RF counts now; MOV SS, POP SS; STI
-    typedef struct packed {logic iret, rf, ss, sti;} mark_t;
+    // What the end of an instruction means for them: IRET; RF counts now; MOV SS, POP SS; STI; INT n and its like
+    typedef struct packed {logic iret, rf, ss, sti, swint;} mark_t;
 
     // Flags, as masks
     typedef struct packed {logic o, s, z, a, p, c;} flags_t;
@@ -139,6 +140,8 @@ package k7_pkg;
         logic em, ts, mp, pe;                   // CR0
         logic stk32;                            // B of the segment 7
         logic vm, vme, pvi, ac;                 // EFLAGS.VM, CR4; ac: alignment is checked
+        logic step;                             // one instruction at a time (specification 8.15)
+        logic gd, de;                           // DR7, CR4
         logic [1:0] cpl, iopl;
     } mode_t;
 
@@ -243,7 +246,7 @@ package k7_pkg;
         logic [2:0]       nf;                   // flag groups: C, SZAP, O
         iop_t             op;
         logic [1:0]       sz;
-        logic             ssz, ah, bh, dh, bi, ma, mb, agu, push, st, ld, wchk;
+        logic             ssz, ah, bh, dh, bi, ma, mb, agu, push, st, ld, wchk, io;
         logic [3:0]       cc;
         flags_t           fw;
         logic             dv;
@@ -279,7 +282,7 @@ package k7_pkg;
     // An address computation
     typedef struct packed {
         tag_t        tag;
-        logic        lea, pref, rd, wr;         // rd, wr: needs the right to
+        logic        lea, pref, rd, wr, io;     // rd, wr: needs the right to
         reg_t        d;
         logic [2:0]  seg;
         logic [1:0]  scale;
@@ -287,6 +290,9 @@ package k7_pkg;
         logic [2:0]  msz;
         logic [31:0] base, idx, disp;
     } aop_t;
+
+    // An access, for the breakpoints
+    typedef struct packed {logic v, rd, wr, io; logic [2:0] seg, msz; logic [31:0] lin;} dacc_t;
 
     // What a branch was predicted to do
     typedef struct packed {logic [31:0] next; logic taken; logic [31:0] target;} pred_t;
@@ -313,13 +319,13 @@ package k7_pkg;
     // Special registers. Of ES, CS, SS, DS, FS, GS, LDTR (6) and TR (7): base, limit, attributes, selector; SEG: all of them, from HLO, HSEL
     // and the high half of a descriptor that is written; RSEG: from a selector as in real or V86 mode; UNU: a selector, not usable.
     // STK: segment 7 of the addresses, in the same way; SSTK: SS gets that one. DROP: ES, DS, FS, GS as after a return to an outer level.
-    // INIT: reset values of most
+    // INIT: reset values of most. TASK: a new task, bit T; the local breakpoints go
     typedef logic [6:0] sr_t;
     localparam sr_t S_BASE = 7'd0, S_LIM = 7'd8, S_ATTR = 7'd16, S_SEL = 7'd24, S_SEG = 7'd32, S_RSEG = 7'd40, S_CR0 = 7'd48, S_CR2 = 7'd50,
         S_CR3 = 7'd51, S_CR4 = 7'd52, S_INVLPG = 7'd53, S_STK = 7'd54, S_CPL = 7'd55, S_GDTB = 7'd56, S_GDTL = 7'd57, S_IDTB = 7'd58, S_IDTL = 7'd59,
         S_HLO = 7'd60, S_HSEL = 7'd61, S_SSTK = 7'd62, S_PDPT = 7'd63, S_DR0 = 7'd64, S_EFER = 7'd72, S_STARL = 7'd73, S_STARH = 7'd74,
         S_SYSCS = 7'd75, S_SYSESP = 7'd76, S_SYSEIP = 7'd77, S_DROP = 7'd78, S_UNU = 7'd80,
-        S_INIT = 7'd88;
+        S_INIT = 7'd88, S_TASK = 7'd89;
     // Checks of k7_prot.sv
     localparam logic [4:0] G_DATA = 5'd0, G_STACK = 5'd1, G_JCODE = 5'd2, G_GCODE = 5'd3, G_JGCODE = 5'd4, G_RCODE = 5'd5, G_TCODE = 5'd6,
         G_VCODE = 5'd7, G_GATE = 5'd8, G_IGATE = 5'd9, G_TSS = 5'd10, G_TSSG = 5'd11, G_TSSB = 5'd12, G_LDT = 5'd13, G_LAR = 5'd16, G_LSL = 5'd17,
@@ -365,9 +371,9 @@ package k7_pkg;
     typedef enum logic [3:0] {Q_NEXT, Q_MODE, Q_TEST, Q_COUNT, Q_LOOP, Q_END, Q_CALL, Q_RET, Q_MOVE} useq_t;
     // N_THREE: the counter is above 2. PROT: protected mode without V86; SS: the instruction loads SS; ERR, SEL: the exception has an error
     // code, it is a selector; IFOK: IOPL allows CLI; IOK: and ports; VIF: CLI changes VIF; V3: V86 mode with IOPL below 3; HX: an exception
-    // is delivered; MOVED: after Q_MOVE
+    // is delivered; MOVED: after Q_MOVE; DR45: DR4 or DR5, and they do not exist; GD: debug registers are protected
     typedef enum logic [4:0] {N_D32, N_A32, N_S32, N_PE, N_BYTE, N_SLOW, N_THREE, N_PROT, N_VM, N_SS, N_ERR, N_SEL, N_IFOK, N_IOK, N_VIF,
-                              N_V3, N_CPL0, N_HX, N_MOVED} umode_t;
+                              N_V3, N_CPL0, N_HX, N_MOVED, N_DR45, N_GD} umode_t;
     typedef struct packed {
         logic        ser, after, drain, done, multi; // wait for an empty ICU: this line, the next one; drain: also for all stores.
                                                 // done: a restart may begin here

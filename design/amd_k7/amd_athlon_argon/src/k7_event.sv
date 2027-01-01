@@ -33,39 +33,57 @@ module k7_event
     output logic [31:0]  ev_eip,
     output logic         rf,                    // the next instruction has RF = 1
     output logic         a20, a20_new,          // bit 20 of addresses is 0; it changes: all TLBs have to be emptied
-    output logic         was_halted             // when the last event came
+    output logic         was_halted,            // when the last event came
+    // Debugging (specification 8.15)
+    input  logic         flush, step,           // the decoders begin again; one instruction at a time
+    input  logic         tf, tbit,              // TF; a task with bit T begins
+    input  logic [3:0]   met, here, on,         // breakpoints: met by accesses, by the next instruction; enabled
+    output logic [15:0]  db,                    // for DR6
+    output logic         db_clear,
+    output logic [31:0]  now                    // EIP of the next instruction
 );
     pins_t       p0, p, q;                      // q: one clock ago
     logic        nmi, smi, init;                // remembered
     logic        nmi_off;                       // until IRET
     logic        inside_, d_sti;                // the last line that was dispatched is inside an instruction; is STI
     logic        sh_ss, sh_sti, rf_on;
-    logic [31:0] now;
+    logic        step_q;                        // what the decoders have worked with since the last flush
+    logic        tf_q, bs, bt, t_new;           // TF when the instruction began; for DR6; bt is for the next end of an instruction
+    logic        ready;                         // nothing was in flight one clock ago
 
-    logic stop_, soon;
+    logic stop_, soon, data, code;
     always_comb begin
+        rf       = rf_on && ef_rf;
+        data     = bt || (step_q && (bs || (met & on) != '0));
+        code     = step_q && (here & on) != '0 && !rf && !sh_ss && !halted;
+        db       = {bt, bs, 10'd0, data ? met : here};
+        db_clear = trap || (disp && !inside_ && !sh_ss);            // ASSUMPTION A105
         want = 1'b1; ev = X_NONE;
         stop_ = stopped && p.stpclk;            // what comes in Stop Grant is remembered
         if (stop_)                                                    want = 1'b0;
         else if (smi && !smm)                                         ev = X_SMI;
         else if (init && !smm)                                        ev = X_INIT;
+        else if (data)                                                ev = X_DB;
         else if (nmi && !nmi_off)                                     ev = X_NMI;
         else if (shutdown)                                            want = 1'b0;
         else if (p.intr && if_)                                       ev = X_INTR;
         else if (stopped)                                             ev = was_halted ? X_HALT : X_SYNC;
         else if (p.stpclk)                                            ev = X_STOP;
-        else if (a20 != (p.a20m && !smm) && !halted)                  ev = X_SYNC;
+        else if ((a20 != (p.a20m && !smm) || step != step_q) && !halted)    ev = X_SYNC;
+        else if (code)                                                ev = X_DB;
         else                                                          want = 1'b0;
         // One line may go on behind MOV SS or STI. Nothing behind STI starts early: one instruction before CLI is enough for INTR
         soon  = (sh_ss || sh_sti) && empty;
-        hold  = (want || (d_sti && p.intr && !empty)) && !inside_ && !soon;
-        ev_v  = want && !inside_ && empty && quiet && !sh_ss && !(sh_sti && ev inside {X_SMI, X_INTR});
+        hold  = (((want || (d_sti && p.intr && !empty)) && !soon) || (step_q && !ready) || t_new) && !inside_;
+        ev_v  = want && !inside_ && empty && quiet && (ready || !step_q) && !sh_ss && !(sh_sti && ev inside {X_SMI, X_INTR});
         ev_eip = now;
-        rf    = rf_on && ef_rf;
         a20_new = (ev_v && ev == X_SYNC) || q.a20m != p.a20m;
     end
     always_ff @(posedge clk) begin
         p0 <= pins; p <= p0; q <= p;
+        ready <= empty && !disp && !trap;
+        if (flush) step_q <= step;
+        if (disp && !inside_) begin tf_q <= tf; if (!sh_ss) bs <= 1'b0; end
         if (p.nmi  && !q.nmi)  nmi  <= 1'b1;
         if (p.smi  && !q.smi)  smi  <= 1'b1;
         if (p.init && !q.init) init <= 1'b1;
@@ -80,8 +98,10 @@ module k7_event
                 rf_on  <= ret_mark.rf;
             end
             if (ret_mark.iret) nmi_off <= 1'b0;
+            if (tf_q && !ret_start && !ret_mark.swint) bs <= 1'b1;       // ASSUMPTION A104
+            bt <= t_new; t_new <= 1'b0;
         end
-        if (trap) begin d_sti <= 1'b0; inside_ <= xc_v; now <= trap_eip; end
+        if (trap) begin {bs, bt, t_new} <= '0; d_sti <= 1'b0; inside_ <= xc_v; now <= trap_eip; end
         if (xc_v) begin sh_ss <= 1'b0; sh_sti <= 1'b0; end
         if (ev_v) begin
             was_halted <= halted && (!stopped || was_halted);
@@ -93,9 +113,10 @@ module k7_event
                 default: ;
             endcase
         end
+        if (tbit) t_new <= 1'b1;
         if (go) begin inside_ <= 1'b0; now <= go_eip; end
         if (!rst_n) begin
-            {p0, p, q} <= '0; {nmi, smi, init, nmi_off, inside_, d_sti, sh_ss, sh_sti, rf_on, a20, was_halted} <= '0; now <= '0;
+            {p0, p, q} <= '0; {nmi, smi, init, nmi_off, inside_, d_sti, sh_ss, sh_sti, rf_on, a20, was_halted, step_q, tf_q, bs, bt, t_new, ready} <= '0; now <= '0;
         end
     end
 endmodule

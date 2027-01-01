@@ -260,7 +260,8 @@ module tb_l1
     assign began = ret_end && u_core.u_int.u_icu.hw.start;
     always_comb begin
         for (int i = 0; i < 6; i++) arch_s[i] = sreg.sel[i];
-        arch_ef = file[R_EF]; arch_df = file[R_DF];
+        arch_ef = file[R_EF]; arch_ef[16] = u_core.u_event.rf;              // RF only while it counts
+        arch_df = file[R_DF];
     end
 
     // Now and then all TLBs are emptied. With the small L2 or tables behind a slow bus one instruction can need more than 1024 clocks

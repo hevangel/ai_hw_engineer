@@ -14,6 +14,8 @@ module k7_sreg
     input  logic         xc_v,                  // an exception begins: CR2
     input  exc_t         xc,
     input  pf_t          xc_pf,
+    input  logic [15:0]  db,                    // for DR6, with X_DB
+    output logic         tbit,                  // a new task with bit T
     output sreg_t        s,
     output logic         tlb_flush, tlb_flush_all, tlb_inv,
     output logic [31:12] tlb_lin,
@@ -28,6 +30,7 @@ module k7_sreg
     logic [2:0] r, w;
     assign r = ri[2:0];
     assign w = wi[2:0];
+    assign tbit = we && wi == S_TASK && wd[0];
     always_comb begin
         rd = '0;
         unique case (ri) inside
@@ -114,6 +117,7 @@ module k7_sreg
                 S_SYSCS:  s.syscs       <= wd[15:0];
                 S_SYSESP: s.sysesp      <= wd;
                 S_SYSEIP: s.syseip      <= wd;
+                S_TASK: {s.dr[7][8], s.dr[7][6], s.dr[7][4], s.dr[7][2], s.dr[7][0]} <= '0;
                 S_INIT: begin                                                   // ASSUMPTION A103
                     s <= sreg_reset();
                     s.cr0[30:29] <= s.cr0[30:29];
@@ -125,6 +129,10 @@ module k7_sreg
         end
         if (pae) {s.pdpte, s.pdpte_v, s.pdpte_t} <= {pd.page, pd.v, pd.t};
         if (xc_v && xc inside {X_PAGE, X_DPAGE}) s.cr2 <= xc_pf.cr2;
+        if (xc_v && xc inside {X_DB, X_GD}) begin
+            s.dr[6][15:0] <= s.dr[6][15:0] | (xc == X_GD ? 16'h2000 : db);
+            s.dr[7][13] <= 1'b0;
+        end
         if (!rst_n) begin s <= init; pd_v <= 1'b0; end
     end
 endmodule

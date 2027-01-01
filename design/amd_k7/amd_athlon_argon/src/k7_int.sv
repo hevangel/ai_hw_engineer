@@ -15,6 +15,7 @@ module k7_int
     input  logic [31:0]      ev_eip,
     output logic             disp, empty,       // a line goes into the ICU; nothing is in flight
     output logic             wrong_b,           // a wrong branch: what is younger goes away
+    output dacc_t [2:0]       acc,               // for the breakpoints
     output logic             ret_start,
     output mark_t            ret_mark,
     input  logic             ls_quiet,          // all stores have left
@@ -139,7 +140,7 @@ module k7_int
         k7_ieu u_ieu (.clk, .rst_n, .v(x_vq[p] && !is_mul[p]), .cancel((first && x_void[p]) || killed(x_q[p].tag, kill)), .x(x_q[p]),
                       .pred(pred_q[p]), .more(more[p]), .data(data[p]), .f(f[p]), .wrong(wrong[p]), .goal(goal[p]),
                       .yes(yes[p]), .exc, .cs_limit(seg_limit[1]), .sreg(p == 0 ? sr_q : '0), .cpl);
-        k7_agu u_agu (.clk, .rst_n, .v(a_vq[p]), .void_(a_void[p]), .a(a_q[p]), .base(seg_base), .limit(seg_limit), .attr(seg_attr), .pe, .ac, .kill, .lin(lsa[p]),
+        k7_agu u_agu (.clk, .rst_n, .v(a_vq[p]), .void_(a_void[p]), .a(a_q[p]), .base(seg_base), .limit(seg_limit), .attr(seg_attr), .pe, .ac, .kill, .lin(lsa[p]), .acc(acc[p]),
                       .lea(res[3 + p]), .flt(flt[3 + p]));
         assign hold  = more[p] && !(first && x_void[p]) && !killed(x_q[p].tag, kill);
         assign long_ = more[p];

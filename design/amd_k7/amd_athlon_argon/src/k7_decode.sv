@@ -37,7 +37,7 @@ module k7_decode
     logic        dead;                      // a redo was sent: wait for the flush
 
     k7_scan u_scan (.clk, .rst_n, .flush, .in_v, .in, .in_ready, .out_v(piece_v), .out(piece), .room);
-    k7_align1 u_align1 (.clk, .rst_n, .flush, .in_v(piece_v), .in(piece), .room, .out(insn), .ready(move));
+    k7_align1 u_align1 (.clk, .rst_n, .flush, .one(mode.step), .in_v(piece_v), .in(piece), .room, .out(insn), .ready(move));
     k7_mectl u_mectl (.in(insn[0]), .entry);
 
     for (genvar i = 0; i < 3; i++) begin : place

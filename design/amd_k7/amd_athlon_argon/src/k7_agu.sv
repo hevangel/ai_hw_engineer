@@ -14,6 +14,7 @@ module k7_agu
     input  logic             pe, ac,            // protected mode, also V86; alignment counts
     input  kill_t            kill,
     output lsa_t             lin,
+    output dacc_t             acc,               // the same, for the breakpoints
     output res_t             lea,
     output flt_t             flt
 );
@@ -23,6 +24,7 @@ module k7_agu
     logic [15:0] at;
     exc_t        exc;
     lsa_t        w;
+    dacc_t        k;
     always_comb begin
         at   = attr[a.seg];
         ea   = (a.base + (a.idx << a.scale) + a.disp) & (a.a32 ? 32'hffff_ffff : 32'h0000_ffff);
@@ -45,10 +47,14 @@ module k7_agu
         late = go && !a.lea && (base[a.seg] != '0 || w.v);
         lin  = w;
         lin.v = w.v && !killed(w.tag, kill);
+        acc = k; acc.v = lin.v; acc.lin = lin.lin;
+        if (!w.v) begin acc = '{v: go && !a.lea && !late && !a.pref, rd: a.rd, wr: a.wr, io: a.io, seg: a.seg, msz: a.msz, lin: ea}; end
+        else acc.v = lin.v && k.v;
         if (!w.v) lin = '{v: go && !a.lea && !late, tag: a.tag, lin: ea};
     end
     always_ff @(posedge clk) begin
         w     <= '{v: late, tag: a.tag, lin: base[a.seg] + ea};
+        k     <= '{v: !a.pref, rd: a.rd, wr: a.wr, io: a.io, seg: a.seg, msz: a.msz, lin: '0};
         lea   <= '0;
         lea.v <= go && a.lea; lea.tag <= a.tag; lea.dv <= 1'b1; lea.d <= a.d; lea.data <= ea;
         if (!rst_n) begin w.v <= 1'b0; lea.v <= 1'b0; end

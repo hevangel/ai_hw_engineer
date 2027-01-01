@@ -19,7 +19,7 @@ SIM, SEED = sys.argv[1], int(sys.argv[2])
 BUS = pathlib.Path(SIM).parent.name[:3] == "bus"
 FLAGS = 32768 + 65536 + 131072                  # REAL, HALT, EVENTS of l1.cpp
 PORTS = 0x1FC000000
-VECTOR = {"X_UD": 6, "X_NM": 7, "X_LONG": 13, "X_GP": 13, "X_SS": 12, "X_DE": 0, "X_BR": 5, "X_AC": 17, "X_GPS": 13, "X_SSS": 12, "X_NPS": 11, "X_TS": 10}
+VECTOR = {"X_UD": 6, "X_NM": 7, "X_LONG": 13, "X_GP": 13, "X_SS": 12, "X_DE": 0, "X_BR": 5, "X_AC": 17, "X_GPS": 13, "X_SSS": 12, "X_NPS": 11, "X_TS": 10, "X_DB": 1, "X_GD": 1}
 NAMES = re.findall(r"X_\w+", re.sub(r"//.*", "", re.search(r"typedef enum logic \[4:0\] \{([^}]*)\} exc_t", (HERE.parent / "src/k7_pkg.sv").read_text()).group(1)))
 PINS = ["intr", "nmi", "smi", "init", "stpclk", "a20m"]
 K6_A20M = 0x2000                                # a flag of its programs: A20M# is low

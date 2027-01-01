@@ -680,6 +680,7 @@ TNEW16: load.w T5, [FLAT:T8+14]d ; ser
 TMOVE:  ctr.d T5 ; drain move
         ; call HOLD
         wsr T3, #SEG+7 | tsta.d?4 T3, #K ; tss test TLD16 k=0x800
+        load.b T5, [FLAT:T8+100]d | wsr T5, #TASK
         load.d T10, [FLAT:T8+28]d
         load.d T11, [FLAT:T8+36]d
         load.d AX, [FLAT:T8+40]d
@@ -703,7 +704,7 @@ TMOVE:  ctr.d T5 ; drain move
         mov.d T5, T10 ; call PDPT
 TCR3:   wsr T10, #CR3 ; drain after goto TFLAGS
 // ASSUMPTION A87: 16 bits
-TLD16:  load.w T11, [FLAT:T8+16]d
+TLD16:  load.w T11, [FLAT:T8+16]d | mov.d T5, #0 | wsr T5, #TASK
         load.w T5, [FLAT:T8+18]d | or.d AX, T5, #K ; k=0xffff0000
         load.w T5, [FLAT:T8+20]d | or.d CX, T5, #K ; k=0xffff0000
         load.w T5, [FLAT:T8+22]d | or.d DX, T5, #K ; k=0xffff0000
@@ -901,9 +902,14 @@ PDPTL:  rsr T7, #PDPT | tsta.d?5 T7, #1 ; ser test PDPTL
         tsta.d?5 T7, #2 ; test GP0
         ; ret
 entry MOVFDR r
+        ; if dr45 UD0
+        ; if gd GD0
         rsr RM, #DRN ; end
 entry MOVTDR r
+        ; if dr45 UD0
+        ; if gd GD0
         wsr RM, #DRN ; drain after end
+GD0:    nop exc=GD
 entry CLTS r
         rsr T0, #CR0
         and.d T0, T0, #-9 | wsr T0, #CR0 ; drain after
