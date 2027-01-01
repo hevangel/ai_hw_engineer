@@ -221,6 +221,7 @@ module k7_useq
         yes  = yes != w.c.not_;
         last = out_v && (w.c.q == Q_END || (w.c.q == Q_LOOP && left == '0 && w.c.next == '0));
     end
+    logic [10:0] start;                         // where the microcode begins
     always_comb begin
         a_n  = a;
         if (xc_v) a_n = start;
@@ -271,7 +272,6 @@ module k7_useq
         return n inside {8'd0, [8'd10:8'd13]};
     endfunction
     logic twice, dead, event_;
-    logic [10:0] start;                         // where the microcode begins
     always_comb begin
         vec   = number(xc);
         event_ = xc inside {X_NMI, X_INTR, X_SMI, X_INIT, X_STOP, X_SHUT, X_HALT, X_DB, X_MC};

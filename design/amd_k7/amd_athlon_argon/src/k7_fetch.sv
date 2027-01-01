@@ -127,8 +127,6 @@ module k7_fetch
         .inv_lin(tlb_lin),   .v(st == RUN && !pick_v && !over), .lin(lin[31:12]), .wr(1'b0), .sup(1'b0), .ok(t_ok), .clean(), .page, .mem,
         .mq_v(iq_v), .mq_lin(iq_lin), .mq_wr(1'b0), .mq_sup(1'b0), .mq_dirty(1'b0), .done(t_done), .fault(t_fault), .code(t_code),
         .wk_v(tw_v), .wk_lin(tw_lin), .wk_wr(), .wk_sup(), .wk_dirty(), .wk_done(tw_done), .wk_fault(tw_fault), .wk_code(tw_code), .wk_t(tw_t), .found2(pm.tlb2), .began(pm.walk));
-    assign pm.use_ = there && out_v && out_ready && !same;
-    assign pm.miss = want && have == '0 && !(m[0].v && m[1].v);
     assign ok = t_ok && !pick_v && !over;
 
     // ---- Lines in flight. ASSUMPTION A37 ----
@@ -333,4 +331,6 @@ module k7_fetch
             confirm <= 1'b0; cs_wait <= 1'b0; cl_n <= '0; cl_head <= '0; jtail <= 1'b0; once <= 1'b0; drop <= 1'b0;
         end
     end
+    assign pm.use_ = there && out_v && out_ready && !same;
+    assign pm.miss = want && have == '0 && !(m[0].v && m[1].v);
 endmodule

@@ -384,6 +384,7 @@ module k7_lsu
                                             : first_v && first_i == d[n].o.i;
             rq_col[n]  = 3'(where(d[n].o) >> 12);
         end
+    logic [1:0] lk_got, lk_soon, lk_try;        // a locked load: done; the lines were moving; it was here
     // The oldest access has asked for lines so often that the others must be taking them away: then only it gets new ones
     logic [3:0] asks;
     logic [4:0] asks_i;
@@ -451,7 +452,6 @@ module k7_lsu
             end
         end
     // ---- The lock ----
-    logic [1:0] lk_got, lk_soon, lk_try;        // a locked load: done; the lines were moving; it was here
     logic       lock_q, soon_q, lk_sleep, lk_left, lk_end;
     always_comb begin
         keep = lock_q || soon_q; lk_end = 1'b0;
