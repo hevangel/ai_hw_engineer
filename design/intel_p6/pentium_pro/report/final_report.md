@@ -1,6 +1,8 @@
 # Report: Pentium Pro
 
-**State: in progress.** The core runs 16- and 32-bit programs: fetch, decoders, microcode sequencer,
+**Transaction-level model ready for review.** See the [acceptance criteria and limits](chip_acceptance.md).
+
+The core runs 16- and 32-bit programs: fetch, decoders, microcode sequencer,
 out-of-order engine and data cache together, with paging, exceptions, interrupts, segments, the common x87
 instructions and the second-level cache. Pin-level bus timing and system management mode remain open. An
 instruction that needs a missing part stops the core and reports it.
@@ -1162,3 +1164,48 @@ FreeDOS booted from reset, ran VER and returned to the FreeCOM prompt in
 5,894,067 clocks, 30 fewer than the preceding run. The 13,082 line reads
 and 1,579 writebacks were unchanged. This difference is specific to the
 boot fixture and does not establish a general speedup.
+
+## Chip review and guest cache discovery
+
+Intel V2 table 11-10 and the example on pp. 11-77–78 exposed an error
+shared by the implementation and its test. CPUID leaf 2 omitted the
+large-page data TLB and always described a 256 KiB cache. The corrected
+test failed at instruction 23 on the original build. The package now
+passes L2_KB through the core and sequencer. The MSR proof checks all
+128 result bits for each capacity with unconstrained register state.
+The dedicated reset ROM separately checks the result visible to software.
+See the [failure note](../../../../failure_notes/2026-12-31-pentium-pro-cache-descriptors.md).
+
+The repeated comparison produced the same clock counts as before the
+change. K5 and P6 use matched retirement addresses before WBINVD.
+The Pentium uses RDTSC around the workload. P6 used fewer clocks on
+seven of nine tests. The two exceptions matter when evaluating speed.
+
+| Workload | P6 | K5 | Pentium | K5/P6 | Pentium/P6 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| SORT | 177537 | 145521 | 174190 | 0.82 | 0.98 |
+| VM | 160552 | 108094 | 153958 | 0.67 | 0.96 |
+| Geometric mean across nine | | | | 1.34 | 1.52 |
+
+The results in this report accumulate over multiple runs. The cache
+discovery change passed lint, eight CPUID proofs and synthesis checks
+for p6_msr, p6_sys, p6_core, p6_chip, p6_bpu, p6_len and p6_predec.
+All 23 synthesis targets have completed across revisions. Wrapper checks
+use black boxes and some arrays use reduced dimensions. The complete
+suite has yet to run in one invocation at this revision.
+
+### Regression after the identification fix
+
+- Both the default and BUS=1 builds passed 313 directed programs each.
+  The ten BUS=1 benchmark logs matched the preceding build.
+- The default build passed 240 random integer programs (seeds 1–60 and
+  1001–1060 in both operand sizes), 400 exception programs (3,858
+  interrupts and 1,657 NMIs), 180 paged programs, 30 page-table editors,
+  50 real-mode programs and 50 x87 programs. The latter suites use
+  test_exc.sh, test_paging.sh, test_real.sh and test_fp.sh with arguments
+  100, 30, 50 and 50 respectively.
+- All 66 package cases passed at each L2 size and IOQ depth (264 runs).
+  Removing the added discovery case reproduced all four previous logs.
+- The default lockstep FreeDOS shell completed 2,288,474 instructions in
+  5,841,836 clocks. From package reset, VER returned to the prompt in
+  5,894,067 clocks with 13,082 line reads and 1,579 writebacks.

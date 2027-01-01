@@ -131,7 +131,7 @@ module p6_chip
     logic bsn_v, bsn_inv, bsn_ready, bsr_v, bsr_hit, bsr_hitm;
 
     /* verilator lint_off PINCONNECTEMPTY */
-    p6_core #(.POWER_ON(1)) core (.*, .warm(warm && rst_n && !started), .apic_rst_n(rst_n && !active),
+    p6_core #(.POWER_ON(1), .L2_KB(L2_KB)) core (.*, .warm(warm && rst_n && !started), .apic_rst_n(rst_n && !active),
         .tx_valid(local_tx), .tx_msg(local_msg), .tx_ready(tx_ready && !active),
         .rx_valid(rx_valid && !active), .rx_hit(local_hit), .rx_retry(local_retry),
         .rst_n(rst_n && ready && started), .rst_eip(bsp ? 32'hfff0 : 32'd0));

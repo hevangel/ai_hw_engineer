@@ -2,7 +2,7 @@
 // A serializing operation samples all source registers before writeback.
 module p6_msr
     import p6_pkg::*;
-#(parameter bit POWER_ON = 0) (
+#(parameter bit POWER_ON = 0, parameter int L2_KB = 256) (
     output mtrr_t mtrr,
     input  logic bus_error,
     input  logic [35:3] bus_error_pa,
@@ -87,7 +87,9 @@ module p6_msr
                 0: result = {32'h756e6547, 32'h49656e69, 32'h6c65746e, 32'd2};
                 // Family 6 model 1 stepping 7. Advertise implemented facilities.
                 1: result = {32'd0, 32'h0000f1f9 | (apic_en ? 32'h200 : 32'd0), 32'd0, 32'h617};
-                default: result = {32'd0, 32'h00420a06, 32'd0, 32'h03020101};
+                // V2 table 11-10. Keep Intel's descriptor order.
+                default: result = {32'd0, 24'h06040a, L2_KB == 512 ? 8'h43 : 8'h42,
+                                   32'd0, 32'h03020101};
             endcase
             V_RDTSC: begin rd = tsc; gp = tsd && cpl != 0; end
             V_RDPMC: begin

@@ -2,6 +2,7 @@
 
 | Area | Test | Expected values from |
 |---|---|---|
+| Identification | CPUID leaf 2 in both package capacities, exact four registers from reset and SAT check for arbitrary prior MSR state | V2 table 11-10 and first-member example |
 | Predictor | Branch patterns of period 2 to 5 without error, loops of 5 and 6, calls from several places | FOG 3.3; independent C++ model |
 | Rename, reorder buffer, station | Random micro-ops with random latencies, faults and mispredictions | Sequential model |
 | Memory order buffer | Random sizes, overlaps, late store addresses, misses and snoops | Sequential memory |

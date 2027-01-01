@@ -355,9 +355,11 @@ image("smc_split", "mov word ptr [0x401f],0x4343; nop; nop; cmp ebx,2; jne bad; 
 image("smc_alias", "mov eax,0xa000; mov cr3,eax; mov eax,cr0; or eax,0x80000000; "
       "mov cr0,eax; jmp 0x4080", 0x30, "ud2")
 
+# Intel V2 table 11-10 and its first-member example, pp. 11-77 to 11-78.
 image("cpuid", "xor eax,eax; cpuid; cmp eax,2; jne bad; cmp ebx,0x756e6547; jne bad; "
       "cmp ecx,0x6c65746e; jne bad; cmp edx,0x49656e69; jne bad; mov eax,1; cpuid; "
-      "cmp eax,0x617; jne bad; mov eax,2; cpuid; cmp edx,0x420a06; jne bad; hlt; bad: ud2",
+      "cmp eax,0x617; jne bad; mov eax,2; cpuid; cmp eax,0x03020101; jne bad; "
+      "or ebx,ecx; jnz bad; cmp edx,0x06040a42; jne bad; hlt; bad: ud2",
       0x30, "ud2")
 image("tsc", "mov ecx,16; mov edx,7; xor eax,eax; wrmsr; rdtsc; cmp edx,7; jne bad; "
       "mov ebx,eax; rdmsr; cmp eax,ebx; jbe bad; hlt; bad: ud2", 0x30, "ud2")

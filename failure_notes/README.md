@@ -26,6 +26,9 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-31 - Pentium Pro cache and TLB descriptors](2026-12-31-pentium-pro-cache-descriptors.md)
+  The test repeated the RTL constant. Intel's CPUID example exposed a missing TLB descriptor and the wrong L2 size.
+
 - [2026-12-24 - PDP-1 `law i` loaded +N instead of -N](2026-12-24-pdp1-law-indirect-complement.md)
   The LAW handler tested the memory-reference indirect flag, which is forced to 0 for LAW. The tests never used `law i`; comparing Spacewar! with SIMH as it ran found it.
 - [2026-12-24 - PDP-1 unused opcodes ran a DECtape step instead of halting](2026-12-24-pdp1-illegal-opcodes-ran-dectape-step.md)

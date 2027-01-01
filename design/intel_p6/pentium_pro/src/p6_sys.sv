@@ -21,7 +21,7 @@
 // Hardware task switches use the same ordered memory interface as gates.
 module p6_sys
     import p6_pkg::*;
-#(parameter bit POWER_ON = 0) (
+#(parameter bit POWER_ON = 0, parameter int L2_KB = 256) (
     output mtrr_t mtrr,
     output logic cache_disabled, apic_en, pmi,
     output logic [35:12] apic_page,
@@ -228,7 +228,7 @@ module p6_sys
                           sop inside {SY_JMPF, SY_CALLF, SY_RETF, SY_IRET};
     logic mc_pending, mc_shutdown, mc_take, received_irq;
     assign cache_disabled = cr0[30];
-    p6_msr #(.POWER_ON(POWER_ON)) u_msr (.mtrr, .apic_en, .apic_page, .pmi, .bus_error, .bus_error_pa, .bus_error_type, .berr, .binit, .mc_valid, .mc_uc, .mc_pcc, .mc_bank, .mc_addr, .mc_code, .clk, .mce(cr4[6]),
+    p6_msr #(.POWER_ON(POWER_ON), .L2_KB(L2_KB)) u_msr (.mtrr, .apic_en, .apic_page, .pmi, .bus_error, .bus_error_pa, .bus_error_type, .berr, .binit, .mc_valid, .mc_uc, .mc_pcc, .mc_bank, .mc_addr, .mc_code, .clk, .mce(cr4[6]),
         .mc_pending, .mc_shutdown, .mc_take, .watchdog_clear(fault || st == SHUT), .rst_n(rst_n || warm), .halted(st == HALT || warm), .execute(st == START && !hw), .op(rcode),
         .eax, .ecx, .edx, .cpl, .tsd(cr4[2]), .pce(cr4[8]), .insns, .uops, .branches,
         .bsp, .decoded, .baclear, .resource_stall, .partial_stall, .branch_miss, .taken_miss, .branch_taken,

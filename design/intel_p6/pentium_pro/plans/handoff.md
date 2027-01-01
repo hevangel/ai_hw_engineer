@@ -27,11 +27,11 @@ in the [implementation plan](implementation_plan.md), all measurements are in th
 
 The core runs 16- and 32-bit integer programs in lockstep with Unicorn, also with paging. Last full run: lint, block tests,
 360 random programs, 210 programs with paging, 200 with exceptions, front-end clocks, ten C programs in six variants and synthesis of thirteen
-units, all passed. The current nine-program comparison at `1d737460` measured geometric mean
+units, all passed. The nine-program comparison repeated after the CPUID fix measured geometric mean
 clock ratios of 1.34 for K5/P6 and 1.52 for Pentium/P6 before cleanup.
 See the report for measurement windows and the two slower workloads.
 Both the default and BUS=1 builds passed 313 directed programs each, including conflicting peer writes during mixed-type split accesses.
-The package passed 65 tests at each combination of 256/512 KiB L2 and IOQ 1/4, including INIT during stalled I/O,
+The package passed 66 tests at each combination of 256/512 KiB L2 and IOQ 1/4, including INIT during stalled I/O,
 locked writes and exception delivery, immediate and deferred hard errors,
 and mixed-type locked operations in both address orders under dirty eviction.
 The mixed WB fill runs normally, with a delayed retry grant and with
@@ -81,6 +81,7 @@ The manuals are linked in the specification; keep them out of the repository.
 |---|---|---|
 | `scripts/run_freedos.sh work/bus/lockstep` | Loader, kernel and FreeCOM VER command | varies |
 | `scripts/run_freedos.sh --package` | FreeCOM VER from hardware reset after building the package | varies |
+| `scripts/prove_cpuid.sh` | Leaf 2 descriptors at 256 and 512 KiB | seconds |
 | `scripts/prove_l2_admit.sh` | L2 fetch lookup and bus admission priority with four sets | seconds |
 | `scripts/prove_bus.sh` | Queue credits, hard errors and held bus transfers at both IOQ depths | seconds |
 | `scripts/run_reset.sh --matrix` | All package tests at both L2 sizes and IOQ depths | four builds |
@@ -95,7 +96,7 @@ The manuals are linked in the specification; keep them out of the repository.
 | `python tb/test_front.py work/nol2/lockstep work/front` | Micro-op counts, clocks, the twelve stages | about 1 min |
 | `scripts/run_sim.sh` | Block tests | 5 min |
 | `scripts/run_core.sh` | Decoders, random and C programs, feature table | 8 min |
-| `scripts/run_synth.sh` | Synthesis of every unit | 30 s |
+| `scripts/run_synth.sh` | Synthesis of every unit, including the large x87 assist | varies with tool and RAM |
 | `scripts/compare.sh` | Clocks against K5 and Pentium | seconds after `run_core.sh` |
 | `scripts/depth.sh UNIT` | Size and longest path in gates | seconds to 5 min (`p6_rs`) |
 | `scripts/prof.sh PROGRAM` | Clocks per instruction of a C program | seconds |

@@ -222,7 +222,8 @@ int main(int argc, char **argv) {
     wb_peer.split = wb_peer.mixed || mode.starts_with("+wb-split-");
     bool atomic = argc > 1 && !std::strcmp(argv[1], "+atomic");
     bool dos = argc == 3 && !std::strcmp(argv[1], "+freedos");
-    const char *file = wb_peer.mixed ? mixed_rom.c_str() : wb_peer.pressure ? "work/reset_pressure.bin" :
+    const char *file = mode == "+cpuid" ? "work/reset_cpuid.bin" :
+                       wb_peer.mixed ? mixed_rom.c_str() : wb_peer.pressure ? "work/reset_pressure.bin" :
                        wb_peer.split ? "work/reset_split.bin" : wb_lock ? "work/reset_wb.bin" :
                        hard ? "work/reset_hard.bin" : extint ? "work/reset_extint.bin" : irq ? "work/reset_inta.bin" :
                        init_fault ? "work/reset_init_fault.bin" :

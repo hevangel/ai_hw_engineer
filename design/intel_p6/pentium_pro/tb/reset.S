@@ -136,6 +136,16 @@ protected:
     mov ds, ax
     mov ss, ax
     mov esp, 0x8000
+.ifdef CACHE_ID
+    mov eax, 2
+    cpuid
+    cmp eax, 0x03020101
+    jne stop
+    or ebx, ecx
+    jnz stop
+    cmp edx, CACHE_ID
+    jne stop
+.endif
 .ifdef INIT_TEST
     # Leave a dirty cache line, a nonempty x87 stack, a custom control
     # word, and a nonzero performance counter across INIT.

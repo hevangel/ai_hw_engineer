@@ -6,7 +6,7 @@
 module p6_core
     import p6_pkg::*;
 #(parameter bit BP = 1, parameter int DECODERS = 3, parameter int ROB_N = 40, parameter int RS_N = 20, parameter bit INORDER = 0,
-  parameter int MSHR = 4, parameter bit FORWARD = 1, parameter bit POWER_ON = 0) (
+  parameter int MSHR = 4, parameter bit FORWARD = 1, parameter bit POWER_ON = 0, parameter int L2_KB = 256) (
     output logic lock_req,                       // exclusive access until deasserted
     input  logic lock_grant,
     // Non-allocating memory cycle. The agent supplies the addressed bytes
@@ -421,7 +421,7 @@ module p6_core
     end
     logic kind_sy;                               // p6_sys takes it
     assign kind_sy = fault && (sys.pe || !sys.cs32 || (code[9:8] == 2'b01 && code[7:0] != 0));
-    p6_sys #(.POWER_ON(POWER_ON)) u_sys (
+    p6_sys #(.POWER_ON(POWER_ON), .L2_KB(L2_KB)) u_sys (
         .bsp, .warm, .init_safe, .decoded, .baclear(dgo), .resource_stall, .partial_stall, .branch_miss, .taken_miss,
         .mtrr, .cache_disabled, .check_alignment, .bus_error, .bus_error_pa, .bus_error_type, .berr, .binit, .mc_valid, .mc_uc, .mc_pcc, .mc_bank, .mc_addr, .mc_code, .clk, .rst_n, .cache_req, .cache_wb, .cache_done, .rst_sys, .sys, .apic_en, .apic_page, .pmi,
         .intr(apic_en && sw_enabled ? extint || apic_intr : intr), .intr_vec(local_irq && !inta_wait ? apic_vec : intr_vec),

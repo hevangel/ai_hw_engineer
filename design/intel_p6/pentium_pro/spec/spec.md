@@ -26,6 +26,24 @@ The synthesizable `p6_chip` contains the core, L2 and transaction bus. Parameter
 `L2_KB` is 256 (default) or 512. The 150 MHz part has a 60 MHz bus. The current
 handshake interface uses the core clock throughout.
 
+### Physical configurations and identification
+
+The default represents a 150 MHz, 256 KiB Socket 8 Pentium Pro.
+V1 chapter 15 specifies the modified staggered 387-pin ceramic PGA.
+V1 tables 11-4 and 11-5 give a nominal VccP of 3.1 V for this part
+and 3.3 V for other listed parts. The 512 KiB option models the cache
+organization documented for the 166 and 200 MHz parts. V1 marks their
+power figures preliminary. Selecting the larger cache does not retime
+the watchdog, instantiate voltage rails or select a different speed bin.
+
+The family 6, model 1, stepping 7 signature is the selected software
+identity. It is not an assertion that every listed speed and cache
+combination shipped with that stepping. CPUID leaf 2 returns
+EAX=03020101h, EBX=ECX=0 and EDX=06040A42h for 256 KiB. For 512 KiB,
+EDX=06040A43h. V2 table 11-10 and the example on pp. 11-77 to 11-78
+define the descriptor bytes. The high three EDX bytes describe the L1
+instruction cache, large-page data TLB and L1 data cache respectively.
+
 ### Reset and I/O
 
 The package starts in real mode at F000:FFF0 with a hidden CS base of

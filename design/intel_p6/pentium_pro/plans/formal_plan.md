@@ -79,6 +79,17 @@ Hardware reset clears the x87 operands and status. INIT preserves them.
 The script restricts optimization to combinational logic so that tying
 reset active cannot erase the arbitrary state before the first edge.
 
+## Package identification
+
+Run `bash scripts/prove_cpuid.sh` for the two supported L2 sizes.
+The proof cuts sequential state, fixes the operation to CPUID and
+checks all 128 result bits and the absence of a protection fault.
+Leaf 0 checks the vendor and maximum leaf. Leaf 1 checks the selected
+signature and supported features with the APIC disabled and enabled.
+The leaf 2 result comes from Intel V2 table 11-10 and the first-member
+example. The proof covers the MSR unit. The package reset test checks
+that each build passes its actual size down to that unit.
+
 ## L2 instruction fetch admission
 
 Run `bash scripts/prove_l2_admit.sh`. The [assertions](../formal/p6_l2_admit.svh)

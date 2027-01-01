@@ -37,6 +37,17 @@ if [[ ${1:-} == --matrix ]]; then
     exit 0
 fi
 . scripts/core_sources.sh
+# Independent V2 table 11-10 expectations for the package being built.
+cache_id=0x06040a42
+for arg in "$@"; do
+    case "$arg" in
+        -GL2_KB=256) cache_id=0x06040a42 ;;
+        -GL2_KB=512) cache_id=0x06040a43 ;;
+        -GL2_KB=*) echo "Unsupported L2 configuration: $arg" >&2; exit 2 ;;
+    esac
+done
+as --32 --defsym CACHE_ID="$cache_id" tb/reset.S -o work/firmware_cpuid.o
+ld -melf_i386 -Ttext=0 -e 0 --oformat binary work/firmware_cpuid.o -o work/reset_cpuid.bin
 as --32 tb/reset.S -o work/firmware.o
 ld -melf_i386 -Ttext=0 -e 0 --oformat binary work/firmware.o -o work/reset.bin
 as --32 --defsym ATOMIC=1 tb/reset.S -o work/firmware_atomic.o
@@ -73,6 +84,7 @@ verilator --cc --exe --build -j "${JOBS:-2}" --top-module p6_chip --Mdir work/re
     -O3 -Wall -Wno-UNUSEDPARAM --output-split 8000 -CFLAGS "-std=c++20 -O1" -MAKEFLAGS "OPT_FAST=-O1" \
     "$@" $src src/p6_mp.sv src/p6_chip.sv tb/reset.cpp >work/build_reset.log 2>&1 || { tail -30 work/build_reset.log; exit 1; }
 work/reset/Vp6_chip
+work/reset/Vp6_chip +cpuid
 work/reset/Vp6_chip +atomic
 work/reset/Vp6_chip +ap
 work/reset/Vp6_chip +ap-early
