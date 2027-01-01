@@ -8,7 +8,7 @@ The codenames in the issues are not in the AMD documents used here, which number
 
 | CPUID model | Codename | Process, core voltage | L2 cache | Speeds in the data sheet | Issue | State |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Argon | 0.25 micron, 1.6 V | 512 KB on the module, tags on the die | 500 to 700 MHz | [#429](https://github.com/hevangel/ai_hw_engineer/issues/429) | [In progress](amd_athlon_argon/): fetch, decoders, integer core, load/store unit, L1 and L2 caches, TLBs, memory types, write combining, system bus and the integer microcode for real mode done, step 7a of 12 |
+| 1 | Argon | 0.25 micron, 1.6 V | 512 KB on the module, tags on the die | 500 to 700 MHz | [#429](https://github.com/hevangel/ai_hw_engineer/issues/429) | [In progress](amd_athlon_argon/): fetch, decoders, integer core, load/store unit, L1 and L2 caches, TLBs, memory types, write combining, system bus, the integer microcode and protected mode done, step 7b of 12 |
 | 2 | Pluto; Orion for the fastest | 0.18 micron, 1.6 to 1.8 V | As Model 1 | 550 MHz to 1 GHz | [#430](https://github.com/hevangel/ai_hw_engineer/issues/430) | Not started |
 | 4 | Thunderbird | 0.18 micron, 1.7 or 1.75 V | 256 KB on the die, 16-way, exclusive | 650 MHz to 1 GHz (module) | [#431](https://github.com/hevangel/ai_hw_engineer/issues/431) | Not started |
 

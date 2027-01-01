@@ -1,13 +1,14 @@
 # Verification report: AMD Athlon Model 1
 
-Interim report of 31 December 2026, for steps 1 to 7a of the [plan](../plans/implementation_plan.md): the decoders, from a
+Interim report of 1 January 2027, for steps 1 to 7b of the [plan](../plans/implementation_plan.md): the decoders, from a
 window of 16 bytes with predecode bits to lines of three MacroOps (specification section 7), the integer core that
 executes these lines out of order (section 8), loads and stores with caches, translation, memory types and L2 (section 9),
 the system bus (sections 5 and 9.10),
-and the microcode for all integer instructions in real mode (sections 8.5 to 8.9).
+the microcode for all integer instructions in real mode (sections 8.5 to 8.9), and protected mode with levels, gates,
+tasks, V86 mode and fast system calls (section 8.10).
 
 Commands, from the design folder: `scripts/run_all.sh` (lint, proofs, simulation, synthesis), and
-`python3 tb/debug/planted_2.py` to `planted_7.py` for the planted faults. `run_all.sh` ends with `scripts/run_bios.sh`, which needs a video BIOS. `SEED` and `COUNT` change the random programs.
+`python3 tb/debug/planted_2.py` to `planted_8.py` for the planted faults. `run_all.sh` ends with `scripts/run_bios.sh`, which needs a video BIOS. `SEED` and `COUNT` change the random programs.
 
 # Step 2: decoders
 
@@ -450,3 +451,77 @@ generator gave up too early on a rare prefix.
 - MOVS needs 1.5 clocks per element from the first-level cache, OPT prints 4/3.
 - The special cycle on the bus at a shutdown and the ways out of it follow in step 7c.
 - No interrupts from outside yet, so a repeated string instruction was only interrupted by faults.
+
+## Step 7b: protected mode
+
+`k7_prot` holds the rules for descriptors, `k7_agu` those for accesses, `k7_sreg` the hidden parts of the segment registers, CPL and the registers of the fast system calls; order and effects are microcode (now 837
+words). Specification 8.10 to 8.13, assumptions A79 to A99.
+
+HLT stops the processor; what wakes it, breakpoints, single steps and the T bit of a task, CPUID, the other MSRs, RDTSC, INVD, WBINVD, interrupts from outside, INIT and SMM come with step 7c.
+
+## Simulation of step 7b
+
+`tb/test_prot.py` runs the programs of the K6 suites (rules, directed cases, generators and their expected results, not taken from this design) and `tb/calls_cases.py`, new for what the K6 does not have. Each runs with
+the simple memory behind the caches, through the bus, and through the bus with an L2 of 16 sets.
+
+| Part | Reference | Result on each of the three benches |
+| --- | --- | --- |
+| `cases`: 288 directed programs | Intel's manuals; the expected results of the suites for the 486, P5 and K6 | 0 wrong |
+| `segments`: 427 rules for descriptors, accesses, gates and returns | PRM | 0 wrong |
+| `switch`: 2,371 rules for task switches, V86 mode, VME and PVI | PRM, SYS | 0 wrong |
+| `calls`: 146 programs: SYSCALL, SYSRET, SYSENTER, SYSEXIT and their MSRs, PAE, alignment check, every type and DPL of a descriptor with every RPL at levels 0 and 3 for seven instructions (7,168 results) | SYS, SEI, PRM; 101 of the programs also run in QEMU, which has to give the same expected results | 0 wrong |
+| `levels`, `tasks`: random programs | QEMU 8.2 runs the same bytes | ten seeds of 700 programs, 0 wrong, see below |
+
+A program can turn into an endless loop of exceptions. The bench stops it after 200,000 clocks and 20 per allowed instruction; it counts as an error unless the program is a random one, and QEMU has to agree with everything up to the comparison.
+
+Ten seeds (111 to 120) with 700 programs each: `levels` and `tasks` ran on all three benches, 42,000 runs with 4.4 million instructions and 540,000 exceptions, none wrong. 2,376 runs (6 %) were not compared, because QEMU
+did not end either, or because of a known error of QEMU that the test recognises. The same seeds ran in the older parts: 70,000 runs in real mode with 19.3 million instructions, and decoders, integer core, memory types and everything through the
+bus with 12.8 million. All pass.
+
+Fifteen of these 397 runs of a part first stopped, for six causes. None was a fault of the design:
+
+- QEMU switches to a task state segment described in the LDT; Intel's rule is #GP (now a case of `calls`, and such descriptors are taken out of the random programs).
+- QEMU has no memory above 1 MB, so a stack there reads back nothing.
+- After a fault in a new task QEMU builds EIP from the page of the new instruction and the offset of the old one.
+- Unicorn takes the upper half of ENTER's frame pointer from a 32-bit subtraction when SP is below 4 on a 16-bit stack (now a scenario of `rules`).
+- RF in flags on a stack that had grown into the LDT was taken for a descriptor by the comparison.
+- The bench waited a fixed time for the lines in the caches at the end, too short for 1,300 lines with slow memory.
+
+These parts were repeated after the correction. Parts that had passed before were not. The simulators had the final design from the start of the series; only the bench was changed, in the last point.
+
+**Real software.** The two video BIOSes of step 7a still agree with Unicorn: `vgabios.bin` the whole run, 210,980 instructions, `vgabios-isavga.bin` the first 300,000. They run in real mode and show that the new checks do no harm there. No operating system has run on the core yet: that needs interrupts, step 7c.
+
+## Proofs of step 7b
+
+The proof of the TLB covers the rights of supervisor and user and CR0.WP now. The proofs of ICU, scheduler, future file, LS2 and TLB, whose sources changed, were run again and pass. The rules of `k7_prot` and the microcode have no
+proof; the table with all descriptor types and the planted faults stand for it.
+
+## Planted faults of step 7b
+
+`tb/debug/planted_8.py` puts 33 faults into the design. All are found, but not at first: seven were missed. The K6 suites have no conforming code with VERR, no SS or JMP with a wrong RPL, no gate to conforming code, no
+jump to a task state segment that the level may not use, and no page fault after the point of a task switch from which there is no way back. `calls` got the table and 21 more programs for them. Six faults of older steps whose place in the source had changed
+were planted again and are found.
+
+## Lint and synthesis of step 7b
+
+Lint gives no warnings. `scripts/run_synth.sh` has `k7_prot` as a new entry. The 18 entries whose sources changed were run again, without latches or loops. Mapped to gates: `k7_useq` 22,881 cells, `k7_urom` 15,830, `k7_sreg` 10,772, `k7_agu` 2,693, `k7_prot` 215. Only mapped to generic cells: `k7_core` 42,516, and `k7_l1` in the reduced build 51,134. No timing was looked at.
+
+## Defects found on the way in step 7b
+
+| Found by | Defect |
+| --- | --- |
+| `switch` with an L2 of 16 sets | A task switch never ended if its two task state segments and the GDT lay in one set of the L2: each load of a microcode line drove the line of another one out, the order-of-loads rule sent the instruction back, and it started again. Microcode sent back this way now runs line by line (A98) |
+| `calls` | SYSRET left the selector of SS as it was |
+| `calls` | SYSENTER loaded ESP from the MSR of EIP |
+| `cases`, `levels` | RF was set in the flags that INT n and task switches save |
+| `levels` | Frames and parameters were written or read from the lowest address up, so CR2 named the wrong one of two missing pages |
+
+Errors of the tests and benches: a speculative HLT ended the run; memory type registers made the first megabyte a device; a PAE case used a table whose accessed bit is reserved there; tests for page faults compared a frame that had only been written in part.
+
+In the directed cases QEMU differs in four places, where the manuals decide or an assumption is made: it leaves the DPL of conforming code in CS as RPL, it does not check alignment, it switches to a task described in the LDT, and it pushes the error code for a new task as supervisor (A99).
+
+## Limits of step 7b
+
+- QEMU is one implementation. Where it and the manuals are silent or differ, assumptions A79 to A99 hold.
+- What a task switch, a far call or an exception between levels costs in clocks is not published in OPT as a rule for the microcode; the clocks were not compared.
+- The suites of the K6 were written in this repository, though not from this design. A misreading that both share is only found where QEMU runs the same programs: `levels`, `tasks` and most of `calls`.

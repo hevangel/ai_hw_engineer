@@ -4,7 +4,7 @@ New RTL with the prefix `k7_`. No core file of the K6 or K5 is used (spec sectio
 reference models, none of which came from RTL: Unicorn and QEMU, the host's x87 and MMX, the K6-2's 3DNow! model, the
 PC board.
 
-**State:** steps 1 to 6 and 7a done ([report](../report/final_report.md)). Step 7b is next.
+**State:** steps 1 to 6, 7a and 7b done ([report](../report/final_report.md)). Step 7c is next.
 
 | Step | Content | Done when |
 | --- | --- | --- |
@@ -15,7 +15,7 @@ PC board.
 | 5 | MTRR, PAT, write combining, L2 tags and port | OPT tables 9, 10, 15 and 16 case by case |
 | 6 | Bus: requests, probes, credits, ECC, start, disconnection | Proof of protocol rules; random probes against a model of a second processor |
 | 7a | Vector path: sequencer, ROM, assembler; all integer instructions, real mode | Random programs match Unicorn; each fault leaves no trace |
-| 7b | Protected mode, privilege, tasks, V86, SYSCALL, SYSENTER | K6's rules for these parts, on new microcode |
+| 7b | Protected mode, privilege, tasks, V86, SYSCALL, SYSENTER | K6's rules for these parts, on new microcode; random programs match QEMU |
 | 7c | SMM, debugging, interrupts, INIT, CPUID, MSRs, MCA, counters | ID table 19; events of OPT table 11 |
 | 8 | FPU: stack map, rename, scheduler, register file, FADD, FMUL with division and square root, FSTORE; x87 | Random programs match the host, bit by bit except A11; latencies of OPT table 22 |
 | 9 | MMX, 3DNow! and all 24 new instructions | Host for MMX extensions, model for 3DNow! |
