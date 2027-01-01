@@ -17,7 +17,7 @@ module k7_event
     input  logic         empty, quiet,          // nothing is in the ICU, and no recovery; all stores have left
     input  logic         kill,                  // of a wrong branch
     input  logic         trap, xc_v,
-    input  logic         sent_back,             // the instruction at trap_eip has begun, and begins again
+    input  logic         sent_back,             // the instruction at trap_eip had begun; it begins again if that is no exception (order of loads, confirmation of a page fault)
     input  exc_t         xc,
     input  logic [31:0]  trap_eip,
     input  logic         ret_end,               // of an instruction, an element of a string, or the start of a handler
@@ -128,7 +128,7 @@ module k7_event
             endcase
         end
         if (ret_end || xc_v || go) again_q <= 1'b0;
-        if (sent_back) again_q <= 1'b1;
+        if (sent_back && !xc_v) again_q <= 1'b1;
         if (tbit) t_new <= 1'b1;
         smm_q <= smm;
         if (smm_q && !smm) begin nmi_off <= nmi_was; a20 <= p.a20m; rsm <= 1'b1; end
@@ -159,7 +159,7 @@ module k7_event
     always_ff @(posedge clk) f_halt <= rst_n && (again || (f_halt && !ev_v));
     logic f_back;                               // an instruction that was sent back ends first
     initial f_back = 1'b0;
-    always_ff @(posedge clk) f_back <= rst_n && (sent_back || (f_back && !ret_end && !xc_v && !go));
+    always_ff @(posedge clk) f_back <= rst_n && ((sent_back && !xc_v) || (f_back && !ret_end && !xc_v && !go));
     always_comb begin
         assume (rst_n == f_on);
         assume (!(again && ev_v));                      // RSM is an instruction in flight

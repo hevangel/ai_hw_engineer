@@ -14,7 +14,7 @@ from unicorn import x86_const as ux
 
 import test_core as tc
 from memtypes import CODES, FIXED, RESET_PAT, Registers, commands
-from test_core import ALL, REGS, SEGS, UD, flags_of, page_bytes
+from test_core import ALL, CF, OF, PF, REGS, SEGS, SF, UD, ZF, flags_of, page_bytes
 
 SIM = sys.argv[1]
 BUS = "/bus" in SIM          # the simulator has the bus unit and a second processor (bus.h)
@@ -75,6 +75,9 @@ def simulate(programs):
 
 
 # ---------------------------------------------------------------- the oracle
+
+TESTS = [(f, getattr(capstone.x86, "X86_EFLAGS_TEST_" + n)) for f, n in ((CF, "CF"), (PF, "PF"), (ZF, "ZF"), (SF, "SF"), (OF, "OF"))]
+
 
 class Clash(Exception):
     """The program does with WP memory what has no defined result, or it is not clear which type an access has."""
@@ -356,6 +359,9 @@ class Oracle:
                     limit = len(states) - 1
                     break
                 if name != "invlpg" and self.over(i):       # behind the limit (specification 8.6): test_real.py
+                    limit = len(states) - 1
+                    break
+                if any(undef & f and i.eflags & t for f, t in TESTS):   # code that was changed reads a flag that has no defined value
                     limit = len(states) - 1
                     break
                 if name == "invlpg":

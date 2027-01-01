@@ -27,7 +27,7 @@ planted_2.FAULTS = [
     ("k7_event", "if (tf_q && !ret_start && !ret_mark.swint) bs", "if (tf_q && !ret_start) bs", "ev-debug.* rm-steps"),
     ("k7_event", "!= '0 && !rf && !sh_ss", "!= '0 && !sh_ss", "ev-debug.*"),
     ("k7_event", "held <= data ? {bt, bs, met} | held : '0;", "held <= '0;", "ev-debug.* ev-smm.*"),
-    ("k7_event", "if (sent_back) again_q <= 1'b1;", "", "prove ^event[|]"),
+    ("k7_event", "if (sent_back && !xc_v) again_q <= 1'b1;", "", "prove ^event[|]"),
     ("k7_debug", "default: more[i] = 3'd3;", "default: more[i] = 3'd1;", "prove ^debug[|]"),
     ("k7_debug", "|| e < (32'd1 << a[p].msz)", "", "ev-debug.*"),
     ("k7_debug", "2'd2 && de :", "2'd2 :", "ev-debug.*"),

@@ -646,7 +646,7 @@ An event is taken where an instruction, or an element of a string, is complete (
 3. The sequencer starts at the entry point of that event: 2047 exceptions and NMI, 2046 INTR, 2045 SMI#, 2044 INIT#, 2043 Stop Grant, 2042
    shutdown, 2041 Halt again.
 
-An instruction that the processor itself sends back to its beginning (order of loads, or one element or line at a time) is completed or raises its exception before the next event
+An instruction that the processor itself sends back to its beginning (order of loads, one element or line at a time, or a page fault that is confirmed with new tables) is completed or raises its exception before the next event
 other than a machine check. Otherwise SMI# that comes often could stop a long instruction for ever.
 
 Order if several wait (GUIDE table 8): traps of the last instruction, machine check, SMI#, INIT#, NMI, INTR, STPCLK#, a change of A20M#, and at

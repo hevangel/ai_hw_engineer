@@ -60,7 +60,7 @@ module k7_icu
     output logic [31:0]       trap_eip,
     output logic              trap_soft,        // it is no exception yet: again, element by element
     output logic              trap_load,        // microcode again, because of the order of loads
-    output logic              sent_back,        // for any reason: the instruction at trap_eip has begun, and will begin again
+    output logic              sent_back,        // the instruction at trap_eip had begun. Without an exception it begins again
     output logic              empty, settled,   // settled: and no recovery is going on or begins
     output logic              full,             // all lines are used
     output logic [2:0]        ret_br, ret_wrong, ret_taken    // for the counters: branches; they were predicted wrongly; taken
@@ -139,7 +139,7 @@ module k7_icu
         trap_soft = trap && hw.multi && trap_exc != X_SYNC;
         trap_load = trap && hw.atom && trap_exc == X_SYNC;
         if (trap_soft) trap_exc = X_SYNC;
-        sent_back = trap && began && trap_exc == X_SYNC;
+        sent_back = trap && began;
         if (hw.atom && !go) ret = '0;
         if (go && hw.atom && !hw.mid && sync) begin trap = 1'b1; trap_exc = X_SYNC; trap_eip = ret_eip; end
         safe  = ret;
