@@ -1183,7 +1183,7 @@ RSM1:   wsr T2, #SMBASE
         load.d SI, [FLAT:T4-116]d
         load.d CX, [FLAT:T4-120]d
         load.d DI, [FLAT:T4-124]d | mov.d T8, #4
-RSM2:   wrf.d/ozc T11 | and.d T7, T11, #K | or.d T7, T7, #2 ; k=0x3f7300
+RSM2:   wrf.d/ozc T11 | and.d T7, T11, #K | or.d T7, T7, #2 ; k=0x3f7700
         dfs DF, T11 | wsr T0, #CR0 | mov.d EF, T7
         wsr T8, #SMM ; drain after
         jmpf.d T6 ; end

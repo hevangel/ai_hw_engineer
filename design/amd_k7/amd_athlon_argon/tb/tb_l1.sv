@@ -82,6 +82,7 @@ module tb_l1
     output logic              wc_empty,
     input  logic              l2_on,
     input  logic [1:0]        l2_ratio,
+    input  logic              storm,                // SMI# and STPCLK# at random: SMBASE is where no program is
     input  logic              flip, flip_two,       // one bit from the RAMs is wrong; two
     input  logic [6:0]        flip_n,
     output logic              l2_one, l2_two,
@@ -146,6 +147,11 @@ module tb_l1
     logic [REGS-1:0][31:0] init_r;
     logic        a20, down;
     assign smm = u_core.smm;
+    logic after_reset;
+    always_ff @(posedge clk) begin
+        after_reset <= !rst_n;
+        if (after_reset && storm) u_core.u_smm.base <= 32'h7e33_0000;
+    end
     assign shutdown = down && halted;
     logic        tlb_flush, tlb_flush_all, tlb_inv, drain, ret_end;
     logic [31:12] tlb_lin;

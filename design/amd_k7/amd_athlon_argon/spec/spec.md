@@ -932,6 +932,7 @@ a matter of the D-cache:
 - From then on until the store is written, **no line comes into the L1 caches or leaves them**; probes and misses wait. That takes some ten clocks, and the store needs nothing
   that could wait for a probe: its page, its line and its place in the order are there.
 - A trap ends the lock, unless the store is already permitted.
+- CMPXCHG8B has two loads. While one of them waits for a line or a translation there is no lock: else what it waits for could never come.
 - Only WB memory is locked. With another type the accesses stay apart, as the bus does not offer more (A116). CMPXCHG8B has two loads and two stores of four bytes; the lock reaches
   from the second load to the second store, or from the first one if all are in one line (A117).
 

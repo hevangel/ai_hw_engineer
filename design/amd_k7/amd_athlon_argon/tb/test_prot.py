@@ -36,6 +36,10 @@ LATER_CASES = re.compile(r"x87\.")
 stopped = []
 excused = []
 total = [0, 0]                                  # instructions, exceptions
+storms = [0, 0]                                 # SMI# and STPCLK# at random: how often
+
+
+STORM = 262144                                  # SMI# and STPCLK# at random
 
 
 def command(number, text):
@@ -43,7 +47,7 @@ def command(number, text):
     lines = text.splitlines()
     p = lines[0][1:].split()
     count = int(p[3], 16) * LONGER
-    out = ["P %d %s %d %d 0 0 0 0 0 0 0 0" % (REAL_HALT | (CALM if number % 2 else 0) | (2 if number % 3 == 0 else 0), p[2], int(p[1], 16) + 1, count)]
+    out = ["P %d %s %d %d 0 0 0 0 0 0 0 0" % (REAL_HALT | (CALM if number % 2 else 0) | (2 if number % 3 == 0 else 0) | (STORM if int(p[0], 16) & 0x10000000 else 0), p[2], int(p[1], 16) + 1, count)]
     for x in lines:
         if x[0] == "M":
             a, data = x[1:].split()
@@ -123,6 +127,9 @@ def translate(text, output):
             lines.append(["i", "%x" % (int(w[1]) - PORTS & 0xFFFF), "%x" % int(w[2])])
         elif w[0] == "z" and w[1] == "20002":
             marks.add("INVD")
+        elif w[0] == "G":
+            storms[0] += int(w[1])
+            storms[1] += int(w[2])
         elif w[0] == "H":
             lines.append(["v", "%x" % pcs[-1]])
             ended = True
@@ -277,14 +284,14 @@ def rules(part):
 def main():
     global LONGER
     core = types.ModuleType("test_core")
-    core.simulate, core.SPACE, core.PINS, core.SMM = simulate, 0, 0, ""
+    core.simulate, core.SPACE, core.PINS, core.SMM = simulate, 0, 0x10000000, ""
     core.poke = lambda memory: "".join("M%x %s\n" % (a, data.hex()) for a, data in memory)
     sys.modules["test_core"] = core
     sys.path.insert(0, str(K6))
     bad = False
     for part in sys.argv[4:] or FILES:
         sys.argv[1:] = [SIM, str(SEED), str(COUNT)]
-        total[:] = [0, 0]
+        total[:], storms[:] = [0, 0], [0, 0]
         try:
             if part in ("segments", "switch"):
                 sys.exit(rules(part))
@@ -302,8 +309,9 @@ def main():
             if excused:
                 print("%s: %d differences come from QEMU" % (part, len(set(excused))))
             excused.clear()
-            print("%s: %s, %d instructions, %d exceptions" % ("Error" if e.code else "PASS", part, *total))
+            print("%s: %s, %d instructions, %d exceptions, %d SMI#, %d STPCLK#" % ("Error" if e.code else "PASS", part, *total, *storms))
             bad |= bool(e.code)
+            assert part not in ("levels", "tasks") or COUNT < 100 or min(storms) >= COUNT // 20, "the pins did nothing"
     assert not bad, "differences"
 
 

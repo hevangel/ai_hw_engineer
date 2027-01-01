@@ -165,6 +165,8 @@ def own(p):
     event_rules.flushes(rule)
     event_rules.init(rule, p.BIG, p.AT_RESET, p.GDT)
     event_rules.machine_check(rule, p.pmx, BUS)
+    event_rules.saved_flags(rule)
+    event_rules.halt_again(rule)
     event_rules.locks(rule, BUS)
     # DS figure 3: from Halt to Stop Grant and back. ASSUMPTION A101
     rule("hlt.stpclk", "DS figure 3, A101", "go\n hlt\n n: say $1", "H G H 2:n 1", [("stpclk", 40, 400), ("nmi", 3000, 4)])

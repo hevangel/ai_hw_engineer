@@ -1902,8 +1902,8 @@ module k7_urom
             11'd1297: q <= 372'h51200000000000001fffffe00000007e0000000003fffffc0000000fc00000048403ffe601000a0df8913100;
             // load.d DI, [FLAT:T4-124]d | mov.d T8, #4
             11'd1298: q <= 372'h51300000000000001fffffe00000007e00000024210ffffd2000000fc0800404840fffe601000a0df8913080;
-            // wrf.d/ozc T11 | and.d T7, T11, #K | or.d T7, T7, #2 ; k=0x3f7300
-            11'd1299: q <= 372'h514000007ee60103079fffe90000007e0400102120f4fffd0000000fc0800005dc7ffa7f80007001f8100000;
+            // wrf.d/ozc T11 | and.d T7, T11, #K | or.d T7, T7, #2 ; k=0x3f7700
+            11'd1299: q <= 372'h514000007eee0103079fffe90000007e0400102120f4fffd0000000fc0800005dc7ffa7f80007001f8100000;
             // dfs DF, T11 | wsr T0, #CR0 | mov.d EF, T7
             11'd1300: q <= 372'h51500000000001210b7e7fe00000007e0400002fa3ffc8fd2000000fc0203005e42ffa7f80000001f8040000;
             // wsr T8, #SMM ; drain after

@@ -46,6 +46,7 @@ typedef unsigned long long u64;
 enum { M32 = 1, SLOW = 2, PROBES = 4, TRACE = 8, SHARED = 16, WARM = 32, CALM = 64, L2_OFF = 128, NO_CACHE = 1024, FLIPS = 2048, CLOSE = 4096,   // bits 9:8: clock of the L2
     DISCON = 8192, OWN = 16384, REAL = 32768,                         // with BUS: the bus is disconnected; the second processor writes its own bytes
     HALT = 65536,                                                     // with REAL: until HLT; empty memory is 0, and ports read as FFh
+    STORM = 262144,                                                   // SMI# and STPCLK# at random, which no program sees
     EVENTS = 131072 };                                                // with HALT: until a write to port FEh, or until nothing happens any more
 
 static Vtb_l1 t;
@@ -112,6 +113,12 @@ int main() {
         }
         if (*cmd != 'X') continue;
 
+        const u64 SMBASE = 0x7e330000;
+        if (flags & STORM) {                            // a handler that changes what it can, and RSM
+            static const unsigned char code[] = {0x66, 0xb8, 0x78, 0x56, 0x34, 0x12, 0x8e, 0xd8, 0x8e, 0xc0, 0x8e, 0xd0, 0x8e, 0xe0, 0x8e, 0xe8, 0x66, 0x89, 0xc3, 0x66, 0x89, 0xc1,
+                0x66, 0x89, 0xc2, 0x66, 0x89, 0xc4, 0x66, 0x89, 0xc5, 0x66, 0x89, 0xc6, 0x66, 0x89, 0xc7, 0xfd, 0x0f, 0xaa};
+            for (size_t i = 0; i < sizeof code; i++) *mem.at(SMBASE + 0x8000 + i) = code[i];
+        }
         ref.pages = mem.pages; ref.zero = mem.zero;
         std::mt19937 rng(seed);
         Req q[8];
@@ -144,6 +151,7 @@ int main() {
             }
         };
         bool injected = false;
+        bool hush = false, in_smm = false; int storms = 0, stops = 0, stop_for = 0, every = 500 << rng() % 4; t.storm = !!(flags & STORM);
         wires = 0; t.pins = 0; int still = 0; bool was_smm = false, over = false;
         t.deliver = !!(flags & REAL); t.limit = flags & REAL ? 0xffff : 0xffffffff;
         for (int i = 0; i < 6; i++) ((unsigned short *)&t.sels)[i] = flags & REAL ? t.seg_base[i] >> 4 : 0;
@@ -203,6 +211,11 @@ int main() {
             t.clock = c;
             t.go = 0;
             for (auto &e : edges) if (e.at == c) wires = e.on ? wires | 1u << e.pin : wires & ~(1u << e.pin);
+            if (flags & STORM) {
+                if (!ending && !t.shutdown && rng() % every == 0) wires |= 4; else if (rng() % 4 == 0) wires &= ~4u;
+                if (stop_for) { if (!--stop_for) wires &= ~16u; } else if (!ending && rng() % every == 0) { wires |= 16; stop_for = 1 + rng() % 150; }
+                if (ending) wires = 0;
+            }
             t.pins = (wires & 1) << 5 | (wires & 2) << 3 | (wires & 4) << 1 | (wires & 8) >> 1 | (wires & 16) >> 3 | (wires & 32) >> 5;
             if (waiting && --waiting == 0) { t.go = 1; t.go_eip = next; }
             t.wc_close = ending || (flags & CLOSE && rng() % 200 == 0);
@@ -302,10 +315,14 @@ int main() {
                 still = t.halted && t.quiet && !more ? still + 1 : 0;
                 if (over || still > 300) { ending = 1; t.calm = 1; }
                 if (t.halted) idle = 0;
-            } else if (flags & HALT && t.halted && t.quiet && !state && !ending) { printf("H\n"); ending = 1; t.calm = 1; }    // the line of HLT has retired
+            } else if (flags & HALT && t.halted && t.quiet && !state && !ending && !t.smm && !t.stopped && !hush) { printf("H\n"); ending = 1; t.calm = 1; }    // the line of HLT has retired
             if (t.shutdown && !state && !ending && !(flags & EVENTS)) { printf("Z\n"); ending = 1; t.calm = 1; }
             if (state) {
-                if (!ending && fresh) {
+                bool quiet_ = hush;
+                if (t.smm) in_smm = true;
+                if (hush && fresh && in_smm && !t.smm) { hush = false; storms++; }     // that was RSM
+                if (quiet_) pcs.clear();
+                else if (!ending && fresh) {
                     if (flags & HALT) { printf("C %d", pcs_vec); for (u32 a : pcs) printf(" %u", a); printf("\n"); }
                     pcs.clear();
                     printf("R %u %u", done, after);
@@ -317,7 +334,7 @@ int main() {
                         printf(" %u %u\n", (u32)t.arch_ef, (u32)t.arch_df);
                     }
                 }
-                if (!ending && partial && !fresh) {
+                if (!quiet_ && !ending && partial && !fresh) {
                     printf("r"); for (int i = 0; i < 8; i++) printf(" %u", (u32)t.arch[i]);
                     printf(" %u\n", t.arch_f);
                 }
@@ -364,9 +381,9 @@ int main() {
                     o |= d; memcpy(ref.at(a), &o, 8);
                 } else {
                     if (flags & TRACE) printf("w %d\n", c);
-                    if (a == SPECIAL) { if (!ending) printf("z %x\n", (u32)d); single.push_back({a, be, d}); continue; }
+                    if (a == SPECIAL) { if (!ending && !(flags & STORM)) printf("z %x\n", (u32)d); single.push_back({a, be, d}); continue; }
                     if (flags & EVENTS && a >= PORTS) { int b = __builtin_ctz(be); if (a + b == PORTS + 0xfe) over = true; }
-                    printf("W %llu %u %llu %d\n", a, be, d, t.w_kind >> 2 * n & 3);
+                    if (!(flags & STORM && a >> 17 == SMBASE >> 17)) printf("W %llu %u %llu %d\n", a, be, d, t.w_kind >> 2 * n & 3);
                     for (int i = 0; i < 8; i++) if (be >> i & 1) *ref.at(a + i) = d >> 8 * i;
                     if ((t.w_kind >> 2 * n & 3) == 3) single.push_back({a, be, d});
 #ifdef BUS
@@ -485,13 +502,16 @@ int main() {
             if (t.part) { idle = 0; if (flags & REAL) state = partial = true; }
             if (t.began && flags & HALT) state = partial = true;
             if (t.ret_v && t.instructions && flags & HALT) { pcs_vec = t.end_vec; for (int k = 0; k < 3; k++) if (t.end_v >> k & 1) pcs.push_back(t.end_eip[k]); }
-            if (t.ret_v && t.instructions) { done += t.instructions; state = fresh = true; after = t.ret_eip; idle = 0; }
-            if (t.inv_w && !ending) printf("I %u\n", (u32)t.temp);
-            if (t.cr3_w) { load_cr3(t.temp); if (!ending) printf("V %u\n", (u32)t.temp); }
+            if (t.ret_v && t.instructions) { if (!hush) done += t.instructions; state = fresh = true; after = t.ret_eip; idle = 0; }
+            if (t.inv_w && !ending && !hush) printf("I %u\n", (u32)t.temp);
+            if (t.cr3_w) { load_cr3(t.temp); if (!ending && !hush) printf("V %u\n", (u32)t.temp); }
             if (t.exc_v && !ending) {
                 u32 e = t.trap_eip;
-                state = true;
-                {
+                static const int X_SMI = 19, X_STOP = 21, X_SYNC = 7, X_HALT = 23;
+                bool event = flags & STORM && (t.exc == X_SMI || t.exc == X_STOP || t.exc == X_SYNC || t.exc == X_HALT);
+                if (event) { idle = 0; if (t.exc == X_SMI) hush = true, in_smm = false; if (t.exc == X_STOP) stops++; }
+                else {
+                    state = true;
                     printf("E %u %u %u %u", t.exc, e, (u32)t.exc_cr2, t.exc_code);
                     if (flags & HALT) printf(" %d %u", t.exc_by, (u32)t.exc_what);
                     printf("\n");
@@ -523,6 +543,7 @@ int main() {
             if (flags & HALT ? c > 200000 + (int)count * 20 : c > 3000000 && c > (int)count * 40) FAIL("no end");
         }
         fflush(stdout);
+        if (flags & STORM) printf("G %d %d\n", storms, stops);      // how often that happened
         printf(". %d %llu %llu\n", c, seen, seen2);
         number++;
     }

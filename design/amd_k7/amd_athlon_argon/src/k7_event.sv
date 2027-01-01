@@ -113,12 +113,12 @@ module k7_event
         if (trap) begin d_sti <= 1'b0; inside_ <= xc_v; now <= trap_eip; end
         if (xc_v) begin sh_ss <= 1'b0; sh_sti <= 1'b0; end
         if (ev_v) begin
-            was_halted <= halted && !shutdown && (!stopped || was_halted);
+            was_halted <= rehalt || (halted && !shutdown && (!stopped || was_halted));
+            rehalt <= 1'b0;                     // RSM would have gone back to Halt: an event in front of that came out of Halt
             unique case (ev)
                 X_SMI:   begin smi <= 1'b0; nmi_was <= nmi_off; nmi_off <= 1'b1; a20 <= 1'b0; held <= data ? {bt, bs, met} | held : '0; end
                 X_DB:    held <= '0;
-                X_HALT:  rehalt <= 1'b0;
-                X_INIT:  begin init <= 1'b0; nmi <= 1'b0; nmi_off <= 1'b0; rehalt <= 1'b0; held <= '0; end      // ASSUMPTION A103
+                X_INIT:  begin init <= 1'b0; nmi <= 1'b0; nmi_off <= 1'b0; held <= '0; end      // ASSUMPTION A103
                 X_NMI:   begin nmi <= 1'b0; nmi_off <= 1'b1; end
                 X_SYNC:  a20 <= p.a20m && !smm;
                 default: ;

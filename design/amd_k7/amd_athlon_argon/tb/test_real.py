@@ -328,6 +328,8 @@ class Oracle:
                     steps += 1
                     before, outs = now, len(self.out)
                     after = self.one(i, name, before)
+                    if name == "lmsw" and uc.reg_read(ux.UC_X86_REG_CR0) & 1:      # a handler has changed AX: protected mode is for test_prot.py
+                        raise Stop
                     soft = name in ("int", "int3", "int1", "into") and self.number is not None
                     if before[2] & TF and not soft:
                         step = 1
@@ -783,6 +785,10 @@ class Found:
     pass
 
 
+STORM = 262144                                  # SMI# and STPCLK# at random: no program may see them
+STORMS = [0, 0]                                 # how often they came
+
+
 def simulate(programs):
     p = subprocess.run([SIM], input="".join(p.text() for p in programs), capture_output=True, text=True)
     out, r = [], tl.Run()
@@ -804,6 +810,9 @@ def simulate(programs):
                 r.traps.append(w)
             elif kind == "W":
                 r.writes.append(w)
+            elif kind == "G":
+                STORMS[0] += w[0]
+                STORMS[1] += w[1]
     assert p.returncode == 0 and len(out) == len(programs), "simulator stopped in program %d: %s" % (len(out), p.stderr[-300:])
     return out
 
@@ -820,6 +829,8 @@ def programs(rng, part, count):
         o = Found()
         for x in "states elements names traps log out outs shutdown".split():
             setattr(o, x, getattr(oracle, x))
+        if count % 5 == 1:
+            p.flags |= STORM
         yield p, o
         count -= 1
 
@@ -857,8 +868,9 @@ def part_(rng, count, name):
                 used[t.split()[0] if t.split()[0] not in ("rep", "repne", "repe", "lock") else " ".join(t.split()[:2])] = 1
     missing = set([x.replace("_", " ") for x in REQUIRED.get(name, "").split()]) - set(used)
     assert count < 400 or not missing, "never run: %s" % sorted(missing)
-    print("PASS: %s, %d programs, %d instructions, %d kinds, %d exceptions, %d parts of strings, %.2f clocks per instruction" % (
-        name, count, instructions, len(used), traps, parts, clocks / instructions))
+    print("PASS: %s, %d programs, %d instructions, %d kinds, %d exceptions, %d parts of strings, %.2f clocks per instruction, %d SMI#, %d STPCLK#" % (
+        name, count, instructions, len(used), traps, parts, clocks / instructions, *STORMS))
+    assert count < 400 or min(STORMS) >= count // 20, "the pins did nothing"
     return used
 
 

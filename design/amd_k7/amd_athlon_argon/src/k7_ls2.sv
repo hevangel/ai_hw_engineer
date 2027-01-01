@@ -59,6 +59,7 @@ module k7_ls2
     input  logic               wb_strict, wb_room, wb_none,     // write buffers
     // Locked instructions (specification 9.11)
     output logic               lk_wait,         // a load would like to begin
+    output logic               lk_sleep,        // a load waits for something that the lock would keep away
     output logic               lk_left,         // a store that ends a lock is permitted, but not written
     // Translation again
     output logic               tm_v,
@@ -168,6 +169,15 @@ module k7_ls2
                 if (turn[at[i]] && !wb_none) begin lk_wait = 1'b1; turn[at[i]] = 1'b0; end
             end
             if (q[at[i]].a.lock && q[at[i]].a.st && (q[at[i]].senior || permitted(32'(at[i])))) lk_left = 1'b1;
+            stores = stores || q[at[i]].a.st;
+        end
+    end
+    // Of this instruction: in front of the locked load of the next one is a store
+    always_comb begin
+        logic stores;
+        stores = 1'b0; lk_sleep = 1'b0;
+        for (int i = 0; i < N; i++) if (6'(i) < count && q[at[i]].v) begin
+            if (q[at[i]].a.lock && q[at[i]].a.ld && !q[at[i]].loaded && !q[at[i]].bad && !awake[at[i]] && !stores) lk_sleep = 1'b1;
             stores = stores || q[at[i]].a.st;
         end
     end

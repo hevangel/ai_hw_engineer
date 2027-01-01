@@ -203,6 +203,19 @@ def init(rule, BIG, AT_RESET, GDT):
          extra=GDT + "init:\n say %cr0\n say 0xB40\n movl $0x10, %ecx\n rdmsr\n say %edx\n" + "".join(rd(n) for n, v in regs[1:]) + "done")
 
 
+def saved_flags(rule):
+    """RSM brings all flags back, also those that only PUSHF shows. Found by SMI# at random in test_real.py"""
+    for name, before, want in (("df", "std", 0x402), ("df-cf", "std\n stc", 0x403), ("none", "cld\n clc", 2), ("iopl-nt", "pushw $0x7402\n popfw", 0x7402)):
+        rule("rsm.flags-" + name, "PRM table 31", "pushw $2\n popfw\n %s\n go\n spin\n pushfw\n popw %%ax\n movzwl %%ax, %%eax\n cld\n say %%eax" % before, "S s %#x" % want,
+             [("smi", 20, 4)], smm="xorl %eax, %eax\n rsm\n")
+
+
+def halt_again(rule):
+    """The second SMI# is there before RSM has gone back to Halt: that one came out of Halt too. Found by SMI# at random in test_prot.py"""
+    SMM = "say $5\n outb %al, $0x98\n movw $400, %cx\n loop .\n movl $0x3FF00, %ebx\n movzwl 2(%ebx), %eax\n outl %eax, $0x80\n rsm\n"
+    rule("hlt.smi-twice", "DS 10.6", "go\n hlt\n n: say $1", "H S 5 1 s S 5 1 s H 2:n 1", [("smi", 40, 4), ("smi", "w", 0x98, 10, 4), ("nmi", 6000, 4)], smm=SMM)
+
+
 def locks(rule, bus):
     """LOCK and XCHG while another processor adds to the same words, each one time in each round"""
     N = 1500
@@ -231,3 +244,5 @@ def locks(rule, bus):
         race("inc", "lock incw X\n lock addw $1, %fs:0xE002\n", N) if name == "line" else None
         if name == "line":                      # ASSUMPTION A117: not in two lines
             race("cmpxchg8b", "movl X, %eax\n movl %fs:0xE004, %edx\n 4: leal 0x10001(%eax), %ebx\n movl %edx, %ecx\n lock cmpxchg8b X\n jnz 4b\n", N)
+        else:                                   # the second four bytes are in both lines, and they are what counts
+            race("cmpxchg8b", "movl %fs:0xE03A, %eax\n movl X, %edx\n 4: movl %eax, %ebx\n leal 0x10001(%edx), %ecx\n lock cmpxchg8b %fs:0xE03A\n jnz 4b\n", N)

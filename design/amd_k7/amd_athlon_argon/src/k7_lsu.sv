@@ -452,7 +452,7 @@ module k7_lsu
         end
     // ---- The lock ----
     logic [1:0] lk_got, lk_soon, lk_try;        // a locked load: done; the lines were moving; it was here
-    logic       lock_q, soon_q, lk_left, lk_end;
+    logic       lock_q, soon_q, lk_sleep, lk_left, lk_end;
     always_comb begin
         keep = lock_q || soon_q; lk_end = 1'b0;
         for (int n = 0; n < 2; n++) begin
@@ -464,7 +464,8 @@ module k7_lsu
     end
     always_ff @(posedge clk) begin
         if (lk_try != '0) begin lock_q <= lk_got != '0; soon_q <= lk_soon != '0; end
-        if (lk_end || (kill.v && kill.all && !lk_left)) begin lock_q <= 1'b0; soon_q <= 1'b0; end
+        // CMPXCHG8B has two loads: one may be done while the other waits for its line, and that one has to come
+        if (lk_end || lk_sleep || (kill.v && kill.all && !lk_left)) begin lock_q <= 1'b0; soon_q <= 1'b0; end
         if (!rst_n) begin lock_q <= 1'b0; soon_q <= 1'b0; end
     end
     always_ff @(posedge clk) begin h_q <= h; for (int n = 0; n < 2; n++) writes_q[n] <= writes(c[n]); end
@@ -508,7 +509,7 @@ module k7_lsu
     k7_ls2 u_ls2 (.clk, .rst_n, .kill, .line(kill.head), .safe, .old_v, .old, .room, .next, .in_v, .in, .lss, .lsf,
                   .try_v, .try_i, .try_(tries), .try_go, .wr_v, .wr_i, .wr(wrs), .wr_go, .urgent,
                   .tr_v, .tr_part({a[1].part, a[0].part}), .tr_i(a_i), .tr_page(a_page), .tr_mem(a_mem), .tr_ok,
-                  .un_v, .un_strict, .un_i, .un, .uh_v, .uh_st, .uh_i, .un_keep, .wb_strict, .wb_room, .wb_none, .lk_wait, .lk_left,
+                  .un_v, .un_strict, .un_i, .un, .uh_v, .uh_st, .uh_i, .un_keep, .wb_strict, .wb_room, .wb_none, .lk_wait, .lk_sleep, .lk_left,
                   .s_i(c_i), .s_take, .s_wait, .s_data, .s_on, .s_d, .s_line(cl_line),
                   .w_v, .w_part, .w_i(c_i), .w_here, .w_fail, .r_v, .r, .ready(mab_ready), .free(mab_free), .gave_up,
                   .tm_v(tn.v), .tm_lin(tn.lin), .tm_wr(tn.wr), .tm_sup(tn.sup), .tm_dirty(tn.dirty), .tm_pref(tn.pref), .tm_tag(tn.tag),
