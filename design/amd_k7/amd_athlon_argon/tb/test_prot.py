@@ -158,7 +158,16 @@ def random_programs(part):
     compare_k6 = getattr(levels.compare, "k6", levels.compare)
     compare.k6 = compare_k6
     levels.compare = compare
-    return levels.main(load("test_tasks").Tasks if part == "tasks" else levels.Program, part)
+    kind = load("test_tasks").Tasks if part == "tasks" else levels.Program
+
+    def program(seed):
+        """A task state segment described in the LDT is #GP for JMP and CALL (SDM volume 3, 7.2.2; calls_cases.py). QEMU 8.2 switches to it"""
+        p = kind(seed)
+        for a in range(levels.LDT + 5, levels.LDT + 0x80, 8):
+            if p.m[a] & 31 in (1, 9):
+                p.m[a] &= 0xF0
+        return p
+    return levels.main(program, part)
 
 
 load = importlib.import_module

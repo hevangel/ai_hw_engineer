@@ -259,3 +259,8 @@ r3("task.error-code-on-its-stack", "PRM 6.4, 7.12", ON + TO_TASK % 0x92800, "mov
    tail="task_b: popl %eax; movl %eax,%ss:0x540; movl %esp,%ss:0x544; done3\n", **OK3, m540=0x10, m544=0x92800)
 r3("task.error-code-on-an-absent-page", "PRM 6.3: the fault belongs to the new task; A99", ON + TO_TASK % 0x91800, "movl $0x10,%eax; movw %ax,%ds", tail="task_b: done3\n",
    vec=0xE, err=6, mark=0, m528=0x917FC, m50c="task_b", m510=0x1B, alone="A99: QEMU pushes as supervisor")
+
+for op in "ljmp", "lcall":
+    for what, access in ("tss32", 0x89), ("tss16", 0x81):
+        r0("task.%s-to-%s-in-the-ldt" % (op, what), "SDM volume 3, 7.2.2: a task state segment is only described in the GDT",
+           "movl $0x24000067,0x3010; movl $%#x,0x3014; %s $0x14,$0" % (access << 8, op), alone="QEMU 8.2 switches", vec=0xD, err=0x14, mark=0)

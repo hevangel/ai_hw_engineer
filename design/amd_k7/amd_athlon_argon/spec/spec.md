@@ -599,7 +599,7 @@ table 19. #DE comes from the unit.
 
 A switch comes from JMP or CALL to a task state segment or task gate, an exception or INT n through a task gate, or IRET with NT.
 
-1. In the old task: rights, type (available; for IRET busy), presence and limit of the new segment (67h; 16 bits 2Bh). Then everything that will be read or written in both
+1. In the old task: rights, a descriptor in the GDT (else #GP with the selector, after IRET #TS), type (available; for IRET busy), presence and limit of the new segment (67h; 16 bits 2Bh). Then everything that will be read or written in both
    segments and the GDT is touched with the rights that it will need. A fault up to here changes nothing.
 2. EIP, EFLAGS, general and segment registers go to the old segment. JMP and IRET clear its busy bit; CALL and events leave it and write the link into the
    new segment. All but IRET set the new one's busy bit.
