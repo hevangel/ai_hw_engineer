@@ -13,7 +13,7 @@ from pathlib import Path
 P = Path(__file__).resolve().parent.parent
 VB = "verilator --binary -j 1 -O3 --timing -Wno-fatal -Wno-lint -Wno-style --timescale 1ns/1ps "
 ENGINE = "src/p6_pkg.sv src/p6_rat.sv src/p6_rob.sv src/p6_rs.sv src/p6_ooo.sv tb/tb_ooo.sv"
-# Tests: B tb_mob; F tb_fetch; O tb_ooo, then the core; S tb_ooo with five station entries; C the core; M tb_mmu; P programs with paging; E programs with exceptions; R real-mode segment programs; X x87 programs; T tb_fpx; L tb_l2; Q bus proof.  File, old text, new text, meaning
+# Tests: B tb_mob; F tb_fetch; O tb_ooo, then the core; S tb_ooo with five station entries; C the core; M tb_mmu; P programs with paging; E programs with exceptions; R real-mode segment programs; X x87 programs; T tb_fpx; L tb_l2; Q bus proof; A L2 admission proof.  File, old text, new text, meaning
 ERRORS = [
     ('F', 'p6_fetch', '(!v2 || go3);', "1'b1;", 'chunk overwritten in IFU1'),
     ('F', 'p6_fetch', 'v1 && !go2 ? la1 : pc', 'pc', 'predictor answers for the next chunk while waiting'),
@@ -161,6 +161,9 @@ ERRORS = [
     ("Q", "p6_bus", "assign brs_id = rid;", "assign brs_id = active;", "response sent to issuing tag"),
     ("Q", "p6_bus", "choose(QUEUED, issue_first)", "choose(QUEUED, 0)", "fixed read priority starves fetch"),
     ("Q", "p6_bus", "choose(REISSUE, credit_first)", "choose(REISSUE, 0)", "fixed priority for deferred credits"),
+    ("A", "p6_l2", "fetch_due || (!free_d && !free_ev)", "!free_d && !free_ev", "data always wins lookup"),
+    ("A", "p6_l2", "miss_due || !brq_v", "!brq_v", "data always wins bus admission"),
+    ("A", "p6_l2", " && !(wbv && wbpa == mh[4].pa[35:5])", "", "fetch bypasses pending writeback"),
     ("C", "p6_core", "module p6_core", "module p6_core", "CONTROL, nothing changed"),
 ]
 
@@ -203,13 +206,14 @@ def one(i):
         return None
 
     r = None
-    if unit == "Q":
+    if unit in ("Q", "A"):
+        target = "bus" if unit == "Q" else "l2_admit"
         shutil.copytree(P / "formal", d / "formal")
-        proof = sh("bash scripts/prove_bus.sh")
+        proof = sh(f"bash scripts/prove_{target}.sh")
         if proof.returncode:
             # A broken toolchain or syntax error is not a counterexample.
-            logs = (d / "work" / "formal").glob("bus-*.log")
-            r = "caught by bus proof" if any("proof did fail" in log.read_text() for log in logs) else "PROOF ERROR"
+            logs = (d / "work" / "formal").glob("bus-*.log" if unit == "Q" else "l2-admit.log")
+            r = f"caught by {target} proof" if any("proof did fail" in log.read_text() for log in logs) else "PROOF ERROR"
     if unit == "F":
         r = block("--top-module tb_fetch --Mdir work/fetch src/p6_pkg.sv src/p6_len.sv src/p6_predec.sv src/p6_fetch.sv tb/p6_predec_ref.sv tb/tb_fetch.sv",
                   "timeout 60 work/fetch/Vtb_fetch +seed={}", 4)

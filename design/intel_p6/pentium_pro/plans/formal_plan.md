@@ -79,6 +79,29 @@ Hardware reset clears the x87 operands and status. INIT preserves them.
 The script restricts optimization to combinational logic so that tying
 reset active cannot erase the arbitrary state before the first edge.
 
+## L2 instruction fetch admission
+
+Run `bash scripts/prove_l2_admit.sh`. The [assertions](../formal/p6_l2_admit.svh)
+check one transition from arbitrary state in the four-set L2 with all
+five miss slots. The first sample records an expected priority bit at
+each arbitration point. The second checks those bits after reset or
+an ordinary update, plus the following combinational properties.
+
+- L2 grants at most one lookup. An eligible snoop wins. If the instruction
+  request remains valid after losing a lookup to data or eviction, its
+  priority survives stalls and snoops. It wins the next non-snoop lookup
+  when its line and miss slot are available.
+- An eligible instruction miss must have a candidate on the bus port.
+  When a data miss is accepted first, the next eligible selection must
+  offer instruction tag 4. A stalled port preserves the priority bit.
+  Every selected tag names a valid unsent miss with matching address and
+  ownership, and cannot read the local writeback victim.
+
+These bounds require eligible turns. The proof does not establish when
+a way becomes free, when a blocking fill completes or how long the bus
+may withhold acceptance. The integrated L2/bus bench separately exercises
+retry, deferral and reordered returns.
+
 ## Split-transaction bus
 
 Run `bash scripts/prove_bus.sh` for the [bus assertions](../formal/p6_bus_seq.svh)

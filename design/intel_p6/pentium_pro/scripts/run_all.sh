@@ -6,6 +6,7 @@ bash run_formal.sh
 SEQUENTIAL=1 bash run_formal.sh
 bash prove_engine.sh
 bash prove_bus.sh
+bash prove_l2_admit.sh
 bash prove_mp.sh
 bash prove_init.sh
 bash run_sim.sh

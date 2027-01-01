@@ -190,9 +190,10 @@ module p6_l2 #(parameter int SETS = 2048) (
     assign irs_d = fcode ? brs_d : drd;
 
     // ------------------------------------------------------------------
-    // What is taken next: snoops, then data, evictions, instructions. One for a
-    // line that is being filled waits. The data cache does not ask for a line
-    // while its eviction is pending
+    // Snoops always go first. An eligible fetch can lose one lookup
+    // to data or eviction, then gets the next non-snoop turn. L1SN
+    // checks the data cache and its eviction buffer for a newer copy.
+    logic fetch_due, miss_due, fetch_miss;
     logic pick_sn, pick_ev, pick_d, pick_i, free_sn, free_ev, free_d, free_i;
     function automatic logic filling(input logic [35:5] x);
         logic f;
@@ -205,9 +206,9 @@ module p6_l2 #(parameter int SETS = 2048) (
     assign free_d = rq_v && !filling(rq_pa[35:5]);
     assign free_i = irq_v && !filling(irq_pa[35:5]) && !mh[4].v;
     assign pick_sn = take && free_sn;
-    assign pick_d = take && !free_sn && free_d;
-    assign pick_ev = take && !free_sn && !pick_d && free_ev;
-    assign pick_i = take && !free_sn && !pick_d && !free_ev && free_i;
+    assign pick_i = take && !free_sn && free_i && (fetch_due || (!free_d && !free_ev));
+    assign pick_d = take && !free_sn && !pick_i && free_d;
+    assign pick_ev = take && !free_sn && !pick_i && !free_d && free_ev;
     assign bsn_ready = pick_sn;
     assign ev_ready = pick_ev;
     assign rq_ready = pick_d;
@@ -220,9 +221,14 @@ module p6_l2 #(parameter int SETS = 2048) (
 
     always_comb begin
         brq_v = 0; brq_id = 0; brq_pa = 0; brq_own = 0;
-        // A line that still waits to be written back is not read before that
-        for (int m = 4; m >= 0; m--) if (mh[m].v && !mh[m].sent && !(wbv && wbpa == mh[m].pa[35:5])) begin
+        // Count accepted misses, not clocks stalled at the bus.
+        // Promotion never bypasses a writeback of the same line.
+        fetch_miss = mh[4].v && !mh[4].sent && !(wbv && wbpa == mh[4].pa[35:5]);
+        for (int m = 3; m >= 0; m--) if (mh[m].v && !mh[m].sent && !(wbv && wbpa == mh[m].pa[35:5])) begin
             brq_v = 1; brq_id = 3'(m); brq_pa = mh[m].pa; brq_own = mh[m].own;
+        end
+        if (fetch_miss && (miss_due || !brq_v)) begin
+            brq_v = 1; brq_id = 4; brq_pa = mh[4].pa; brq_own = mh[4].own;
         end
     end
 
@@ -251,7 +257,12 @@ module p6_l2 #(parameter int SETS = 2048) (
         // Chunk on the way up
         if (!stall) sv <= 0;
         // Bus
-        if (brq_v && brq_ready) mh[brq_id].sent <= 1;
+        if (!irq_v || pick_i) fetch_due <= 0;
+        else if (free_i && (pick_d || pick_ev)) fetch_due <= 1;
+        if (brq_v && brq_ready) begin
+            mh[brq_id].sent <= 1;
+            miss_due <= fetch_miss && brq_id != 4;
+        end
         if (brs_v) begin
             mh[brs_id].got[brs_chunk] <= 1;
             if (brs_shared) mh[brs_id].shared <= 1;
@@ -398,9 +409,13 @@ module p6_l2 #(parameter int SETS = 2048) (
             else if (pick_i) begin op <= OP_CODE; a <= irq_pa; own <= 0; st <= L1SN; end
         end
         if (!rst_n) begin
+            fetch_due <= 0; miss_due <= 0;
             flushing_line <= 0; cache_done <= 0;
             st <= INIT; init <= 0; wbv <= 0; wv <= 0; sv <= 0; iinv_v <= 0; bsr_v <= 0;
             for (int m = 0; m < 5; m++) mh[m].v <= 0;
         end
     end
+`ifdef FORMAL_L2_ADMIT
+    `include "p6_l2_admit.svh"
+`endif
 endmodule

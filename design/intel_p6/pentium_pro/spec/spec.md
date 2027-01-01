@@ -278,6 +278,18 @@ performance monitoring pins remain open.
 
 With `tb_core.BUS=1`, `p6_bus` sits below L2. A granted address starts a read
 or a writeback. Up to four transactions occupy the queue (one with `IOQ=1`).
+Before bus arbitration, an eligible instruction fetch can lose one L2
+lookup to data or eviction. It then wins the next eligible lookup after
+snoops. A fetch needs a free instruction miss slot and no outstanding
+fill of its line. If an eviction holds a newer copy, the instruction
+lookup probes L1 before using the L2 data.
+
+A separate bit gives an eligible instruction miss priority after one
+data miss enters the bus ahead of it. A stalled bus consumes no turn.
+The L2 excludes a line still pending in its writeback buffer. The bus
+also blocks reads of a victim it has already accepted. These priorities
+are model choices. Exact silicon arbitration remains unverified.
+
 The five miss tags rotate in two independent round-robin orders. One
 selects queued reads after any waiting writeback address. The other
 returns available credits to deferred reads that failed and need reissue.

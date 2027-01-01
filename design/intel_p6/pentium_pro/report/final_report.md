@@ -1118,3 +1118,47 @@ Full lint passed. FreeDOS 1.3 booted from the package reset vector,
 executed VER and returned to the FreeCOM prompt in 5,894,097 clocks.
 The clock count, 13,082 line reads and 1,579 writebacks matched the
 previous run.
+
+### L2 fetch admission under data pressure
+
+The bus cursor only helps a fetch after L2 submits its miss. At
+`2131cf5d`, a second data request could pass an already waiting fetch
+at lookup. Data tags also had unconditional priority over the instruction
+tag on the L2 miss port. Continuous data traffic could therefore prevent
+a fetch from reaching the bus.
+
+The change adds two priority bits. When data or an eviction wins a
+lookup against an eligible fetch, that fetch gets the next eligible
+non-snoop turn. After a data miss enters the bus ahead of an eligible
+instruction miss, tag 4 gets the next eligible offer. Stalled clocks
+do not spend either turn. The exact original arbitration is unknown.
+
+The [new bench](../tb/tb_l2_admit.sv) failed on the old lookup order.
+It now observes lookup order 0, 4, 1 with an unrelated snoop in between,
+then bus admission order 0, 4, 1 after delaying acceptance. A second
+case checks that a promoted fetch obtains all four words from an L1
+eviction buffer holding newer code. The integrated L2/bus test also
+passed with eight retries and a deferred instruction fetch.
+
+The [four-set proof](../plans/formal_plan.md#l2-instruction-fetch-admission)
+passed. It checks the priority transitions, snoop precedence and
+same-line writeback exclusion. It establishes local bounds in eligible
+turns. It leaves completion latency across the entire core open.
+`YOSYS=yowasp-yosys python tb/deliberate_errors.py 1 145 146 147 148`
+caught the existing bus credit fault and all three new L2 faults. The
+latter restore data priority at either arbitration point or let tag 4
+bypass a pending writeback.
+
+Full lint, assertion-enabled L2 lint and generic L2 synthesis passed.
+With Yosys 0.72, four sets and `synth -top p6_l2 -noabc`, the generic
+cell count went from 24,747 to 24,753, including two extra state bits.
+This comparison uses a reduced array before technology mapping.
+Seeds 1–9 at two and four sets each passed 200,000 clocks of random
+traffic per run, including a combined 111,130 fetches and 166,126 snoops.
+
+All 260 package cases and 313 BUS=1 directed programs passed. The four
+package logs and ten BUS=1 C benchmark logs matched `2131cf5d` exactly.
+FreeDOS booted from reset, ran VER and returned to the FreeCOM prompt in
+5,894,067 clocks, 30 fewer than the preceding run. The 13,082 line reads
+and 1,579 writebacks were unchanged. This difference is specific to the
+boot fixture and does not establish a general speedup.
