@@ -21,3 +21,20 @@ It compares all immediate counts against native register-count shifts.
 A separate sequence uses host FXSAVE snapshots before and after each
 operation with nonzero initial TOP. The host saves and restores its own
 context. The target does not need FXSAVE support to run this experiment.
+
+## Shared core
+
+Run `scripts/run_core.sh`. The first 14 images run in Unicorn lockstep,
+with a required final HLT address and a complete memory comparison after
+cache snoops. Seeds 423–430 vary physical destinations and operand
+alignment for all 44 register and memory operations. Each result is
+stored separately so a later instruction cannot hide an earlier error.
+
+The 12 protected-mode images install only the expected interrupt gate
+and require a single success HLT at 5100h. Check saved EIP and, for
+page faults, CR2, the error code and the first page's sentinel. The
+low-unpack case must read exactly four bytes before a following MOVQ
+faults. The restore case takes a deliberate UD2 after restoring MM3
+so its handler can check the register, saved exponent and EMMS tag word.
+These tests use Intel's architectural behavior directly where Unicorn's
+exception and x87 environment behavior differs.

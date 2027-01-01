@@ -189,6 +189,9 @@ package p6_pkg;
     localparam logic [9:0] V_INVD = 10'h1ca, V_WBINVD = 10'h1cb;
     localparam logic [9:0] V_INTO = 10'h1cc, V_BOUND = 10'h1cd;
     localparam logic [9:0] V_FROM_DR = 10'h1d0, V_TO_DR = 10'h1d8;
+`ifdef PENTIUM_II
+    localparam logic [9:0] V_MMX = 10'h1ce;
+`endif
     localparam logic [9:0] V_MATH = 10'h1e0;    // D9 E0..FF plus low five bits
     // With the operation 0 and a field: more of them
     localparam logic [2:0] SX_POPF = 1, SX_FSTSW = 2, SX_FLDCW = 3, SX_FNINIT = 4, SX_FNCLEX = 5, SX_FSTSWM = 6, SX_CLTS = 7;

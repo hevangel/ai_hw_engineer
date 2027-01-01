@@ -109,6 +109,9 @@ module p6_decode
             u[i].eip = ip; u[i].next = nip; u[i].rsp = x.rsp; u[i].df = df_n; u[i].bt = bt;
             u[i].first = i == 0 && !(N > 1 && go_on);
             u[i].fp_wait = u[i].first && ((esc && !no_wait) || (!x.tb && x.op == 8'h9b && first != L_FAULT));
+`ifdef PENTIUM_II
+            if (flt == V_MMX) u[i].fp_wait = u[i].first;
+`endif
             u[i].fp_record = esc && !control_fp;
             if (esc) u[i].fp_opcode = {x.op[2:0], x.mod_bits, x.rg, x.rm};
             u[i].last = 3'(i + 1) == n && (seq == S_END || seq == S_LOOP);

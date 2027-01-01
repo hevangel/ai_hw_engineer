@@ -8,14 +8,21 @@ The datasheet date identifies the document revision. We leave the exact
 launch day unspecified.
 
 [Member #423](https://github.com/hevangel/ai_hw_engineer/issues/423)
-targets SL264, stepping C0. The [standalone MMX unit](src/p2_mmx_exec.sv)
-decodes opcode and ModR/M fields, executes packed operations and moves,
-and supplies retirement writes for the shared physical x87 state.
-It cannot yet fetch or execute a program. The Pentium Pro
-core remains unchanged.
+targets SL264, stepping C0. The [MMX unit](src/p2_mmx_exec.sv)
+now executes programs through the shared P6 fetch, decode and retirement
+path. It uses the x87 register map and the system sequencer for serialized
+execution. The default Pentium Pro build excludes this path. Both builds
+still expose the Pro identity and cache configuration. The SL264 cartridge,
+parallel MMX issue and timing remain open.
 
-Run `bash scripts/run_all.sh` on x86-64 Linux with MMX, GCC, Verilator
-and Yosys with slang. Set `YOSYS=yowasp-yosys` for YoWASP.
+Run `bash scripts/run_core.sh` for integrated instruction tests or
+`bash scripts/run_all.sh` for the unit, formal, synthesis, core, protection
+and FreeDOS suites. Use x86-64 Linux with MMX, GCC, GNU binutils, Python,
+Unicorn 2.1.4, keystone-engine 0.9.2, Verilator and Yosys with slang.
+Set `YOSYS=yowasp-yosys` for YoWASP. FreeDOS uses the Pro runner's
+digest-checked archive download. Set `FREEDOS_ZIP` to an absolute local
+archive path for offline regression. Core artifacts go under
+`../pentium_pro/work/` and share the protection and FreeDOS fixture paths.
 
 - [Member specification and Intel sources](spec/spec.md)
 - [Implementation sequence](plans/implementation_plan.md)

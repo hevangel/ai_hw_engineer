@@ -69,3 +69,24 @@ This unit reports #UD for malformed MMX forms or EM, #NM for TS and
 #MF for an enabled pending native x87 error, in that assumed order.
 These are local candidate faults. The main core still owns exception
 delivery, priority against other faults and legacy FERR# handling.
+
+## Integrated execution build
+
+Define PENTIUM_II for the shared P6 sources and include the member ALU
+and execution unit. The initial implementation serializes MMX through
+the system sequencer. It reads both physical operands through the
+existing x87 map after draining older operations. Effective addresses
+use the segment and address-size fields from the decoded instruction.
+Memory transfers complete before the register and environment update.
+The reorder buffer handles pending x87 errors as for waiting x87
+instructions. LOCK, REP and operand-size overrides on these forms
+are rejected in this build. This is a conservative prefix assumption.
+The default build keeps the Pentium Pro decoder and identity.
+
+A paged access spanning two pages probes translation of every piece
+before data transfer. The alignment path also probes before reporting
+#AC. This uses the existing system sequencer's translation-only mode.
+Page-table mappings are assumed stable between probe and transfer.
+The check prevents a partial write on a static missing second page.
+It gives no atomicity guarantee against concurrent remapping or I/O
+errors after the first transfer.
