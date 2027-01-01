@@ -61,7 +61,9 @@ module k7_fetch
     input  logic [2:0]         im_dn,
     input  logic [63:0]        im_d,
     input  logic               ic_inv,
-    input  pline_t             ic_line
+    input  pline_t             ic_line,
+    input  logic               ic_clear,        // all lines leave
+    output pm_ft_t             pm               // for the counters
 );
     typedef enum logic [2:0] {STOP, DRAIN, RUN, FAULT, WAIT_} st_t;     // FAULT: a fault goes to the decoders
     st_t         st;
@@ -124,7 +126,9 @@ module k7_fetch
     k7_tlb #(.P(1), .SMALL(16), .SETS(1)) u_tlb (.clk, .rst_n, .mode, .flush(tlb_flush), .flush_all(tlb_flush_all), .inv(tlb_inv),
         .inv_lin(tlb_lin),   .v(st == RUN && !pick_v && !over), .lin(lin[31:12]), .wr(1'b0), .sup(1'b0), .ok(t_ok), .clean(), .page, .mem,
         .mq_v(iq_v), .mq_lin(iq_lin), .mq_wr(1'b0), .mq_sup(1'b0), .mq_dirty(1'b0), .done(t_done), .fault(t_fault), .code(t_code),
-        .wk_v(tw_v), .wk_lin(tw_lin), .wk_wr(), .wk_sup(), .wk_dirty(), .wk_done(tw_done), .wk_fault(tw_fault), .wk_code(tw_code), .wk_t(tw_t));
+        .wk_v(tw_v), .wk_lin(tw_lin), .wk_wr(), .wk_sup(), .wk_dirty(), .wk_done(tw_done), .wk_fault(tw_fault), .wk_code(tw_code), .wk_t(tw_t), .found2(pm.tlb2), .began(pm.walk));
+    assign pm.use_ = there && out_v && out_ready && !same;
+    assign pm.miss = want && have == '0 && !(m[0].v && m[1].v);
     assign ok = t_ok && !pick_v && !over;
 
     // ---- Lines in flight. ASSUMPTION A37 ----
@@ -221,7 +225,7 @@ module k7_fetch
         .we(w_v), .we_b(w_b), .wa(ja[14:3]), .ww(job == J_REDO ? way : jway), .wd(p_b), .ws(p_en ? ps : 8'd0), .we_(p_en ? pe : 8'd0),
         .wf(p_en ? pf_ : 8'd0),
         .fill(pick_v || (job == J_FILL && j_ok && last_q)), .fill_v(!pick_v), .fill_at(pick_v ? m[pick].lin[14:6] : ja[14:6]),
-        .fill_way(pick_v ? old_way : jway), .fill_page(m[jk].line[35:12]), .inv(ic_inv || pick_v || drop), .inv_line(pick_v ? m[pick].line : ic_inv ? ic_line : once_l));
+        .fill_way(pick_v ? old_way : jway), .fill_page(m[jk].line[35:12]), .inv(ic_inv || pick_v || drop), .inv_line(pick_v ? m[pick].line : ic_inv ? ic_line : once_l), .clear(ic_clear));
 
     // A retired MacroOp frees the lines before its own. A wrong branch may reach into the line behind the one where it begins
     cl_t        ch;

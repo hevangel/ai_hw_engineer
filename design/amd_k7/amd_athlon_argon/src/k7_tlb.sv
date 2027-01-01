@@ -34,7 +34,8 @@ module k7_tlb
     output logic               wk_wr, wk_sup, wk_dirty,
     input  logic               wk_done, wk_fault,
     input  logic [3:0]         wk_code,
-    input  trans_t             wk_t
+    input  trans_t             wk_t,
+    output logic               found2, began   // for the counters: in the second level; the walker begins
 );
     typedef struct packed {logic [31:12] vpn; trans_t t;} small_t;
     typedef struct packed {logic [31:21] vpn; logic four; trans_t t;} big_t;    // `t.page` of the beginning; four: 4 MB
@@ -153,6 +154,8 @@ module k7_tlb
                 end
             endcase
     end
+    assign found2 = st == FAR && done;
+    assign began  = st == FAR && mq_v && !done && !flush && !flush_all && !inv;
     assign wk_v = st == WALK && mq_v && !flush && !flush_all && !inv;
     assign {wk_lin, wk_wr, wk_sup, wk_dirty} = {mq_lin, mq_wr, mq_sup, mq_dirty};
     always_ff @(posedge clk) begin

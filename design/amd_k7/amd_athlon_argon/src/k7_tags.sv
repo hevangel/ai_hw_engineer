@@ -14,7 +14,8 @@ module k7_tags
     input  logic [P-1:0]        use_,           // the line becomes the last one used
     output logic [P-1:0]        hit, way,
     output moesi_t [P-1:0]      st,
-    // Which line has to go from the set of port 0
+    // Which line has to go from the set of port 0; `out`: one that is there
+    input  logic                out,
     output logic                old_way,
     output page_t               old_page,
     output moesi_t              old_st,
@@ -57,7 +58,7 @@ module k7_tags
                     hit[p] = 1'b1; way[p] = 1'(w); st[p] = state[row(set[p])][w];
                 end
         end
-        old_way  = state[row(set[0])][0] == L_I ? 1'b0 : state[row(set[0])][1] == L_I ? 1'b1 : lru[row(set[0])];
+        old_way  = state[row(set[0])][0] == L_I ? out : state[row(set[0])][1] == L_I ? !out : lru[row(set[0])];
         old_page = tag[old_way][row(set[0])];
         old_st   = state[row(set[0])][old_way];
     end

@@ -82,7 +82,7 @@ module tb_l1
     output logic              wc_empty,
     input  logic              l2_on,
     input  logic [1:0]        l2_ratio,
-    input  logic              flip,                 // one bit from the RAMs is wrong
+    input  logic              flip, flip_two,       // one bit from the RAMs is wrong; two
     input  logic [6:0]        flip_n,
     output logic              l2_one, l2_two,
     // Memory side: past the caches
@@ -249,7 +249,7 @@ module tb_l1
     logic [71:0] ram_d, ram_q, ram [65536];
     always_ff @(posedge clk) if (ram_tick && ram_ce) begin
         if (ram_we) ram[ram_a] <= ram_d;
-        else ram_q <= ram[ram_a] ^ (flip ? 72'd1 << (flip_n < 7'd72 ? flip_n : 7'd0) : 72'd0);
+        else ram_q <= ram[ram_a] ^ (flip || flip_two ? 72'd1 << (flip_n < 7'd72 ? flip_n : 7'd0) : 72'd0) ^ (flip_two ? 72'd1 << (flip_n < 7'd71 ? flip_n + 7'd1 : 7'd1) : 72'd0);
     end
     always_comb for (int i = 0; i < 8; i++) arch[i] = file[i];
     assign temp  = inv_w ? {tlb_lin, 12'd0} : sreg.cr3;
@@ -273,11 +273,21 @@ module tb_l1
 `else
     localparam int EMPTY = 1023;
 `endif
+    logic        c_we, ty_known, all_v, all_drop, all_done;
+    logic [31:0] c_a;
+    logic [63:0] c_d, ty_q;
+    pm_mem_t     pm;
+    err_t        err;
+`ifdef BUS
+    assign err = '{l2_one: l2_one, l2_two: l2_two, bus_one: bus_one, bus_two: bus_two, bus_data: bus_err};
+`else
+    assign err = '{l2_one: l2_one, l2_two: l2_two, default: 1'b0};
+`endif
     k7_mem u_mem (.clk, .rst_n, .mode, .d32(cmode.d32), .cs_base(sreg.base[1]), .cs_limit(sreg.limit[1]), .tlb_flush, .tlb_flush_all(tlb_flush_all || (!calm && (clock & EMPTY) == 77)), .tlb_inv, .tlb_lin, .go, .go_eip,
         .flush, .win_v, .win, .win_ready(win_ready && !stop), .bp_eip, .bp_taken, .bp_last, .bp_target, .redo, .redo_eip,
         .redo_cl, .redirect, .redirect_eip, .kill_cl, .ret_cl, .trap, .ret(ret_end), .trap_exc, .trap_eip, .exact, .pd_v, .pd_a, .pd, .exc_v,
         .exc(exc_), .exc_pf(pf), .ls_free, .lsd, .lsa, .lss, .lsf, .ldr, .ldq, .ld_miss, .ld_exc, .st_v, .st_sync, .st_tag, .re_v, .re_tag,
-        .st_exc, .kill, .safe, .old_v, .old, .ls_empty, .cd, .ty_we, .ty_a, .ty_d, .ty_q(), .ty_known(), .ty_bad, .wc_close(wc_close || drain), .wc_empty,
+        .st_exc, .kill, .safe, .old_v, .old, .ls_empty, .cd, .ty_we(ty_we || c_we), .ty_a(ty_we ? ty_a : c_a), .ty_d(ty_we ? ty_d : c_d), .ty_q, .ty_known, .ty_bad, .all_v, .all_drop, .all_done, .pm, .wc_close(wc_close || drain), .wc_empty,
         .l2_on, .l2_ratio, .l2_one, .l2_two, .ram_tick, .ram_ce, .ram_we, .ram_a, .ram_d, .ram_q, .ur_v, .ur, .ur_ready, .ua_v, .ua_d,
         .pw_v, .pw, .pw_n, .pw_be, .pw_d, .pw_last, .pw_ready, .pw_strict, .bh_v, .bh_line, .bh_strict, .sr_v, .sr_cmd(cmd), .sr_id, .sr_line, .sr_io, .sr_ready, .sa_v, .sa_id,
         .sa_n, .sa_d, .sa_st(moesi_t'(sa_st)), .sa_all, .sw_sh, .sw_v, .sw_probe, .sw_line, .sw_n, .sw_d, .sw_ready, .sp_v, .sp_want, .sp_next, .sp_line, .sp_done,
@@ -286,7 +296,8 @@ module tb_l1
         .redirect_eip, .kill_cl, .ret_cl, .trap, .ret_end, .trap_exc, .trap_eip, .exc_v(exc_v && deliver), .exc(exc_), .exc_pf(pf), .ls_free, .lsd,
         .lsa, .lss, .ldr, .ld_miss, .ld_exc, .st_v, .st_sync, .st_tag, .st_exc, .re_v, .re_tag, .kill, .safe, .old_v, .old,
         .ls_quiet(ls_empty && wc_empty), .drain, .mode(cmode), .sreg, .tlb_flush, .tlb_flush_all, .tlb_inv, .tlb_lin, .exact, .pd_v, .pd_a, .pd, .pins(pins_t'(pins)), .go, .go_eip, .a20, .shutdown(down), .stopped, .halted, .v, .ready, .line, .info,
-        .ret_v, .ret, .ret_st, .ret_n(instructions), .ret_eip, .ret_line, .arch(file), .arch_f);
+        .ret_v, .ret, .ret_st, .ret_n(instructions), .ret_eip, .ret_line, .arch(file), .arch_f,
+        .ty_we(c_we), .ty_a(c_a), .ty_d(c_d), .ty_q, .ty_known, .ty_bad, .all_v, .all_drop, .all_done, .err, .pm);
 
     lsf_t             lsf;
     logic [1:0][63:0] ldq;

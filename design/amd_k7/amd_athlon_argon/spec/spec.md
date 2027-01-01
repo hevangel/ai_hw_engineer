@@ -163,6 +163,9 @@ ID prints the L2 word as `****_*140`; the value here follows from its field form
 | 277h | PAT | OPT fig. 15 |
 | C001_0000h to C001_0003h; C001_0004h to C001_0007h | PerfEvtSel; PerfCtr | OPT app. D |
 | 10h; C000_0080h, C000_0081h | TSC; EFER, STAR as on the K6 | ID note 3 |
+| 174h to 176h | SYSENTER | A8 |
+| 179h to 17Bh, 400h to 40Fh | Machine check | 8.17, A7, A111 |
+| C001_0010h, C001_001Ah | SYSCFG, TOP_MEM | A40 |
 
 Undefined types written to the PAT, and reserved bits written to the MTRRs, raise #GP (OPT p. 251, 257).
 
@@ -524,8 +527,7 @@ IEU; one per line is written when its line retires. Behind such a write the next
   one plus the size and does not wrap at 64K with 16-bit addresses: behind the limit it is #GP or #SS.
 - **Waiting instructions.** MOV to CR and DR, CLTS, LMSW, LGDT, LIDT, INVLPG and IRET wait until everything older has retired and
   all its stores have left the load/store unit and the write buffers.
-- **Fixed bits.** DR6 reads FFFF_0FF0h with bits 0 to 3, 13, 14 and 15; DR7 reads 400h with bits 11, 12, 14 and 15 always 0. They have no
-  effect before step 7c.
+- **Fixed bits.** DR6 reads FFFF_0FF0h with bits 0 to 3, 13, 14 and 15; DR7 reads 400h with bits 11, 12, 14 and 15 always 0. What they do: 8.15.
 - **CS limit.** The IEU compares the target of each branch that is taken: the branch itself gets #GP, and nothing has changed.
   The fetch does not deliver bytes behind the limit. An instruction that needs one gets #GP.
 - **Real mode.** Loading a segment register sets the selector and the base (16 times the selector). Limit and attributes stay as they are, but CS
@@ -546,7 +548,7 @@ When an instruction traps, decoders and fetch stop, and the sequencer starts at 
 IDT base + 4 times the vector, pushes FLAGS, CS and IP in one line, clears IF, TF and AC and jumps. INT n ends in the same
 words. A vector behind the IDT limit is #GP. A second fault while the first is delivered follows the usual table: two of the
 contributory class (0, 10 to 13), or anything of these or a page fault on top of a page fault, give vector 8; one more while 8 is delivered is a shutdown: the
-sequencer stops. The special cycle on the bus follows with the rest of the system functions in step 7c.
+sequencer stops (8.14).
 
 ### 8.8 Strings and I/O
 
@@ -608,7 +610,7 @@ A switch comes from JMP or CALL to a task state segment or task gate, an excepti
    no probe can then send back (9.10).
 4. LDT, CS, SS, ES, DS, FS and GS are checked: #TS with the selector, #NP or #SS if not present. Then EIP against the limit, and the error code of an event goes to the new stack, with the rights of the new level (A99).
 
-The T bit of a task and the local breakpoints of DR7 come with debugging in step 7c. Assumptions: A87 to A91.
+For the T bit of a task and the local breakpoints of DR7 see 8.15. Assumptions: A87 to A91.
 
 ### 8.12 V86 mode, VME and PVI
 
@@ -629,8 +631,6 @@ The T bit of a task and the local breakpoints of DR7 come with debugging in step
 | MSRs 174h, 175h, 176h | CS, ESP and EIP of SYSENTER | SEI, A8 |
 | SYSENTER | #GP(0) in real mode, or if bits 15:2 of 174h are 0. VM and IF are cleared, CPL is 0. CS gets 174h with RPL 0, SS that plus 8, both flat; ESP and EIP from the MSRs | SEI |
 | SYSEXIT | #GP(0) in real mode, if CPL is not 0, or if bits 15:2 of 174h are 0. CS gets 174h plus 16, SS that plus 24, with RPL 3, both flat for level 3; ESP gets ECX, EIP gets EDX | SEI |
-
-RDMSR and WRMSR know only these five registers until step 7c.
 
 ### 8.14 Events between instructions
 
@@ -690,9 +690,12 @@ SMBASE + 8000h with the environment of the K6: flat segments of 4 GB with 16-bit
 chip has no SMIACT#; how memory of SMM is hidden is a matter of its MSRs (21656) and of the Northbridge, which are not known (A108).
 
 - **I/O instructions.** SMI# that is known when a port instruction ends finds its address, port, kind and the registers before it in the map. With FFh in the
-  restart slot, RSM repeats it.
+  restart slot, RSM repeats it (A112).
 - **Halt.** An entry from Halt says so in its slot; RSM goes back to Halt unless the slot was cleared.
-- **RSM with a bad map** is a shutdown: reserved bits of CR4, PG without PE, NW without CD, SMBASE that is not a multiple of 32 KB (GUIDE).
+- **RSM with a bad map** is a shutdown: reserved bits of CR4, PG without PE, NW without CD, SMBASE that is not a multiple of 32 KB (GUIDE),
+  and with PAE page directory pointers that have reserved bits.
+- **The map** has the revision 0003_0002h. Limits are in pages if the descriptor has them so (A113). CPL after RSM is that of SS (A114). A trap of debugging that waits at the
+  entry comes after RSM.
 
 ### 8.17 CPUID, model-specific registers, counters and machine check
 
@@ -700,16 +703,17 @@ CPUID gives table 4.1, zeros for functions that are not there (A109). It seriali
 or a type that does not exist is exception 13.
 
 - **Time stamp** (10h): counts core clocks, also in Halt and Stop Grant. CR4.TSD keeps RDTSC for level 0.
-- **Counters** (OPT rev. D appendix F): four, with the fields of figure 11. 48 bits, written with the sign of bit 31 (A110). RDPMC at levels 1 to 3 needs CR4.PCE. Table 26
-  lists the events; `k7_perf.sv` has the list of those that this design counts. Counters overflow without an interrupt until the local APIC is there.
+- **Counters** (OPT rev. D appendix F): four, with the fields of figure 11. 48 bits; a write gives all of them: EDX has bits 63:32 of a number between -2^47 and 2^47
+  (OPT: "64-bit sign extended"; A110). RDPMC at levels 1 to 3 needs CR4.PCE. Table 26
+  lists the events; `k7_perf.sv` counts 20h, 21h, 40h to 47h, 64h, 73h (D-cache and L2), 74h, 76h, 79h, 7Ah, 80h to 87h, C0h to C6h, CDh to D3h, D5h, D6h, D8h, D9h and DCh to DFh (A115). Counters overflow without an interrupt until the local APIC is there.
 - **Machine check** (A7): MCG_CAP 179h, MCG_STATUS 17Ah, MCG_CTL 17Bh, and control, status, address and miscellaneous registers of four banks from 400h on: DC, IC, BU, LS.
   The bus unit reports (A111): one wrong bit, corrected; two wrong bits in the L2 or from the system; ReadDataError. An error that is not corrected is exception 18 if
-  its control bit, MCG_CTL and CR4.MCE are set; if MCE is 0, or MCIP is still 1, it is a shutdown.
+  its control bit, MCG_CTL and CR4.MCE are set; if MCE is 0, or MCIP is still 1, it is a shutdown. Only zeros may be written to a status register (243192 volume 3, chapter 13).
 
 ### 8.18 WBINVD and INVD
 
 WBINVD removes each line of the D-cache and the L2, modified ones to memory, and empties the I-cache. INVD empties all three at once without writing. Both then send
-their special cycle and fetch again.
+their special cycle and fetch again. Both are for level 0. Nothing else is in flight meanwhile, and an interrupt waits for the end.
 
 ## 9. Load/store unit, caches and translation
 
@@ -893,7 +897,7 @@ Four of 64 bytes (SP), sent in order. Each store that is not WB enters one, eigh
   data are there, to one buffer and from there to memory. Then the new line is written. Only one miss per set at a time (A46).
 - **Port to the RAMs** (A5): one quadword with eight check bits per RAM clock, which is 1/2, 2/5, 1/3 or 2/3 of the core clock. Reads take two RAM clocks from address to data;
   one clock lies between a read and a write. Quadwords go in ascending order.
-- **Check bits** correct one wrong bit of 72 and detect two (OPT rev. D, counter 74h: "single bit error" of the L2). The code is ours (A47); reports go to the machine check of step 7c.
+- **Check bits** correct one wrong bit of 72 and detect two (OPT rev. D, counter 74h: "single bit error" of the L2). The code is ours (A47); errors are reported for the machine check (8.17).
 - **Probes** (5.2) find the state that the system knows: M or O if L1 or the L2 has changed data. If the next state is clean, changed data of L1 are also written to the RAMs, so that
   only a line in E, O or M can be newer in L1. When dirty becomes invalid but clean stays shared, L1 loses the line in both cases, and the L2 keeps it if it was clean.
 - **Lines come in any state.** For WT and WP, L1 gets S instead of E, and O instead of M. Without the L2 nothing else knows the state of such a line, so a probe finds S or O.
@@ -978,7 +982,7 @@ Each gets an `ASSUMPTION:` comment where it is built.
 | A52 | A victim whose WrVictimBlk has not been sent is still part of the caches for a probe | EV6 says only that VS tells if it was sent |
 | A53 | SCHECK is the code of EV6 table 8-2 | AMD publishes none. NB passes the bits between bus and DRAM without changing them |
 | A54 | Uncached reads of memory are RdBlk, and the line is thrown away | NB: masked reads of DRAM are not supported. EV6 has FetchBlk for it; no AMD text names it |
-| A55 | A line that comes with ReadDataError holds ones, enters the caches like a good one, and is reported for the machine check (7c) | EV6 returns ones, does not keep the line and lets stores fail, which x86 stores cannot. AMD: "all bits equal to 1b" (NB p. 151) |
+| A55 | A line that comes with ReadDataError holds ones, enters the caches like a good one, and is reported for the machine check (8.17) | EV6 returns ones, does not keep the line and lets stores fail, which x86 stores cannot. AMD: "all bits equal to 1b" (NB p. 151) |
 | A56 | "Read anyway" without a hit moves nothing; next state 111 is 000; CH = 0 and M2 = 0 always | EV6: a hint for tags outside the processor; reserved; modes that a system may leave off |
 | A57 | A load is done again only if an older load was not done; the method is a restart from its instruction | LSP names discarding and executing again, not the method |
 | A58 | The system does masked commands in the order in which they come, and a write counts as seen by all when its data have been fetched | Not stated. NB describes queues in order |
@@ -1027,13 +1031,17 @@ Each gets an `ASSUMPTION:` comment where it is built.
 | A102 | The address that an NMI saves when it ends a shutdown | The instruction whose exception could not be delivered. STPCLK# waits in shutdown | As in the K6 |
 | A103 | INIT# and debug registers; an NMI that waits | Debug registers as after RESET; the NMI is forgotten | As in the K6 |
 | A104 | TF and instructions that change it | POPF and IRET that set it make no trap, those that clear it do. INT n, INT1, INT3 and INTO clear it without a trap. A switch by JMP, CALL or IRET traps in the new task | As in the K6 |
-| A105 | A trap behind MOV SS | Comes with that of the next instruction; an execution breakpoint there is lost | As in the K6 |
+| A105 | A trap behind MOV SS | Comes with that of the next instruction; an execution breakpoint there is lost. If that instruction is INT n, it comes at the first one of the handler; if it faults, the trap is lost | As in the K6 |
 | A106 | Which accesses meet a data breakpoint | Those through ES to GS and the pushes of exceptions; not tables, task state segments, page tables. LEN = 10b is four bytes | As in the K6 |
 | A107 | RF in the flags that exception 1 saves | 1 for GD, 0 for an execution breakpoint: the handler sets it. An event between two elements of a string saves the RF of that string | SDM volume 3, 15.3.1.1. For the events: otherwise a breakpoint on the string would come again |
 | A108 | MSRs that move or hide the memory of SMM | Missing: reading or writing them is exception 13 | 21656 |
 | A109 | CPUID functions that do not exist | Zeros | As in the K6 |
-| A110 | RDPMC and RDMSR of a counter | Bits 63:48 are 0 | OPT names the 48 bits for writing only |
-| A111 | Where errors of the L2 and the bus are reported, and the codes | Bank 2 (BU). Status: VAL 63, OVER 62, UC 61, EN 60, ADDRV 58, PCC 57. Codes as on the P6: 010Ah for the L2, 0800h for the system. Control bits 0: L2, 1: system. No address is kept | 21656; names of the banks from OPT table 26 |
+| A110 | RDPMC and RDMSR of a counter | Bits 63:48 are 0, also for a negative number | OPT describes 48 bits that are kept, and the sign for writing only |
+| A111 | Where errors of the L2 and the bus are reported, and the codes | Bank 2 (BU). Status: VAL 63, OVER 62, UC 61, EN 60, ADDRV 58, PCC 57. Codes as on the P6: 010Ah for the L2, 0800h for the system. Control bits 0: L2, 1: system. No address is kept. 179h reads 104h, 17Ah has bits 2:0, 17Bh one bit per bank; the control registers of the other banks read 0 | 21656; names of the banks from OPT table 26 |
+| A112 | When an SMI# that a port access causes has to come | So early that it is known when the instruction ends: with our flip-flops a few clocks before the answer of the port | DS has no such time. NB sends it from the access |
+| A113 | Segment attributes in the map of SMM | G stays, and the limit counts pages then | The K6 has bytes and no G. AMD's map for the K7 is not published |
+| A114 | CPL after RSM | The DPL of SS, 3 in V86 mode | As in the K6: the map has no field for it |
+| A115 | What one event of a counter is, and bits of PerfEvtSel without a meaning | Each clock of a condition, each time something happens. A load that waits for its line and asks the D-cache again counts again. Wrongly predicted branches are those that redirect the fetch. Reserved bits are ignored and read 0. 65h, 75h, 88h, 89h, C8h to CAh, D4h, D7h and DAh count nothing yet | OPT has names only |
 
 A11 and A26 are the only ones that can change a computed result.
 

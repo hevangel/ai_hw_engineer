@@ -11,6 +11,8 @@ struct Sys {
     // How this system behaves
     bool other = false, slow = false, gaps = false, share = false, flips = false, discon = false, own = false, wt = false;        // wt: without the L2, L1 has WT and WP lines as S or O only
     int r2 = 10;                                        // twice the ratio of core clock and SYSCLK
+    int wrong = 0;                                      // bit 0: one wrong bit in each line, bit 1: two
+    std::function<const char *(u32)> emptied;
     std::string error;
     Sys(Vtb_l1 &t, Mem &mem, Mem &ref, u32 seed) : t(t), mem(mem), ref(ref), rng(seed * 7919u + 13) {}
     void fail(const char *f, ...) {
@@ -246,11 +248,11 @@ struct Sys {
     }
     // Eight quadwords. `x` is the first octaword; double: each comes twice. Returns the transfer of the second one
     int send(int at, const std::vector<int> &v, const Line &d, unsigned x, bool twice, unsigned half, bool good, bool checked) {
-        int one = flips && checked && !r(3) ? r(8) : -1;
+        int one = checked && (wrong || (flips && !r(3))) ? r(8) : -1;
         for (int i = 0; i < 8; i++) {
             unsigned q = twice ? half << 2 | (x ^ i >> 1) : 2 * x ^ i;
             D w; memcpy(&w.d, d.data() + 8 * q, 8); w.c = checked ? ecc(w.d) : r(256);
-            if (i == one) { int b = r(72); if (b < 64) w.d ^= 1ull << b; else w.c ^= 1u << (b - 64); }
+            if (i == one) { int b = r(72); if (b < 64) w.d ^= 1ull << b; else w.c ^= 1u << (b - 64); if (wrong & 2) w.d ^= b == 5 ? 1ull << 6 : 1ull << 5; }
             iv[v[i]] = true; dout[v[i] + 4] = w;
         }
         int d0 = v[0] + 4, d1 = v[1] + 4, w = r(3);
@@ -477,6 +479,8 @@ struct Sys {
     std::vector<int> ack_at;
     // The processor itself asks for these, tb_l1.sv prints them; Connect belongs to the bus
     void special(u32 y) {
+        if (const char *e = emptied(y)) return fail("%s", e);
+        if (y == 0x00020002) for (auto &k : k1) if (k.second == M || k.second == O) k.second = E;    // INVD tells nobody: each line is there or not
         for (u32 z : {0u, 1u, 0x00010002u, 0x00020002u, 0x00120002u}) if (y == z) return;
         if (y != 0x00040002) return fail("special cycle %08x", y);
         // Only as an answer to CONNECT low, or after a reconnection by the processor

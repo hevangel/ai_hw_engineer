@@ -8,6 +8,8 @@ module k7_event
     input  pins_t        pins,                  // asynchronous, active high
     input  logic         if_, ef_rf,            // EFLAGS
     input  logic         smm, again, drop,      // k7_smm.sv
+    input  logic         mc, mc_dead,           // machine check; it is a shutdown (k7_msr.sv)
+    output logic         mc_take,
     // Dispatch: the last line, and is it inside an instruction
     input  logic         disp, mid, sti,
     output logic         hold,                  // nothing new
@@ -63,6 +65,7 @@ module k7_event
         want = 1'b1; ev = X_NONE;
         stop_ = stopped && p.stpclk;            // what comes in Stop Grant is remembered
         if (stop_)                                                    want = 1'b0;
+        else if (mc && !shutdown)                                     ev = mc_dead ? X_SHUT : X_MC;
         else if (smi && !smm)                                         ev = X_SMI;
         else if (init && !smm)                                        ev = X_INIT;
         else if (rehalt)                                              ev = X_HALT;         // ASSUMPTION A101
@@ -79,6 +82,7 @@ module k7_event
         soon  = (sh_ss || sh_sti) && empty;
         hold  = (((want || (d_sti && p.intr && !empty)) && !soon) || (step_q && !ready) || t_new) && !inside_;
         ev_v  = want && !inside_ && empty && quiet && (ready || !step_q) && !sh_ss && !(sh_sti && ev inside {X_SMI, X_INTR});
+        mc_take = ev_v && ev inside {X_MC, X_SHUT};
         ev_eip = now;
         a20_new = (ev_v && ev inside {X_SYNC, X_SMI}) || smm != smm_q || q.a20m != p.a20m;
     end

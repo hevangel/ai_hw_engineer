@@ -122,18 +122,27 @@ int main() {
         struct Edge { int at, pin; bool on; };
         std::vector<Edge> edges;
         const int PORT_TIME = 10; int port_wait = 0;
+        // WBINVD and INVD before their special cycle: memory has everything; what was not written is forgotten
+        auto emptied = [&](u32 y) -> const char * {
+            if (y == 0x00010002) for (auto &p : ref.pages) if (memcmp(p.second.data(), mem.at(p.first << 12), 4096)) return "WBINVD is ready, but memory is not";
+            if (y == 0x00020002) { ref.pages = mem.pages; owned.clear(); }
+            return nullptr;
+        };
         auto port = [&](u32 p, bool read, int c) {          // each change happens once
+            // A device that no cache sees writes 64 bytes of each line from 20000h to 20FFFh
+            if ((p == 0x9a || p == 0x9b) && !read) for (u64 a = 0x20000; a < 0x21000; a++) { *mem.at(a) = 0xa5; if (p == 0x9a) *ref.at(a) = 0xa5; }     // 9Bh: the caches have all of them, changed
             for (size_t i = 0; i < changes.size(); i++) if (changes[i].port == p && changes[i].read == read) {
                 auto &a = changes[i]; edges.push_back({c + 1 + a.delay, a.pin, true});
                 if (a.width) edges.push_back({c + 1 + a.delay + a.width, a.pin, false});
                 changes[i].port = ~0u;
             }
         };
+        bool injected = false;
         wires = 0; t.pins = 0; int still = 0; bool was_smm = false, over = false;
         t.deliver = !!(flags & REAL); t.limit = flags & REAL ? 0xffff : 0xffffffff;
         for (int i = 0; i < 6; i++) ((unsigned short *)&t.sels)[i] = flags & REAL ? t.seg_base[i] >> 4 : 0;
         t.d32 = flags & 1; t.modes = modes; t.tell = 0; t.stop = 0; t.rst_n = 0; t.go = 0; t.go_eip = eip; t.bp_taken = 0;
-        t.wc_close = 0; t.ty_we = 0; t.flip = 0;
+        t.wc_close = 0; t.ty_we = 0; t.flip = t.flip_two = 0;
         t.l2_on = !(flags & L2_OFF); t.l2_ratio = flags >> 8 & 3; t.cd = flags & NO_CACHE ? 1 : 0;
         auto load_cr3 = [&](u32 v) {
             cr3 = v; t.pdpte_v = 0; t.pdpte_t = 0;
@@ -149,6 +158,7 @@ int main() {
         Sys sys(t, mem, ref, seed);
         sys.slow = sys.gaps = flags & SLOW; sys.share = flags & SHARED; sys.other = flags & PROBES; sys.flips = flags & FLIPS;
         sys.discon = flags & DISCON; sys.own = flags & OWN; sys.litmus = litmus; sys.lx = lx; sys.ly = ly;
+        sys.emptied = emptied;
         sys.log = flags & TRACE; sys.wt = flags & L2_OFF && types.size();
         sys.reset(10 + seed % 11);                      // the core clock is 5 to 10 times SYSCLK
         t.wake = 0;
@@ -191,6 +201,12 @@ int main() {
             if (waiting && --waiting == 0) { t.go = 1; t.go_eip = next; }
             t.wc_close = ending || (flags & CLOSE && rng() % 200 == 0);
             t.flip = flags & FLIPS && rng() % 8 == 0; t.flip_n = rng() % 72;
+            // Wires 6 and 7: one wrong bit and two wrong bits, in the L2 and on the bus
+            if (wires & 0xc0) { t.flip = wires >> 6 & 1; t.flip_two = wires >> 7 & 1; injected = true; }
+            else t.flip_two = 0;
+#ifdef BUS
+            sys.wrong = wires >> 6 & 3;
+#endif
 #ifdef BUS
             t.wake = flags & DISCON && rng() % 500 == 0;
 #else
@@ -262,15 +278,21 @@ int main() {
             seen2 |= t.seen2; errors += t.bus_err;
             if (sys.undefined) FAIL("undefined");
             if (!sys.error.empty()) FAIL("bus: %s", sys.error.c_str());
-            if (t.bus_two || t.bus_late || (t.bus_one && !(flags & FLIPS))) FAIL("bus: two wrong bits, or too late");
+            if ((t.bus_two && !injected) || t.bus_late || (t.bus_one && !(flags & FLIPS) && !injected)) FAIL("bus: two wrong bits, or too late");
 #endif
             if (t.bad) FAIL("rule broken %x", t.bad);
-            if (t.l2_two || (t.l2_one && !(flags & FLIPS))) FAIL("wrong bits in the L2");
+            if (!injected && (t.l2_two || (t.l2_one && !(flags & FLIPS)))) FAIL("wrong bits in the L2");
 
             // ---- What the core did ----
+            if (t.l2_two
+#ifdef BUS
+                || t.bus_two
+#endif
+                ) wires &= ~0x80u;                                // once is enough
+            if (flags & TRACE && (t.l2_one || t.l2_two)) printf("e %d %d %d\n", c, t.l2_one, t.l2_two);
             if (flags & EVENTS && !ending) {
                 if (t.smm != was_smm) { was_smm = t.smm; printf("y %d\n", was_smm); }
-                bool more = false; for (auto &e : edges) more = more || e.at >= c;
+                bool more = false; for (auto &e : edges) more = more || (e.at >= c && e.pin < 6);
                 still = t.halted && t.quiet && !more ? still + 1 : 0;
                 if (over || still > 300) { ending = 1; t.calm = 1; }
                 if (t.halted) idle = 0;
@@ -401,7 +423,8 @@ int main() {
 #ifdef BUS
                 if (t.pw_walk) sys.past.insert(a >> 6);
 #else
-                if (a != SPECIAL) for (int i = 0; i < 8; i++) if (t.pw_be >> i & 1) *mem.at(a + i) = d >> 8 * i;
+                if (a == SPECIAL) { if (const char *e = emptied(t.pw_d)) FAIL("%s", e); }
+                else for (int i = 0; i < 8; i++) if (t.pw_be >> i & 1) *mem.at(a + i) = d >> 8 * i;
 #endif
 #ifdef BUS
                 if (flags & EVENTS && a >= PORTS) port((a + __builtin_ctz(t.pw_be)) & 0xffff, false, c);
@@ -478,9 +501,9 @@ int main() {
             t.clk = 1; t.eval();
 #ifdef BUS
             sys.clock();
-            const int patience = 40000;
+            const int patience = flags & HALT ? 400000 : 40000;       // WBINVD looks at each line of the L2
 #else
-            const int patience = 6000;
+            const int patience = flags & HALT ? 100000 : 6000;
 #endif
 #ifdef BUS
             if (t.part) after_end = 0;                          // a long string goes on

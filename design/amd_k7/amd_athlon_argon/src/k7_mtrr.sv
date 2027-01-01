@@ -1,6 +1,6 @@
 // Memory types: the registers MTRR, PAT, SYSCFG and TOP_MEM, and the type of a page (specification 9.6).
 //
-// WRMSR and RDMSR come with the microcode of step 7; until then the registers are only written through `we`.
+// WRMSR and RDMSR reach the registers through k7_msr.sv.
 module k7_mtrr
     import k7_pkg::*;
 #(

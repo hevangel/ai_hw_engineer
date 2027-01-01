@@ -13,18 +13,22 @@ import subprocess
 import sys
 import types
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import event_rules  # noqa: E402
+
 HERE = pathlib.Path(__file__).resolve().parent
 K6 = pathlib.Path(os.environ.get("K6_TB", HERE.parents[2] / "amd_k6/amd_k6/tb"))
 SIM, SEED = sys.argv[1], int(sys.argv[2])
 BUS = pathlib.Path(SIM).parent.name[:3] == "bus"
 FLAGS = 32768 + 65536 + 131072                  # REAL, HALT, EVENTS of l1.cpp
 PORTS = 0x1FC000000
-VECTOR = {"X_UD": 6, "X_NM": 7, "X_LONG": 13, "X_GP": 13, "X_SS": 12, "X_DE": 0, "X_BR": 5, "X_AC": 17, "X_GPS": 13, "X_SSS": 12, "X_NPS": 11, "X_TS": 10, "X_DB": 1, "X_GD": 1}
+VECTOR = {"X_UD": 6, "X_NM": 7, "X_LONG": 13, "X_GP": 13, "X_SS": 12, "X_DE": 0, "X_BR": 5, "X_AC": 17, "X_GPS": 13, "X_SSS": 12, "X_NPS": 11, "X_TS": 10, "X_DB": 1, "X_GD": 1, "X_MC": 18}
 NAMES = re.findall(r"X_\w+", re.sub(r"//.*", "", re.search(r"typedef enum logic \[4:0\] \{([^}]*)\} exc_t", (HERE.parent / "src/k7_pkg.sv").read_text()).group(1)))
-PINS = ["intr", "nmi", "smi", "init", "stpclk", "a20m"]
+PINS = ["intr", "nmi", "smi", "init", "stpclk", "a20m", "one", "two"]                     # the last: wrong bits in the L2 and on the bus
 K6_A20M = 0x2000                                # a flag of its programs: A20M# is low
+NO_L2, FLIPS = 0x4000000, 0x8000000             # new flags
 # No FLUSH#, no EWBE#, no inquiries; registers, bits and numbers that only the K6 has; the coprocessor comes with step 8
-LEAVE = re.compile(r"^(stpclk\.twice|model7\.(not-in|zero|cpuid|init)|clock\.|flush\.|stpclk\.after-writes|mmx\.|x87|ferr|ignne|fpu|nm\.|esc\.|env\.|smc\.|db\.|mf\.|reset$|hlt\.stpclk$|cpuid\.[0-9a-f]+$|init\.keeps|rsm\.bad-cr4-bit5|msr\.|ret\.count)")
+LEAVE = re.compile(r"^(stpclk\.twice|model7\.(not-in|cpuid|init)|clock\.|flush\.|stpclk\.after-writes|mmx\.|x87|ferr|ignne|fpu|nm\.|esc\.|env\.|smc\.|db\.|mf\.|reset$|hlt\.stpclk$|cpuid\.[0-9a-f]+$|init\.keeps|rsm\.bad-cr4-bit5|msr\.(mcar|mctr|tr12|whcr)|ret\.count)")
 IDEAL = 0x40
 number = 0
 
@@ -37,7 +41,7 @@ def command(text):
     k6, seed, count = int(p[0], 16), int(p[1], 16), int(p[3], 16)
     fast = k6 & IDEAL
     wait = k6 >> 16 & 255 if fast else 0
-    flags = FLAGS | (0 if fast and not wait else 2) | (64 if number % 2 else 0)
+    flags = FLAGS | (0 if fast and not wait else 2) | (64 if number % 2 else 0) | (128 if k6 & NO_L2 else 0) | (2048 if k6 & FLIPS else 0)
     out = ["P %d %s %d %d 0 0 0 0 0 0 0 0" % (flags, p[2], seed + 1000 * SEED + wait, count * 4)]
     if k6 & K6_A20M:
         out.append("A 5 w 90 1 0")
@@ -132,6 +136,7 @@ def load():
     for a, b in (("SIGNATURE = (0x562, 0x580, 0x58C)[GEN]", "SIGNATURE = 0x612"), ("EFER = 2 if GEN == 2 else 0", "EFER = 0"),
                  ("\"r\", 0x140, 0x0142", "\"r\", 0x142, 0x0142"), ("\"r\", 0x140, 0x0144", "\"r\", 0x144, 0x0144"),     # reads show the first byte, too
                  ("int(x[1], 16) & ~7 == port for", "int(x[1], 16) == port for"),
+                 ("pins=[(\"intr\", 20, 9000 if allowed else 200)]", "pins=[(\"intr\", 60, 9000 if allowed else 200)]"),       # OUT looks at the I/O map first
                  ("(0x80 if GEN < 2 else 0x100)", "0x200"),                          # PAE and PCE exist
                  ("0xFF5C: 0xF1, 0xFF58: 0, 0xFF54: 0x1FFFF", "0xFF5C: 0x8F1, 0xFF58: 0, 0xFF54: 0x1F"),     # G and pages, as the descriptor has them (A113)
                  ("0xFF68: 0x4F6", "0xFF68: 0x4F7"),                                 # with the accessed bit that the load set
@@ -149,6 +154,14 @@ def load():
 def own(p):
     """Rules of this processor, and the K6's where something else has to come out"""
     rule = p.rule
+    event_rules.cpuid(rule)
+    event_rules.registers(rule)
+    event_rules.times(rule, BUS)
+    event_rules.counters(rule, BUS)
+    event_rules.levels(p.pm, p.pmx, p.LEVEL0, p.END)
+    event_rules.flushes(rule)
+    event_rules.init(rule, p.BIG, p.AT_RESET, p.GDT)
+    event_rules.machine_check(rule, p.pmx, BUS)
     # DS figure 3: from Halt to Stop Grant and back. ASSUMPTION A101
     rule("hlt.stpclk", "DS figure 3, A101", "go\n hlt\n n: say $1", "H G H 2:n 1", [("stpclk", 40, 400), ("nmi", 3000, 4)])
     rule("hlt.stpclk-intr", "DS figure 3", "sti\n go\n hlt\n n: say $1", None, [("stpclk", 40, 900), ("intr", 300, 9000)],
@@ -178,6 +191,8 @@ def main():
             r["seeds"], r["latency"] = 1, r["latency"][:1]
             if any(x[0] == "stpclk" for x in r["pins"]):     # a level that has to last until the grant
                 r["pins"] = [(*x[:-2], x[-2] * 10, x[-1] * 10) for x in r["pins"]]
+            if r["name"] == "hlt.after-hlt":           # the handler comes from memory, the second HLT behind it
+                r["pins"] = [(n, 5 * d, w) for n, d, w in r["pins"]]
             # Behind the write that says `go`: it is complete some 100 clocks after it began
             r["pins"] = [(x[0], x[1] + 300, x[2]) if len(x) == 3 else x for x in r["pins"]]
     for r in p.RULES:

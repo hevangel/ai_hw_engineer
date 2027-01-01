@@ -49,7 +49,8 @@ package k7_pkg;
         X_GPS, X_SSS, X_NPS, X_TS,              // #GP, #SS, #NP, #TS with the selector in R_ER
         // Events between two instructions (specification 8.14)
         X_NMI, X_INTR, X_SMI, X_INIT, X_STOP, X_SHUT, X_HALT, X_DB,
-        X_GD                                    // access to a debug register that DR7.GD protects
+        X_GD,                                   // access to a debug register that DR7.GD protects
+        X_MC                                    // machine check (specification 8.17)
     } exc_t;
 
     // Pins that act between instructions
@@ -321,14 +322,17 @@ package k7_pkg;
     // STK: segment 7 of the addresses, in the same way; SSTK: SS gets that one. DROP: ES, DS, FS, GS as after a return to an outer level.
     // INIT: reset values of most. TASK: a new task, bit T; the local breakpoints go
     // SMM: bit 0 the mode, with its environment; 1 back to Halt, 2 repeat (k7_smm.sv). IOT: a port is used. LD: the descriptor of LDTR, MATTR and MLIM:
-    // attributes and limits, as the state map has them
+    // attributes and limits, as the state map has them. TSC: bits 63:32 are those of the last read of 31:0. MSRA: number of a model-specific register;
+    // reads: bit 0 it can not be read, 1 the data can not be written, 2 the caches are not empty yet. MSRL, MSRH: its value; MSRW: bit 1 write it, 2 empty
+    // the caches, 3 without writing anything back (k7_msr.sv)
     typedef logic [6:0] sr_t;
     localparam sr_t S_BASE = 7'd0, S_LIM = 7'd8, S_ATTR = 7'd16, S_SEL = 7'd24, S_SEG = 7'd32, S_RSEG = 7'd40, S_CR0 = 7'd48, S_CR2 = 7'd50,
         S_CR3 = 7'd51, S_CR4 = 7'd52, S_INVLPG = 7'd53, S_STK = 7'd54, S_CPL = 7'd55, S_GDTB = 7'd56, S_GDTL = 7'd57, S_IDTB = 7'd58, S_IDTL = 7'd59,
         S_HLO = 7'd60, S_HSEL = 7'd61, S_SSTK = 7'd62, S_PDPT = 7'd63, S_DR0 = 7'd64, S_EFER = 7'd72, S_STARL = 7'd73, S_STARH = 7'd74,
         S_SYSCS = 7'd75, S_SYSESP = 7'd76, S_SYSEIP = 7'd77, S_DROP = 7'd78, S_UNU = 7'd80,
         S_INIT = 7'd88, S_TASK = 7'd89, S_SMM = 7'd90, S_SMBASE = 7'd91, S_SMST = 7'd92, S_IOD = 7'd93, S_IOEIP = 7'd94, S_IOCX = 7'd95,
-        S_IOT = 7'd96, S_IODI = 7'd104, S_IOSI = 7'd105, S_LDLO = 7'd106, S_LDHI = 7'd107, S_MATTR = 7'd112, S_MLIM = 7'd120;
+        S_IOT = 7'd96, S_IODI = 7'd104, S_IOSI = 7'd105, S_LDLO = 7'd106, S_LDHI = 7'd107,
+        S_TSCL = 7'd49, S_TSCH = 7'd79, S_MSRA = 7'd108, S_MSRL = 7'd109, S_MSRH = 7'd110, S_MSRW = 7'd111, S_MATTR = 7'd112, S_MLIM = 7'd120;
     // Checks of k7_prot.sv
     localparam logic [4:0] G_DATA = 5'd0, G_STACK = 5'd1, G_JCODE = 5'd2, G_GCODE = 5'd3, G_JGCODE = 5'd4, G_RCODE = 5'd5, G_TCODE = 5'd6,
         G_VCODE = 5'd7, G_GATE = 5'd8, G_IGATE = 5'd9, G_TSS = 5'd10, G_TSSG = 5'd11, G_TSSB = 5'd12, G_LDT = 5'd13, G_LAR = 5'd16, G_LSL = 5'd17,
@@ -435,6 +439,19 @@ package k7_pkg;
         return r;
     endfunction
 
+    // ---- Errors and events that are counted (specification 8.17) ----
+    typedef struct packed {logic l2_one, l2_two, bus_one, bus_two, bus_data;} err_t;       // one wrong bit, two; ReadDataError
+    typedef struct packed {logic lost, ser, icu, sched, ls, quiet;} stall_t;               // why a line is not dispatched
+    typedef struct packed {
+        logic       seg_v;                      // a segment register is loaded
+        logic [2:0] seg;
+        logic       smc, redo, sync, exc, taken_intr, masked, intr, no_win, no_line, run, ecc_l2, ecc_sys;
+        logic [1:0] ret_n;
+        logic [2:0] ops, br, taken, wrong;      // by place in the line that retires
+        stall_t     stall;
+        logic [3:0] bp;
+    } pm_core_t;
+
     // ---- Bus (specification 5) ----
     typedef logic [14:2] xfer_t;                // one transfer on SADDIN or SADDOUT, active high
     typedef logic [34:3] bpa_t;                 // address on the pins
@@ -467,7 +484,17 @@ package k7_pkg;
     typedef logic [35:6]  pline_t;
     typedef struct packed {logic [1:0] want; logic [2:0] next; pline_t line;} probe_t;      // specification 5.2
     typedef enum logic [2:0] {L_I, L_S, L_E, L_O, L_M} moesi_t;
-    typedef enum logic [1:0] {L_FILL, L_CAST, L_SHARE, L_UP} lop_t;         // what is done with a whole line
+    // Events of the memory side: load/store unit, miss unit, fetch, L2. tlb2, walk: found in the second TLB, or only by the walker
+    typedef struct packed {logic [1:0] use_, split; logic tlb2, walk;} pm_ls_t;
+    typedef struct packed {logic [1:0] miss; logic out, snoop; moesi_t st;} pm_ms_t;
+    typedef struct packed {logic use_, miss, tlb2, walk;} pm_ft_t;
+    typedef struct packed {
+        logic   d_l2, d_sys, i_l2, i_sys;       // a line arrives in the D- or I-cache, from here or from the system
+        moesi_t st;
+        logic   tag_r, tag_w, rd_code, rd_load, rd_store, wr_sys, wr_dc, wait_, snoop;
+    } pm_l2_t;
+    typedef struct packed {pm_ls_t ls; pm_ms_t ms; pm_ft_t ft; pm_l2_t l2; logic dram;} pm_mem_t;
+    typedef enum logic [2:0] {L_FILL, L_CAST, L_SHARE, L_UP, L_OUT} lop_t;  // what is done with a whole line; L_OUT: any line of the set leaves
     typedef enum logic [1:0] {K_LOAD, K_PROBE, K_WRITE, K_WALK} acc_t;      // an access through a port
     // Read; read to write; right to write; read of code; read that shares; read past the caches; remove from the L2
     typedef enum logic [2:0] {C_RD, C_RDM, C_UP, C_RDI, C_RDS, C_RDN, C_FLUSH} cmd_t;

@@ -81,7 +81,8 @@ module tb_core
                     .exc_pf('0), .ls_free, .lsd, .lsa, .lss, .ldr, .ld_miss, .ld_exc({exc_t'(ld_exc[1]), exc_t'(ld_exc[0])}), .st_v,
                     .st_sync('0), .st_tag, .st_exc({exc_t'(st_exc[1]), exc_t'(st_exc[0])}), .re_v(1'b0), .re_tag('0), .kill, .safe(), .old_v(), .old(),
                     .ls_quiet(1'b1), .drain(), .mode(), .sreg(), .tlb_flush(), .tlb_flush_all(), .tlb_inv(), .tlb_lin(), .exact(), .pd_v(), .pd_a(), .pd('0), .pins('0), .go(1'b0), .go_eip('0), .a20(), .shutdown(), .stopped(), .halted(), .v, .ready, .line, .info,
-                    .ret_v, .ret, .ret_st, .ret_n(instructions), .ret_eip, .ret_line, .arch(file), .arch_f);
+                    .ret_v, .ret, .ret_st, .ret_n(instructions), .ret_eip, .ret_line, .arch(file), .arch_f,
+                    .ty_we(), .ty_a(), .ty_d(), .ty_q('0), .ty_known(1'b0), .ty_bad(1'b0), .all_v(), .all_drop(), .all_done(1'b1), .err('0), .pm('0));
     assign trap_exc = texc;
     assign {kill_v, kill_all, kill_tag, head} = kill;
     always_comb begin

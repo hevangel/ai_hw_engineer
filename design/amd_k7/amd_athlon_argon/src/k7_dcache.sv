@@ -25,7 +25,7 @@ module k7_dcache
     logic [1:0]        way, look;
     logic [1:0][8:0]   set;
     page_t [1:0]       page;
-    logic              old_way, lw, lv;
+    logic              old_way, lw, lv, oldest;
     page_t             old_page;
     moesi_t            old_st;
     logic [1:0]        put;
@@ -42,7 +42,7 @@ module k7_dcache
         put    = wrote;
         for (int p = 0; p < 2; p++) put_st[p] = in[p].thru ? st[p] : L_M;
         if (lv) begin
-            put[0] = line.op != L_FILL;
+            put[0] = !(line.op inside {L_FILL, L_OUT});
             unique case (line.op)
                 L_CAST:  put_st[0] = L_I;
                 L_SHARE:                        // `st`: S; O, or S if it is clean. I stands for E, E for O in any case, M for no change
@@ -56,14 +56,15 @@ module k7_dcache
                 default: put_st[0] = L_M;
             endcase
         end
-        lw       = line.op == L_FILL ? old_way : way[0];
-        line_hit = lv && line.op != L_FILL && hit[0];
-        line_m   = lv && (line.op == L_FILL ? old_st inside {L_M, L_O} : hit[0] && st[0] inside {L_M, L_O});
-        line_st  = line.op == L_FILL ? old_st : hit[0] ? st[0] : L_I;
-        line_a   = {line.op == L_FILL ? old_page : line.page, line.set[5:0]};
+        oldest   = line.op inside {L_FILL, L_OUT};
+        lw       = oldest ? old_way : way[0];
+        line_hit = lv && !oldest && hit[0];
+        line_m   = lv && (oldest ? old_st inside {L_M, L_O} : hit[0] && st[0] inside {L_M, L_O});
+        line_st  = oldest ? old_st : hit[0] ? st[0] : L_I;
+        line_a   = {oldest ? old_page : line.page, line.set[5:0]};
     end
-    k7_tags u_tags (.clk, .rst_n, .set, .page, .use_(look), .hit, .way, .st, .old_way, .old_page, .old_st, .snoop, .found, .found_set,
-                    .fill(lv && line.op == L_FILL), .fill_set(line.set), .fill_way(old_way), .fill_page(line.page), .fill_st(line.st),
+    k7_tags u_tags (.clk, .rst_n, .set, .page, .use_(look), .hit, .way, .st, .out(line.op == L_OUT), .old_way, .old_page, .old_st, .snoop, .found, .found_set,
+                    .fill(lv && oldest), .fill_set(line.set), .fill_way(old_way), .fill_page(line.page), .fill_st(line.op == L_OUT ? L_I : line.st),
                     .put, .put_st, .drop(1'b0), .clear(1'b0));
 
     // Eight banks of 1024 rows: way, set
@@ -126,11 +127,11 @@ module k7_dcache
             if (lv && line.op == L_SHARE && line.st inside {L_S, L_I} && f_mine) f_new <= 1'b0;
             if (lv && line.op == L_SHARE && line.st == L_E && f_mine && f_on) f_new <= 1'b1;    // must be written back
             if (lv && line.op == L_UP && f_mine && f_on) f_new <= 1'b1;     // the right to write
-            if (lv && line.op == L_FILL && line.set == f_set && f_in[old_way]) f_new <= 1'b0;
+            if (lv && oldest && line.set == f_set && f_in[old_way]) f_new <= 1'b0;
         end
     end
     logic f_stay;
-    assign f_stay = !(lv && (line.op == L_CAST || (line.op == L_SHARE && line.st inside {L_S, L_I})) && f_mine) && !(lv && line.op == L_FILL && line.set == f_set && f_in[old_way]);
+    assign f_stay = !(lv && (line.op == L_CAST || (line.op == L_SHARE && line.st inside {L_S, L_I})) && f_mine) && !(lv && oldest && line.set == f_set && f_in[old_way]);
     always_comb if (past && rst_n) begin
         assert (f_in != 2'b11);
         for (int w = 0; w < 2; w++) begin

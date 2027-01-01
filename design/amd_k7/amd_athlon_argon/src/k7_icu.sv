@@ -60,10 +60,12 @@ module k7_icu
     output logic [31:0]       trap_eip,
     output logic              trap_soft,        // it is no exception yet: again, element by element
     output logic              trap_load,        // microcode again, because of the order of loads
-    output logic              empty, settled    // settled: and no recovery is going on or begins
+    output logic              empty, settled,   // settled: and no recovery is going on or begins
+    output logic              full,             // all lines are used
+    output logic [2:0]        ret_br, ret_wrong, ret_taken    // for the counters: branches; they were predicted wrongly; taken
 );
     typedef struct packed {
-        logic        v, wx, wm, sync, sr;
+        logic        v, wx, wm, sync, sr, br, wrong;
         exc_t        exc;
         logic        dv;
         reg_t        d;
@@ -148,6 +150,7 @@ module k7_icu
         ret_sr = 1'b0; ret_sr_i = hw.sr_i; ret_sr_d = '0;
         for (int k = 0; k < 3; k++) if (ret[k] && h[k].sr) begin ret_sr = 1'b1; ret_sr_d = val[head][k]; end
         for (int k = 0; k < 3; k++) begin
+            ret_br[k] = ret[k] && h[k].br; ret_wrong[k] = h[k].wrong; ret_taken[k] = hw.taken[k];
             ret_dv[k] = h[k].dv; ret_st[k] = h[k].st; ret_d[k] = h[k].d; ret_fw[k] = h[k].fw;
             ret_val[k] = val[head][k]; ret_f[k] = flg[head][k];
         end
@@ -164,6 +167,7 @@ module k7_icu
     assign ready    = count != 5'(LINES) && !recover && !kill.v && !trap;
     assign restore  = recover && count == 5'd0;
     assign empty    = count == 5'd0;
+    assign full     = count == 5'(LINES);
     assign settled  = empty && !recover && !kill.v;
     assign kill_age = age(kill.tag, head);
 
@@ -171,7 +175,8 @@ module k7_icu
         if (disp) begin
             for (int k = 0; k < 3; k++) begin
                 rob[line][k] <= '{v: mop[k].v, wx: wx[k], wm: wm[k], exc: mop[k].exc, dv: wr[k], d: wd[k],
-                                  st: mop[k].st && mop[k].exc == X_NONE, fw: fw[k], sync: 1'b0, sr: mop[k].op == I_WSR};
+                                  st: mop[k].st && mop[k].exc == X_NONE, fw: fw[k], sync: 1'b0, sr: mop[k].op == I_WSR,
+                                  br: mop[k].op inside {I_JMP, I_JMPR, I_JCC, I_JCX, I_JCCR, I_JMPF}, wrong: 1'b0};
             end
             way[line] <= '{eip: info.eip, len: info.len, cl: info.cl, taken: info.taken, target: info.target,
                            atom: info.atom, mid: info.mid, multi: info.multi, start: info.start, mark: info.mark, sr_i: '0};
@@ -197,6 +202,7 @@ module k7_icu
         if (kill.v)
             for (int k = 0; k < 3; k++) if (2'(k) > kill.tag.place) rob[kill.tag.line][k].v <= 1'b0;
         if (kill.v) begin
+            rob[kill.tag.line][kill.tag.place].wrong <= 1'b1;
             way[kill.tag.line].target <= kill_eip;
             for (int k = 0; k < 3; k++) if (2'(k) >= kill.tag.place) way[kill.tag.line].taken[k] <= 2'(k) == kill.tag.place;
         end

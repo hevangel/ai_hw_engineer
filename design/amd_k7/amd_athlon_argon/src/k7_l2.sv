@@ -58,6 +58,10 @@ module k7_l2
     input  pline_t            sp_line,
     output logic              sp_done, sp_hit, sp_data,
     output moesi_t            sp_st,            // before
+    // WBINVD and INVD: every line leaves, from L1 first (specification 8.18). Done at once if the L2 is off
+    input  logic              all_v, all_drop, // until `all_done`; nothing is written back
+    output logic              all_done,
+    output pm_l2_t            pm,
     // RAMs
     output logic              ram_tick, ram_ce, ram_we,
     output logic [15:0]       ram_a,
@@ -110,7 +114,7 @@ module k7_l2
     logic [2:0]        s_n;
 
     // ---- Jobs ----
-    typedef enum logic [2:0] {J_REQ, J_FILL, J_UP, J_PROBE, J_MERGE, J_VIN} job_t;
+    typedef enum logic [2:0] {J_REQ, J_FILL, J_UP, J_PROBE, J_MERGE, J_VIN, J_ALL} job_t;
     typedef enum logic [4:0] {
         IDLE, LOOK,
         READ, ACK,                              // to L1
@@ -155,19 +159,23 @@ module k7_l2
     // ---- What comes next ----
     logic        busy_set, up_v, v_ok, p_ok, m_ok, f_vb;
     logic [2:0]  up_i;
+    logic [LOW+1:0] all_n;                      // set and way that come next
+    logic        all_ok;
+    assign all_done = (!on || all_n[LOW+1]) && !vb_full && !s_v;
     always_comb begin
-        busy_set = 1'b0; up_v = 1'b0; up_i = '0; fv = 1'b0; ft = '0; f_vb = 1'b0;
+        busy_set = 1'b0; all_ok = all_v && !all_n[LOW+1]; up_v = 1'b0; up_i = '0; fv = 1'b0; ft = '0; f_vb = 1'b0;
         v_ok = vb_full && !vb_probe && !(s_v && s_vb);
         p_ok = sp_v && !sp_done && !(s_v && s_line == sp_line);
         m_ok = mg_v && !mg_done && !(s_v && s_line == mg_a[35:6]);
         for (int i = 7; i >= 0; i--) if (t[i].v) begin
             if (set_of(t[i].line) == set_of(mr_line)) busy_set = 1'b1;
+            if (set_of(t[i].line) == all_n[LOW-1:0]) all_ok = 1'b0;
             if (t[i].line == sp_line && (t[i].got != '0 || (sa_v && sa_id == 3'(i)))) p_ok = 1'b0;
             if (t[i].line == mg_a[35:6]) m_ok = 1'b0;
             if (t[i].up && (t[i].all ? t[i].got == '1 : t[i].got != '0)) begin up_v = 1'b1; up_i = 3'(i); end
             if (t[i].fill && !t[i].up && t[i].got == '1) begin fv = 1'b1; ft = 3'(i); end
         end
-        if (!on) busy_set = 1'b0;
+        if (!on) begin busy_set = 1'b0; all_ok = 1'b0; end
         // L1 can give back a line as soon as it has it. Here it must be written first
         for (int i = 0; i < 8; i++) if (t[i].v && t[i].fill && t[i].line == vb_line) begin f_vb = 1'b1; if (v_ok) ft = 3'(i); end
         if (st inside {FILL, FILL_END}) ft = ji[2:0];
@@ -182,9 +190,9 @@ module k7_l2
         for (int w = 0; w < 2; w++) h[w] = on && ev[w] && e[w].tag == tl[35:6+LOW];
         hit = h != '0; hw = h[1];
         old = !ev[0] ? 1'b0 : !ev[1] ? 1'b1 : el;
-        look = set_of(st == IDLE ? (fv ? t[ft].line : up_v ? t[up_i].line : p_ok ? sp_line : v_ok ? vb_line : m_ok ? mg_a[35:6] : mr_line) :
+        look = set_of(st == IDLE ? (fv ? t[ft].line : up_v ? t[up_i].line : p_ok ? sp_line : v_ok ? vb_line : m_ok ? mg_a[35:6] : all_ok ? pline_t'(all_n[LOW-1:0]) : mr_line) :
                       st == VIN_LOOK ? vb_line : jl);
-        mr_ready = st == IDLE && !fv && !up_v && !p_ok && !v_ok && !m_ok && !busy_set && !(s_v && s_line == mr_line);
+        mr_ready = st == IDLE && !fv && !up_v && !p_ok && !v_ok && !m_ok && !all_ok && !busy_set && !(s_v && s_line == mr_line);
     end
 
     // ---- What a probe does (specification 5.2 and 9.8) ----
@@ -275,7 +283,27 @@ module k7_l2
     logic turn;                                 // a line of L1 has to be taken before the probe can be answered
     assign turn = st inside {OUT_PROBE, OUT_DATA, OUT_LOOK, PB_ASK, PB_DATA, PB_LOOK} && v_ok;
 
+    always_comb begin
+        pm = '0;
+        pm.st = ma_st;
+        if (ma_v && ma_id[2:1] == 2'b11) begin pm.i_sys = tell_v && t[tell_i].told == '0; pm.i_l2 = r_v && st == READ && r_n == '0; end
+        else begin pm.d_sys = tell_v && t[tell_i].told == '0; pm.d_l2 = r_v && st == READ && r_n == '0; end
+        pm.tag_r    = st inside {LOOK, OUT_TEST, PB_TEST, VIN_TEST};
+        pm.tag_w    = st == FILL_END || (st == PB_TEST && hit);
+        pm.rd_code  = l_read && ji[2:1] == 2'b11;
+        pm.rd_store = l_read && jc == C_RDM;
+        pm.rd_load  = l_read && !pm.rd_code && !pm.rd_store;
+        pm.wr_sys   = st == FILL && r_go;
+        pm.wr_dc    = st inside {VIN_WRITE, PB_KEEP} && r_go;
+        pm.wait_    = mr_v && !mr_ready;
+        pm.snoop    = sp_done && sp_hit && !sp_data;
+    end
+
+    logic drop;
+    assign drop = j == J_ALL && all_drop;
+
     always_ff @(posedge clk) begin
+        if (!all_v) all_n <= '0;
         for (int w = 0; w < 2; w++) begin e[w] <= tags[w][look]; ev[w] <= val[w][look]; end
         el <= lru[look];
 
@@ -314,6 +342,7 @@ module k7_l2
                 else if (p_ok) begin j <= J_PROBE; jl <= sp_line; jwant <= sp_want; jnext <= sp_next; end
                 else if (v_ok) begin j <= J_VIN; st <= VIN_TEST; back <= IDLE; end
                 else if (m_ok) begin j <= J_MERGE; jl <= mg_a[35:6]; r_src <= D_MG; end
+                else if (all_ok) begin j <= J_ALL; jl <= pline_t'(all_n[LOW-1:0]); jw <= all_n[LOW]; end
                 else if (mr_v && mr_ready) begin j <= J_REQ; ji <= mr_id; jl <= mr_line; jc <= mr_cmd; jio <= mr_io; end
                 else st <= IDLE;
             end
@@ -366,6 +395,11 @@ module k7_l2
                     end
                     J_PROBE: if (hit || !on) begin st <= PB_ASK; ask(p_inv, p_to, !on && jwant[0], jl); end
                              else begin sp_done <= 1'b1; sp_hit <= 1'b0; sp_data <= 1'b0; sp_st <= L_I; end
+                    J_ALL: begin
+                        jw <= jw; jo <= {e[jw].tag, all_n[LOW-1:0]};
+                        if (ev[jw]) begin st <= OUT_PROBE; ask(1'b1, L_S, 1'b0, {e[jw].tag, all_n[LOW-1:0]}); end
+                        else all_n <= all_n + (LOW+2)'(1);
+                    end
                     J_MERGE: if (hit) st <= MG_READ;
                              else mg_done <= 1'b1;
                     default: ;
@@ -377,12 +411,13 @@ module k7_l2
             // The old line: L1 gives it back first
             OUT_PROBE: if (told_) begin told_ <= 1'b0; st <= jdata ? OUT_DATA : on ? OUT_LOOK : ACK; end
             OUT_DATA:  if (vb_full && vb_probe && !s_v) begin
-                send(1'b1, 1'b0, on ? e[jw].st == L_O : vb_sh, jo);
+                if (drop) vb_full <= 1'b0;
+                else send(1'b1, 1'b0, on ? e[jw].st == L_O : vb_sh, jo);
                 if (on) val[jw][set_of(jo)] <= 1'b0;
                 st <= on ? IDLE : ACK;
             end
             OUT_LOOK:  st <= OUT_TEST;                                      // L1 may have given it back in the meantime
-            OUT_TEST:  if (e[jw].st inside {L_M, L_O}) st <= OUT_READ;
+            OUT_TEST:  if (e[jw].st inside {L_M, L_O} && !drop) st <= OUT_READ;
                        else begin val[jw][set_of(jo)] <= 1'b0; st <= IDLE; end
             OUT_READ:  if (r_done) st <= OUT_SEND;
             OUT_SEND:  if (!s_v) begin send(1'b0, 1'b0, e[jw].st == L_O, jo); val[jw][set_of(jo)] <= 1'b0; st <= IDLE; end

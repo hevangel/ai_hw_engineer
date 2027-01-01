@@ -86,7 +86,8 @@ module k7_lsu
     input  logic [1:0][1:0]    cl_hit,
     input  pline_t             cs_line, cb_line,
     output logic               cs_busy, cb_busy,
-    input  logic               cs_wait
+    input  logic               cs_wait,
+    output pm_ls_t             pm               // for the counters
 );
     // An access, or one half of it, on its way through a port
     typedef struct packed {
@@ -464,7 +465,11 @@ module k7_lsu
         .inv_lin(tlb_lin), .v(t_v), .lin(t_lin), .wr(t_wr), .sup(t_sup), .ok(t_ok), .clean(t_clean), .page(t_page), .mem(t_mem),
         .mq_v(tq.v), .mq_lin(tq.lin[31:12]), .mq_wr(tq.wr), .mq_sup(tq.sup), .mq_dirty(tq.dirty), .done(td), .fault(tf), .code(t_code),
         .wk_v(tw_v), .wk_lin(tw_lin), .wk_wr(tw_wr), .wk_sup(tw_sup), .wk_dirty(tw_dirty), .wk_done(tw_done), .wk_fault(tw_fault), .wk_code(tw_code),
-        .wk_t(tw_t));
+        .wk_t(tw_t), .found2(pm.tlb2), .began(pm.walk));
+    always_comb for (int n = 0; n < 2; n++) begin
+        pm.use_[n]  = cv[n] && c[n].k inside {K_LOAD, K_WRITE} && !c[n].part;
+        pm.split[n] = cv[n] && c[n].k inside {K_LOAD, K_WRITE} && c[n].part;
+    end
 
     // ---- Queues and cache ----
     logic [1:0] st_fault;

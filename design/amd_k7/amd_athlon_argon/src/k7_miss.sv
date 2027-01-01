@@ -81,6 +81,10 @@ module k7_miss
     input  pline_t             pb_line,
     output logic               pb_done, pb_hit, pb_data,    // pb_data: the line follows
     output moesi_t             pb_st,           // before
+    // WBINVD and INVD without the L2: every line of the D-cache leaves (specification 8.18)
+    input  logic               all_v, all_drop, // until `all_done`; nothing is written back. Not with the L2
+    output logic               all_done,
+    output pm_ms_t             pm,
     // LS2: loads of this line have to be done again (specification 9.10)
     output logic               sn_v,
     output pline_t             sn_line
@@ -200,6 +204,9 @@ module k7_miss
     end
 
     logic       l_fly, l_fill, l_act;           // l_act: chosen, the grant may come
+    logic       l_out;                          // l_fill is set, too
+    logic [10:0] out;                           // set and way that come next
+    assign all_done = (!all_v || out[10]) && vc == '0;
     always_comb begin
         gave_up = ns == N_LOOK && !(l_act && l_fill) && found && nf == F_DATA && !m[ni].move;
         for (int p = 0; p < 2; p++) if (rq_v[p] && rq_move[p] && same[p][ni]) gave_up = 1'b0;       // it has just joined
@@ -223,12 +230,15 @@ module k7_miss
     always_comb for (int i = 0; i < 6; i++) full[i] = m[i].v && m[i].s == M_FILL;
     assign ln_v = l_act && !l_fly;
     logic give;                                 // the line goes out
-    assign give = ln_m || (!l_fill && nf == F_PROBE && n_rd && ln_hit);
+    assign give = (ln_m && !(l_out && all_drop)) || (!l_fill && nf == F_PROBE && n_rd && ln_hit);
+    logic leave;
+    assign leave = l_fly && ln_r && give && !(l_fill && !l_out && m[l_id].up);
     always_comb begin
         ln = '{v: 1'b1, op: L_FILL, set: {m[l_id].col, m[l_id].line[11:6]}, page: m[l_id].line[35:12], st: m[l_id].st, d: md[l_id]};
-        if (m[l_id].up) ln.op = L_UP;
+        if (m[l_id].up && !l_out) ln.op = L_UP;
+        if (l_out) begin ln.op = L_OUT; ln.set = out[9:1]; end
         if (!l_fill) ln = '{v: 1'b1, op: nf == F_PROBE && !n_inv ? L_SHARE : L_CAST, set: nset, page: nl[35:12], st: n_to, d: '0};
-        for (int i = 0; i < 6; i++) ready[i] = !m[i].v || (l_fly && l_fill && l_id == 3'(i));
+        for (int i = 0; i < 6; i++) ready[i] = !m[i].v || (l_fly && l_fill && !l_out && l_id == 3'(i));
     end
     assign look    = ns == N_LOOK ? nl : wt_line;
     logic ln_inv;
@@ -271,6 +281,8 @@ module k7_miss
     assign im_dn  = ma_n;
     assign im_d   = ma_d;
 
+    assign pm = '{miss: alloc & ~rq_up, out: leave && (l_fill || nf != F_PROBE), snoop: pb_done && pb_hit, st: ln_st};
+
     always_ff @(posedge clk) begin
         // Misses
         for (int p = 0; p < 2; p++) if (rq_v[p]) begin
@@ -310,17 +322,20 @@ module k7_miss
         for (int i = 0; i < 2; i++) if (!im_v[i]) is[i] <= IM_LOOK;
 
         // Whole lines
+        if (!all_v) out <= '0;
         if (!l_act) begin
-            if (ns == N_REMOVE && !vc[3]) begin l_act <= 1'b1; l_fill <= 1'b0; end
+            if (all_v && !out[10] && !vc[3]) begin l_act <= 1'b1; l_fill <= 1'b1; l_out <= 1'b1; end
+            if (ns == N_REMOVE && !vc[3]) begin l_act <= 1'b1; l_fill <= 1'b0; l_out <= 1'b0; end
             if (full != '0 && !vc[3]) begin                             // a victim needs a buffer
-                l_act <= 1'b1; l_fill <= 1'b1;
+                l_act <= 1'b1; l_fill <= 1'b1; l_out <= 1'b0;
                 for (int i = 5; i >= 0; i--) if (full[i]) l_id <= 3'(i);
             end
         end
         if (ln_v && ln_go) l_fly <= 1'b1;
         if (l_fly && ln_r) begin
             l_fly <= 1'b0; l_act <= 1'b0;
-            if (l_fill) m[l_id].v <= 1'b0;
+            if (l_out) out <= out + 11'd1;
+            else if (l_fill) m[l_id].v <= 1'b0;
             else ns <= n_gone ? N_LAND : N_DONE;
         end
         n_data <= n_data || (l_fly && ln_r && !l_fill && give);
@@ -328,7 +343,7 @@ module k7_miss
         n_hit  <= n_hit || (l_fly && ln_r && !l_fill && ln_hit);
 
         // Victims
-        if (l_fly && ln_r && give && !(l_fill && m[l_id].up)) begin
+        if (leave) begin
             vq[vt] <= '{probe: !l_fill && nf == F_PROBE, sh: ln_st == L_O, line: ln_a};
             vd[vt] <= ln_d;
         end
@@ -336,7 +351,7 @@ module k7_miss
             vn <= vn + 3'd1;
             if (vn == 3'd7) vh <= vh + 3'd1;
         end
-        vc <= vc + 4'(l_fly && ln_r && give && !(l_fill && m[l_id].up)) - 4'(mw_v && mw_ready && vn == 3'd7);
+        vc <= vc + 4'(leave) - 4'(mw_v && mw_ready && vn == 3'd7);
 
         // A line that is removed: until memory has it
         if (rs == R_WRITE && !waits(fl_line)) rs <= R_ASK;
@@ -373,7 +388,7 @@ module k7_miss
         endcase
         if (!rst_n) begin
             for (int i = 0; i < 6; i++) m[i].v <= 1'b0;
-            is <= {IM_LOOK, IM_LOOK}; ns <= N_IDLE; vh <= '0; vc <= '0; vn <= '0; l_act <= 1'b0; l_fly <= 1'b0; c_hold <= 1'b0; ic <= 1'b0;
+            is <= {IM_LOOK, IM_LOOK}; ns <= N_IDLE; vh <= '0; vc <= '0; vn <= '0; l_act <= 1'b0; l_fly <= 1'b0; l_out <= 1'b0; out <= '0; c_hold <= 1'b0; ic <= 1'b0;
             pb_done <= 1'b0; last <= '0; rs <= R_IDLE; c_last <= '1;
         end
     end

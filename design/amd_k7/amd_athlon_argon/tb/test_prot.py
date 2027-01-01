@@ -31,8 +31,8 @@ PORTS = 0x1FC000000
 VECTOR = {"X_UD": 6, "X_NM": 7, "X_LONG": 13, "X_GP": 13, "X_SS": 12, "X_DE": 0, "X_BR": 5, "X_AC": 17, "X_GPS": 13, "X_SSS": 12, "X_NPS": 11, "X_TS": 10, "X_DB": 1, "X_GD": 1}
 NAMES = re.findall(r"X_\w+", re.sub(r"//.*", "", re.search(r"typedef enum logic \[4:0\] \{([^}]*)\} exc_t", (HERE.parent / "src/k7_pkg.sv").read_text()).group(1)))
 os.environ["GEN"] = "2"                         # CR4 has the bits of the K6-2 of that kind, and more
-# Not here yet: time stamps and INVD; the coprocessor comes with step 8
-LATER_CASES = re.compile(r"x87\.|p5\.rdtsc|sys\.cache")
+# Not here yet: the coprocessor comes with step 8
+LATER_CASES = re.compile(r"x87\.")
 stopped = []
 excused = []
 total = [0, 0]                                  # instructions, exceptions
@@ -121,6 +121,8 @@ def translate(text, output):
             store(a, [(i, now[a + i - base] | v >> 8 * i & 255) for i in range(8) if 0 <= a + i - base < len(now)])
         elif w[0] == "U" and int(w[1]) >= PORTS:
             lines.append(["i", "%x" % (int(w[1]) - PORTS & 0xFFFF), "%x" % int(w[2])])
+        elif w[0] == "z" and w[1] == "20002":
+            marks.add("INVD")
         elif w[0] == "H":
             lines.append(["v", "%x" % pcs[-1]])
             ended = True
@@ -237,9 +239,8 @@ def in_qemu():
 def compare(image, lines, memory, *more):
     """For test_levels.py. A page fault while a frame is written: this processor writes nothing of a line of microcode that faults, so
     less of the frame can be there than QEMU leaves. Below the stack pointer of the task that is not defined"""
-    for w in lines:                             # INVD and WBINVD come with step 7c
-        if w[0] == "x" and w[2] == "6" and image[int(w[1], 16) % len(image):][:4].lstrip(b"\x66\x67")[:2] in (b"\x0f\x08", b"\x0f\x09"):
-            return "left"
+    if ["mark", "INVD"] in lines:               # QEMU has no caches, so it does not lose what INVD forgets
+        return "left"
     message = compare_k6(image, lines, memory, *more)
     if message and message.startswith("memory"):
         mine, theirs = bytearray(image), bytearray(memory)

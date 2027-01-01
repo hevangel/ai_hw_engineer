@@ -61,6 +61,9 @@ module k7_mem
     output logic               ty_known, ty_bad,
     input  logic               wc_close,
     output logic               wc_empty,
+    input  logic               all_v, all_drop, // every line of the caches leaves, until `all_done`; nothing is written back
+    output logic               all_done,
+    output pm_mem_t            pm,              // for the counters
     input  logic               l2_on,           // ASSUMPTION A4
     input  logic [1:0]         l2_ratio,
     output logic               l2_one, l2_two,
@@ -119,10 +122,17 @@ module k7_mem
     logic [35:3] mg_a;
     logic [7:0]  mg_be;
 
-    k7_l1 u_l1 (.*);
+    // Without the L2 the D-cache has to do it itself
+    logic        l1_done, l2_done, ic_clear;
+    assign all_done = all_v && l1_done && l2_done;
+    assign ic_clear = all_done && !l2_on;
+    pm_ls_t pm_ls; pm_ms_t pm_ms; pm_ft_t pm_ft; pm_l2_t pm_l2;
+    assign pm = '{ls: pm_ls, ms: pm_ms, ft: pm_ft, l2: pm_l2, dram: (sr_v && sr_ready && !sr_io) || (ur_v && ur_ready && !ur.io) || (pw_v && pw_ready && pw_last && !pw.io)};
+    k7_l1 u_l1 (.all_v(all_v && !l2_on), .all_done(l1_done), .*);
     k7_l2 u_l2 (.clk, .rst_n, .on(l2_on), .ratio(l2_ratio), .mr_v, .mr_cmd, .mr_id, .mr_line, .mr_io, .mr_ready, .ma_v, .ma_id, .ma_n,
         .ma_d, .ma_st, .mw_v, .mw_probe, .mw_sh, .mw_line, .mw_n, .mw_d, .mw_ready, .pb_v, .pb_inv, .pb_to, .pb_rd, .pb_line, .pb_done, .pb_hit, .pb_data, .pb_st,
         .mg_v, .mg_a, .mg_be, .mg_d, .mg_done, .sr_v, .sr_cmd, .sr_id, .sr_line, .sr_io, .sr_ready, .sa_v, .sa_id, .sa_n, .sa_d,
         .sa_st, .sa_all, .sw_v, .sw_probe, .sw_sh, .sw_line, .sw_n, .sw_d, .sw_ready, .sp_v, .sp_want, .sp_next, .sp_line, .sp_done, .sp_hit, .sp_data, .sp_st,
-        .ram_tick, .ram_ce, .ram_we, .ram_a, .ram_d, .ram_q, .err_one(l2_one), .err_two(l2_two));
+        .ram_tick, .ram_ce, .ram_we, .ram_a, .ram_d, .ram_q, .err_one(l2_one), .err_two(l2_two),
+        .all_v, .all_drop, .all_done(l2_done), .pm(pm_l2));
 endmodule

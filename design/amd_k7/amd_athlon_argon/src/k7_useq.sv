@@ -262,6 +262,7 @@ module k7_useq
             X_PAGE, X_DPAGE: return 8'd14;
             X_NMI:           return 8'd2;
             X_DB, X_GD:      return 8'd1;
+            X_MC:            return 8'd18;
             X_INTR, X_SMI, X_INIT, X_STOP, X_SHUT, X_HALT: return 8'd32;        // no exception has it
             default:         return 8'd13;
         endcase
@@ -273,7 +274,7 @@ module k7_useq
     logic [10:0] start;                         // where the microcode begins
     always_comb begin
         vec   = number(xc);
-        event_ = xc inside {X_NMI, X_INTR, X_SMI, X_INIT, X_STOP, X_SHUT, X_HALT, X_DB};
+        event_ = xc inside {X_NMI, X_INTR, X_SMI, X_INIT, X_STOP, X_SHUT, X_HALT, X_DB, X_MC};
         twice = hx && ((serious(hx_vec) && serious(vec)) || (hx_vec == 8'd14 && (serious(vec) || vec == 8'd14)));
         dead  = hx && hx_vec == 8'd8 && (serious(vec) || vec == 8'd14);
         unique case (xc)

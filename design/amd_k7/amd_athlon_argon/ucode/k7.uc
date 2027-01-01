@@ -1227,14 +1227,18 @@ entry SYSEXIT r
         wsr T3, #SEG+2 ; after
         jmpf.d DX ; end
 
-// ---- Model-specific registers: those of the system calls ----
+// ---- Model-specific registers (specification 8.17): those of the system calls, and the rest in k7_msr.sv ----
 entry RDMSR r
         tsts.d?4 CX, #K ; test RDM1 k=0xc0000080
         tsts.d?4 CX, #K ; test RDM2 k=0xc0000081
         tsts.d?4 CX, #K ; test RDM3 k=0x174
         tsts.d?4 CX, #K ; test RDM4 k=0x175
-        tsts.d?5 CX, #K ; test GP0 k=0x176
+        tsts.d?5 CX, #K ; test RDMX k=0x176
         rsr T0, #SYSEIP ; goto RDM9
+RDMX:   wsr CX, #MSRA ; after
+        rsr T0, #MSRA | tsta.d?5 T0, #1 ; test GP0
+RDMY:   rsr T0, #MSRL | mov.d AX, T0
+        rsr T0, #MSRH | mov.d DX, T0 ; end
 RDM1:   rsr T0, #EFER ; goto RDM9
 RDM2:   rsr T0, #STARH | mov.d DX, T0
         rsr T0, #STARL | mov.d AX, T0 ; end
@@ -1246,11 +1250,75 @@ entry WRMSR r
         tsts.d?4 CX, #K ; test WRM2 k=0xc0000081
         tsts.d?4 CX, #K ; test WRM3 k=0x174
         tsts.d?4 CX, #K ; test WRM4 k=0x175
-        tsts.d?5 CX, #K ; test GP0 k=0x176
+        tsts.d?5 CX, #K ; test WRMX k=0x176
         wsr AX, #SYSEIP ; drain after end
+WRMX:   wsr CX, #MSRA
+        wsr DX, #MSRH
+        wsr AX, #MSRL ; after
+        rsr T0, #MSRA | tsta.d?5 T0, #2 ; test GP0
+        mov.d T0, #2 | wsr T0, #MSRW ; drain after end
 WRM1:   and.d T0, AX, #-2 | or.d T0, T0, DX | tsts.d?5 T0, #0 ; test GP0
         wsr AX, #EFER ; drain after end
 WRM2:   wsr DX, #STARH ; drain
         wsr AX, #STARL ; after end
 WRM3:   wsr AX, #SYSCS ; drain after end
 WRM4:   wsr AX, #SYSESP ; drain after end
+
+entry RDTSC r
+        ; if cpl0 RDTSC1
+        rsr T0, #CR4 | tsta.d?5 T0, #4 ; test GP0
+RDTSC1: rsr T0, #TSCL | mov.d AX, T0
+        rsr T0, #TSCH | mov.d DX, T0 ; end
+entry RDPMC r
+        tsta.d?5 CX, #-4 ; test GP0
+        ; if cpl0 RDPMC1
+        rsr T0, #CR4 | tsta.d?4 T0, #K ; test GP0 k=0x100
+RDPMC1: add.d T0, CX, #K | wsr T0, #MSRA ; after k=0xc0010004
+        ; goto RDMY
+
+// ---- Every line leaves the caches (specification 8.18) ----
+entry WBINVD r
+        mov.d T0, #4 | wsr T0, #MSRW ; drain after
+WBLOOP: rsr T0, #MSRA | tsta.d?5 T0, #4 ; ser test WBLOOP
+        mov.d T0, #K ; k=0x00010002
+CACHE9: store.d [IO:_+K]d, T0 ; k=0x80000000
+        nop ; drain after
+        resume.d #NEXT ; end
+entry INVD r
+        mov.d T0, #8 | wsr T0, #MSRW ; drain after
+INLOOP: rsr T0, #MSRA | tsta.d?5 T0, #4 ; ser test INLOOP
+        mov.d T0, #K ; goto CACHE9 k=0x00020002
+
+// ---- CPUID: ID table 19. ASSUMPTION A109: zeros for other functions ----
+entry CPUID r
+        tsts.d?4 AX, #0 ; ser test CPU0
+        tsts.d?4 AX, #1 ; test CPU1
+        tsts.d?4 AX, #K ; test CPU2 k=0x80000000
+        tsts.d?4 AX, #K ; test CPU3 k=0x80000001
+        tsts.d?4 AX, #K ; test CPU4 k=0x80000002
+        tsts.d?4 AX, #K ; test CPU5 k=0x80000003
+        tsts.d?4 AX, #K ; test CPU6 k=0x80000005
+        tsts.d?4 AX, #K ; test CPU7 k=0x80000006
+        mov.d AX, #0 | mov.d BX, #0
+        mov.d CX, #0 | mov.d DX, #0 ; end
+CPU0:   mov.d BX, #K | mov.d AX, #1 ; k=0x68747541
+        mov.d CX, #K ; k=0x444d4163
+        mov.d DX, #K ; end k=0x69746e65
+CPU1:   mov.d AX, #K | mov.d BX, #0 | mov.d CX, #0 ; k=0x612
+        mov.d DX, #K ; end k=0x81f9ff
+CPU2:   mov.d AX, #K | mov.d BX, #0 | mov.d CX, #0 ; k=0x80000006
+        mov.d DX, #0 ; end
+CPU3:   mov.d AX, #K | mov.d BX, #0 | mov.d CX, #0 ; k=0x712
+        mov.d DX, #K ; end k=0xc0c1f9ff
+CPU4:   mov.d AX, #K ; k=0x2d444d41
+        mov.d BX, #K ; k=0x7428374b
+        mov.d CX, #K ; k=0x5020296d
+        mov.d DX, #K ; end k=0x65636f72
+CPU5:   mov.d AX, #K | mov.d BX, #0 | mov.d CX, #0 ; k=0x726f7373
+        mov.d DX, #0 ; end
+CPU6:   mov.d AX, #K ; k=0x408ff08
+        mov.d BX, #K ; k=0xff18ff10
+        mov.d CX, #K ; k=0x40020140
+        mov.d DX, #K ; end k=0x40020140
+CPU7:   mov.d BX, #K | mov.d AX, #0 | mov.d DX, #0 ; k=0x41004100
+        mov.d CX, #K ; end k=0x2002140
