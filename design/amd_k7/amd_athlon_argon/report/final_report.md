@@ -618,7 +618,7 @@ twice, late stores, and wrong branches. Each counts how often this happened; a r
 Not in this bench, because they need the core: FCOMI, FCMOV, FXTRACT, the transcendental functions, BCD, environment, pointers, and FERR# with IGNNE#. Instructions of several MacroOps that are in it (80-bit memory operands, integer operands, FRNDINT, FSCALE, FXAM, the control word) run as raw MacroOps,
 without the microcode they will have.
 
-**The rest of the processor.** The reorder buffer and the decoder of FST changed. Decoders and integer core ran with the same ten seeds and 700 programs, and everything else (caches, paging, real and protected mode, events, each with the simple memory and with the bus) with seed 131 only: 146 parts, all pass. Twelve of them also ran on the processor as it was before this step;
+**The rest of the processor.** The reorder buffer and the decoder of FST changed. Decoders and integer core ran with the same ten seeds and 700 programs, and everything else (caches, paging, real and protected mode, events, each with the simple memory and with the bus) with seed 131 only: 146 parts, all pass. Thirteen of them also ran on the processor as it was before this step;
 instructions, exceptions and, where a test prints them, clocks are the same. Both video BIOSes agree with Unicorn as before (210,980 and 300,000 instructions).
 
 Seed 131 found two mistakes in the tests, both of which were there before this step. Unicorn leaves RF set in what PUSHFD stores; it is 0 there. And NMI, INIT and INTR came 300 clocks after a rule on the bus began, with some seeds before the program was where the rule wants it;
