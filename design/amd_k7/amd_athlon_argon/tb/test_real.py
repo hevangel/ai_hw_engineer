@@ -343,6 +343,10 @@ class Oracle:
                         after = self.defined(i, name, before, after)
                     if after[0] > 0xFFFF and after[0] != before[0] + i.size:        # the branch itself faults
                         raise Fault(13)
+                    if name == "pushfd":                            # RF is 0 in the image (Intel 243191, PUSHFD); Unicorn stores it
+                        (a, b), = self.writes
+                        self.writes = [(a, (int.from_bytes(b, "little") & ~RF).to_bytes(4, "little"))]
+                        self.poke(*self.writes[0])
                     self.log += [(len(self.states), a, b) for a, b in self.writes]
                     now = after
                     if steps > 10 * limit:

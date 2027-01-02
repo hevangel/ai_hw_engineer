@@ -228,9 +228,9 @@ static void middle(const Env &s, std::deque<Ins> &plan) {
 // Results at both ends of the range, with every rounding and precision
 static void edge(std::deque<Ins> &plan) {
     static const uint8_t pc[] = {0, 2, 3, 3};
-    auto f = [&](int e) {
+    auto f = [&](int e, bool full = false) {
         uint8_t x[16] = {};
-        uint64_t m = mant() | 1ull << 63;
+        uint64_t m = full ? ~0ull << rnd(12) : mant() | 1ull << 63;
         uint16_t s = e | rnd(2) << 15;
         memcpy(x, &m, 8); memcpy(x + 8, &s, 2);
         plan.push_back(make(0xdb, 0x2f, x));
@@ -242,7 +242,9 @@ static void edge(std::deque<Ins> &plan) {
     plan.push_back(make(0xd9, 0x2f, c));
     bool low = rnd(4) != 0;
     int a = low ? 1 + rnd(70) : 0x7ffe - rnd(4), b = rnd(68);
-    switch (rnd(5)) {
+    switch (rnd(6)) {
+        // Just below the range, and rounding may reach it
+        case 5: if (rnd(2)) { f(0x3f80, true); plan.push_back(make(0xd9, 0x17)); } else { f(0x3c00, true); plan.push_back(make(0xdd, 0x17)); } break;
         case 0: f(a); f(low ? 0x3ffe - b : 0x3ffe + b); plan.push_back(make(0xde, 0xc9)); break;
         case 1: f(a); f(low ? 0x3fff + b : 0x3fff - b); plan.push_back(make(0xde, 0xf9)); break;
         case 2: f(a); f(low ? std::max(1, a + (int)rnd(3) - 1) : 0x7ffe - rnd(2)); plan.push_back(make(0xde, rnd(2) ? 0xc1 : 0xe9)); break;

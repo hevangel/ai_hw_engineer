@@ -18,7 +18,7 @@ planted_2.FAULTS = [
     ("k7_fmap", "if (restore) map <= arch_map;", "", R),
     ("k7_fmap", "if (restore) now <= arch;", "", R),
     ("k7_fmap", "'{ind: y.ind || bare[k][1], p: y.p}", "'{ind: 1'b0, p: y.p}", R),
-    ("k7_fmap", "dv: m.fdv && m.fop != F_XCH,", "dv: m.fdv,", R),
+    ("k7_fmap", "ind: x.ind || bare[k][0], p: x.p}", "ind: x.ind, p: x.p}", R),
     ("k7_fstat", "            if (!s.drop) begin", "            if (1) begin", R),
     ("k7_fstat", "own_n[k] = map_n[t.d].p;", "", R),
     ("k7_fstat", "own_n[k] = map_n[t.d].p;", "own_n[k] = map[t.d].p;", "prove ^fstat-[012]"),
