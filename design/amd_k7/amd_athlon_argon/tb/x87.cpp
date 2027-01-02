@@ -240,6 +240,16 @@ static void edge(std::deque<Ins> &plan) {
     memcpy(c, &cw, 2);
     plan.push_back(make(0xdb, 0xe2));
     plan.push_back(make(0xd9, 0x2f, c));
+    if (rnd(5) == 0) {                                  // an empty register that still holds something
+        static const uint8_t op[][2] = {{0xd9, 0xfc}, {0xd9, 0xfc}, {0xd9, 0xfd}, {0xd9, 0xe0}, {0xd9, 0xfa}, {0xd9, 0xe5}, {0xdd, 0x17}, {0xd9, 0x17}, {0xdf, 0x17}, {0xdb, 0x3f}, {0xd8, 0xc0}, {0xd9, 0xe4}};
+        uint8_t x[16] = {};
+        f80(x);
+        plan.push_back(make(0xdb, 0x2f, x));
+        plan.push_back(make(0xdd, 0xc0));
+        auto &o = op[rnd(12)];
+        plan.push_back(make(o[0], o[1]));
+        return;
+    }
     bool low = rnd(4) != 0;
     int a = low ? 1 + rnd(70) : 0x7ffe - rnd(4), b = rnd(68);
     switch (rnd(6)) {

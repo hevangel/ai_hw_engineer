@@ -211,8 +211,10 @@ def main():
                 r["pins"] = [(*x[:-2], x[-2] * 10, x[-1] * 10) for x in r["pins"]]
             if r["name"] == "hlt.after-hlt":           # the handler comes from memory, the second HLT behind it
                 r["pins"] = [(n, 5 * d, w) for n, d, w in r["pins"]]
-            # Behind the write that says `go`: it is complete some 100 clocks after it began
-            r["pins"] = [(x[0], x[1] + 300, x[2]) if len(x) == 3 else x for x in r["pins"]]
+            # Behind the write that says `go`: it is complete some 100 clocks after it began, and the code behind it can take
+            # more than 1,000 to come. The programs wait for the pin, but not those
+            # that try each clock of a short program
+            r["pins"] = [(x[0], x[1] + (300 if "sweep" in r["name"] else 2000), x[2]) if len(x) == 3 else x for x in r["pins"]]
     part = [a for a in sys.argv[4:] if re.fullmatch(r"\d+/\d+", a)]
     if part:
         i, n = map(int, part[0].split("/"))
