@@ -259,6 +259,23 @@ module p6_xlat
             8'hd6, 8'hf1: ;
             default: flt = V_NOTYET;
         endcase else case (x.op) inside
+`ifdef PENTIUM_II
+            8'h34, 8'h35: begin l = L_SYS; flt = V_SEP; end
+            [8'h60:8'h6b], 8'h6e, 8'h6f, [8'h71:8'h77], 8'h7e, 8'h7f,
+            [8'hd1:8'hd3], 8'hd5, 8'hd8, 8'hd9, [8'hdb:8'hdd], 8'hdf,
+            8'he1, 8'he2, 8'he5, 8'he8, 8'he9, [8'heb:8'hed], 8'hef,
+            [8'hf1:8'hf3], 8'hf5, [8'hf8:8'hfa], [8'hfc:8'hfe]: begin
+                // ASSUMPTION: reject REP and operand-size overrides until verified on C0.
+                if (sys.em || rep || x.os != sys.cs32 ||
+                    (x.op inside {[8'h71:8'h73]} && (m || !(x.rg inside {2,4,6}) ||
+                     (x.op == 8'h73 && x.rg == 4)))) flt = 6;
+                else if (sys.ts) flt = 7;
+                else begin
+                    l = !m ? L_SYS : x.op inside {8'h7e, 8'h7f} ? L_MMX_ST : L_MMX_LD;
+                    flt = V_MMX;
+                end
+            end
+`endif
             8'ha2: begin l = L_SYS; flt = V_CPUID; end
             [8'h30:8'h33]: begin l = L_SYS; flt = V_WRMSR + 10'(x.op[1:0]); end
             8'h06: begin l = L_SYS; flt = sy(SX_CLTS, 0); end

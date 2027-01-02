@@ -23,7 +23,7 @@ module tb_l2_bus;
     logic [35:5] ev_pa = 0, sn_pa, iinv_pa;
     logic [255:0] ev_d = 0, sn_d = 0;
 
-    p6_l2 #(.SETS(4)) cache (.*);
+    p6_l2 #(.SETS(4)) cache (.advance(1'b1), .*);
     p6_bus #(.IOQ(4)) bus (.*);
 
     task automatic tick;

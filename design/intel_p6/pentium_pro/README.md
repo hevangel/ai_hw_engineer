@@ -6,6 +6,15 @@ Secondary sources give 1 November.
 
 It was the first P6 processor: the first Intel x86 chip that translates instructions into micro-ops and
 executes them out of order. The L2 cache sits in the same package on its own full-speed bus.
+The Pro package asserts the shared L2 advance input every clock.
+The [SL264 package](../pentium_ii/) enables it every other clock.
+Only the Pentium II build enables the fast system call instructions
+and the three SYSENTER model-specific registers. That build also
+uses the two ALU ports and the shared x87 aliases for MMX registers.
+MMX accesses use the same load and store queues as integer accesses.
+In free-running tests, combine `-snoop-read PA` or `-snoop-write PA`
+with `-snoop-nmi` or `-snoop-intr` to request one interrupt as the
+snoop starts. INTR uses vector 30h with five acknowledge wait cycles.
 The Pentium II and III, and much later the Core line, build on this design.
 
 **Transaction-level model ready for review.** See the [acceptance criteria and limits](report/chip_acceptance.md).

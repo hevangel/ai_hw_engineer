@@ -21,7 +21,7 @@
 // Hardware task switches use the same ordered memory interface as gates.
 module p6_sys
     import p6_pkg::*;
-#(parameter bit POWER_ON = 0, parameter int L2_KB = 256) (
+#(parameter bit POWER_ON = 0, parameter int L2_KB = DEFAULT_L2_KB) (
     output mtrr_t mtrr,
     output logic cache_disabled, apic_en, pmi,
     output logic [35:12] apic_page,
@@ -224,8 +224,18 @@ module p6_sys
     logic [1:0] cpu_reg;
     logic cpu_gp, btf, far_transfer, delivered;
     assign delivered = st == DONE && ev[1];
-    assign far_transfer = st == DONE && ev == 1 && rcode[9:7] == 3'b010 &&
-                          sop inside {SY_JMPF, SY_CALLF, SY_RETF, SY_IRET};
+`ifdef PENTIUM_II
+    logic [15:0] sep_cs, sep_target;
+    logic [31:0] sep_esp, sep_eip;
+    logic sep_exit, sep_fault;
+    assign sep_fault = !cr0[0] || (sep_cs & 16'hfffc) == 0 || (sep_exit && cpl != 0);
+    assign sep_target = (sep_cs & 16'hfffc) + (sep_exit ? 16'd19 : 16'd0);
+`endif
+    assign far_transfer = st == DONE && ev == 1 && (
+`ifdef PENTIUM_II
+                          rcode == V_SEP ||
+`endif
+                          (rcode[9:7] == 3'b010 && sop inside {SY_JMPF, SY_CALLF, SY_RETF, SY_IRET}));
     logic mc_pending, mc_shutdown, mc_take, received_irq;
     assign cache_disabled = cr0[30];
     p6_msr #(.POWER_ON(POWER_ON), .L2_KB(L2_KB)) u_msr (.mtrr, .apic_en, .apic_page, .pmi, .bus_error, .bus_error_pa, .bus_error_type, .berr, .binit, .mc_valid, .mc_uc, .mc_pcc, .mc_bank, .mc_addr, .mc_code, .clk, .mce(cr4[6]),
@@ -238,6 +248,9 @@ module p6_sys
         .exception(delivered), .debug_trap(delivered && ev_vec == 1),
         .source_ip(branch_taken ? head_eip : ev_eip),
         .target_ip(branch_taken ? branch_target : go_la - base[1]),
+`ifdef PENTIUM_II
+        .sep_cs, .sep_esp, .sep_eip,
+`endif
         .gp(cpu_gp), .result(cpu_result));
 
     // The event being delivered
@@ -538,12 +551,14 @@ module p6_sys
     /* verilator lint_off UNUSEDSIGNAL */
     logic [15:0] math_status, restore_status;
     /* verilator lint_on UNUSEDSIGNAL */
+    logic [7:0][31:0] integer_regs;
     logic [7:0] math_empty;
     p6_math assist (.clk, .rst_n, .start(st == START && !hw && rcode >= V_MATH && rcode < V_HLT),
         .op(rcode[4:0]), .control(fcw), .status(sword), .empty(fps.empty), .rd(frd),
         .slot(math_slot), .write_slot(math_we), .done(math_done), .wr(math_value),
         .new_status(math_status), .new_empty(math_empty));
-    assign fsel = fps.map[st == MATH ? math_slot : st == FTAG ? fi : (fload ? nsw[13:11] : fps.top) + fi];
+    assign fsel = fps.map[
+        st == MATH ? math_slot : st == FTAG ? fi : (fload ? nsw[13:11] : fps.top) + fi];
     /* verilator lint_off UNUSEDSIGNAL */
     function automatic logic [1:0] tag_of(input logic [79:0] x);
     /* verilator lint_on UNUSEDSIGNAL */
@@ -584,7 +599,8 @@ module p6_sys
                     restore_status[14], restore_status[10], restore_status[8]};
     assign fps_we = fsw_we;
     assign fps_top = restore_status[13:11];
-    always_comb for (int i = 0; i < 8; i++) fps_empty[i] = math_done ? math_empty[i] : ftw[2*i +: 2] == 2'b11;
+    always_comb for (int i = 0; i < 8; i++) fps_empty[i] =
+        math_done ? math_empty[i] : ftw[2*i +: 2] == 2'b11;
 
     // Where things are written
     // V3 4.10. Only conforming code bypasses the visibility test.
@@ -601,7 +617,6 @@ module p6_sys
             default: query_ok &= mrd[44] || mrd[43:40] inside {1, 2, 3, 9, 11};
         endcase
     end
-    logic [7:0][31:0] integer_regs;
     logic [31:0] bound_index;
     assign integer_regs = {edi, esi, ebp, esp, ebx, edx, ecx, eax};
     assign bound_index = integer_regs[rdst[2:0]];
@@ -655,6 +670,11 @@ module p6_sys
             reg_r = rdst; reg_w16 = !wide;
             reg_d = rcode == V_LAR ? mrd[63:32] & 32'h00f0ff00 : dlim(mrd);
         end
+`ifdef PENTIUM_II
+        if (st == START && !hw && rcode == V_SEP && !sep_fault) begin
+            reg_we = 1; reg_d = sep_exit ? ecx : sep_esp;
+        end
+`endif
         if (st == CPU_WRITE) begin
             reg_we = 1; reg_r = {3'b0, cpu_reg}; reg_d = cpu_data[cpu_reg];
         end
@@ -743,6 +763,9 @@ module p6_sys
                 sti_shadow <= 0; hw <= 0;
                 io_port <= code[3] ? edx[15:0] : {8'b0, port_imm};
                 rcode <= code; reip <= eip; rnext <= next; rdst <= dst; wide <= osz == 2; rseg <= oseg; ra16 <= a16; dlv <= 0; swi <= 0; st <= DRAIN;
+`ifdef PENTIUM_II
+                if (code == V_SEP) sep_exit <= port_imm[0];
+`endif
                 io_rep <= port_imm[0]; int_imm <= port_imm[0];
                 if (code[9:4] == V_STRIO[9:4] && code[3]) begin
                     rseg <= code[2] ? port_imm[4:2] : 3'd0;
@@ -775,6 +798,21 @@ module p6_sys
                 default: begin                   // system instructions
                     st <= DONE; go_la <= base[1] + rnext; ev <= 1; ev_eip <= reip;
                     if (rcode >= V_MATH) begin ev <= 0; st <= MATH; end
+`ifdef PENTIUM_II
+                    else if (rcode == V_SEP) begin
+                        if (sep_fault) begin ev <= 0; `RAISE(8'd13, 32'd0) end
+                        else begin
+                            // Fixed flat caches, independent of the GDT and LDT.
+                            sel[1] <= sep_target; sel[2] <= sep_target + 16'd8;
+                            base[1] <= 0; base[2] <= 0; slim[1] <= '1; slim[2] <= '1;
+                            sattr[1] <= 4'b1001; sattr[2] <= 4'b1011;
+                            sconf[1] <= 0; sconf[2] <= 0; cs32 <= 1; ss32 <= 1;
+                            sdpl[1] <= sep_target[1:0]; sdpl[2] <= sep_target[1:0];
+                            cpl <= sep_target[1:0]; go_la <= sep_exit ? edx : sep_eip;
+                            if (!sep_exit) begin ifl <= 0; eflh[3] <= 0; end
+                        end
+                    end
+`endif
                     else if (io_string && io_rep && io_count == 0) ;
                     else if (io_string || (rcode[9:4] == V_IO[9:4] && |rcode[1:0])) begin
                         ev <= 0;

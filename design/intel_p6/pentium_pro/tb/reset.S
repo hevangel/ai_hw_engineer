@@ -1,6 +1,9 @@
 /* A ROM for the package bench. The reset alias is mapped by the bus agent. */
 .intel_syntax noprefix
 .code16
+.ifndef SIGNATURE
+.set SIGNATURE, 0x617
+.endif
 .section .text
 .org 0x500
 gdtr:
@@ -54,6 +57,13 @@ idtr:
     .irp delta, 0x20000, 0x40000, 0x60000, 0x80000
         mov dword ptr [\base + \delta], (\base + \delta)
     .endr
+.ifdef SL264
+    # Displace all four dirty L1 ways into L2. These loads index
+    # the same L1 set but leave the target L2 set undisturbed.
+    .irp delta, 0x11000, 0x12000, 0x13000, 0x14000
+        mov ebx, dword ptr [\base + \delta]
+    .endr
+.endif
 .endm
 .ifdef WB_PRESSURE
 .ifndef MIXED_TYPE
@@ -67,7 +77,7 @@ idtr:
 # processor signature and APIC_BASE.BSP before signalling the agent.
 .org 0x81000
 ap_entry:
-    cmp edx, 0x617
+    cmp edx, SIGNATURE
     jne ap_fail
     mov ax, cs
     cmp ax, 0x8100
@@ -92,7 +102,7 @@ ap_restart_fail:
     ud2
 .org 0xf0000
 start:
-    cmp edx, 0x617
+    cmp edx, SIGNATURE
     jne fail
     mov ax, cs
     cmp ax, 0xf000
@@ -137,6 +147,27 @@ protected:
     mov ss, ax
     mov esp, 0x8000
 .ifdef CACHE_ID
+    .ifdef SL264
+    mov eax, 1
+    cpuid
+    cmp eax, SIGNATURE
+    jne stop
+    and edx, 0x800800
+    cmp edx, 0x800800
+    jne stop
+    mov eax, 0x12345678
+    movd mm1, eax
+    # Forward a queued store to a memory-source add, then reload
+    # the packed result across a 32-byte cache-line boundary.
+    movq qword ptr [0x6800], mm1
+    paddb mm1, qword ptr [0x6800]
+    movq qword ptr [0x683d], mm1
+    movq mm2, qword ptr [0x683d]
+    movd eax, mm2
+    emms
+    cmp eax, 0x2468acf0
+    jne stop
+    .endif
     mov eax, 2
     cpuid
     cmp eax, 0x03020101
@@ -145,6 +176,43 @@ protected:
     jnz stop
     cmp edx, CACHE_ID
     jne stop
+    .ifdef SL264
+    # The GDT ends at selector 10h. The user pair must be synthesized.
+    mov ecx, 0x174
+    xor edx, edx
+    mov eax, 8
+    wrmsr
+    inc ecx
+    mov eax, 0x8000
+    wrmsr
+    inc ecx
+    mov eax, offset sep_kernel
+    wrmsr
+    mov ecx, 0x7000
+    mov edx, offset sep_user
+    sysexit
+    ud2
+sep_user:
+    cmp esp, 0x7000
+    jne stop
+    mov ax, cs
+    cmp ax, 0x1b
+    jne stop
+    mov ax, ss
+    cmp ax, 0x23
+    jne stop
+    sysenter
+    ud2
+sep_kernel:
+    cmp esp, 0x8000
+    jne stop
+    mov ax, cs
+    cmp ax, 8
+    jne stop
+    mov ax, ss
+    cmp ax, 0x10
+    jne stop
+    .endif
 .endif
 .ifdef INIT_TEST
     # Leave a dirty cache line, a nonempty x87 stack, a custom control

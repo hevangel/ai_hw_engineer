@@ -201,12 +201,35 @@ module p6_mob
     end
 
     // ------------------------------------------------------------------
-    // Cache: 128 sets, two ways, 32-byte lines, MESI
+    // Cache: 128 sets, two or four ways, 32-byte lines, MESI
     localparam logic [1:0] I = 0, S = 1, X = 2, M = 3;
-    logic [23:0]  tg [128][2];
-    logic [1:0]   ms [128][2];
-    logic [255:0] da [128][2];
-    logic [127:0] lru;                           // way to replace
+    logic [23:0]  tg [128][DC_WAYS];
+    logic [1:0]   ms [128][DC_WAYS];
+    logic [255:0] da [128][DC_WAYS];
+    localparam int WAY_BITS = $clog2(DC_WAYS);
+    typedef logic [WAY_BITS-1:0] way_t;
+    typedef logic [DC_WAYS-2:0] tree_t;
+    tree_t [127:0] lru;
+
+    // ASSUMPTION: binary-tree pseudo-LRU for SL264. The two-way tree
+    // degenerates to the Pro's single replacement bit.
+    function automatic way_t victim(input tree_t tree);
+        int node;
+        node = 0;
+        for (int i = WAY_BITS-1; i >= 0; i--) begin
+            victim[i] = tree[node];
+            node = 2*node + 1 + int'(victim[i]);
+        end
+    endfunction
+    function automatic tree_t touch(input tree_t tree, input way_t way);
+        int node;
+        node = 0;
+        touch = tree;
+        for (int i = WAY_BITS-1; i >= 0; i--) begin
+            touch[node] = !way[i];
+            node = 2*node + 1 + int'(way[i]);
+        end
+    endfunction
 
     typedef struct packed {
         logic         v, own, sent, dead, shared;
@@ -219,13 +242,13 @@ module p6_mob
     logic [35:5] ewa; logic [255:0] ewd;
     // The store buffer is empty at entry. Drain any speculative fills
     // before walking the sets. Dirty lines use the normal eviction buffer.
-    logic [8:0] scan;
+    logic [7+WAY_BITS:0] scan;
     logic [6:0] scan_set;
-    logic scan_way, filling_cache;
-    assign scan_set = scan[7:1];
-    assign scan_way = scan[0];
+    way_t scan_way; logic filling_cache;
+    assign scan_set = scan[WAY_BITS+:7];
+    assign scan_way = scan[WAY_BITS-1:0];
     assign filling_cache = fb[0].v || fb[1].v || fb[2].v || fb[3].v;
-    assign data_empty = scan[8] && !ew && !filling_cache;
+    assign data_empty = scan[7+WAY_BITS] && !ew && !filling_cache;
     assign ev_v = ew; assign ev_pa = ewa; assign ev_d = ewd;
 
     // ------------------------------------------------------------------
@@ -274,7 +297,7 @@ module p6_mob
     logic l2v;                                   // still wanted
     logic [35:3] pa;
     logic across;                                // needs two lines
-    logic hit; logic hw; logic [255:0] line;
+    logic hit; way_t hw; logic [255:0] line;
     why_t why; idx_t wsb; logic wsbc, wsba; logic [1:0] wfb;
     logic fwd; logic [63:0] fwdd;
     logic newfb; logic [1:0] freefb; logic havefb;
@@ -314,15 +337,17 @@ module p6_mob
     assign apic_wdata = sb[sh].d[31:0];
     // WT and WP read misses request a full line. Allocate clean ways
     // only, and invalidate the cached copy on write-through traffic.
-    logic cache_read, clean_way;
+    logic cache_read; way_t clean_way;
     assign cache_read = data_type[0] inside {MT_WT, MT_WP};
     always_comb begin
-        hit = 0; hw = 0; clean_way = lru[pa[11:5]];
-        for (int w = 0; w < 2; w++) begin
-            if (ms[pa[11:5]][w] != I && tg[pa[11:5]][w] == pa[35:12]) begin hit = 1; hw = w[0]; end
-            if (ms[pa[11:5]][w] == I) clean_way = w[0];
+        hit = 0; hw = 0; clean_way = victim(lru[pa[11:5]]);
+        for (int w = 0; w < DC_WAYS; w++) begin
+            if (ms[pa[11:5]][w] != I && tg[pa[11:5]][w] == pa[35:12]) begin hit = 1; hw = way_t'(w); end
+            if (ms[pa[11:5]][w] == I) clean_way = way_t'(w);
         end
-        if (ms[pa[11:5]][clean_way] == M) clean_way = !clean_way;
+        if (ms[pa[11:5]][clean_way] == M)
+            for (int w = 0; w < DC_WAYS; w++)
+                if (ms[pa[11:5]][w] != M) clean_way = way_t'(w);
     end
     assign direct_load = !restart_split && !translation_only && !(cache_read && hit) && l2v && xhit[0] && !xflt[0] && !apic_load && data_type[0] != MT_WB &&
                          t_old[0] && !clear;
@@ -435,7 +460,7 @@ module p6_mob
 
     // ------------------------------------------------------------------
     // Commit of the oldest store
-    logic cpart, cgo, cneed, chit, cw, cbank; logic [35:5] cpa; logic [31:0] cm; logic [255:0] cd; logic clast;
+    logic cpart, cgo, cneed, chit, cbank; way_t cw; logic [35:5] cpa; logic [31:0] cm; logic [255:0] cd; logic clast;
     assign cpa = cpart ? sb[sh].pa1 : sb[sh].pa0;
     assign apic_store = apic_en && sb[sh].pa0[35:12] == apic_page;
     assign apic_write = apic_store && store_pending && !wc_valid;
@@ -464,7 +489,7 @@ module p6_mob
     logic cfb;                                   // the line is on its way
     logic cnew;
     logic fdone; logic [1:0] fi;                 // a complete line goes into the cache
-    logic fw, fdirty, fgo;
+    way_t fw; logic fdirty, fgo;
     always_comb begin
         logic [63:0] m;
         logic [511:0] dd;
@@ -472,8 +497,8 @@ module p6_mob
         dd = 512'(sb[sh].d) << {sb[sh].la[4:0], 3'b0};
         cm = cpart ? m[63:32] : m[31:0]; cd = cpart ? dd[511:256] : dd[255:0];
         chit = 0; cw = 0; cneed = 0;
-        for (int w = 0; w < 2; w++) if (ms[cpa[11:5]][w] != I && tg[cpa[11:5]][w] == cpa[35:12]) begin
-            cw = w[0]; chit = ms[cpa[11:5]][w] >= X;
+        for (int w = 0; w < DC_WAYS; w++) if (ms[cpa[11:5]][w] != I && tg[cpa[11:5]][w] == cpa[35:12]) begin
+            cw = way_t'(w); chit = ms[cpa[11:5]][w] >= X;
         end
         cgo = store_type == MT_WB && !apic_store && !wc_valid && store_pending;
         // ASSUMPTION P8: banks are quadwords; a load in the same bank goes first
@@ -486,9 +511,9 @@ module p6_mob
         // A complete line
         fdone = 0; fi = 0;
         for (int i = 0; i < 4; i++) if (fb[i].v && (&fb[i].got)) begin fdone = 1; fi = 2'(i); end
-        fw = lru[fb[fi].pa[11:5]];
-        for (int w = 0; w < 2; w++) if (ms[fb[fi].pa[11:5]][w] == I) fw = w[0];
-        for (int w = 0; w < 2; w++) if (ms[fb[fi].pa[11:5]][w] != I && tg[fb[fi].pa[11:5]][w] == fb[fi].pa[35:12]) fw = w[0];
+        fw = victim(lru[fb[fi].pa[11:5]]);
+        for (int w = 0; w < DC_WAYS; w++) if (ms[fb[fi].pa[11:5]][w] == I) fw = way_t'(w);
+        for (int w = 0; w < DC_WAYS; w++) if (ms[fb[fi].pa[11:5]][w] != I && tg[fb[fi].pa[11:5]][w] == fb[fi].pa[35:12]) fw = way_t'(w);
         fdirty = ms[fb[fi].pa[11:5]][fw] == M;
         fgo = fdone && !(fdirty && ew) && !sn_v;
         cneed = cgo && chit && !cbank && !fgo && !sn_v;
@@ -498,7 +523,7 @@ module p6_mob
     // ------------------------------------------------------------------
     // Page walker: reads a quadword, and sets bits in an owned line. It goes
     // behind the pipelines, so that all cache writes of a clock are in order
-    logic whit, wown, wfill, wwrite, wnew; logic ww;
+    logic whit, wown, wfill, wwrite, wnew; way_t ww;
     logic [31:0] wold;
     logic senior_any;
     always_comb begin
@@ -509,8 +534,8 @@ module p6_mob
     end
     always_comb begin
         whit = 0; wown = 0; ww = 0;
-        for (int w = 0; w < 2; w++) if (ms[w_pa[11:5]][w] != I && tg[w_pa[11:5]][w] == w_pa[35:12]) begin
-            whit = 1; ww = w[0]; wown = ms[w_pa[11:5]][w] >= X;
+        for (int w = 0; w < DC_WAYS; w++) if (ms[w_pa[11:5]][w] != I && tg[w_pa[11:5]][w] == w_pa[35:12]) begin
+            whit = 1; ww = way_t'(w); wown = ms[w_pa[11:5]][w] >= X;
         end
         wfill = 0;
         for (int i = 0; i < 4; i++) if (fb[i].v && fb[i].pa[35:5] == w_pa[35:5]) wfill = 1;
@@ -531,10 +556,10 @@ module p6_mob
     end
 
     // Snoops look at the cache and at the line that waits for eviction
-    logic sw, sc;
+    way_t sw; logic sc;
     always_comb begin
         sc = 0; sw = 0;
-        for (int w = 0; w < 2; w++) if (ms[sn_pa[11:5]][w] != I && tg[sn_pa[11:5]][w] == sn_pa[35:12]) begin sc = 1; sw = w[0]; end
+        for (int w = 0; w < DC_WAYS; w++) if (ms[sn_pa[11:5]][w] != I && tg[sn_pa[11:5]][w] == sn_pa[35:12]) begin sc = 1; sw = way_t'(w); end
         sn_hit = sn_v && (sc || (ew && ewa == sn_pa));
         sn_hitm = sn_v && ((sc && ms[sn_pa[11:5]][sw] == M) || (ew && ewa == sn_pa));
         sn_d = ew && ewa == sn_pa ? ewd : da[sn_pa[11:5]][sw];
@@ -577,7 +602,7 @@ module p6_mob
                     m3v <= !clear;
                     if (!lb[m2i].part) lb[m2i].pa0 <= pa[35:5];
                 end
-                if (fromcache) lru[pa[11:5]] <= !hw;
+                if (fromcache) lru[pa[11:5]] <= touch(lru[pa[11:5]], hw);
             end
         end
         // Waiting loads wake up
@@ -637,13 +662,13 @@ module p6_mob
             ms[pa[11:5]][clean_way] <= S;
             da[pa[11:5]][clean_way] <= direct_data;
             tg[pa[11:5]][clean_way] <= pa[35:12];
-            lru[pa[11:5]] <= !clean_way;
+            lru[pa[11:5]] <= touch(lru[pa[11:5]], clean_way);
         end
         // Commit
         if (wc_push || (bypass_store && direct_ack)) cpart <= !clast;
         if (cneed) begin
             for (int b = 0; b < 32; b++) if (cm[b]) da[cpa[11:5]][cw][8*b +: 8] <= cd[8*b +: 8];
-            ms[cpa[11:5]][cw] <= M; lru[cpa[11:5]] <= !cw;
+            ms[cpa[11:5]][cw] <= M; lru[cpa[11:5]] <= touch(lru[cpa[11:5]], cw);
             cpart <= !clast;
         end
         if (wwrite) begin
@@ -664,11 +689,11 @@ module p6_mob
             if (rs_shared) fb[rs_id].shared <= 1;
         end
         if (ew && ev_ready) ew <= 0;
-        if (direct_inv) for (int w = 0; w < 2; w++)
+        if (direct_inv) for (int w = 0; w < DC_WAYS; w++)
             if (tg[direct_inv_pa[11:5]][w] == direct_inv_pa[35:12])
                 ms[direct_inv_pa[11:5]][w] <= I;
         if (!rst_n || !cache_req) scan <= 0;
-        else if (!scan[8] && !ew && !sn_v && !filling_cache && !w_v) begin
+        else if (!scan[7+WAY_BITS] && !ew && !sn_v && !filling_cache && !w_v) begin
             if (cache_wb && ms[scan_set][scan_way] == M) begin
                 ew <= 1; ewa <= {tg[scan_set][scan_way], scan_set}; ewd <= da[scan_set][scan_way];
             end
@@ -683,7 +708,7 @@ module p6_mob
             if (!fb[fi].dead) begin
                 if (fdirty) begin ew <= 1; ewa <= {tg[fb[fi].pa[11:5]][fw], fb[fi].pa[11:5]}; ewd <= da[fb[fi].pa[11:5]][fw]; end
                 tg[fb[fi].pa[11:5]][fw] <= fb[fi].pa[35:12]; da[fb[fi].pa[11:5]][fw] <= fb[fi].d;
-                ms[fb[fi].pa[11:5]][fw] <= fb[fi].shared ? S : X; lru[fb[fi].pa[11:5]] <= !fw;
+                ms[fb[fi].pa[11:5]][fw] <= fb[fi].shared ? S : X; lru[fb[fi].pa[11:5]] <= touch(lru[fb[fi].pa[11:5]], fw);
             end
         end
         // Snoops
@@ -781,7 +806,8 @@ module p6_mob
             for (int e = 0; e < LB_N; e++) lb[e].v <= 0;
             for (int e = 0; e < SB_N; e++) sb[e].v <= 0;
             for (int i = 0; i < 4; i++) fb[i].v <= 0;
-            for (int i = 0; i < 128; i++) begin ms[i][0] <= I; ms[i][1] <= I; end
+            for (int i = 0; i < 128; i++)
+                for (int w = 0; w < DC_WAYS; w++) ms[i][w] <= I;
         end
     end
 endmodule

@@ -2,7 +2,10 @@
 // 8-1. The L2 tag sweep completes before the first reset-vector fetch.
 module p6_chip
     import p6_pkg::*;
-#(parameter int L2_KB = 256, parameter int IOQ = 4) (
+#(parameter int L2_KB = DEFAULT_L2_KB, parameter int IOQ = 4) (
+`ifdef PENTIUM_II
+    output logic bus_tick, l2_tick,
+`endif
     output logic lock_req,                       // exclusive access until deasserted
     input  logic lock_grant,
     // Non-allocating memory cycle. The agent supplies the addressed bytes
@@ -130,12 +133,53 @@ module p6_chip
     logic [255:0] bwb_d, bsr_d;
     logic bsn_v, bsn_inv, bsn_ready, bsr_v, bsr_hit, bsr_hitm;
 
+`ifdef PENTIUM_II
+    // ASSUMPTION: integer sampling of 3.5:1 on core edges 0,3,7,10,...
+    logic [2:0] phase;
+    logic odd;
+    assign bus_tick = rst_n && (phase == 0 || phase == 3);
+    assign l2_tick = rst_n && !odd;
+    always_ff @(posedge clk) begin
+        phase <= !rst_n || phase == 6 ? 0 : phase + 1'b1;
+        odd <= rst_n && !odd;
+    end
+
+    // The bus queue runs on the core clock. A return on an odd edge
+    // waits one clock for L2. No second beat can arrive that soon.
+    logic held, held_shared, probe_done, report_due;
+    logic [2:0] held_id;
+    logic [1:0] held_chunk;
+    logic [63:0] held_d;
+    always_ff @(posedge clk) begin
+        held <= rst_n && brs_v && !l2_tick;
+        if (brs_v && !l2_tick)
+            {held_id, held_chunk, held_shared, held_d} <= {brs_id, brs_chunk, brs_shared, brs_d};
+        // L2 keeps hit/hitm stable until the next probe.
+        report_due <= rst_n && !bus_tick && (report_due || probe_done);
+    end
+    assign snoop_done = bus_tick && (report_due || probe_done);
+`else
+    localparam bit bus_tick = 1, l2_tick = 1;
+`endif
+
     /* verilator lint_off PINCONNECTEMPTY */
-    p6_core #(.POWER_ON(1), .L2_KB(L2_KB)) core (.*, .warm(warm && rst_n && !started), .apic_rst_n(rst_n && !active),
+    p6_core #(.POWER_ON(1), .L2_KB(L2_KB)) core (.*, .nc_grant(nc_grant && bus_tick),
+        .io_ready(io_ready && bus_tick), .warm(warm && rst_n && !started), .apic_rst_n(rst_n && !active),
         .tx_valid(local_tx), .tx_msg(local_msg), .tx_ready(tx_ready && !active),
         .rx_valid(rx_valid && !active), .rx_hit(local_hit), .rx_retry(local_retry),
         .rst_n(rst_n && ready && started), .rst_eip(bsp ? 32'hfff0 : 32'd0));
     /* verilator lint_on PINCONNECTEMPTY */
-    p6_l2 #(.SETS(L2_KB * 8)) l2 (.*);
-    p6_bus #(.IOQ(IOQ)) bus (.*);
+    p6_l2 #(.SETS(L2_KB * 8)) l2 (.*, .advance(l2_tick)
+`ifdef PENTIUM_II
+        , .brs_v(held || brs_v), .brs_id(held ? held_id : brs_id),
+        .brs_chunk(held ? held_chunk : brs_chunk), .brs_shared(held ? held_shared : brs_shared),
+        .brs_d(held ? held_d : brs_d)
+`endif
+    );
+    p6_bus #(.IOQ(IOQ)) bus (.*, .grant(bus_tick && grant), .rsp(bus_tick && rsp),
+        .data_ready(bus_tick && data_ready), .snoop(bus_tick && snoop)
+`ifdef PENTIUM_II
+        , .snoop_done(probe_done)
+`endif
+    );
 endmodule

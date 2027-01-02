@@ -2,7 +2,11 @@
 // A serializing operation samples all source registers before writeback.
 module p6_msr
     import p6_pkg::*;
-#(parameter bit POWER_ON = 0, parameter int L2_KB = 256) (
+#(parameter bit POWER_ON = 0, parameter int L2_KB = DEFAULT_L2_KB) (
+`ifdef PENTIUM_II
+    output logic [15:0] sep_cs,
+    output logic [31:0] sep_esp, sep_eip,
+`endif
     output mtrr_t mtrr,
     input  logic bus_error,
     input  logic [35:3] bus_error_pa,
@@ -85,10 +89,10 @@ module p6_msr
         case (op)
             V_CPUID: case (eax)
                 0: result = {32'h756e6547, 32'h49656e69, 32'h6c65746e, 32'd2};
-                // Family 6 model 1 stepping 7. Advertise implemented facilities.
-                1: result = {32'd0, 32'h0000f1f9 | (apic_en ? 32'h200 : 32'd0), 32'd0, 32'h617};
+                // Advertise implemented facilities.
+                1: result = {32'd0, CPU_FEATURES | (apic_en ? 32'h200 : 32'd0), 32'd0, CPU_SIGNATURE};
                 // V2 table 11-10. Keep Intel's descriptor order.
-                default: result = {32'd0, 24'h06040a, L2_KB == 512 ? 8'h43 : 8'h42,
+                default: result = {32'd0, L1_DESCRIPTORS, L2_KB == 512 ? 8'h43 : 8'h42,
                                    32'd0, 32'h03020101};
             endcase
             V_RDTSC: begin rd = tsc; gp = tsd && cpl != 0; end
@@ -99,6 +103,11 @@ module p6_msr
             V_RDMSR, V_WRMSR: begin
                 gp = cpl != 0;
                 case (ecx)
+`ifdef PENTIUM_II
+                    32'h174: rd = {48'b0, sep_cs};
+                    32'h175: rd = {32'b0, sep_esp};
+                    32'h176: rd = {32'b0, sep_eip};
+`endif
                     32'h10: rd = tsc;
                     32'h1b: begin
                         rd = {28'b0, apic_page, apic_en, 2'b0, bsp, 8'b0};
@@ -125,6 +134,19 @@ module p6_msr
         endcase
         if (op != V_CPUID) begin result[0] = rd[31:0]; result[2] = rd[63:32]; end
     end
+
+`ifdef PENTIUM_II
+    // ASSUMPTION: only the legacy selector and offset widths are stored.
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin sep_cs <= 0; sep_esp <= 0; sep_eip <= 0; end
+        else if (wr) case (ecx)
+            32'h174: sep_cs <= eax[15:0];
+            32'h175: sep_esp <= eax;
+            32'h176: sep_eip <= eax;
+            default: ;
+        endcase
+    end
+`endif
 
     // Counter zero's EN drives both counters. A nonzero CMASK counts
     // qualifying clocks instead of occurrences. Edge mode counts transitions.

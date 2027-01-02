@@ -15,7 +15,7 @@ module tb_l2;
     logic [2:0] brq_id, brs_id = 0; logic [1:0] brs_chunk = 0; logic [35:3] brq_pa; logic [63:0] brs_d = 0;
     logic [35:5] bwb_pa, bsn_pa = 0; logic [255:0] bwb_d, bsr_d;
     logic wb_idle = 1, cache_done, l2_flush = 0, cache_wb = 0;
-    p6_l2 #(.SETS(SETS)) dut (.*);
+    p6_l2 #(.SETS(SETS)) dut (.advance(1'b1), .*);
 
     localparam int LINES = 40;
     typedef logic [30:0] la_t;

@@ -2,6 +2,7 @@
 module tb_core
     import p6_pkg::*;
 #(parameter bit BP = 1, parameter int DECODERS = 3, parameter bit INORDER = 0, parameter int MSHR = 4, parameter bit FORWARD = 1, parameter bit L2 = 1, parameter bit BUS = 0, parameter int IOQ = 4) (
+    output logic dual_mmx,
     output logic lock_req,                       // exclusive access until deasserted
     input  logic lock_grant,
     // Non-allocating memory cycle. The agent supplies the addressed bytes
@@ -125,7 +126,7 @@ module tb_core
         logic [35:5] bwb_pa, bsn_pa;
         logic [255:0] bwb_d, bsr_d;
         logic bsn_v, bsn_inv, bsn_ready, bsr_v, bsr_hit, bsr_hitm;
-        p6_l2 u_l2 (.clk, .rst_n, .ready(l2_ready),
+        p6_l2 #(.SETS(p6_pkg::DEFAULT_L2_KB * 8)) u_l2 (.advance(1'b1), .clk, .rst_n, .ready(l2_ready),
             .rq_v(c_rq_v), .rq_id(c_rq_id), .rq_pa(c_rq_pa), .rq_own(c_rq_own), .rq_ready(c_rq_ready),
             .rs_v(c_rs_v), .rs_id(c_rs_id), .rs_chunk(c_rs_chunk), .rs_d(c_rs_d), .rs_shared(c_rs_shared),
             .ev_v(c_ev_v), .ev_pa(c_ev_pa), .ev_d(c_ev_d), .ev_ready(c_ev_ready),
@@ -232,4 +233,10 @@ module tb_core
         t_fw[i] = dut.rt_u[i].fw; t_f[i] = dut.u_ooo.u_rob.rob[dut.rt_tag[i]].f; t_d[i] = dut.u_ooo.u_rob.rob[dut.rt_tag[i]].d[31:0];
         t_eip[i] = dut.rt_u[i].eip;
     end
+`ifdef PENTIUM_II
+    assign dual_mmx = dut.iss[0].v && dut.iss[0].u.op == X_MMX &&
+                      dut.iss[1].v && dut.iss[1].u.op == X_MMX;
+`else
+    assign dual_mmx = 0;
+`endif
 endmodule

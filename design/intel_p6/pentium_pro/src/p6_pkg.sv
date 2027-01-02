@@ -1,6 +1,19 @@
 // Shared types of the Pentium Pro core: micro-op format, register numbers
 // and the result buses. The encoding is this design's own (ASSUMPTION P6).
 package p6_pkg;
+    // Intel 243337-011 SL264 and AP-485 table 9. Keep reset, CPUID and
+    // the actual arrays on the same family-member selection.
+`ifdef PENTIUM_II
+    localparam logic [31:0] CPU_SIGNATURE = 32'h633;
+    localparam int IC_SETS = 128, DC_WAYS = 4, DEFAULT_L2_KB = 512;
+    localparam logic [23:0] L1_DESCRIPTORS = 24'h0c0408;
+    localparam logic [31:0] CPU_FEATURES = 32'h0080f9f9; // MMX and SEP
+`else
+    localparam logic [31:0] CPU_SIGNATURE = 32'h617;
+    localparam int IC_SETS = 64, DC_WAYS = 2, DEFAULT_L2_KB = 256;
+    localparam logic [23:0] L1_DESCRIPTORS = 24'h06040a;
+    localparam logic [31:0] CPU_FEATURES = 32'h0000f1f9;
+`endif
     // Return stack as a branch leaves it: position and top entry. A wrong path can
     // overwrite the entry, so both are put back after a misprediction
     typedef struct packed {
@@ -67,6 +80,9 @@ package p6_pkg;
         FX_COMI = 21, FX_UCOMI = 22,             // compare into EFLAGS
         FX_XAM = 23,
         FX_CMOV = 24, FX_JOIN = 25, FX_HIGH = 26, FX_BLD = 27, FX_BST = 28; // port 0 only: select, 80 bits from two loads, bits 79-64
+`ifdef PENTIUM_II
+    localparam logic [6:0] X_MMX = 7'd47;
+`endif
     localparam logic [6:0] X_FP = 7'd96;
 
     typedef struct packed {
@@ -189,6 +205,9 @@ package p6_pkg;
     localparam logic [9:0] V_INVD = 10'h1ca, V_WBINVD = 10'h1cb;
     localparam logic [9:0] V_INTO = 10'h1cc, V_BOUND = 10'h1cd;
     localparam logic [9:0] V_FROM_DR = 10'h1d0, V_TO_DR = 10'h1d8;
+`ifdef PENTIUM_II
+    localparam logic [9:0] V_MMX = 10'h1ce, V_SEP = 10'h1cf;
+`endif
     localparam logic [9:0] V_MATH = 10'h1e0;    // D9 E0..FF plus low five bits
     // With the operation 0 and a field: more of them
     localparam logic [2:0] SX_POPF = 1, SX_FSTSW = 2, SX_FLDCW = 3, SX_FNINIT = 4, SX_FNCLEX = 5, SX_FSTSWM = 6, SX_CLTS = 7;

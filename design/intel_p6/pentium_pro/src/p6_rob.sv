@@ -295,7 +295,7 @@ module p6_rob
         if (clear) begin cnt <= 0; bnd <= 1; end
         if (!rst_n) begin head <= 0; cnt <= 0; bnd <= 1; af <= 0; rrf <= '0;
             if (warm) rrf[23:16] <= rrf[23:16]; // INIT retains the eight x87 registers
-            if (POWER_ON) rrf[2][31:0] <= 32'h617;  // same signature as CPUID.1
+            if (POWER_ON) rrf[2][31:0] <= CPU_SIGNATURE;  // same signature as CPUID.1
         end
     end
 `ifdef FORMAL_SEQ
