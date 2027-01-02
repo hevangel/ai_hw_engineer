@@ -5,6 +5,7 @@
 # `rm-*`: test_real.py, the microcode in real mode; `bus-rm-*`: the same with the bus.
 # `prot-*`: test_prot.py, protected mode, tasks, V86 mode and fast system calls; `bus-prot-*`: the same with the bus.
 # `ev-I/N`: test_events.py, each Nth rule: interrupts, debugging, SMM, CPUID, MSRs, machine check, LOCK; `bus-ev-*`: the same with the bus.
+# `fpu-*`: test_fpu.py, the floating-point unit against the x87 of this computer; COUNT times 100 instructions each.
 # `bus-*`: test_l1.py again, with the bus unit and a model of the system at its pins (bus.h), one simulator for both programs.
 # SEED and COUNT (random programs) may be set. PART: only these parts.
 set -eu
@@ -28,24 +29,25 @@ REAL="rm-rules rm-speed rm-mixed rm-vector rm-strings rm-faults rm-ports rm-step
 BUS_REAL="bus-rm-rules bus-rm-mixed bus-rm-vector bus-rm-strings bus-rm-faults bus-rm-ports bus-rm-steps"
 EVENTS="ev-0/8 ev-1/8 ev-2/8 ev-3/8 ev-4/8 ev-5/8 ev-6/8 ev-7/8"
 BUS_EVENTS="bus-ev-0/8 bus-ev-1/8 bus-ev-2/8 bus-ev-3/8 bus-ev-4/8 bus-ev-5/8 bus-ev-6/8 bus-ev-7/8"
+FPU="fpu-latency fpu-random-0 fpu-random-1 fpu-random-2 fpu-random-3"
 PROT="prot-cases prot-calls prot-segments prot-switch prot-levels prot-tasks"
 BUS_PROT="bus-prot-cases bus-prot-calls bus-prot-switch bus-prot-levels bus-prot-tasks bus-small-prot-cases bus-small-prot-calls bus-small-prot-switch"
-PART=${PART:-$CORE $DECODE $TYPES $L1 small l1-tables l1-real $REAL $BUS $BUS_REAL $PROT $BUS_PROT $EVENTS $BUS_EVENTS}
+PART=${PART:-$CORE $DECODE $TYPES $L1 small l1-tables l1-real $REAL $BUS $BUS_REAL $PROT $BUS_PROT $EVENTS $BUS_EVENTS $FPU}
 list=
 for p in $PART; do
     bench=decode
     case " $CORE " in *" $p "*) bench=core ;; esac
     case " $L1 " in *" $p "*) bench=l1 ;; esac
     case " $TYPES " in *" $p "*) bench=types ;; esac
-    case $p in l1-*|rm-*|prot-*|ev-*) bench=l1 ;; small) bench=l1-small ;; bus-small*) bench=bus-small ;; bus-*) bench=bus ;; esac
+    case $p in l1-*|rm-*|prot-*|ev-*) bench=l1 ;; small) bench=l1-small ;; bus-small*) bench=bus-small ;; bus-*) bench=bus ;; fpu-*) bench=x87 ;; esac
     p=${p#bus-}; [ "$p" = small ] || p=${p#small-}
     test=${bench%-small}
     [ $test != bus ] || test=l1
-    case $p in rm-*) test=real p=${p#rm-} ;; prot-*) test=prot p=${p#prot-} ;; ev-*) test=events p=${p#ev-} ;; esac
+    case $p in rm-*) test=real p=${p#rm-} ;; prot-*) test=prot p=${p#prot-} ;; ev-*) test=events p=${p#ev-} ;; fpu-*) test=fpu p=${p#fpu-} ;; esac
     list="$list$bench $test ${p#l1-}
 "
 done
-for bench in decode core types l1 l1-small bus bus-small; do case "
+for bench in x87 decode core types l1 l1-small bus bus-small; do case "
 $list" in *"
 $bench "*) build $bench ;; esac; done
 export PYTHON SEED=${SEED:-1} COUNT=${COUNT:-2000}

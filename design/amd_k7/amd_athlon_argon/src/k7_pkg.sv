@@ -655,7 +655,7 @@ package k7_pkg;
     endfunction
 
     // Clocks; 0: the unit tells when it is done
-    function automatic logic [2:0] flat(logic [7:0] fop, logic pop);
+    function automatic logic [2:0] fclocks(logic [7:0] fop, logic pop);
         return fop inside {F_DIV, F_SQRT, F_PREM, F_PREM1} ? 3'd0 :
                fop inside {F_ADD, F_SUB, F_MUL, F_ILD, F_IST, F_CONST, [F_LD80:F_SCALE], F_STCW, F_STSW, F_NORM, F_FIX} || (fop == F_ST && pop) ? 3'd4 : 3'd2;
     endfunction

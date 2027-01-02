@@ -6,6 +6,9 @@ module k7_fsched
     import k7_pkg::*;
 (
     input  logic            clk, rst_n,
+`ifdef FORMAL
+    input  preg_t           f_any,              // free: a register
+`endif
     input  kill_t           kill,
     input  logic [1:0]      busy,               // lines on the way to here
     output logic            room,               // for one more behind them
@@ -100,7 +103,7 @@ module k7_fsched
         for (int p = 0; p < 3; p++) begin
             done = p == 1 && take;
             for (int i = 0; i < N; i++) for (int k = 0; k < 3; k++) if (!done) begin
-                l = flat(q[i][k].o.fop, q[i][k].o.pop);
+                l = fclocks(q[i][k].o.fop, q[i][k].o.pop);
                 if (p == 2 && q[i][k].o.v && q[i][k].nw && !killed(q[i][k].o.tag, kill) && !w[2][4].v) begin
                     done = 1'b1;
                     pick[2] = '{v: 1'b1, own: 1'b1, now: 1'b0, port_: 1'b0, o: q[i][k].o};
@@ -150,4 +153,63 @@ module k7_fsched
             q <= '0; count <= '0; w <= '0; ready <= '1; div_out <= 1'b0;
         end
     end
+
+`ifdef FORMAL
+    // All places of the queue, any register. What is assumed is the contract of ICU and renaming
+    logic past;
+    initial past = 1'b0;
+    always_ff @(posedge clk) past <= 1'b1;
+    always_comb assume (rst_n == past);
+    preg_t f_r;
+    logic  f_done, f_now;                       // the value of f_r exists; or comes now
+    assign f_now = f_done || woken(f_r, 1'b0);
+    always_ff @(posedge clk) begin
+        f_done <= f_now;
+        if (in_v) for (int k = 0; k < 3; k++) if (in[k].v && in[k].dv && in[k].d == f_r) f_done <= 1'b0;
+        if (!rst_n) begin f_done <= 1'b1; f_r <= f_any; end
+    end
+    always_comb begin
+        if (past) assume (f_r < 7'(FREGS));
+        if (in_v) assume (count - 4'(gap) < 4'(N));         // `room` and `busy`
+        for (int k = 0; k < 3; k++) if (in_v) begin
+            assume (in[k].tag.place == 2'(k) && in[k].tag.line == in[0].tag.line && in[k].d < 7'(FREGS));
+            for (int j = 0; j < k; j++) assume (in[k].d != in[j].d);
+            // A place of the ICU is used again only after its MacroOp; its register after all that read it
+            for (int i = 0; i < N; i++) for (int j = 0; j < 3; j++) begin
+                if (q[i][j].o.v) assume (q[i][j].o.tag != in[k].tag);
+                if (q[i][j].o.v && in[k].dv && in[k].d == f_r) assume (!(q[i][j].o.av && q[i][j].o.a.p == f_r) && !(q[i][j].o.bv && q[i][j].o.b.p == f_r));
+            end
+            if (in[k].v && in[k].dv && in[k].d == f_r) for (int j = 0; j <= k; j++) assume (!(in[j].av && in[j].a.p == f_r) && !(in[j].bv && in[j].b.p == f_r));
+        end
+    end
+    always_comb if (past) begin
+        assert (count <= 4'(N));
+        assert (!ready[f_r] || f_done);
+        for (int p = 0; p < 3; p++) assert (!w[p][4].v);
+        for (int n = 0; n < 3 * N; n++) begin
+            ent_t x;
+            x = q[n / 3][n % 3];
+            if (4'(n / 3) >= count) assert (!x.o.v);
+            for (int m = 0; m < n; m++) if (x.o.v && q[m / 3][m % 3].o.v) assert (x.o.tag != q[m / 3][m % 3].o.tag);
+            if (x.o.v && x.ar && x.o.av && !x.o.a.ind && x.o.a.p == f_r) assert (f_done);
+            if (x.o.v && x.br && x.o.bv && !x.o.b.ind && x.o.b.p == f_r) assert (f_done);
+            // Picked one clock ago and not called back: it does not go again
+            for (int p = 0; p < 3; p++) if (x.o.v && x.out && pick[p].v && pick[p].o.tag == x.o.tag) assert (pick[p].own && back[x.on]);
+        end
+        for (int p = 0; p < 3; p++) if (pick[p].v) begin
+            // Operands exist, or come in this clock
+            if (pick[p].o.av && !pick[p].own && !pick[p].o.a.ind && pick[p].o.a.p == f_r) assert (f_now);
+            if (pick[p].o.bv && !pick[p].own && !pick[p].o.b.ind && pick[p].o.b.p == f_r) assert (f_now);
+            assert (!killed(pick[p].o.tag, kill));
+            for (int j = 0; j < p; j++) if (pick[j].v) assert (pick[j].o.tag != pick[p].o.tag);
+        end
+        // The place that a result will use is free
+        for (int p = 0; p < 3; p++) for (int l = 2; l <= 4; l += 2)
+            if (pick[p].v && !pick[p].own && fclocks(pick[p].o.fop, pick[p].o.pop) == 3'(l)) assert (!w[p][l].v && !(p == 1 && take));
+    end
+    (* keep *) logic cov;                       // three at once, from three lines, one called back before
+    logic f_back;
+    always_ff @(posedge clk) f_back <= rst_n && (f_back || (back[1] && w[1][1].new_));
+    assign cov = past && f_back && pick[0].v && pick[1].v && pick[2].v && pick[0].o.tag.line != pick[1].o.tag.line && pick[1].o.tag.line != pick[2].o.tag.line && pick[0].o.tag.line != pick[2].o.tag.line;
+`endif
 endmodule

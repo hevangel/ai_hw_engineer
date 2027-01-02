@@ -39,6 +39,8 @@ module tb_x87
     output logic [15:0]      cw, sw,
     output logic [7:0]       emp,
     output logic [7:0][79:0] r,                 // R0 to R7
+    output logic             full,              // no place in the scheduler
+    output logic             clash,             // two results for one bus
     output logic             rough, late        // a register has bits that the 80-bit format has not; the unit still works on the last result
 );
     mop_t [2:0]  dec, mop;
@@ -111,6 +113,9 @@ module tb_x87
     assign {sd_v, sd_tag, sd} = {lsf.v, lsf.tag, lsf.data};
     assign late = u_fpu.late;
     assign emp  = u_fpu.top.emp;
+    assign full  = u_fpu.u_sched.count == 4'd12;
+    assign clash = 2'(u_fpu.add4.v) + 2'(u_fpu.add2.v) + 2'(u_fpu.move[0].v) > 2'd1 || 2'(u_fpu.mul.v) + 2'(u_fpu.rem.v) + 2'(u_fpu.move[1].v) > 2'd1 ||
+                   2'(u_fpu.st4.v) + 2'(u_fpu.st2.v) + 2'(u_fpu.move[2].v) > 2'd1;
     for (genvar k = 0; k < 3; k++) assign {done_v[k], done_tag[k]} = {done[k].v, done[k].tag};
     always_comb begin
         rough = 1'b0;

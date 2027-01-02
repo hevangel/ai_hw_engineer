@@ -6,6 +6,10 @@ module k7_fstat
     import k7_pkg::*;
 (
     input  logic               clk, rst_n,
+`ifdef FORMAL
+    input  preg_t              f_any,           // free: a register; registers of the stack and a new top, whatever the operation is
+    input  fstep_t [2:0]       f_step,
+`endif
     // What a line that enters will do
     input  logic               note_v,
     input  logic [4:0]         note_line,
@@ -51,7 +55,11 @@ module k7_fstat
             fname_t x, y;
             o = ops[ret_line][k];
             s = st[ret_line][k];
+`ifdef FORMAL
+            t = f_step[k];
+`else
             t = fstep(o, top_n);
+`endif
             x = map_n[t.a];
             y = map_n[t.b];
             if (ret[k] && o.v) begin
@@ -102,4 +110,43 @@ module k7_fstat
             for (int l = 0; l < LINES; l++) for (int k = 0; k < 3; k++) own[l][k] <= 7'(3 * l + k);
         end
     end
+
+`ifdef FORMAL
+    // No register has two owners and none is lost: of the 3 * LINES places and the 16 registers of the map, one names it
+    logic past;
+    initial past = 1'b0;
+    always_ff @(posedge clk) past <= 1'b1;
+    always_comb assume (rst_n == past);
+    preg_t      f_r;
+    logic [4:0] f_at, f_go;                     // who owns it: a place, or 3 * LINES and more: the map
+    function automatic logic [4:0] f_swap(logic [4:0] at, x, y);
+        return at == x ? y : at == y ? x : at;
+    endfunction
+    always_comb begin
+        f_go = f_at;
+        for (int k = 0; k < 3; k++) if (ret[k] && ops[ret_line][k].v && !st[ret_line][k].drop) begin
+            if (ops[ret_line][k].fop == F_XCH) f_go = f_swap(f_go, 5'(3 * LINES) + 5'(f_step[k].a), 5'(3 * LINES) + 5'(f_step[k].b));
+            else if (ops[ret_line][k].dv) f_go = f_swap(f_go, 5'(3 * ret_line) + 5'(k), 5'(3 * LINES) + 5'(f_step[k].d));
+        end
+        assume (ret_line < 5'(LINES));
+        if (past) assume (f_r < 7'(FREGS));
+    end
+    always_ff @(posedge clk) begin
+        f_at <= f_go;
+        if (!rst_n) begin
+            f_r <= f_any;
+            // As after reset: register n belongs to place n
+            f_at <= 5'(f_any);
+        end
+    end
+    always_comb if (past) begin
+        assert (f_at < 5'(FREGS));
+        for (int l = 0; l < LINES; l++) for (int k = 0; k < 3; k++) assert ((own[l][k] == f_r) == (f_at == 5'(3 * l + k)));
+        for (int i = 0; i < 16; i++) assert ((map[i].p == f_r) == (f_at == 5'(3 * LINES + i)));
+        // Nothing changes without a retirement; an operation that is dropped changes no register of the stack
+        if (ret == '0) assert (map_n == map && top_n == top && own_n == own[ret_line]);
+    end
+    (* keep *) logic cov;                       // three results for the same register in one clock
+    assign cov = past && ret == '1 && ops[ret_line][0].dv && ops[ret_line][1].dv && ops[ret_line][2].dv && own_n[1] == own[ret_line][0] && own_n[2] == own[ret_line][1];
+`endif
 endmodule

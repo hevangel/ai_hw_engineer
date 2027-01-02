@@ -72,7 +72,7 @@ module k7_fstore
         a1 = '0;
         a1.v = v && !killed(x.tag, kill);
         a1.tag = x.tag; a1.own = x.own; a1.dv = x.dv; a1.d = x.d; a1.st = x.st; a1.msz = x.msz;
-        a1.late = flat(x.fop, x.pop) == 3'd4;
+        a1.late = fclocks(x.fop, x.pop) == 3'd4;
         a1.p  = 2'd2;
         a1.sg = b.s; a1.e = b.e; a1.m = b.m;
         n    = '0;

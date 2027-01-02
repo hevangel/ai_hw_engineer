@@ -232,7 +232,7 @@ static void edge(std::deque<Ins> &plan) {
 
 static std::unique_ptr<Vtb_x87> d;
 static uint64_t now_ = 0;
-static long bad = 0, done_n = 0, undone = 0, stops = 0, finished = 0, hard_n = 0;
+static long bad = 0, done_n = 0, undone = 0, stops = 0, finished = 0, hard_n = 0, full = 0;
 static std::map<std::string, long> kinds;
 static std::deque<std::string> trail;
 static std::map<int, uint64_t> when;                    // latency: clock in which a MacroOp of this tag was complete
@@ -446,6 +446,8 @@ struct Bench {
         }
         d->eval();
         // ---- What happens in this clock ----
+        full += d->full;
+        if (d->clash) fail("two results", last, done);
         for (int k = 0; k < 3; k++) if (d->done_v >> k & 1) {
             int tag = d->done_tag >> 7 * k & 0x7f;
             when[tag] = now_;
@@ -567,8 +569,8 @@ int main(int argc, char **argv) {
         long end = std::min(count, done_n + 50000);
         while (done_n < end && bad < 20 && !b.dead) b.clock();
     }
-    printf("seed %lu: %ld x87 instructions in %lu clocks, %zu forms, %ld undone, %ld stops, %ld of them for a small result, %ld hard cases, %ld wrong\n",
-           (unsigned long)seed, done_n, (unsigned long)now_, kinds.size(), undone, stops, finished, hard_n, bad);
+    printf("seed %lu: %ld x87 instructions in %lu clocks, %zu forms, %ld undone, %ld stops, %ld of them for a small result, %ld hard cases, %ld clocks with a full scheduler, %ld wrong\n",
+           (unsigned long)seed, done_n, (unsigned long)now_, kinds.size(), undone, stops, finished, hard_n, full, bad);
     fflush(stdout);
     _exit(bad != 0);                                    // the model outlives its context otherwise
 }
