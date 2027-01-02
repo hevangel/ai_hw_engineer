@@ -1837,6 +1837,7 @@ Family issues own the corresponding root folder; physical chips use member sub-i
 - [intel_i486](intel_i486/README.md)
 - [intel_mcs4](intel_mcs4/README.md)
 - [intel_mcs8](intel_mcs8/README.md)
+- [intel_p6](intel_p6/README.md)
 - [intel_pentium](intel_pentium/README.md)
 - [mos_6502_family](mos_6502_family/README.md)
 - [dec_cvax](dec_cvax/README.md)
@@ -2133,6 +2134,7 @@ first-shipment month is asserted.
 | 1993 (Intel 243326-001 p. 4, note 4) | Intel Pentium P5 | Original 60/66 MHz part: dual-issue pipelines, split 8 KiB caches, branch prediction, x87, 64-bit bus; optional local APIC of later parts | [intel_pentium](intel_pentium/p5/) |
 | 1993 (AMD annual filing) | AMD Am486DX | Original single-clock 486 with an 8 KiB write-through cache and integrated x87 | [amd_am486dx](amd_am486/amd_am486dx/) |
 | 1995 (*Microprocessor Report*, Nov 13, 1995) | AMD Am5x86 | Clock-quadrupled 486-class processor with a 16 KB MESI write-back cache, System Management Mode, Stop Grant and CPUID; boots Linux 1.2.13 and runs Doom and Quake | [amd_am5x86](amd_am5x86/amd_am5x86/) |
+| 1995 (*Microprocessor Report*, Nov 13, 1995) | Intel Pentium Pro | Twelve-stage out-of-order x86 CPU with integer and x87 execution, paging, task switching, APIC, 256 or 512 KiB L2 and a transaction-level bus | [Pentium Pro](intel_p6/pentium_pro/) |
 | 1996 | 3dfx Voodoo Graphics (SST-1) card | PCI target, posted writes, dual 64-bit EDO interfaces, gamma correction and digital scanout | [3dfx_voodoo_graphics](3dfx_voodoo_graphics/) |
 | 1996 | 3dfx Voodoo Graphics (SST-1) FBI | Frame Buffer Interface for the PCI 3D accelerator. Interpolated triangles, depth, fog, alpha blending and RGB565 dithering | [3dfx_voodoo_graphics/fbi](3dfx_voodoo_graphics/fbi/) |
 | 1996 | 3dfx Voodoo Graphics (SST-1) TMU | Perspective texture mapping, mip addressing, format conversion and filtering | [3dfx_voodoo_graphics/tmu](3dfx_voodoo_graphics/tmu/) |
@@ -3716,6 +3718,7 @@ Family issues own the corresponding root folder; physical chips use member sub-i
 - [intel_i486](intel_i486/README.md)
 - [intel_mcs4](intel_mcs4/README.md)
 - [intel_mcs8](intel_mcs8/README.md)
+- [intel_p6](intel_p6/README.md)
 - [intel_pentium](intel_pentium/README.md)
 - [mos_6502_family](mos_6502_family/README.md)
 - [sun_sparc](sun_sparc/README.md)

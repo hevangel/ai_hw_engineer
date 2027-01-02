@@ -26,6 +26,9 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-31 - Pentium Pro cache and TLB descriptors](2026-12-31-pentium-pro-cache-descriptors.md)
+  The test repeated the RTL constant. Intel's CPUID example exposed a missing TLB descriptor and the wrong L2 size.
+
 - [2026-12-28 - AMD K6: FSETPM raised exception 6, so Doom looped for ever](2026-12-28-amd-k6-fsetpm.md)
   Doom's start-up code runs FSETPM. A rule asked for exception 6 because the data sheet does not list it.
 - [2026-12-27 - saturn_486 firmware flushed an uninitialised L2 in write-back mode](2026-12-27-saturn486-l2-flush-writeback.md)

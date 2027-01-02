@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Builds the lockstep bench: build_core.sh DIRECTORY [Verilator options, for example -GBP=0]
+set -euo pipefail
+cd "$(dirname "$0")/.."
+dir=$1; shift
+u=$(python -c "import os, unicorn; print(os.path.dirname(unicorn.__file__))")
+. scripts/core_sources.sh
+verilator --cc --exe --build -j "${JOBS:-4}" -O3 --x-assign fast --output-split 8000 -Wno-fatal -Wno-lint -Wno-style --top-module tb_core --Mdir "work/$dir" -o lockstep \
+    -CFLAGS "-std=c++20 -O2 -I$u/include" -LDFLAGS "-L$u/lib -l:libunicorn.a -lpthread -lm" -MAKEFLAGS "OPT_FAST=-O1" "$@" \
+    $src tb/tb_core.sv tb/lockstep.cpp > "work/build_$dir.log" 2>&1 || { grep -A5 "%Error\|error:\|undefined" "work/build_$dir.log" | head -40; exit 1; }
