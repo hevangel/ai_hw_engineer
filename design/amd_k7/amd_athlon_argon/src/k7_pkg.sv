@@ -69,7 +69,12 @@ package k7_pkg;
     localparam logic [7:0] F_ADD = 8'd0, F_MUL = 8'd1, F_SUB = 8'd2, F_DIV = 8'd3, F_COM = 8'd4, F_UCOM = 8'd5,
         F_TST = 8'd6, F_ABS = 8'd7, F_CHS = 8'd8, F_LD = 8'd9, F_ILD = 8'd10, F_IST = 8'd11, F_MOV = 8'd12,
         F_XCH = 8'd13, F_FREE = 8'd14, F_INC = 8'd15, F_DEC = 8'd16, F_NOP = 8'd17, F_CONST = 8'd18,
-        F_PREM = 8'd19, F_PREM1 = 8'd20, F_SQRT = 8'd21;
+        F_PREM = 8'd19, F_PREM1 = 8'd20, F_SQRT = 8'd21,
+        F_ST = 8'd22,                           // single and double numbers to memory
+        // Only from microcode. TMP: loaded bits as they are; LD80: significand A, sign and exponent B; ST80L, ST80H: the same parts to memory
+        F_LD80 = 8'd23, F_ST80L = 8'd24, F_ST80H = 8'd25, F_RND = 8'd26, F_SCALE = 8'd27, F_STCW = 8'd28, F_STSW = 8'd29,
+        F_TMP = 8'd30, F_XAM = 8'd31, F_LDCW = 8'd32, F_CLEX = 8'd33, F_INIT = 8'd34,
+        F_NORM = 8'd35, F_FIX = 8'd36;          // of the unit itself: a loaded denormal number; a result below the range
     // Pipes that may take the operation
     localparam logic [2:0] P_ADD = 3'b001, P_MUL = 3'b010, P_ALU = 3'b011, P_ST = 3'b100, P_ANY = 3'b111;
 
@@ -104,7 +109,7 @@ package k7_pkg;
         logic [7:0]  fop;
         logic [2:0]  pipe;
         logic        fdv, fav, fbv;
-        logic [2:0]  fd, fa, fb;
+        logic [3:0]  fd, fa, fb;                // 8 to 15: registers of microcode
         logic        fpush;
         logic [1:0]  fpop;
         logic        fsw;                       // writes C3 to C0
@@ -478,6 +483,237 @@ package k7_pkg;
     } resp_t;
 
     typedef struct packed {logic v; tag_t tag; logic [63:0] data;} lsf_t;   // the same from the floating-point unit
+
+    // ---- Floating-point unit (specification 13) ----
+
+    // Kinds of numbers. DEN: normalized, but a denormal operand. BAD: unsupported. RAW: 64 bits at the top of `m`
+    typedef enum logic [2:0] {K_ZERO, K_NUM, K_DEN, K_INF, K_NAN, K_BAD, K_RAW} fkind_t;
+    typedef struct packed {fkind_t k; logic s; logic [17:0] e; logic [67:0] m;} freg_t;
+    localparam logic [17:0] FBIAS = 18'd131071, FEMIN = 18'd114689, FEMAX = 18'd147454, FWRAP = 18'd24576;    // range of 80 bits; 3 * 2^13
+    localparam freg_t FINDEF = '{k: K_NAN, s: 1'b1, e: '1, m: {2'b11, 66'd0}};
+    localparam int FREGS = 3 * LINES + 16;      // 88
+    typedef logic [6:0] preg_t;
+    typedef struct packed {logic ind; preg_t p;} fname_t;       // a register, or the indefinite NaN in place of an empty one
+
+    typedef struct packed {logic zero, den, inf, nan, snan, bad, s; logic [17:0] e; logic [67:0] m;} fnum_t;
+    function automatic fnum_t fnum(freg_t r);
+        fnum_t n;
+        n = '{zero: r.k == K_ZERO, den: r.k == K_DEN || (r.k == K_NUM && r.e < FEMIN), inf: r.k == K_INF, nan: r.k == K_NAN, snan: 1'b0,
+              bad: r.k == K_BAD, s: r.s, e: r.e, m: r.m};
+        if (r.k == K_RAW) begin
+            n.s = 1'b1; n.bad = !r.m[67]; n.inf = r.m[67] && r.m[66:4] == '0; n.nan = r.m[67] && !n.inf;
+        end
+        n.snan = n.nan && !r.m[66];
+        return n;
+    endfunction
+    function automatic freg_t fquiet(fnum_t n);
+        return '{k: K_NAN, s: n.s, e: '1, m: {n.m[67], 1'b1, n.m[65:0]}};
+    endfunction
+    function automatic freg_t finf(logic s);
+        return '{k: K_INF, s: s, e: '1, m: {1'b1, 67'd0}};
+    endfunction
+    function automatic freg_t fzero(logic s);
+        return '{k: K_ZERO, s: s, e: '0, m: '0};
+    endfunction
+    // The NaN with the greater fraction. A signaling one gives way to a quiet one
+    function automatic freg_t nan_of(fnum_t a, fnum_t b, logic au, logic bu);
+        logic pick;
+        pick = !(au && a.nan) || (bu && b.nan && (a.snan != b.snan ? a.snan : a.m[65:4] != b.m[65:4] ? b.m[65:4] > a.m[65:4] : a.s));
+        return fquiet(pick ? b : a);
+    endfunction
+
+    // Control word: bit 12, which does nothing; rounding (near, down, up, zero), precision, masks P U O Z D I
+    typedef struct packed {logic x; logic [1:0] rc, pc; logic [5:0] m;} fcw_t;
+    // What an operation does to the status word when it retires. f: SF P U O Z D I; cc: C3, C2, C0
+    typedef struct packed {
+        logic       drop;                       // registers and stack stay as they are
+        logic       fix, fix64;                 // the register holds an unrounded number below the range; 64 bits whatever PC says
+        logic       stop;                       // start again behind the instruction
+        logic       nost;                       // nothing is stored
+        logic [6:0] f;
+        logic       c1_we, c1;
+        logic [2:0] ccm, cc;
+    } fst_t;
+    // From renaming to the scheduler. ma, mb: the loaded operand, which is in the register `d` first
+    typedef struct packed {
+        logic       v;
+        tag_t       tag;
+        logic [7:0] fop;
+        logic [2:0] pipe;
+        logic       st, pop;
+        logic [2:0] msz, k;
+        logic       av, bv, ma, mb, su, so, dv;
+        preg_t      d;
+        fname_t     a, b;
+    } fop_t;
+    // From the scheduler to FREG. now: the loaded operand comes from this port in the next clock. own: normalize it
+    typedef struct packed {logic v, own, now, port_; fop_t o;} fpick_t;
+    // An operation in FEXE1
+    typedef struct packed {
+        tag_t       tag;
+        logic       own;                        // of the unit itself, for a register only
+        logic [7:0] fop;
+        logic       st, pop;
+        logic [2:0] msz, k;                     // k: number of the constant
+        logic       au, bu, su, so;             // operands used; stack: a register is empty; no room
+        logic       dv;
+        preg_t      d;
+        freg_t      a, b;
+    } fx_t;
+    // What leaves a pipe in the last clock
+    typedef struct packed {logic v, own, dv; tag_t tag; preg_t d; freg_t r; fst_t s;} fout_t;
+    typedef struct packed {logic v; tag_t tag; logic stop, nost;} fdone_t;              // to the ICU
+
+    // Rounding. `u` is normalized, with one more bit and whether there was something below. p: 24, 53, 64, 68 bits
+    typedef struct packed {logic s; logic [17:0] e; logic [67:0] m; logic g, t;} fraw_t;
+    typedef struct packed {logic up, pe; logic [67:0] m; logic c;} fcut_t;              // c: the sum is 2.0, `m` is 1.0
+    function automatic logic [6:0] fbits(logic [1:0] p);
+        return p == 2'd0 ? 7'd24 : p == 2'd1 ? 7'd53 : p == 2'd2 ? 7'd64 : 7'd68;
+    endfunction
+    function automatic logic [1:0] fprec(logic [1:0] pc);       // ASSUMPTION A125
+        return pc == 2'd0 ? 2'd0 : pc == 2'd2 ? 2'd1 : 2'd2;
+    endfunction
+    function automatic fcut_t fcut(logic s, logic [67:0] m, logic g, t, logic [1:0] p, rc);
+        fcut_t       r;
+        logic [68:0] keep, one, x, sum;
+        logic        half, rest, last;
+        keep = ~({69{1'b1}} >> fbits(p));
+        one  = 69'd1 << (7'd69 - fbits(p));
+        x    = {m, g};
+        half = |(x & (one >> 1));
+        rest = |(x & ~keep & ~(one >> 1)) || t;
+        last = |(x & one);
+        r.pe = half || rest;
+        unique case (rc)
+            2'd0: r.up = half && (rest || last);
+            2'd1: r.up = s && r.pe;
+            2'd2: r.up = !s && r.pe;
+            2'd3: r.up = 1'b0;
+        endcase
+        sum  = (x & keep) + (r.up ? one : 69'd0);
+        r.c  = r.up && sum == '0;
+        r.m  = r.c ? {1'b1, 67'd0} : sum[68:1];
+        return r;
+    endfunction
+    // The same, and the range of the 80-bit format. `grid`: a number below it has no bits that do not fit there
+    typedef struct packed {freg_t r; logic pe, up, oe, ue, fix;} fres_t;
+    // `c`: the rounded significand of `u`
+    function automatic fres_t frange(fraw_t u, fcut_t c, logic [1:0] p, rc, logic om, um, grid);
+        fres_t       o;
+        logic signed [18:0] e;                  // FSCALE goes far beyond the range: callers limit it
+        logic        tiny;
+        e = signed'({1'b0, u.e}) + 19'(c.c);
+        tiny = e < signed'({1'b0, FEMIN});
+        o = '{r: '{k: K_NUM, s: u.s, e: e[17:0], m: c.m}, pe: c.pe, up: c.up, oe: 1'b0, ue: 1'b0, fix: 1'b0};
+        if (e > signed'({1'b0, FEMAX})) begin
+            o.oe = 1'b1;
+            if (om) begin
+                o.pe = 1'b1;
+                o.up = rc == 2'd0 || (rc == 2'd1 && u.s) || (rc == 2'd2 && !u.s);
+                o.r  = o.up ? finf(u.s) : '{k: K_NUM, s: u.s, e: FEMAX, m: ~({68{1'b1}} >> fbits(p))};
+            end else begin
+                o.r.e = 18'(e - signed'({1'b0, FWRAP}));
+                if (e > signed'({1'b0, FEMAX}) + signed'({1'b0, FWRAP})) begin o.r = finf(u.s); o.pe = 1'b1; o.up = 1'b1; end
+            end
+        end else if (tiny && !um) begin
+            o.ue  = 1'b1;
+            o.r.e = 18'(e + signed'({1'b0, FWRAP}));
+            if (e + signed'({1'b0, FWRAP}) < signed'({1'b0, FEMIN})) begin o.r = fzero(u.s); o.pe = 1'b1; o.up = 1'b0; end
+        end else if (tiny && !(grid && !c.pe)) begin
+            // FSTORE finishes it from here: all bits, the lowest one also stands for the rest
+            o = '{r: '{k: K_NUM, s: u.s, e: u.e, m: {u.m[67:1], u.m[0] || u.g || u.t}}, pe: 1'b0, up: 1'b0, oe: 1'b0, ue: 1'b0, fix: 1'b1};
+        end
+        return o;
+    endfunction
+    function automatic fres_t fround(fraw_t u, logic [1:0] p, rc, logic om, um, grid);
+        return frange(u, fcut(u.s, u.m, u.g, u.t, p, rc), p, rc, om, um, grid);
+    endfunction
+    function automatic logic [6:0] fzeros(logic [68:0] v);      // in front of the highest one; 69 if there is none
+        logic [6:0] n;
+        n = 7'd69;
+        for (int i = 0; i < 69; i++) if (v[i]) n = 7'(68 - i);
+        return n;
+    endfunction
+    // Status of an operation that has rounded: `bar` if nothing may be stored then
+    function automatic fst_t fst_of(fres_t r, logic [5:0] m, logic de);
+        fst_t s;
+        s = '0;
+        s.f = {1'b0, r.pe, r.ue, r.oe, 1'b0, de, 1'b0};
+        s.c1_we = 1'b1; s.c1 = r.up; s.fix = r.fix;
+        s.stop = r.fix || (s.f[5:0] & ~m) != '0;
+        return s;
+    endfunction
+    // Status of an operation that ends before it computes
+    function automatic fst_t fst_pre(logic sf, c1, ze, de, ie, logic [5:0] m);
+        fst_t s;
+        s = '0;
+        s.f = {sf, 3'd0, ze, de, ie};
+        s.c1_we = 1'b1; s.c1 = c1;
+        s.stop = (s.f[5:0] & ~m) != '0;
+        s.drop = s.stop;
+        return s;
+    endfunction
+
+    // Clocks; 0: the unit tells when it is done
+    function automatic logic [2:0] flat(logic [7:0] fop, logic pop);
+        return fop inside {F_DIV, F_SQRT, F_PREM, F_PREM1} ? 3'd0 :
+               fop inside {F_ADD, F_SUB, F_MUL, F_ILD, F_IST, F_CONST, [F_LD80:F_SCALE], F_STCW, F_STSW, F_NORM, F_FIX} || (fop == F_ST && pop) ? 3'd4 : 3'd2;
+    endfunction
+    // A loaded number in the format of memory, not an integer or bits
+    function automatic logic ffloat(logic [7:0] fop);
+        return fop <= F_LD;
+    endfunction
+    // Single and double numbers become internal ones. den: this one has to be normalized first
+    typedef struct packed {logic den; freg_t r;} fconv_t;
+    function automatic fconv_t fconv(logic [63:0] d, logic dbl);
+        fconv_t c;
+        logic   top, none, s;
+        logic [51:0] f;
+        s    = dbl ? d[63] : d[31];
+        f    = dbl ? d[51:0] : {d[22:0], 29'd0};
+        top  = dbl ? &d[62:52] : &d[30:23];
+        none = dbl ? d[62:52] == '0 : d[30:23] == '0;
+        c.den = none && f != '0;
+        c.r   = '{k: K_NUM, s: s, e: dbl ? 18'(d[62:52]) + 18'd130048 : 18'(d[30:23]) + 18'd130944, m: {1'b1, f, 15'd0}};
+        if (none) c.r = fzero(s);
+        if (top)  c.r = f == '0 ? finf(s) : '{k: K_NAN, s: s, e: '1, m: {1'b1, f, 15'd0}};
+        return c;
+    endfunction
+
+    // Stack: what one MacroOp does to the top and to the empty bits. Registers 8 to 15 belong to microcode
+    typedef struct packed {
+        logic       v, dv, av, bv, push;
+        logic [1:0] pop;
+        logic [3:0] d, a, b;
+        logic [7:0] fop;
+    } fstk_t;
+    typedef struct packed {logic [2:0] top; logic [7:0] emp;} fst_top_t;
+    typedef struct packed {fst_top_t t; logic [3:0] d, a, b; logic su, so;} fstep_t;
+    function automatic logic [3:0] fphys(logic [3:0] r, logic [2:0] top);
+        return r[3] ? r : {1'b0, r[2:0] + top};
+    endfunction
+    function automatic fstep_t fstep(fstk_t m, fst_top_t t);
+        fstep_t     r;
+        logic [2:0] n;
+        r.t = t;
+        n   = t.top - 3'(m.push);
+        r.a = fphys(m.a, t.top);
+        r.b = fphys(m.b, t.top);
+        r.d = m.push && !m.d[3] ? {1'b0, n} : fphys(m.d, t.top);
+        r.su = (m.av && !r.a[3] && t.emp[r.a[2:0]]) || (m.bv && !r.b[3] && t.emp[r.b[2:0]]);
+        r.so = m.push && !t.emp[n];
+        if (m.v) begin
+            if (m.fop == F_XCH) r.t.emp[r.a[2:0]] = 1'b0;
+            if (m.fop == F_XCH) r.t.emp[r.b[2:0]] = 1'b0;
+            if (m.dv && !r.d[3]) r.t.emp[r.d[2:0]] = 1'b0;
+            if (m.fop == F_FREE) r.t.emp[r.d[2:0]] = 1'b1;
+            if (m.pop != 2'd0) r.t.emp[n] = 1'b1;
+            if (m.pop[1]) r.t.emp[n + 3'd1] = 1'b1;
+            r.t.top = n + 3'(m.pop) + 3'(m.fop == F_INC) - 3'(m.fop == F_DEC);
+            if (m.fop == F_INIT) r.t = '{top: 3'd0, emp: '1};
+        end
+        return r;
+    endfunction
 
     // ---- Load/store unit and caches (specification 9) ----
 

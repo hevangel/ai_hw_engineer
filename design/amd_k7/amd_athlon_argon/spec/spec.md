@@ -19,7 +19,7 @@ Scope: the processor chip, CPUID 61Xh, with its system bus and its port to the e
 | KOP | [Koppe and others, Reverse Engineering x86 Processor Microcode, 2017](https://arxiv.org/abs/1910.00948): K8 and K10, sections 4.1 and 4.2. The K7 is only mentioned |
 | FOG | [Agner Fog, Instruction tables](https://www.agner.org/optimize/instruction_tables.pdf), chapter "AMD K7": measured on a K7; [Microarchitecture](https://www.agner.org/optimize/microarchitecture.pdf), ch. 20: K8 with remarks on the K7 |
 | SP | [sandpile.org, AMD K7, 1999](https://datasheets.chipdb.org/AMD/Amd-NexGen/Athlon/sandpile.org/k7.htm) (secondary) |
-
+| OBE | [Oberman, Floating Point Division and Square Root Algorithms and Implementation in the AMD-K7 Microprocessor, ARITH-14, 1999](http://www.acsel-lab.com/arithmetic/arith14/papers/ARITH14_Oberman.pdf), by the designer: multiplier pipeline, programs, rounding, latencies |
 | SYS | [21086C](https://www.ardent-tool.com/CPU/docs/AMD/21086.pdf), SYSCALL and SYSRET, May 1998 |
 | PRM | Intel 243191 and 243192, Intel Architecture Software Developer's Manual, volumes 2 and 3, 1999: protection, tasks, V86 mode. The rules drawn from it are those of the [K6](../../../amd_k6/amd_k6/spec/spec.md), which names the chapters |
 | SEI | Intel's pages for [SYSENTER](https://www.felixcloutier.com/x86/sysenter) and [SYSEXIT](https://www.felixcloutier.com/x86/sysexit) (copies of the manual of 2023; only the 32-bit case is used) |
@@ -97,7 +97,7 @@ DIV gives the hardware as programs. The multiplier takes factors of M bits (76 i
 reciprocal of 16 bits from two added tables of 1024 entries, then one, two or three passes for single, double or
 extended; a last multiplication back gives the sign of the remainder, which decides the rounding. The tables are not
 printed, but lemma 4.2 bounds their error (|1 - xb| < 3·2^-16 for division), so new tables can be generated and checked
-against the same bound. This is a different method from the K6's divider and is built as described.
+against the same bound. This is a different method from the K6's divider and is built as described. OBE has the clocks and the pipeline (section 13).
 
 ## 3. Memory
 
@@ -1065,6 +1065,16 @@ Each gets an `ASSUMPTION:` comment where it is built.
 | A117 | LOCK CMPXCHG8B with an operand in two lines | The first four bytes are not locked while the line of the second comes | Ours. Operands of the other instructions may cross a line |
 | A118 | mod other than 11 in MOV with control and debug registers | Ignored: a register operand without SIB byte and displacement | The PRM of 1999 says that mod is always 11; later manuals of Intel say that it is ignored, and the reference (Unicorn) does so |
 | A119 | BSWAP with a 16-bit operand | The register's lower half gets its upper half with the bytes exchanged, as the 32-bit operation has it there | PRM: undefined |
+| A120 | Each place of the ICU owns one of the 88 registers | AMD gives no scheme. SP has the number 88, MPR says that there are enough for the results of all 72. A list of free registers would give the same timing |
+| A121 | Eight registers for microcode, which are renamed like the stack | 88 - 72 - 8 |
+| A122 | Order of the three choices in the scheduler, oldest first | OPT: out of order, one per pipe and clock |
+| A123 | A denormal single or double operand is normalized by FSTORE first, 4 clocks, and then its MacroOp starts again | Registers hold normalized numbers, as the 18-bit exponent suggests. No latency is published |
+| A124 | The handler for masked underflow is a small sequencer in the unit, not microcode | OBE names a microcode handler. Results are the same; the time is ours |
+| A125 | Precision code 01b is 64 bits | Reserved; as on the host and the K6 |
+| A126 | Infinities, NaNs, zero divisors and roots of 0 take 11 clocks | OBE gives 11 for powers of two and dividends of 0 |
+| A127 | Partial remainder: reduction by 32 + (D mod 32) places | The manuals permit 32 to 63, and software repeats until C2 is 0, so the final remainder is the same. The K6 does this, too |
+| A128 | Six read ports, two for each pipe, and five write ports of the registers | Not published. FSTORE needs the second one only for microcode |
+| A129 | RESET: control word 0040h, status word 0, all registers zero and not empty. INIT# changes nothing | As on the K6 (its data sheet, table 26); DS has no such table for the Athlon |
 
 A11 and A26 are the only ones that can change a computed result.
 
@@ -1089,3 +1099,110 @@ None of the K6's core files can therefore be used. Test programs and reference m
 3. Errata of steppings C1 and C2 (22557).
 
 Finding 21656 would settle questions 1 and assumptions A4, A6 and A7.
+
+## 13. Floating-point unit
+
+The unit takes the floating-point MacroOps of a line when the line enters the ICU, and tells the ICU when each is complete. Nothing that a
+program can see changes before the ICU retires it. Sources: OPT p. 212, 213, 222, 223 and table 22; OBE; DIV; SP. What they leave open is A120 to A129.
+
+### 13.1 Stages
+
+| Clock | Stage | Work |
+| --- | --- | --- |
+| 7 | STKREN | ST(i) becomes a register R0 to R7 of the stack; empty and full registers are found |
+| 8 | REGREN | This register becomes one of the 88 |
+| 9 | SCHEDW | The line enters the scheduler |
+| 10 | SCHED | The oldest MacroOp whose operands are ready goes to each pipe. Loaded data are in $ |
+| 11 | FREG | The registers are read, or a result or loaded data taken from their bus. Single and double numbers get the internal format |
+| 12 to 15 | FEXE1 to FEXE4 | An operation of two clocks ends with FEXE2. The result is written, and the ICU informed, at the end of the last clock |
+
+An operation that needs the result of one with a latency of L clocks starts L clocks after it.
+
+### 13.2 Numbers
+
+A register has 90 bits (SP): kind (3), sign, exponent (18, bias 131071) and significand (68, leading bit included). DIV and OBE give the widths 18 and 68.
+
+| Kind | Meaning |
+| --- | --- |
+| Zero, infinity | |
+| Number | Always normalized. Numbers below the range of the 80-bit format have a smaller exponent |
+| Denormal | The same, but the operand was denormal in its own format. In the stack: a pseudo-denormal (80-bit exponent 0 with a leading 1) |
+| NaN | |
+| Unsupported | 80-bit number without leading 1: the 15-bit exponent and the significand as they are |
+| Raw | 64 bits: loaded data, an MMX register. As an x87 number: negative, with exponent 7FFFh |
+
+Each pipe makes normal single and double numbers internal within FREG. One that is denormal stops its MacroOp; FSTORE normalizes it first, in four clocks (A123).
+
+### 13.3 Stack map and renaming
+
+- The map has the top of stack, eight empty bits, and the numbers of the 88 registers for R0 to R7 and for eight registers of microcode.
+- A MacroOp needs no search for a free register: each of the 72 places of the ICU owns one (A120). 72 and 16 are the 88. The MacroOp writes the
+  register of its place. When it retires, the register becomes the one of the stack, and the place keeps the one that it replaces.
+- A MacroOp with a memory operand gets the loaded data into the same register first.
+- FXCH exchanges two numbers in the map. It goes through a pipe as an operation that does nothing, two clocks long (OPT table 22, note 2).
+- The second copy of the map belongs to retired instructions. After a wrong branch or a trap the first one is taken from it.
+- Whether a register is empty is known at STKREN. A stack fault is therefore found there, and the pipe makes its result.
+
+### 13.4 Scheduler
+
+Twelve lines of three. A line without floating-point MacroOps takes no space. A place is free when its operation has left and was not called back.
+Each pipe takes the oldest MacroOp that may use it, is ready, and whose result meets a free clock of the result bus; FADD chooses before FMUL, and FMUL before
+FSTORE (A122). A loaded operand is expected in the clock in which the D-cache is read. If the line was missing, the MacroOp waits again.
+
+### 13.5 Pipes
+
+| Pipe | Operations and clocks (OPT table 22) |
+| --- | --- |
+| FADD | FADD, FSUB 4; FCOM, FUCOM, FTST, FXAM, FCMOV 2 |
+| FMUL | FMUL 4; FABS, FCHS 2; FDIV 16, 20, 24 by precision; FSQRT 19, 27, 35; FPREM, FPREM1 9 + e + n |
+| FSTORE | FST 2, FSTP 4, FIST and FISTP 4, FILD 4, constants 4; the conversions of microcode, 4 |
+| FADD or FMUL | FLD ST(i), FST ST(i) 2 |
+| Any | FLD single and double 2; FXCH, FNOP, FFREE, FINCSTP, FDECSTP 2 |
+
+e is the difference of the exponents of dividend and divisor, n = (s + 1)/2 for s shifts that normalize the result (OPT table 22, note 6).
+
+- **FADD** has a far path (exponents that differ by more than one, or the same signs: a shift to the right first, at most one place to the left after) and a close path
+  (the difference first, then a shift to the left).
+- **FMUL** (OBE section 3): factors of 76 bits. FEXE1 makes the threefold of one and recodes the other into 26 digits; FEXE2 adds the 26 products in a tree of 4-2
+  compressors, and a rounding constant to the sum, once for a product below two and once above; FEXE3 has three carry-propagating adders; FEXE4 selects.
+
+### 13.6 Division and square root
+
+The programs of OBE figures 1 and 2, as DIV has them. The first estimate takes three clocks (OBE 3.2.1), a multiplication four. With these two numbers each multiplication
+has a clock, and the totals are those of OPT. Clock 1 is the FEXE1 of the instruction.
+
+| | First clocks of the multiplications | Ends | Next one may start after |
+| --- | --- | --- | --- |
+| FDIV single | d0 4, n0 5, last 9, back 13 | 16 | 13 |
+| FDIV double | d0 4, n0 5, d1 8, n1 9, last 13, back 17 | 20 | 17 |
+| FDIV extended | d0 4, n0 5, d1 8, n1 9, d2 12, n2 13, last 17, back 21 | 24 | 21 |
+| FSQRT single | t0 4, d0 5, n0 8, last 12, back 16 | 19 | 16 |
+| FSQRT double | t0 4, d0 5, n0 8, t1 12, d1 13, n1 16, last 20, back 24 | 27 | 24 |
+| FSQRT extended | and t2 20, d2 21, n2 24, last 28, back 32 | 35 | 32 |
+| Divisor a power of two, dividend 0 | last 4, back 8 | 11 | 8 |
+
+OBE table 1 has the same pairs 19/16, 27/24, 35/32. In all other clocks the multiplier takes other multiplications (OBE 6.1). The state machine tells the scheduler two
+clocks ahead which clocks are taken.
+
+- Estimates: two tables each, with 1024 entries for the reciprocal and 2048 for the reciprocal root, of 16 and 7 bits, added (OBE 3.2.1). `scripts/gen_recip.py` makes
+  them, with the index bits of DIV 4.2, and proves for each of the 2^15 and 2^16 intervals that the error is below what the iterations need, 2^-14.75 and 2^-15.2
+  (OBE 4.1.2, 4.2), and below DIV lemma 4.2. They have 14.91 and 15.60 bits, the most that is possible over whole intervals. OBE measured 14.94 and 15.84 on AMD's (A10).
+- `last` rounds to one bit more than the result has; `back` gives the sign of the remainder; then the table OBE 3 decides between q - 1, q and q + 1.
+- Infinities, NaNs and errors need no quotient. They take the 11 clocks, too (A126).
+
+### 13.7 Results that do not fit
+
+- The precision of the control word applies to FADD, FSUB, FMUL, FDIV and FSQRT. The code 01b means 64 bits, as on the host (A125).
+- Tininess is found after rounding (OBE 3.1: "the computed rounded result is below the minimum extended precision normal number").
+- **Masked underflow.** OBE: the unrounded result goes to a microcode handler. Here the unit finishes it itself (A124): the MacroOp retires, everything behind it is
+  removed, FSTORE shifts and rounds the unrounded result, and the decoders start again behind the instruction.
+- **Unmasked exceptions** stop the processor behind the instruction in the same way. Invalid operation, denormal operand and division by zero leave registers and stack as
+  they were; so do overflow and underflow of a store, and nothing is stored. Overflow and underflow with a register as result give it with an exponent changed by 24576. Inexact results are written.
+- Conditions of a compare are written also if the exception is not masked; C1 is cleared. The rule for C1 is that of the K6 (every instruction but the control instructions clears or sets it).
+
+### 13.8 Status
+
+Flags, C0 to C3 and a request to stop wait for each place of the ICU until it retires. Control word, status word, tags and the top of stack change only then.
+Instructions that read or write them as a whole wait for an empty ICU, so the control word is constant for everything in flight.
+
+FPREM with a difference of the exponents of 64 and more reduces by 32 + (difference mod 32) places (A127).

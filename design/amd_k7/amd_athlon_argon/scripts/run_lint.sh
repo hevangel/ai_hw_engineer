@@ -4,7 +4,8 @@ cd "$(dirname "$0")/.."
 . scripts/common.sh
 mkdir -p work
 python3 ucode/uasm.py --check               # k7_urom.sv is what the assembler makes of k7.uc
-for top in k7_predecode k7_core k7_mem k7_biu; do
+python3 scripts/gen_recip.py --check              # and k7_fest.sv, with the proof of its error
+for top in k7_predecode k7_core k7_mem k7_biu k7_fpu; do
     verilator --lint-only -Wall -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-PINCONNECTEMPTY -y src --top-module $top \
         src/k7_pkg.sv src/$top.sv
     # The front end of the synthesis is stricter: no use in front of the declaration

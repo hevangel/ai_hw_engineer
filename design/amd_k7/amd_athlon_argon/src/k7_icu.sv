@@ -8,7 +8,7 @@ module k7_icu
     output logic [4:0]        line,             // the next one
     input  logic              disp,
     input  mop_t [2:0]        mop,
-    input  logic [2:0]        wx, wm,           // wait for a result of the pipe, for the load/store unit
+    input  logic [2:0]        wx, wm, wf,       // wait for a result of the pipe, for the load/store unit, for the floating-point unit
     input  logic [2:0]        wr,
     input  reg_t [2:0]        wd,
     input  flags_t [2:0]      fw,
@@ -22,6 +22,7 @@ module k7_icu
     input  logic [1:0]        st_sync,          // the store changes code in flight: stop behind it
     input  logic              re_v,             // this load is to be done again (specification 9.10)
     input  tag_t              re_tag,
+    input  fdone_t [2:0]      fdone,            // from the floating-point unit: complete; stop behind it; it stores nothing
     input  flt_t [5:0]        flt,              // MacroOps that cannot complete: divider and IEUs, AGUs
     // Predictions for the branches that the queues pick
     input  tag_t [2:0]        br_tag,
@@ -66,7 +67,7 @@ module k7_icu
     output logic [2:0]        ret_br, ret_wrong, ret_taken    // for the counters: branches; they were predicted wrongly; taken
 );
     typedef struct packed {
-        logic        v, wx, wm, sync, sr, br, wrong;
+        logic        v, wx, wm, wf, sync, nost, sr, br, wrong;
         exc_t        exc;
         logic        dv;
         reg_t        d;
@@ -121,7 +122,7 @@ module k7_icu
         for (int k = 0; k < 3; k++) if (h[k].v && go) begin
             if (h[k].exc != X_NONE) begin
                 trap = 1'b1; trap_exc = h[k].exc; trap_eip = hw.eip[k]; go = 1'b0; began = 1'b1;
-            end else if (h[k].wx || h[k].wm) begin
+            end else if (h[k].wx || h[k].wm || h[k].wf) begin
                 go = 1'b0; old_v = 1'b1; old.place = 2'(k);
             end else begin
                 ret[k]  = 1'b1;
@@ -143,6 +144,7 @@ module k7_icu
         if (hw.atom && !go) ret = '0;
         if (go && hw.atom && !hw.mid && sync) begin trap = 1'b1; trap_exc = X_SYNC; trap_eip = ret_eip; end
         safe  = ret;
+        for (int k = 0; k < 3; k++) if (h[k].nost) safe[k] = 1'b0;
         ret_start = hw.start; ret_mark = hw.mark;
         ret_v = go || trap;
         if (!ret_v) ret = '0;
@@ -153,7 +155,7 @@ module k7_icu
         for (int k = 0; k < 3; k++) if (ret[k] && h[k].sr) begin ret_sr = 1'b1; ret_sr_d = val[head][k]; end
         for (int k = 0; k < 3; k++) begin
             ret_br[k] = ret[k] && h[k].br; ret_wrong[k] = h[k].wrong; ret_taken[k] = hw.taken[k];
-            ret_dv[k] = h[k].dv; ret_st[k] = h[k].st; ret_d[k] = h[k].d; ret_fw[k] = h[k].fw;
+            ret_dv[k] = h[k].dv; ret_st[k] = h[k].st && !h[k].nost; ret_d[k] = h[k].d; ret_fw[k] = h[k].fw;
             ret_val[k] = val[head][k]; ret_f[k] = flg[head][k];
         end
     end
@@ -176,7 +178,7 @@ module k7_icu
     always_ff @(posedge clk) begin
         if (disp) begin
             for (int k = 0; k < 3; k++) begin
-                rob[line][k] <= '{v: mop[k].v, wx: wx[k], wm: wm[k], exc: mop[k].exc, dv: wr[k], d: wd[k],
+                rob[line][k] <= '{v: mop[k].v, wx: wx[k], wm: wm[k], wf: wf[k], nost: 1'b0, exc: mop[k].exc, dv: wr[k], d: wd[k],
                                   st: mop[k].st && mop[k].exc == X_NONE, fw: fw[k], sync: 1'b0, sr: mop[k].op == I_WSR,
                                   br: mop[k].op inside {I_JMP, I_JMPR, I_JCC, I_JCX, I_JCCR, I_JMPF}, wrong: 1'b0};
             end
@@ -198,6 +200,11 @@ module k7_icu
             rob[st_tag[i].line][st_tag[i].place].wm <= 1'b0;
             if (st_exc[i] != X_NONE) rob[st_tag[i].line][st_tag[i].place].exc <= st_exc[i];
             if (st_sync[i]) rob[st_tag[i].line][st_tag[i].place].sync <= 1'b1;
+        end
+        for (int i = 0; i < 3; i++) if (fdone[i].v) begin
+            rob[fdone[i].tag.line][fdone[i].tag.place].wf <= 1'b0;
+            if (fdone[i].stop) rob[fdone[i].tag.line][fdone[i].tag.place].sync <= 1'b1;
+            if (fdone[i].nost) rob[fdone[i].tag.line][fdone[i].tag.place].nost <= 1'b1;
         end
         for (int i = 0; i < 6; i++) if (flt[i].v) rob[flt[i].tag.line][flt[i].tag.place].exc <= flt[i].exc;
         if (re_v) rob[re_tag.line][re_tag.place].exc <= X_SYNC;
@@ -232,7 +239,7 @@ module k7_icu
     always_ff @(posedge clk) past <= 1'b1;
     always_comb assume (rst_n == past);
     tag_t [1:0]  f_t;
-    logic [1:0]  g_v, g_x, g_m, g_e, g_s;       // in flight; wait for a result; for the load/store unit; exception; stop behind it
+    logic [1:0]  g_v, g_x, g_m, g_f, g_e, g_s;  // in flight; wait for a result; for the load/store unit; for the FPU; exception; stop behind it
     logic        f_late;                        // the line before was not the last of its instruction, and it or one before it had changed code
     logic        g_first;                       // 0 came before 1
     logic [1:0][31:0] g_eip;
@@ -247,6 +254,8 @@ module k7_icu
                                                           (inside_(res[i].tag.line) || kill.v)));
         for (int i = 0; i < 6; i++) assume (!flt[i].v || (flt[i].exc != X_NONE && flt[i].tag.line < 5'(LINES) && flt[i].tag.place != 2'd3 &&
                                                           (inside_(flt[i].tag.line) || kill.v)));
+        for (int i = 0; i < 3; i++) assume (!fdone[i].v || (fdone[i].tag.line < 5'(LINES) && fdone[i].tag.place != 2'd3 &&
+                                                            (inside_(fdone[i].tag.line) || kill.v)));
         // A load that has just come: an older one is on its way, so it does not retire
         assume (!re_v || (re_tag.line < 5'(LINES) && re_tag.place != 2'd3 && inside_(re_tag.line) && !(head == re_tag.line && ret[re_tag.place])));
         for (int i = 0; i < 2; i++) assume (!st_v[i] || (st_tag[i].line < 5'(LINES) && st_tag[i].place != 2'd3 &&
@@ -266,10 +275,14 @@ module k7_icu
                 if (st_exc[i] != X_NONE) g_e[n] <= 1'b1;
                 if (st_sync[i]) g_s[n] <= 1'b1;
             end
+            for (int i = 0; i < 3; i++) if (fdone[i].v && fdone[i].tag == f_t[n]) begin
+                g_f[n] <= 1'b0;
+                if (fdone[i].stop) g_s[n] <= 1'b1;
+            end
             for (int i = 0; i < 6; i++) if (flt[i].v && flt[i].tag == f_t[n]) g_e[n] <= 1'b1;
             if (re_v && re_tag == f_t[n]) g_e[n] <= 1'b1;
             if (disp && line == f_t[n].line) begin
-                g_v[n] <= mop[f_t[n].place].v; g_x[n] <= wx[f_t[n].place]; g_m[n] <= wm[f_t[n].place]; g_s[n] <= 1'b0;
+                g_v[n] <= mop[f_t[n].place].v; g_x[n] <= wx[f_t[n].place]; g_m[n] <= wm[f_t[n].place]; g_f[n] <= wf[f_t[n].place]; g_s[n] <= 1'b0;
                 g_e[n] <= mop[f_t[n].place].exc != X_NONE; g_eip[n] <= info.eip[f_t[n].place];
             end
             if (trap || (kill.v && age(f_t[n], head) > age(kill.tag, head)) || (ret_v && head == f_t[n].line)) g_v[n] <= 1'b0;
@@ -289,13 +302,13 @@ module k7_icu
             if (g_v[n]) `F_INV (inside_(f_t[n].line))
             if (inside_(f_t[n].line)) `F_INV (rob[f_t[n].line][f_t[n].place].v == g_v[n])
             if (g_v[n]) begin
-                `F_CONT(3, rob[f_t[n].line][f_t[n].place].wx == g_x[n] && rob[f_t[n].line][f_t[n].place].wm == g_m[n])
+                `F_CONT(3, rob[f_t[n].line][f_t[n].place].wx == g_x[n] && rob[f_t[n].line][f_t[n].place].wm == g_m[n] && rob[f_t[n].line][f_t[n].place].wf == g_f[n])
                 `F_CONT(4, (rob[f_t[n].line][f_t[n].place].exc != X_NONE) == g_e[n])
                 `F_CONT(5, rob[f_t[n].line][f_t[n].place].sync == g_s[n])
                 `F_CONT(6, way[f_t[n].line].eip[f_t[n].place] == g_eip[n])
             end
             // The rules
-            if (head == f_t[n].line && ret[f_t[n].place]) `F_RULE(g_v[n] && !g_x[n] && !g_m[n] && !g_e[n])
+            if (head == f_t[n].line && ret[f_t[n].place]) `F_RULE(g_v[n] && !g_x[n] && !g_m[n] && !g_f[n] && !g_e[n])
             if (kill.v && age(f_t[n], head) > age(kill.tag, head) && head == f_t[n].line) `F_RULE(!ret[f_t[n].place])
             if (head == f_t[n].line && g_v[n] && ret_v && !ret[f_t[n].place]) `F_RULE(trap)
             // Behind a store that changes code nothing retires, and the fetch starts again; microcode completes its instruction before
@@ -310,8 +323,8 @@ module k7_icu
         if (g_v == 2'b11 && !g_first) `F_INV (age(f_t[0], head) >= age(f_t[1], head))
         if (trap || recover || kill.v) `F_RULE(!disp)
         // A line whose places are all complete does not wait
-        if (count != 5'd0 && !kill.v && !(h[0].v && (h[0].wx || h[0].wm)) && !(h[1].v && (h[1].wx || h[1].wm)) &&
-            !(h[2].v && (h[2].wx || h[2].wm))) `F_RULE(ret_v)
+        if (count != 5'd0 && !kill.v && !(h[0].v && (h[0].wx || h[0].wm || h[0].wf)) && !(h[1].v && (h[1].wx || h[1].wm || h[1].wf)) &&
+            !(h[2].v && (h[2].wx || h[2].wm || h[2].wf))) `F_RULE(ret_v)
         if (restore) `F_RULE(count == 5'd0)
         if (ev_v) `F_RULE(trap && trap_exc == ev && trap_eip == ev_eip && ret == '0)
         // Microcode: a line retires as a whole or leaves nothing; what it changed in the code of others is not forgotten

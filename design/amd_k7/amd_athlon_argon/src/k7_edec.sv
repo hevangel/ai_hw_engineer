@@ -256,9 +256,9 @@ module k7_edec
             mop.fc  = op == 8'h0f ? FC_NOW : FC_MMX;
             mop.fop = op == 8'h0f ? in.imm[7:0] : op;
             mop.pipe = P_ALU;
-            mop.fdv = 1'b1; mop.fd = x;
-            mop.fav = 1'b1; mop.fa = x;
-            mop.fbv = !mem; mop.fb = rm; mop.mb = mem; mop.ld = mem;
+            mop.fdv = 1'b1; mop.fd = 4'(x);
+            mop.fav = 1'b1; mop.fa = 4'(x);
+            mop.fbv = !mem; mop.fb = 4'(rm); mop.mb = mem; mop.ld = mem;
             mop.msz = 3'd3;
             case (op) inside
                 8'h0e, 8'h77: begin                             // FEMMS, EMMS
@@ -278,11 +278,11 @@ module k7_edec
                 8'h70: mop.fav = 1'b0;
                 8'h71, 8'h72, 8'h73: begin                      // the operations with a register as count
                     mop.fop = {x == 3'd2 ? 4'hd : x == 3'd4 ? 4'he : 4'hf, op[3:0]};
-                    mop.fd = rm; mop.fa = rm; mop.fbv = 1'b0; mop.bi = 1'b1;
+                    mop.fd = 4'(rm); mop.fa = 4'(rm); mop.fbv = 1'b0; mop.bi = 1'b1;
                 end
                 8'h7e, 8'h7f, 8'he7: begin                      // stores, and MOVQ between registers
-                    mop.fav = 1'b0; mop.fbv = 1'b1; mop.fb = x; mop.mb = 1'b0; mop.ld = 1'b0; mop.st = mem;
-                    mop.fdv = !mem; mop.fd = rm;
+                    mop.fav = 1'b0; mop.fbv = 1'b1; mop.fb = 4'(x); mop.mb = 1'b0; mop.ld = 1'b0; mop.st = mem;
+                    mop.fdv = !mem; mop.fd = 4'(rm);
                     if (mem) mop.pipe = P_ST;
                     else mop.fop = 8'h6f;
                     if (op == 8'h7e) mop.msz = 3'd2;
@@ -300,8 +300,8 @@ module k7_edec
             mop.bi = 1'b0;
             if (!op[0]) begin                                   // D8, DA, DC, DE: arithmetic
                 mop.pipe = x[2:0] == 3'd1 || x[2:1] == 2'b11 ? P_MUL : P_ADD;
-                mop.fav = 1'b1; mop.fa = 3'd0;
-                mop.fbv = !mem; mop.fb = rm; mop.mb = mem; mop.ld = mem; mop.msz = op[2] ? 3'd3 : 3'd2;
+                mop.fav = 1'b1; mop.fa = 4'd0;
+                mop.fbv = !mem; mop.fb = 4'(rm); mop.mb = mem; mop.ld = mem; mop.msz = op[2] ? 3'd3 : 3'd2;
                 unique case (x)
                     3'd0:       mop.fop = F_ADD;
                     3'd1:       mop.fop = F_MUL;
@@ -311,18 +311,18 @@ module k7_edec
                 endcase
                 mop.fsw = mop.fop == F_COM;
                 mop.fdv = !mop.fsw;
-                mop.fd  = op[2] && !mem ? rm : 3'd0;
+                mop.fd  = op[2] && !mem ? 4'(rm) : 4'd0;
                 mop.fpop = {1'b0, op[1] || (mop.fsw && x[0])};
                 if (mop.fsw && op[1]) begin                     // FCOMPP, FUCOMPP
-                    mop.fpop = 2'd2; mop.fb = 3'd1;
+                    mop.fpop = 2'd2; mop.fb = 4'd1;
                     if (!op[2]) begin mop.fop = F_UCOM; mop.pipe = P_ADD; end
                 end
                 if (op == 8'hda) begin                          // FUCOMPP is E9h
-                    mop.fop = F_UCOM; mop.pipe = P_ADD; mop.fsw = 1'b1; mop.fdv = 1'b0; mop.fpop = 2'd2; mop.fb = 3'd1;
+                    mop.fop = F_UCOM; mop.pipe = P_ADD; mop.fsw = 1'b1; mop.fdv = 1'b0; mop.fpop = 2'd2; mop.fb = 4'd1;
                 end
                 // The reverse operations. With ST(i) as result x[0] has the other meaning: DC E8h is ST(i) - ST(0)
                 if (x[2] && x[0] && op != 8'hda) begin
-                    mop.fav = !mem; mop.fa = rm; mop.ma = mem; mop.fbv = 1'b1; mop.fb = 3'd0; mop.mb = 1'b0;
+                    mop.fav = !mem; mop.fa = 4'(rm); mop.ma = mem; mop.fbv = 1'b1; mop.fb = 4'd0; mop.mb = 1'b0;
                 end
             end else if (mem) begin                             // D9, DB, DD, DF: loads and stores
                 mop.fop = x == 3'd0 || x == 3'd5 ? (op[1] ? F_ILD : F_LD) : op[1] ? F_IST : F_LD;
@@ -332,15 +332,15 @@ module k7_edec
                     mop.ld = 1'b1; mop.mb = 1'b1; mop.fpush = 1'b1; mop.fdv = 1'b1;
                     if (!op[1]) mop.pipe = P_ANY;
                 end else begin
-                    mop.st = 1'b1; mop.fbv = 1'b1; mop.fb = 3'd0; mop.fpop = {1'b0, x[0]};
-                    if (!op[1]) mop.fop = F_MOV;
+                    mop.st = 1'b1; mop.fbv = 1'b1; mop.fb = 4'd0; mop.fpop = {1'b0, x[0]};
+                    if (!op[1]) mop.fop = F_ST;
                 end
             end else begin
                 mop.pipe = P_ANY;
                 unique case (op[2:1])
                     2'd0:
                         if (!x[2]) begin
-                            mop.fbv = x != 3'd2; mop.fb = rm;
+                            mop.fbv = x != 3'd2; mop.fb = 4'(rm);
                             if (x == 3'd0) begin mop.fop = F_MOV; mop.pipe = P_ALU; mop.fpush = 1'b1; mop.fdv = 1'b1; end
                             else if (x == 3'd1) begin mop.fop = F_XCH; mop.fav = 1'b1; mop.fdv = 1'b1; end
                             else mop.fop = F_NOP;
@@ -353,7 +353,7 @@ module k7_edec
                                              mop.fav = 1'b1; mop.fsw = 1'b1; end
                                 5'h15, 5'h18: begin             // FPREM1, FPREM
                                     mop.fop = m[3] ? F_PREM : F_PREM1; mop.pipe = P_MUL;
-                                    mop.fav = 1'b1; mop.fb = 3'd1; mop.fsw = 1'b1;
+                                    mop.fav = 1'b1; mop.fb = 4'd1; mop.fsw = 1'b1;
                                 end
                                 5'h16, 5'h17: begin mop.fop = m[0] ? F_INC : F_DEC; mop.fdv = 1'b0; mop.fbv = 1'b0; end
                                 5'h1a: begin mop.fop = F_SQRT; mop.pipe = P_MUL; end
@@ -367,12 +367,12 @@ module k7_edec
                     2'd2:
                         if (x[2]) begin                         // FUCOM
                             mop.fop = F_UCOM; mop.pipe = P_ADD; mop.fsw = 1'b1;
-                            mop.fav = 1'b1; mop.fbv = 1'b1; mop.fb = rm; mop.fpop = {1'b0, x[0]};
+                            mop.fav = 1'b1; mop.fbv = 1'b1; mop.fb = 4'(rm); mop.fpop = {1'b0, x[0]};
                         end else if (x[1]) begin                // FST ST(i)
-                            mop.fop = F_MOV; mop.pipe = P_ALU; mop.fdv = 1'b1; mop.fd = rm; mop.fbv = 1'b1;
+                            mop.fop = F_MOV; mop.pipe = P_ALU; mop.fdv = 1'b1; mop.fd = 4'(rm); mop.fbv = 1'b1;
                             mop.fpop = {1'b0, x[0]};
-                        end else begin mop.fop = F_FREE; mop.fd = rm; end
-                    2'd3: begin mop.fop = F_FREE; mop.fd = rm; mop.fpop = 2'd1; end
+                        end else begin mop.fop = F_FREE; mop.fd = 4'(rm); end
+                    2'd3: begin mop.fop = F_FREE; mop.fd = 4'(rm); mop.fpop = 2'd1; end
                 endcase
             end
         end
