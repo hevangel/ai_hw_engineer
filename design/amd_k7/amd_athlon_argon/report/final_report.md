@@ -1,15 +1,15 @@
 # Verification report: AMD Athlon Model 1
 
-Interim report of 1 January 2027, for steps 1 to 7c of the [plan](../plans/implementation_plan.md): the decoders, from a
+Interim report of 2 January 2027, for steps 1 to 8a of the [plan](../plans/implementation_plan.md): the decoders, from a
 window of 16 bytes with predecode bits to lines of three MacroOps (specification section 7), the integer core that
 executes these lines out of order (section 8), loads and stores with caches, translation, memory types and L2 (section 9),
 the system bus (sections 5 and 9.10),
 the microcode for all integer instructions in real mode (sections 8.5 to 8.9), and protected mode with levels, gates,
 tasks, V86 mode and fast system calls (section 8.10), and interrupts, debugging, SMM, CPUID, MSRs, counters, machine check and
-LOCK (sections 8.14 to 8.17 and 9.11).
+LOCK (sections 8.14 to 8.17 and 9.11), and the floating-point unit alone (section 13).
 
 Commands, from the design folder: `scripts/run_all.sh` (lint, proofs, simulation, synthesis), and
-`python3 tb/debug/planted_2.py` to `planted_9.py` for the planted faults. `run_all.sh` ends with `scripts/run_bios.sh`, which needs a video BIOS. `SEED` and `COUNT` change the random programs.
+`python3 tb/debug/planted_2.py` to `planted_10.py` for the planted faults. `run_all.sh` ends with `scripts/run_bios.sh`, which needs a video BIOS. `SEED` and `COUNT` change the random programs.
 
 # Step 2: decoders
 
@@ -610,15 +610,19 @@ Stack map, renaming, scheduler, the 88 registers, the three pipes and the retire
 | Test | Reference | Result |
 | --- | --- | --- |
 | `fpu-latency`: 28 cases, latency and how often an operation can start | OPT table 22 for the direct-path instructions, OBE table 1 for division and root | 0 wrong |
-| `fpu-random`: random x87 instructions of 298 forms, with their registers, tags, control and status words and stored data after each one | The x87 of the computer that runs the test executes the same instruction from the same state | RESULT_RANDOM |
+| `fpu-random`: random x87 instructions of 298 forms, with their registers, tags, control and status words and stored data after each one | The x87 of the computer that runs the test executes the same instruction from the same state | **Ten new seeds (131 to 140), four runs of 70,000 instructions each: 2,800,017 instructions, 0 wrong.** 1,122,095 more were undone by wrong branches, 94,504 stopped for an exception, 4,816 of these to finish a small result; 134,488 constructed hard cases; 49,929 clocks with a full scheduler |
 
-The bits are equal without exception; nothing is left out of the comparison. The programs contain what random numbers do not reach: results at both ends of the range, quotients and roots next to a number or next to the middle of two, full and empty stacks, loads that come late or
+The bits are equal without exception; nothing is left out of the comparison. The programs contain what random numbers do not reach: results at both ends of the range and just below it, quotients and roots next to a number or next to the middle of two, products and FPREM1 exactly in the middle, empty registers that still hold something, full and empty stacks, loads that come late or
 twice, late stores, and wrong branches. Each counts how often this happened; a run that misses a form fails.
 
 Not in this bench, because they need the core: FCOMI, FCMOV, FXTRACT, the transcendental functions, BCD, environment, pointers, and FERR# with IGNNE#. Instructions of several MacroOps that are in it (80-bit memory operands, integer operands, FRNDINT, FSCALE, FXAM, the control word) run as raw MacroOps,
 without the microcode they will have.
 
-**The rest of the processor.** The reorder buffer and the decoder of FST changed. RESULT_REGRESSION
+**The rest of the processor.** The reorder buffer and the decoder of FST changed. Decoders and integer core ran with the same ten seeds and 700 programs, and everything else (caches, paging, real and protected mode, events, each with the simple memory and with the bus) with seed 131 only: 146 parts, all pass. Twelve of them also ran on the processor as it was before this step;
+instructions, exceptions and, where a test prints them, clocks are the same. Both video BIOSes agree with Unicorn as before (210,980 and 300,000 instructions).
+
+Seed 131 found two mistakes in the tests, both of which were there before this step. Unicorn leaves RF set in what PUSHFD stores; it is 0 there. And NMI, INIT and INTR came 300 clocks after a rule on the bus began, with some seeds before the program was where the rule wants it;
+they come after 2,000 now, and the 610 rules pass with seed 131.
 
 ## Proofs of step 8a
 
@@ -628,7 +632,7 @@ without the microcode they will have.
 | `k7_fsched` | An operation is picked only when its registers exist, only once unless its pick is called back, and never after its removal; two results never meet on one bus; no MacroOp is in two places | The contract of reorder buffer and renaming: a new MacroOp has a tag that no other one has, and its register is not waited for or read by an older one. Three lines instead of twelve |
 | `k7_icu` | As in step 3, with results that stop a MacroOp after it was counted as finished | |
 
-RESULT_PROOFS
+`fsched` and `fstat` are proved by induction; `fstat` needs a part for each place that retires, because all three at once do not end. Part 3 of the ICU passed its limit of 90 minutes with the new bit and is three parts now, less than ten minutes together. All proofs of these three modules ran again and pass, and their covers are reached.
 
 Both new proofs were worth nothing at first: the register they are about was never set, and everything followed from that. The reachability check that runs next to each proof showed it, in both cases.
 
@@ -636,11 +640,12 @@ Both new proofs were worth nothing at first: the register they are about was nev
 
 ## Planted faults of step 8a
 
-RESULT_PLANTED
+`tb/debug/planted_10.py` puts 48 faults into the unit, seven of them the mistakes of the table below. The final bench finds all. On the way, four were missed because the random programs did not have their case, or too seldom: products exactly in the middle of two numbers, results that round up to the smallest number, FPREM1 in the middle of two integers, FRNDINT from an empty register that holds a denormal number. The bench makes them on purpose now.
+The claim that a removed MacroOp keeps on a result bus changes no result, so a proof looks for it. Of the others that were not found, three changed nothing at all and were replaced; the condition in the multiplier behind a fourth was redundant and is gone.
 
 ## Lint and synthesis of step 8a
 
-No warnings. RESULT_SYNTH No timing was looked at.
+No warnings. `run_synth.sh` has the eleven new modules: `k7_fsched` 48,762 cells, `k7_fstat` 22,679, `k7_fpu` without its parts 20,998, `k7_fstore` 12,420, `k7_fmap` 10,519, `k7_fest` 8,442, `k7_fadd` 7,206, `k7_fprem` 5,824, `k7_fmove` 511. `k7_fmul` (1,791) and `k7_fregs` (107) are counted in whole adders and memories, not in gates. No timing was looked at.
 
 ## Defects found on the way in step 8a
 

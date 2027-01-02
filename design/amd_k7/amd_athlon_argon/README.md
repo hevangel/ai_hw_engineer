@@ -10,10 +10,11 @@ It matters because it gave AMD the lead: the July article expected it to be the 
 AMD's own results held. Its x87 unit, unlike the K6's, is pipelined and can start an addition and a multiplication
 every clock. It was also the first PC processor to leave the shared bus for a point-to-point one (October article).
 
-**State: steps 1 to 7 of 12. Fetch, decoders, integer core, microcode of all integer instructions, protected mode with levels, gates, tasks and V86 mode, SYSCALL and SYSENTER, interrupts, debugging, system management mode, CPUID, the model-specific registers with counters and machine check, LOCK, load/store unit, both 64-KB L1 caches, both TLB levels, the page walker, memory
+**State: steps 1 to 7 and 8a of 12. Fetch, decoders, integer core, microcode of all integer instructions, protected mode with levels, gates, tasks and V86 mode, SYSCALL and SYSENTER, interrupts, debugging, system management mode, CPUID, the model-specific registers with counters and machine check, LOCK, load/store unit, both 64-KB L1 caches, both TLB levels, the page walker, memory
 types with MTRRs and PAT, write buffers, the L2 cache and the bus unit exist and are verified together: random programs run out of order, with
 paging, faults, probes, uncached accesses and code that changes itself, and reach memory through the pins of the system bus, next to a model of a second
-processor. Two video BIOSes run on it like on the reference emulator. Floating point, MMX, 3DNow!, branch prediction, the local APIC and clock control are missing.**
+processor. Two video BIOSes run on it like on the reference emulator. The floating-point unit exists and agrees bit by bit with the processor of the
+computer that runs the tests, but on its own: it is not connected to the core yet. MMX, 3DNow!, branch prediction, the local APIC and clock control are missing.**
 
 - [Specification](spec/spec.md): sources, structure, instructions, bus, assumptions, what is unknown
 - [Implementation plan](plans/implementation_plan.md)
