@@ -17,12 +17,12 @@ The companion **CFPA (`78134` / `DC513`)** CMOS floating-point accelerator (and 
 
 | Year | Member | DEC Code | Role | Issues | Status | Folder |
 | ---: | --- | --- | --- | --- | --- | --- |
-| 1987–1988 | CVAX 78034 / CVAX-60 | `DC341` / `DC580` | CMOS-1/2 VAX CPU (1 KB I/D cache, 28-entry TB, 12B prefetch, 187 ops) | [#663](https://github.com/hevangel/ai_hw_engineer/issues/663), [#632](https://github.com/hevangel/ai_hw_engineer/issues/632) | In progress | [dec_78034](dec_78034/README.md) |
-| 1987–1988 | CFPA 78134 / CFPA-60 | `DC513` / `DC581` | CMOS-1/2 floating-point accelerator (16b/cyc mul, 2b/cyc div) | [#664](https://github.com/hevangel/ai_hw_engineer/issues/664) | In progress | [dec_78134](dec_78134/README.md) |
-| 1987 | CVAX Clock | `DC509` / `78135-GA` | Timing controller | [#666](https://github.com/hevangel/ai_hw_engineer/issues/666) | Planned | *(planned)* |
-| 1987 | SSC | `DC511` / `DC551` | System Support Chip | [#667](https://github.com/hevangel/ai_hw_engineer/issues/667) | Planned | *(planned)* |
-| 1987 | CMCTL | `DC357` / `DC557` | CVAX Memory Controller | [#669](https://github.com/hevangel/ai_hw_engineer/issues/669) | Planned | *(planned)* |
-| 1987 | CQBIC | `DC527` / `78711-GA` | CVAX Q22-Bus Interface Chip | [#671](https://github.com/hevangel/ai_hw_engineer/issues/671) | Planned | *(planned)* |
+| 1987–1988 | CVAX 78034 / CVAX-60 | `DC341` / `DC580` | CMOS-1/2 VAX CPU (1 KB I/D cache, 28-entry TB, 12B prefetch, 187 ops) | [#663](https://github.com/hevangel/ai_hw_engineer/issues/663), [#632](https://github.com/hevangel/ai_hw_engineer/issues/632) | Verified (PR #736) | [dec_78034](dec_78034/README.md) |
+| 1987–1988 | CFPA 78134 / CFPA-60 | `DC513` / `DC581` | CMOS-1/2 floating-point accelerator (16b/cyc mul, 2b/cyc div) | [#664](https://github.com/hevangel/ai_hw_engineer/issues/664) | Verified (PR #736) | [dec_78134](dec_78134/README.md) |
+| 1987 | CVAX Clock | `DC509` / `78135-GA` | Timing controller | [#666](https://github.com/hevangel/ai_hw_engineer/issues/666) | Verified (AI) | [dec_dc509](dec_dc509/README.md) |
+| 1987 | SSC | `DC511` / `DC551` | System Support Chip | [#667](https://github.com/hevangel/ai_hw_engineer/issues/667) | Verified (AI) | [dec_ssc](dec_ssc/README.md) |
+| 1987 | CMCTL | `DC357` / `DC557` | CVAX Memory Controller | [#669](https://github.com/hevangel/ai_hw_engineer/issues/669) | Verified (AI) | [dec_cmctl](dec_cmctl/README.md) |
+| 1987 | CQBIC | `DC527` / `78711-GA` | CVAX Q22-Bus Interface Chip | [#671](https://github.com/hevangel/ai_hw_engineer/issues/671) | Verified (AI) | [dec_cqbic](dec_cqbic/README.md) |
 | 1990 | SOC | `DC222` | Single-chip CMOS-3 CVAX + CFPA + 8 KB cache | [#672](https://github.com/hevangel/ai_hw_engineer/issues/672) | Planned | *(planned)* |
 
 ## Primary References

@@ -1,0 +1,21 @@
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 8
+cover: mode cover
+cover: depth 28
+
+[engines]
+prove: smtbmc yices
+cover: smtbmc z3
+
+[script]
+read_slang -DFORMAL --top dec_dc509_props dec_dc509.sv dec_dc509_props.sv
+prep -top dec_dc509_props
+
+[files]
+../src/dec_dc509.sv
+dec_dc509_props.sv
