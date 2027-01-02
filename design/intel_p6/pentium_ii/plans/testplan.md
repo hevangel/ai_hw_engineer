@@ -127,3 +127,10 @@ all three low unpacks. Require no device transfer on a missing or
 write-protected upper page, or a pending #MF. Return from #PF twice
 before a successful read and require the original destination in
 both handlers and exactly one transfer per half after recovery.
+
+Inject a one-clock NMI or a held INTR after the first direct grant
+while a snoop blocks the next grant. Require one interrupt, a saved
+EIP after MOVQ, both halves of the correct value and exact bus masks.
+Repeat on a restarted instruction after #PF. Change both frames and
+the lower page cache policy during fault repair, invalidate both TLB
+entries and verify that only the new mapping serves the retry.

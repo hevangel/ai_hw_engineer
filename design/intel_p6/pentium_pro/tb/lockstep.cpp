@@ -3,7 +3,7 @@
 // x86 translator); at HLT the memories. The second-level cache is a model
 // with a fixed or random latency.
 //
-// lockstep [-l latency] [-r seed] [-n clocks] [-stall clocks] [-ferr|-ignne] [-v] [-tty] [-free] [-expect-hlt EIP] [-snoop-read PA|-snoop-write PA] [-peer-byte PA VALUE] [-prof] [-stages] image
+// lockstep [-l latency] [-r seed] [-n clocks] [-stall clocks] [-ferr|-ignne] [-v] [-tty] [-free] [-expect-hlt EIP] [-snoop-read PA|-snoop-write PA] [-peer-byte PA VALUE] [-snoop-nmi|-snoop-intr] [-prof] [-stages] image
 // Invalidate after the first matching direct read or write. Optionally
 // let a competing agent update a byte when it gains the line.
 // Hold subsequent direct grants until the snoop has completed.
@@ -96,6 +96,8 @@ int main(int argc, char **argv) {
     unsigned ferr_clocks = 0;
     uint64_t snoop_line = UINT64_MAX;
     bool snoop_write = false;
+    int snoop_vector = 0, delivered = 0;
+    bool injected = false;
     uint64_t peer_byte = UINT64_MAX, peer_value = 0;
     enum { Waiting, Request, Accepted, Answered } snoop = Waiting;
     uint64_t expected_hlt = UINT64_MAX;
@@ -109,6 +111,10 @@ int main(int argc, char **argv) {
             if (end == argv[i] || *end || peer_byte >> 36) return 2;
             peer_value = strtoull(argv[++i], &end, 0);
             if (end == argv[i] || *end || peer_value > 255) return 2;
+        }
+        else if (a == "-snoop-nmi" || a == "-snoop-intr") {
+            if (snoop_vector) return 2;
+            snoop_vector = a == "-snoop-nmi" ? 2 : 0x30;
         }
         else if ((a == "-snoop-read" || a == "-snoop-write") && i+1 < argc) {
             snoop_write = a == "-snoop-write";
@@ -127,6 +133,7 @@ int main(int argc, char **argv) {
         else if (a == "-stall") stall_limit = strtoull(argv[++i], 0, 10);
         else if (a == "-v") verbose = 1; else if (a == "-free") free_ = true; else if (a == "-prof") prof = true; else if (a == "-stages") stages = true; else image = argv[i];
     }
+    if (snoop_vector && (!free_ || snoop_line == UINT64_MAX)) return 2;
     if (peer_byte != UINT64_MAX && (!free_ || (peer_byte & ~31ULL) != snoop_line)) return 2;
     std::mt19937 rng(seed);
     const size_t SIZE = 8 << 20; std::vector<uint8_t> mem(SIZE), um;
@@ -313,6 +320,14 @@ int main(int argc, char **argv) {
         if (legacy_service) t->ignne_n = ferr_clocks < 64;
         // Vary the response delay without perturbing the RNG used for
         // memory. Supply an invalid vector until the transfer completes.
+        // Pulse NMI or hold INTR from the cycle after the first matching
+        // grant. The snoop blocks a second direct transfer on this edge.
+        if (snoop_vector) {
+            bool fire = !injected && snoop == Request;
+            nmi = fire && snoop_vector == 2;
+            if (fire && !nmi) { intr = true; vec = snoop_vector; ack_delay = 5; }
+            injected |= fire;
+        }
         t->intr = intr; t->nmi = nmi;
         t->inta_ready = ack_delay == 0;
         t->intr_vec = t->inta_ready ? vec : 0xff;
@@ -326,6 +341,11 @@ int main(int argc, char **argv) {
         const bool ack = t->rst_n && t->inta && t->inta_ready;
         if (t->inta && ack_delay) --ack_delay;
         if (ack) acked = t->intr_vec;
+        if (snoop_vector && t->s_ev == 3) {
+            if (!injected || t->s_vec != snoop_vector ||
+                (snoop_vector != 2 && acked != snoop_vector)) bad = true;
+            ++delivered;
+        }
         // Writes of the system unit
         if (t->rst_n && t->s_we && t->s_r < 8) gpr[t->s_r] = t->s_w16 ? (gpr[t->s_r] & ~0xffffu) | (t->s_d & 0xffff) : t->s_d;
         if (t->rst_n && t->s_fwe) fl = unpack(t->s_f);
@@ -577,6 +597,10 @@ int main(int argc, char **argv) {
         bad = true;
     }
     if (!bad && !faulted && !(t->halted && (t->vector & 0x200))) { printf("stopped: vector %x at %08x\n", t->vector, t->vector_eip); bad = true; }
+    if (snoop_vector && delivered != 1) {
+        printf("FAIL: expected one interrupt, got %d\n", delivered);
+        bad = true;
+    }
     if (snoop_line != UINT64_MAX && snoop != Answered) {
         puts("FAIL: requested snoop did not complete");
         bad = true;

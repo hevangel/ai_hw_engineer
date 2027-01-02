@@ -230,7 +230,7 @@ after WBINVD at EIP 2CDh. It took 6,190,883 clocks, 12,614 line reads
 and 6,609 writebacks with 8,805 stalled writeback ticks. These are
 component runs. The full historical core suite was not repeated.
 
-## Queued MMX memory execution
+## Queued MMX memory execution at `37bb0951`
 
 The SL264 decoder now expands memory instructions into three micro-ops.
 A guard checks pending x87 errors before a device access can reach the
@@ -276,3 +276,31 @@ completed at EIP 2CDh after 6,190,883 clocks with 12,614 line reads,
 These were component runs. The complete historical suite was not
 repeated. Concurrent remapping, memory-type changes and interrupts
 during split replay still need directed tests.
+
+## Interrupts during split MOVQ restart
+
+Six new protected-mode images start a load or store at 6FFCh with
+page 7 missing. The handler checks the fault code, CR2 and saved EIP,
+maps the two pages to C000h and D000h, executes INVLPG on both and
+returns to 4080h. The following checks passed.
+
+- For WB to UC, the handler sees the original low sentinel before
+  remapping. The bench requests a snoop after the first UC grant and
+  pulses NMI for one clock or holds INTR through a delayed acknowledge.
+  The handler checks saved IF and EIP 4087h, then skips a two-byte
+  loop. The bench requires exactly one hardware interrupt.
+- For UC to WB, the guest checks the low dword through a second
+  mapping of the new WB frame. Only the upper page uses direct grants.
+- Each image checks both halves of the loaded value or store readback
+  and the ordered list of direct accesses including byte enables.
+  The six images ran with default timing and seeds 423 through 438.
+
+The protection suite passed 347 images in 443 runs. All 35 integrated
+programs passed with the updated bench. These are core simulation
+checks. They change the mapping between attempts. They do not cover
+concurrent translation changes during an active transfer or establish
+atomicity against an external observer. No processor RTL changed.
+
+Two manual negative controls failed as expected. Suppressing NMI
+left the guest in the spin loop at the 3,000-clock limit. Changing
+the handler's expected EIP to 4086h caused failure at clock 618.

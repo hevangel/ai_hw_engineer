@@ -12,7 +12,10 @@ targets SL264, stepping C0. The [packed ALU](src/p2_mmx_alu.sv)
 now executes programs through the shared P6 fetch, decode and retirement
 path. Register forms use the x87 map, register alias table, reservation
 station and both ALU ports. Memory forms use the P6 load and store
-queues. The [standalone decoder](src/p2_mmx_exec.sv) provides the
+queues. The [protected-mode tests](../pentium_pro/tb/test_protection.py)
+restart split MOVQ after a page fault, remap both pages and inject
+NMI or INTR between uncached grants.
+The [standalone decoder](src/p2_mmx_exec.sv) provides the
 reference for checking access width and register selection.
 The default Pentium Pro build excludes this path. The SL264 build
 reports signature 0633h and MMX, with 16 KiB instruction and data caches

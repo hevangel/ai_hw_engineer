@@ -17,7 +17,7 @@ out.mkdir(parents=True, exist_ok=True)
 
 
 def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000, transfers=None, patches=None,
-          snoop_read=None, snoop_write=None, peer_byte=None):
+          snoop_read=None, snoop_write=None, peer_byte=None, interrupt=None, seeds=()):
     mem = bytearray(0x10000)
     struct.pack_into("<IIII", mem, 0xffe0, 0x3000, 32, 0, 32)
     # Flat code and data, bounded 32-bit code, user data, 16-bit code.
@@ -199,6 +199,8 @@ def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000, transfe
         command.extend(["-snoop-read", hex(snoop_read)])
     if snoop_write is not None:
         command.extend(["-snoop-write", hex(snoop_write)])
+    if interrupt:
+        command.append("-snoop-" + interrupt)
     if peer_byte is not None:
         command.extend(["-peer-byte", *map(hex, peer_byte)])
     if name == "ferr_wait":
@@ -208,12 +210,14 @@ def image(name, body, vector, handler, gate=0x8e, selector=8, at=0x4000, transfe
     if transfers is None:
         subprocess.run([*command, str(path)], check=True)
     else:
-        result = subprocess.run([*command, "-v", str(path)], text=True, stdout=subprocess.PIPE)
-        print(result.stdout, end="", flush=True)
-        result.check_returncode()
-        actual = [line for line in result.stdout.splitlines() if line.startswith(("direct ", "lock "))]
-        if actual != transfers:
-            raise AssertionError(f"{name} expected {transfers}, got {actual}")
+        for seed in (None, *seeds):
+            timing = [] if seed is None else ["-r", str(seed)]
+            result = subprocess.run([*command, *timing, "-v", str(path)], text=True, stdout=subprocess.PIPE)
+            print(result.stdout, end="", flush=True)
+            result.check_returncode()
+            actual = [line for line in result.stdout.splitlines() if line.startswith(("direct ", "lock "))]
+            if actual != transfers:
+                raise AssertionError(f"{name} seed {seed} expected {transfers}, got {actual}")
 
 
 for op, body, at in [
@@ -1063,6 +1067,53 @@ if "--sl264" in sys.argv:
           "cmp ebx,2; jne bad; mov dword ptr [0xb01c],0x7013; invlpg [0x7000]; "
           "retry: add esp,4; iretd; bad: ud2", transfers=mm_trace,
           patches={**mm_data, 0x4080: "movq mm1,[0x6ffc]; cmp ebx,2; jne bad; " + mm_check})
+    # Force a restart at 4080h. Remap both pages, leaving a distinct
+    # sentinel at the old low address. The interrupt arrives after the
+    # low grant on the retry. Only the handler can exit the spin loop.
+    for write in (False, True):
+        direction = "store" if write else "load"
+        op = "movq [0x6ffc],mm1" if write else "movq mm1,[0x6ffc]"
+        initial = "movq mm1,[0x5800]" if write else "pxor mm1,mm1"
+        for low_uc, interrupt in ((True, "nmi"), (True, "intr"), (False, None)):
+            low = 0xc013 if low_uc else 0xc003
+            repair = (f"cmp dword ptr [esp],{2 if write else 0}; jne bad; "
+                      "cmp dword ptr [esp+4],0x4080; jne bad; mov eax,cr2; "
+                      "cmp eax,0x7000; jne bad; inc ebx; cmp ebx,1; jne bad; "
+                      f"mov dword ptr [0xb018],{low}; mov dword ptr [0xb01c],0xd013; "
+                      "invlpg [0x6000]; invlpg [0x7000]; add esp,4; iretd; bad: ud2")
+            code = op + "; "
+            patches = {0x5800: mm_data[0x6ffc], 0x6ffc: bytes.fromhex("deadbeef")}
+            if not write:
+                patches[0xcffc] = mm_data[0x6ffc]
+            trace = ["direct 0 R d000 0000000f"]
+            if low_uc:
+                trace.insert(0, "direct 0 R cfe0 f0000000")
+            else:
+                # Compare through the identity alias of the new WB frame.
+                code += "cmp dword ptr [0xcffc],0x12345678; jne bad; "
+            grants = {}
+            if interrupt:
+                vector = 2 if interrupt == "nmi" else 0x30
+                grants["snoop_write" if write else "snoop_read"] = 0xcfe0
+                patches[0x1800 + 8*vector] = struct.pack("<HHBBH", 0x5200, 8, 0, 0x8e, 0)
+                patches[0x5200] = ("cmp dword ptr [esp],0x4087; jne bad; "
+                                   "test dword ptr [esp+8],0x200; jz bad; inc ebx; "
+                                   "add dword ptr [esp],2; iretd; bad: ud2")
+                code += "spin: jmp spin; "
+            code += f"cli; cmp ebx,{2 if interrupt else 1}; jne bad; "
+            if write:
+                code += "movq mm1,[0x6ffc]; "
+            patches[0x4080] = code + mm_check
+            writes = [t.replace(" R ", " W ") for t in trace] if write else []
+            # For the interrupt cases begin with a WB low page. The
+            # fault handler must see the old sentinel even for stores.
+            if interrupt:
+                patches[0xb018] = struct.pack("<I", 0x6003)
+                repair = "cmp dword ptr [0x6ffc],0xefbeadde; jne bad; " + repair
+            image(f"mt_split_mmx_{direction}_{interrupt or 'wb'}_fault",
+                  mm_pages + initial + "; sti; jmp 0x4080", 14, repair,
+                  transfers=writes + trace, patches=patches, interrupt=interrupt,
+                  seeds=range(423, 439), **grants)
     image("mt_split_mmx_store_ro", mm_pages +
           "mov eax,cr0; or eax,0x10000; mov cr0,eax; movq [0x6ffc],mm1", 14,
           "cmp dword ptr [esp],3; jne bad; mov eax,cr2; cmp eax,0x7000; jne bad; "

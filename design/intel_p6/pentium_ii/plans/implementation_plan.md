@@ -7,8 +7,10 @@
 3. Register MMX now uses the shared rename, issue, bypass and
    retirement paths. Compare against the serial baseline in the report.
    Memory forms use the load and store queues with a waiting micro-op
-   ahead of the address. Next verify concurrent remapping, memory-type
-   changes and interrupts during replay of a split operation.
+   ahead of the address. Split MOVQ tests now cover remapping and cache
+   policy changes in the page-fault handler and interrupts on retry.
+   Next measure forwarding and replay under queue pressure. Changes
+   by another agent during an active transfer remain unverified.
    Check multiply latency and pairing restrictions against C0 evidence.
 4. The SL264 build now selects the C0 signature, MMX feature bit,
    16 KiB L1 caches and 512 KiB L2. The package models half-rate L2 and
