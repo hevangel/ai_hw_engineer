@@ -1,0 +1,8 @@
+# Implementation Plan — SuperSPARC (`sun_sparc/tms390z50`)
+
+1. **Header & Package (`src/tms390z50_defs.svh`, `src/tms390z50_pkg.sv`)**: shared SPARC V8 opcodes, traps, Viking IDs/masks, `MCR` bit constants, Viking ASIs (`0x38`, `0x39`, `0x49`–`0x4C`), `eval_icc`, and `srmmu_check_perm`. Use `` `include "tms390z50_defs.svh" `` inside modules for Yosys 0.33 compatibility.
+2. **Windowed Register File (`src/tms390z50_regfile.sv`)**: 3R1W parameterized `NWINDOWS = 8` (`NUM_REGS = 136`, `ADDR_W = 8`, `DEPTH = 256` power-of-2; zero-init under `` `ifndef SYNTHESIS `` only; no async reset on `mem[]`).
+3. **ALU (`src/tms390z50_alu.sv`)**: combinational 32-bit SPARC V8 ALU with tagged arithmetic and `MULSCC`.
+4. **Iterative Mul/Div (`src/tms390z50_muldiv.sv`)**: 32-cycle multiply and 64-cycle 64÷32 restoring divide with exact SPARC V8 clamping and `div_zero`.
+5. **Core + Viking SRMMU (`src/tms390z50_core.sv`)**: SPARC V8 IU (`NWINDOWS = 8`, `PSR_VER = 4'h0`, `MBUS_MODE = 1'b1`, `BOOT_MODE_RESET = 1'b0`) + 36-bit `bus_addr[35:0]` + Viking SRMMU (`MCR.BM`, `ASI 0x20`–`0x2F` bypass, 36-bit 3-level walk & `ASI 0x03` probe, 65,536 contexts, `R`/`M` writeback, `SFSR`/`SFAR`, `MCR.NF`) + Viking ASIs (`0x36`, `0x37`, `0x38` incl. `LDDA`/`STDA` via `S_LDD_WB`/`S_INT_STDA`, `0x39`, `0x49`–`0x4C`).
+6. **Verification (`tb/`, `formal/`, `scripts/`)**: independent Python oracle, 3-region 36-bit Verilator testbench, Clang 8-window SPARC V8 C workload vs host GCC, 29-scenario differential suite, 4 formal harnesses (BMC + cover with `flatten; async2sync; opt -fast; dffunmap` and `--unroll`), Yosys 0.33 synthesis check, and `scripts/test_design_families.py`.

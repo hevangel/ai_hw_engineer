@@ -1,0 +1,20 @@
+[tasks]
+bmc
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 2
+cover: mode cover
+cover: depth 2
+
+[engines]
+smtbmc z3
+
+[script]
+read_verilog -sv -formal -I. tms390z50_formal_srmmu_perm.sv
+prep -top tms390z50_formal_srmmu_perm
+
+[files]
+../src/tms390z50_defs.svh
+tms390z50_formal_srmmu_perm.sv
