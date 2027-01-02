@@ -1,0 +1,19 @@
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+cover: mode cover
+depth 10
+
+[engines]
+smtbmc z3
+
+[script]
+read -formal -sv sst1_edo.sv
+prep -top sst1_edo
+
+[files]
+src/sst1_edo.sv
+formal/sst1_edo_props.sv

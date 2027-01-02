@@ -179,7 +179,7 @@ module ibm_ps2_model30 (
         .lanes(lanes),.wdata(ad_out),.ready(dma_io_ready),.response(dma_io_response),
         .active(dma_io_active),.device_read(dma_io_read),.device_write(dma_io_write),
         .device_address(dma_io_address),.device_data(dma_io_data),.device_response(dma_data));
-    intel_8237 dma(.clk(dma_clk),.rst_n(rst_n),.cs_n(!dma_io_active),
+    intel_8237 dma(.by_bytes(4'h0), /* verilator lint_off PINCONNECTEMPTY */ .single_byte(), /* verilator lint_on PINCONNECTEMPTY */ .preempt(1'b0), .cascade_access(1'b0), .req_hide(4'h0), /* verilator lint_off PINCONNECTEMPTY */ .req_active(), .req_pending(), /* verilator lint_on PINCONNECTEMPTY */ .clk(dma_clk),.rst_n(rst_n),.cs_n(!dma_io_active),
         .ior_n(!dma_io_read),.iow_n(!dma_io_write),.reg_addr(dma_io_address),.data_i(dma_io_data),
         .data_o(dma_data),.data_oe(dma_oe),.dreq({hdc_drq,fdc_drq && floppy_dor[3],2'b0}),
         .dack(dma_dack),.hrq(dma_hrq),.hlda(bus_owned),.ready(1'b1),.eop_n(1'b1),

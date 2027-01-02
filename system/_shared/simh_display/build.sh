@@ -5,8 +5,9 @@
 #
 # Usage: sh build.sh SIMH_SOURCE_DIR OUTPUT_DIR
 # Writes OUTPUT_DIR/pdp1dpy and OUTPUT_DIR/pdp7dpy. Run them with DPY_LOG=FILE;
-# each display_point() call appends "x y level" to FILE (ws_log.c). The
-# simulated display device must be enabled ("set dpy enabled").
+# each display_point() call appends "x y level" to FILE (ws_log.c). DPY_CTL=FILE
+# drives the Spacewar! control boxes by point count. The simulated display
+# device must be enabled ("set dpy enabled").
 set -eu
 SRC=$(cd "$1" && pwd)
 OUT=$(mkdir -p "$2" && cd "$2" && pwd)

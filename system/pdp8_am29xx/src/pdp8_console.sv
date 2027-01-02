@@ -95,9 +95,10 @@ module pdp8_console (
       kb_flag    <= 1'b0;
       ptr_buf    <= 8'h00;
       ptr_flag   <= 1'b0;
-      // The teleprinter is idle at power-on, so TSF is true until a character
-      // is loaded; the flag then sets again when that character is accepted.
-      tty_flag   <= 1'b1;
+      // ASSUMPTION A6: the flag is clear at power-on, as in SIMH, and sets when
+      // a character completes. MAINDEC-8E D0FC enables interrupts at once and
+      // halts on an unexpected one, so a set flag here would stop it.
+      tty_flag   <= 1'b0;
       ptp_flag   <= 1'b0;
       tty_buf    <= 8'h00;
       ptp_buf    <= 8'h00;

@@ -50,7 +50,7 @@
     "cover": 4
   },
   "formal/intel_80286_props.sv": {
-    "assert": 442,
+    "assert": 447,
     "assume": 1,
     "cover": 52
   },

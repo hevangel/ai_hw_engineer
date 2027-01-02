@@ -31,17 +31,18 @@
   localparam logic [4:0] D_EPC = 5'd16;     // OV'EXT'PC break word (SIMH EPC_WORD)
   localparam logic [4:0] D_EA = 5'd17;      // effective address {bank, IR<11:0>}
   localparam logic [4:0] D_IMMB = 5'd18;    // {PC bank, imm<11:0>} (CAL)
+  localparam logic [4:0] D_TA = 5'd19;      // console extension and address switches
   // D_STATUS = sequence-break block address 4*level + imm<1:0>
 
   // Microcode conditions. Must match scripts/ucasm.py `CC`.
   localparam logic [4:0] CC_FALSE = 5'd0;
   localparam logic [4:0] CC_TRUE = 5'd1;
   localparam logic [4:0] CC_IR_IND = 5'd2;
-  localparam logic [4:0] CC_AC_ZERO = 5'd3;
+  localparam logic [4:0] CC_KEY = 5'd3;           // console key pressed while halted
   localparam logic [4:0] CC_AC_SIGN = 5'd4;
-  localparam logic [4:0] CC_IO_SIGN = 5'd5;
+  localparam logic [4:0] CC_KEY_B = 5'd5;         // key code bit 1 (DEPOSIT, READ IN)
   localparam logic [4:0] CC_IO_LSB = 5'd6;
-  localparam logic [4:0] CC_OV = 5'd7;
+  localparam logic [4:0] CC_KEY_A = 5'd7;         // key code bit 0 (EXAMINE, READ IN)
   localparam logic [4:0] CC_NFC_ZERO = 5'd8;
   localparam logic [4:0] CC_EAC = 5'd9;
   localparam logic [4:0] CC_IO_READY = 5'd10;
@@ -56,11 +57,11 @@
   localparam logic [4:0] CC_SKIP_ANY = 5'd19;
   localparam logic [4:0] CC_IR_A2_0 = 5'd20;
   localparam logic [4:0] CC_IR_A5_3 = 5'd21;
-  localparam logic [4:0] CC_PF_ALL_ZERO = 5'd22;
-  localparam logic [4:0] CC_SS_ALL_ZERO = 5'd23;
+  localparam logic [4:0] CC_RIM_JMP = 5'd22;     // read-in word is jmp
+  localparam logic [4:0] CC_RIM_DIO = 5'd23;     // read-in word is dio (or dac)
   localparam logic [4:0] CC_IO_SKIP = 5'd24;
   localparam logic [4:0] CC_IR_A5 = 5'd25;
-  localparam logic [4:0] CC_IO_ZERO = 5'd26;
+  localparam logic [4:0] CC_STOP = 5'd26;         // STOP key waiting for an instruction boundary
   localparam logic [4:0] CC_DT_DUE = 5'd27;
   localparam logic [4:0] CC_HALTED = 5'd28;
   localparam logic [4:0] CC_RESULT_ZERO = 5'd29;

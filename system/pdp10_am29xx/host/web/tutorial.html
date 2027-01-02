@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DEC PDP-10 KA10 · Tutorial</title>
+<style>
+body {margin:0 auto; padding:5vh 6vw; max-width:42rem; background:#faf8f1; color:#172c34; font:1.12rem/1.6 system-ui}
+h1 {font: bold clamp(2rem,5vw,3rem)/1.12 Georgia}
+header,h2 {font:bold 1rem monospace; color:#00685e; letter-spacing:.05em; text-transform:uppercase}
+h2 {margin-top:2rem}
+section {margin:2rem 0; padding:1.4rem; border-left:4px solid #007568; background:#e2efe9}
+section h2 {margin:0}
+summary {cursor:pointer; font-weight:bold; color:#005951}
+</style>
+<header>Computer architecture · DEC PDP-10 KA10</header>
+<main>
+<h1>Why give a word 36 bits?</h1>
+<h2>What changed</h2>
+<p>The KA10 supported time sharing and programs that packed several data formats into a word. Its byte instructions can manipulate fields of different widths.</p>
+<h2>How it works</h2>
+<p>A byte pointer records a word address, field position and size. Load-byte extracts a field. Deposit-byte replaces it while preserving neighbors. Nine four-bit Am2901 slices carry the 36-bit word in this reconstruction.</p>
+<section>
+<h2>Try it on paper or at the panel</h2>
+<p>Pack consecutive seven-bit characters into one word without crossing the boundary. How many fit? Repeat with six-bit character codes.</p>
+<details><summary>Check your reasoning</summary>
+<p>Five seven-bit characters occupy 35 bits and leave one bit. Six six-bit characters fill the word exactly but encode a smaller alphabet.</p></details>
+</section>
+</main>
+<a href="./" onclick="if (history.length === 1) window.close()">Return to the front panel</a>
+</html>

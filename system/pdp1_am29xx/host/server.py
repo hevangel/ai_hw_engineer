@@ -21,7 +21,13 @@ SURFER_ROOT = Path("/opt/surfer/webapp")
 ALLOWED = re.compile(
     r"^(STATE|EVENTS|TW [0-7]{1,6}|SS [0-7]{1,2}|RUN \d{1,6}|STEP \d{1,5}|RESET|RESUME|"
     r"LOAD [\w./-]+|DEPOSIT [0-7]+ [0-7]+|EXAMINE [0-7]+|KEY [0-9a-fA-F]{1,6}|"
-    r"KEYCLEAR|TAPE [\w./-]+|TAPECLEAR|WAVE( \d{1,6})?( [\w./-]+)?)$")
+    r"TA [0-7]{1,6}|EXTEND [01]|STOP|PRESS (START( UP)?|EXAMINE|DEPOSIT|READIN)|"
+    r"TAPEBIN tests/data/\w+\.rim|KEYCLEAR|TAPE [\w./-]+|TAPECLEAR|WAVE( \d{1,6})?( [\w./-]+)?)$")
+
+
+# Points kept for the page: a few frames of a refreshing program (Spacewar!).
+PLOT_LIMIT = 4000
+TAPE_LIMIT = 1 << 20
 
 
 class Simulator:
@@ -31,7 +37,7 @@ class Simulator:
             [str(SIM)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=(ROOT / "work/server_simulator.log").open("w"),
             text=True, bufsize=1, cwd=ROOT)
-        self.plots = []          # full display history for late-joining pages
+        self.plots = []          # recent display points for late-joining pages
         self.tty = []
         self.boot_demo()
 
@@ -53,6 +59,7 @@ class Simulator:
     def _absorb(self):
         events = self.command("EVENTS")
         self.plots.extend(events.get("plots", []))
+        del self.plots[:-PLOT_LIMIT]
         codes = events.get("tty", [])
         if codes:
             self.tty.extend(codes)
@@ -93,13 +100,8 @@ class Simulator:
 
 
 def tape_words(path: Path):
-    """Decode a RIM-format PDP-1 paper tape into 18-bit words.
-
-    RIM block: word count, origin, data..., checksum (one's-complement sum of
-    count, origin and data). Words are 18 bits, stored little-endian in three
-    6-bit characters on the tape; this helper accepts the octal text form that
-    scripts/pdp1asm.py and the repository's reference tapes use.
-    """
+    """Read 18-bit words for the reader from octal text (one or more words a
+    line, # and ; start comments). Raw tape images go to /api/ptape instead."""
     words = []
     for line in path.read_text().splitlines():
         line = line.strip()
@@ -178,6 +180,15 @@ def main():
 
         def do_POST(self):
             length = int(self.headers.get("Content-Length", "0"))
+            if self.path == "/api/ptape":
+                # Raw 8-channel paper-tape image, mounted in the reader.
+                if not 0 < length <= TAPE_LIMIT:
+                    self._json({"ok": False, "error": "tape image is empty or too long"})
+                    return
+                target = ROOT / "work/panel.ptr"
+                target.write_bytes(self.rfile.read(length))
+                self._json(sim.command(f"TAPEBIN {target}"))
+                return
             body = self.rfile.read(length).decode("utf-8", "replace")
             if self.path.startswith("/api/command"):
                 self._command(body.strip())

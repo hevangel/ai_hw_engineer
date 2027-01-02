@@ -21,13 +21,16 @@ module tb_i486_pipeline;
 
     /* verilator lint_off PINCONNECTEMPTY */
     intel_80486dx dut (
+        .data_lock(),
         .io_valid(), .io_write(), .io_port(), .io_size(), .io_wdata(),
         .io_ready(1'b0), .io_rdata('0), .fetch_fault(1'b0), .fetch_fault_present(1'b0), .data_user(), .user_mode(), .data_fault(1'b0), .data_walk_fault(1'b0), .data_fault_present(1'b0),
         .fault_address('0), .cr2(),
         .data_probe(), .cr3(), .idtr_base(), .idtr_limit(), .invalidate_translation(), .flush_cache(),
         .ldtr(), .ldtr_base(), .ldtr_limit(), .tr(), .tr_base(), .tr_limit(),
         .registers(unused_registers), .*,
-        .intr(1'b0), .irq_request(), .irq_ready(1'b0), .irq_vector('0), .ferr_n(), .ignne_n(1'b1)
+        .intr(1'b0), .irq_request(), .irq_ready(1'b0), .irq_vector('0), .ferr_n(), .ignne_n(1'b1),
+        .cx_ctl('0), .cx_signature('0), .cx_line_valid(1'b0), .cx_line('0),
+        .cx_flush_writeback(), .cx_events()
     );
 
     /* verilator lint_on PINCONNECTEMPTY */

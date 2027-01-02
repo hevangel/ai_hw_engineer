@@ -38,12 +38,14 @@ TESTS = {
     "d0cc": ("maindec-8e-d0cc-pb.bin", {0o4561: 0o7402}, 0, 0o4562),
     "d0db": ("maindec-8e-d0db-pb.bin", {}, 0o2400, 0o355),
     "d0eb": ("maindec-8e-d0eb-pb.bin", {0o6743: 0o7402}, 0o0400, 0o6744),
+    # The random ISZ test prints CR LF "FC" after each pass and loops; halt after the first.
+    "d0fc": ("maindec-8e-d0fc-pb.bin", {0o7621: 0o7402}, 0, 0o7622),
     "d0gc": ("maindec-8e-d0gc-pb.bin", {0o404: 0o7402}, 0, 0o405),
 }
 
 
 # Tests whose instruction count depends on Teletype timing.
-TTY_TIMED = {"d0bb", "d0cc"}
+TTY_TIMED = {"d0bb", "d0cc", "d0fc"}
 
 # Tests that run for hours even in SIMH: check a lockstep prefix only.
 PREFIX_ONLY = {} if os.environ.get("MAINDEC_FULL") else {"d0cc": 20_000_000}

@@ -700,8 +700,9 @@ replay cases. See the [native LOCK integration report](../report/2026-10-28-nati
 Yosys 0.69 `run_synth.sh` completed all 11 targets; every log ended normally,
 reported zero problems in all three checks and contains no `ERROR:`. The
 integrated `intel_80286_native_cpu` target reports 50,003 generic cells. Logs,
-JSON netlists and the integrated-log hash are in the LOCK report. Automatic
-descriptor-table and processor-extension locks, reset/clock timing, 82288
+JSON netlists and the integrated-log hash are in the LOCK report. The automatic
+descriptor-table and processor-extension locks, then open, were added on 2026-12-28
+(see `spec/native_bus_interface.md`). Reset/clock timing, 82288
 strobes, 80287 signaling, current-source connected-core formal, CPGREP on RTL,
 an independent instruction trace and the complete `run_all.sh` release gate
 remain open. The older SBY cover failure and UNKNOWN induction results remain

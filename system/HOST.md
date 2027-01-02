@@ -132,7 +132,7 @@ use today:
 
 | Port | Systems |
 |---|---|
-| 8080 | altair_8800, apple_ii, apple_iie, commodore_64, ibm_s360_model30, mark_8, micral_n, nes, pdp8_am29xx, scelbi_8b, scelbi_8h, snes, space_invaders — these clash if run together |
+| 8080 | [Early computer studies](_shared/early/README.md), altair_8800, apple_ii, apple_iie, commodore_64, ibm_s360_model30, mark_8, micral_n, nes, pdp8_am29xx, scelbi_8b, scelbi_8h, snes, space_invaders — these clash if run together |
 | 8082 | intel_sim8_01 |
 | 8088 | ibm_pc, ibm_pc_xt_5160 (clash) |
 | 8090, 8097, 8099, 8111 | pdp1_am29xx, pdp7_am29xx, pdp10_am29xx, pdp11_am29xx |

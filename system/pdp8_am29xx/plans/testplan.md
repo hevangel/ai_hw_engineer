@@ -60,8 +60,8 @@ fails the test).
 - The reference model shares SIMH's reading of ambiguous encodings. Where the
   two agree the result is "consistent with SIMH", not "proven against the
   original hardware". The assumption ledger lists those items.
-- No DEC diagnostic or historical application has been run yet, so a shared
-  misreading of the manual between the RTL and the model is still possible.
+- DEC's MAINDEC-8E instruction diagnostics and FOCAL, 1969 run against SIMH.
+  A misreading that none of them exercises is still possible.
 - Character timing, front-panel switch bounce and analog core behaviour are not
   modelled.
 

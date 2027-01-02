@@ -52,3 +52,9 @@ Classes that are counted but not failed:
 [protection cases](../../../i486_reference/tb/privilege/README.md). They check ring,
 IOPL, segment, page, gate, task-switch, V86 and debug rules against Intel's
 manuals, and are independent of the Bochs lockstep runs.
+
+## Bus arbitration
+
+`../../i486_reference/scripts/run_arbitration.sh 386dx 386sx dlc slc` runs each CPU against a second bus master and checks
+locked operations, coherency and the update of Accessed, Dirty and Busy bits. See the
+[arbitration cases](../../../i486_reference/tb/arbitration/README.md).

@@ -18,5 +18,6 @@ sh "$SCRIPT_DIR/../../intel_8086/scripts/run_mutations.sh" 8088
 sh "$SCRIPT_DIR/run_sim.sh"
 sh "$SCRIPT_DIR/run_software.sh"
 sh "$SCRIPT_DIR/run_native.sh"
+bash "$SCRIPT_DIR/../../../i486_reference/scripts/run_arbitration.sh" 8088
 sh "$SCRIPT_DIR/run_synth.sh"
 echo '=== Intel 8088 documented-architecture and native digital-interface verification PASSED ==='

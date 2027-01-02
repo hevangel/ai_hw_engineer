@@ -128,8 +128,8 @@ Pulse decoding and the KCC accumulator clear follow SIMH's `ptr`, `ptp`, `tti`
 and `tto` routines; the bootstrap sequence in `pdp8_pt.c` confirms that RFC
 loads the next character while RRB returns the previous one.
 
-The printer flag is set at power-on ("printer idle"), which makes the
-ubiquitous `TSF / JMP .-1 / TLS` idiom work without a priming character.
+The printer flag is clear at power-on, as in SIMH, so a program prints a
+priming character (`TLS`) before it first waits with `TSF / JMP .-1`.
 
 Character timing is not modelled: a printed or punched character completes in
 the strobe cycle and the flag is valid in the next cycle. The real ASR-33 runs
@@ -250,7 +250,7 @@ state, or a deliberate simplification. Each is also marked in the RTL.
 | A3 | Group 3 supports CLA/MQA/MQL/SWP only | MAINDEC-8E D0AB and SIMH lockstep | EAE-dependent software is not supported. |
 | A4 | Byte swap (`0002`) is implemented | Jones: PDP-8/E feature; MAINDEC-8E D0AB | A strict straight-8 would ignore it. |
 | A5 | Auto-index applies only to 0010-0017 of the field being addressed | SIMH tests the page offset of the pointer address; a 4K machine has one field | No change on this profile. |
-| A6 | The printer flag is set at power-on | The standard `TSF/JMP .-1/TLS` idiom requires it; SIMH clears it, and DEC software prints a priming character | A program that expects a cleared flag would skip one TSF wait; harmless. |
+| A6 | The printer flag is clear at power-on | SIMH clears it, and DEC software prints a priming character | MAINDEC-8E D0FC takes an interrupt at its first ION if the flag is set. |
 | A7 | Characters complete instantly | Functional model, not electrical timing | Programs that depend on real 110-baud timing will run faster. |
 | A8 | STOP takes effect at the next instruction boundary | Chosen for state integrity | The original can stop mid-instruction. |
 | A9 | One 12-bit switch register instead of separate address/data rows | Panel simplification | OSR reads the same value the address field uses. |

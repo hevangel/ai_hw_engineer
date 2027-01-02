@@ -1,0 +1,29 @@
+{
+  "id": "harvard_mark_i",
+  "title": "Harvard Mark I / IBM ASCC",
+  "year": "1944",
+  "issue": 502,
+  "source": "https://chsi.harvard.edu/harvard-ibm-mark-1-manual",
+  "summary": "23-digit decimal electromechanical sequence-controlled calculator",
+  "why": "Producing mathematical tables by hand meant copying every intermediate result. A sequence tape could route one register into another automatically.",
+  "instrument": "Sequence tape",
+  "lesson": "Follow the three fields on a tape row. They choose the sending counter, receiving counter and operation. Two transfers add 125 and 375 into counter 3. Read 500 on the decimal wheels. Counter 3 appears as line 67 in the shared view.",
+  "limits": "Unsigned 23-digit BCD counters. Compact teaching tape uses source, destination and control bytes. Control 1 adds, 2 copies, 0 ends. No multiplication or card peripherals.",
+  "link": "https://github.com/hevangel/ai_engineer/issues/502",
+  "width": 92,
+  "depth": 128,
+  "image": {
+    "0": "414301",
+    "1": "424301",
+    "2": "0",
+    "65": "125",
+    "66": "375"
+  },
+  "watch": 67,
+  "expected": "500",
+  "end": 2,
+  "fmt": "decimal",
+  "start": 0,
+  "task": "Total two counters",
+  "experiment": "Put 200 at location 65. Each group of four bits is one decimal digit. The new total is 575."
+}

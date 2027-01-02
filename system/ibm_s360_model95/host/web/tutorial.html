@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IBM System/360 Model 95 · Tutorial</title>
+<style>
+body {margin:0 auto; padding:5vh 6vw; max-width:42rem; background:#faf8f1; color:#172c34; font:1.12rem/1.6 system-ui}
+h1 {font: bold clamp(2rem,5vw,3rem)/1.12 Georgia}
+header,h2 {font:bold 1rem monospace; color:#00685e; letter-spacing:.05em; text-transform:uppercase}
+h2 {margin-top:2rem}
+section {margin:2rem 0; padding:1.4rem; border-left:4px solid #007568; background:#e2efe9}
+section h2 {margin:0}
+summary {cursor:pointer; font-weight:bold; color:#005951}
+</style>
+<header>Computer architecture · IBM System/360 Model 95</header>
+<main>
+<h1>What does faster storage change in an out-of-order machine?</h1>
+<h2>What changed</h2>
+<p>The Model 95 combined Model 91-style floating-point scheduling with fast thin-film storage for scientific work at NASA Goddard.</p>
+<h2>How it works</h2>
+<p>Faster storage can supply operands sooner. Once issued, an operation may still wait on a producer tag in a reservation station. Memory latency and arithmetic dependence are separate sources of delay.</p>
+<section>
+<h2>Try it on paper or at the panel</h2>
+<p>Run the floating-point demonstration. Imagine that fetching an input takes half as long. Can two divisions where the second consumes the first result now finish together?</p>
+<details><summary>Check your reasoning</summary>
+<p>The first divide can start sooner. Its consumer still needs the quotient and must wait. Independent work can overlap, but the dependent arithmetic chain sets a lower bound.</p></details>
+</section>
+</main>
+<a href="./" onclick="if (history.length === 1) window.close()">Return to the front panel</a>
+</html>

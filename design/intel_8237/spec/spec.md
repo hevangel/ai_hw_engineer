@@ -72,3 +72,26 @@ The [IBM PC system](../../../system/ibm_pc/README.md) runs original BIOS/PC DOS
 with this DMA core and real PIT refresh. It exposed and now regresses CPU
 programming during S0 before HLDA, explicitly permitted by Intel. Physical-chip
 comparison remains outside this sign-off.
+
+## Integration parameter
+
+`MASK_READ` (default 0) makes register Fh read the four mask bits. The 8237A
+has no such read; chip sets that integrate it, such as the Intel 82378IB, add
+it (82420 PCIset data book, 4.2.6). Verified in that design's pin testbench.
+
+## Chip set extensions
+
+The 82378IB's DMA controllers reuse this core and need a few things the
+8237A does not have. With the inputs low the core behaves as an 8237A.
+
+| Port | Function |
+|---|---|
+| `by_bytes[3:0]` | A channel's device is 16 bits wide but address and count are in bytes: both move by two, and by one for an odd first address (counting up) or a last single byte |
+| `single_byte` | Output: the transfer under way moves one byte |
+| `preempt` | A demand or block service ends after the transfer in progress; a block service resumes later without DREQ |
+| `cascade_access` | The registers answer while the controller cascades, for the bus master to program |
+| `req_hide[3:0]` | A hardware DREQ the arbiter must not see yet, for a minimum request-to-DACK delay |
+| `req_active[3:0]` | Output: DREQ after the command register's sense bit |
+| `req_pending[3:0]` | Output: unmasked hardware requests the arbiter sees |
+
+They are checked by the [82378IB](../intel_420tx/intel_82378ib/) tests.

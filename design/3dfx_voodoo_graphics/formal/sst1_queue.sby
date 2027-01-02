@@ -1,0 +1,19 @@
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+cover: mode cover
+depth 6
+
+[engines]
+smtbmc z3
+
+[script]
+read -formal -sv sst1_queue.sv
+prep -top sst1_queue
+
+[files]
+src/sst1_queue.sv
+formal/sst1_queue_props.sv

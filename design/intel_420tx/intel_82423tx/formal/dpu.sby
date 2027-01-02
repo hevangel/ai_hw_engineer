@@ -1,0 +1,20 @@
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 8
+cover: mode cover
+cover: depth 20
+
+[engines]
+smtbmc yices
+
+[script]
+read_verilog -sv -formal dpu_fifo.sv intel_82423tx.sv
+prep -top intel_82423tx
+
+[files]
+../src/dpu_fifo.sv
+../src/intel_82423tx.sv

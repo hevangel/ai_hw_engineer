@@ -1,0 +1,953 @@
+# Made by read_tables.py from OPT (22007J) tables 19 to 24, with the corrections of specification 7.3
+# opcode | mod r/m | path | pipes | latency | mnemonic
+37 | - | vector | - | 6 | AAA
+D5 | - | vector | - | 6 | AAD imm8
+D4 | - | vector | - | 16 | AAM imm8
+3F | - | vector | - | 6 | AAS
+10 | 11-xxx-xxx | direct | - | 1 | ADC mreg8, reg8
+10 | mm-xxx-xxx | direct | - | 4 | ADC mem8, reg8
+11 | 11-xxx-xxx | direct | - | 1 | ADC mreg16/32, reg16/32
+11 | mm-xxx-xxx | direct | - | 4 | ADC mem16/32, reg16/32
+12 | 11-xxx-xxx | direct | - | 1 | ADC reg8, mreg8
+12 | mm-xxx-xxx | direct | - | 4 | ADC reg8, mem8
+13 | 11-xxx-xxx | direct | - | 1 | ADC reg16/32, mreg16/32
+13 | mm-xxx-xxx | direct | - | 4 | ADC reg16/32, mem16/32
+14 | - | direct | - | 1 | ADC AL, imm8
+15 | - | direct | - | 1 | ADC EAX, imm16/32
+80 | 11-010-xxx | direct | - | 1 | ADC mreg8, imm8
+80 | mm-010-xxx | direct | - | 4 | ADC mem8, imm8
+81 | 11-010-xxx | direct | - | 1 | ADC mreg16/32, imm16/32
+81 | mm-010-xxx | direct | - | 4 | ADC mem16/32, imm16/32
+83 | 11-010-xxx | direct | - | 1 | ADC mreg16/32, imm8 (sign extended)
+83 | mm-010-xxx | direct | - | 4 | ADC mem16/32, imm8 (sign extended)
+00 | 11-xxx-xxx | direct | - | 1 | ADD mreg8, reg8
+00 | mm-xxx-xxx | direct | - | 4 | ADD mem8, reg8
+01 | 11-xxx-xxx | direct | - | 1 | ADD mreg16/32, reg16/32
+01 | mm-xxx-xxx | direct | - | 4 | ADD mem16/32, reg16/32
+02 | 11-xxx-xxx | direct | - | 1 | ADD reg8, mreg8
+02 | mm-xxx-xxx | direct | - | 4 | ADD reg8, mem8
+03 | 11-xxx-xxx | direct | - | 1 | ADD reg16/32, mreg16/32
+03 | mm-xxx-xxx | direct | - | 4 | ADD reg16/32, mem16/32
+04 | - | direct | - | 1 | ADD AL, imm8
+05 | - | direct | - | 1 | ADD EAX, imm16/32
+80 | 11-000-xxx | direct | - | 1 | ADD mreg8, imm8
+80 | mm-000-xxx | direct | - | 4 | ADD mem8, imm8
+81 | 11-000-xxx | direct | - | 1 | ADD mreg16/32, imm16/32
+81 | mm-000-xxx | direct | - | 4 | ADD mem16/32, imm16/32
+83 | 11-000-xxx | direct | - | 1 | ADD mreg16/32, imm8 (sign extended)
+83 | mm-000-xxx | direct | - | 4 | ADD mem16/32, imm8 (sign extended)
+20 | 11-xxx-xxx | direct | - | 1 | AND mreg8, reg8
+20 | mm-xxx-xxx | direct | - | 4 | AND mem8, reg8
+21 | 11-xxx-xxx | direct | - | 1 | AND mreg16/32, reg16/32
+21 | mm-xxx-xxx | direct | - | 4 | AND mem16/32, reg16/32
+22 | 11-xxx-xxx | direct | - | 1 | AND reg8, mreg8
+22 | mm-xxx-xxx | direct | - | 4 | AND reg8, mem8
+23 | 11-xxx-xxx | direct | - | 1 | AND reg16/32, mreg16/32
+23 | mm-xxx-xxx | direct | - | 4 | AND reg16/32, mem16/32
+24 | - | direct | - | 1 | AND AL, imm8
+25 | - | direct | - | 1 | AND EAX, imm16/32
+80 | 11-100-xxx | direct | - | 1 | AND mreg8, imm8
+80 | mm-100-xxx | direct | - | 4 | AND mem8, imm8
+81 | 11-100-xxx | direct | - | 1 | AND mreg16/32, imm16/32
+81 | mm-100-xxx | direct | - | 4 | AND mem16/32, imm16/32
+83 | 11-100-xxx | direct | - | 1 | AND mreg16/32, imm8 (sign extended)
+83 | mm-100-xxx | direct | - | 4 | AND mem16/32, imm8 (sign extended)
+63 | 11-xxx-xxx | vector | - | 15 | ARPL mreg16, reg16
+63 | mm-xxx-xxx | vector | - | 19 | ARPL mem16, reg16
+62 | mm-xxx-xxx | vector | - | 6 | BOUND reg16/32, mem16/32:mem16/32
+0F BC | 11-xxx-xxx | vector | - | 8 | BSF reg16/32, mreg16/32
+0F BC | mm-xxx-xxx | vector | - | 12/11 | BSF reg16/32, mem16/32
+0F BD | 11-xxx-xxx | vector | - | 10 | BSR reg16/32, mreg16/32
+0F BD | mm-xxx-xxx | vector | - | 14/13 | BSR reg16/32, mem16/32
+0F C8 | - | direct | - | 1 | BSWAP EAX
+0F C9 | - | direct | - | 1 | BSWAP ECX
+0F CA | - | direct | - | 1 | BSWAP EDX
+0F CB | - | direct | - | 1 | BSWAP EBX
+0F CC | - | direct | - | 1 | BSWAP ESP
+0F CD | - | direct | - | 1 | BSWAP EBP
+0F CE | - | direct | - | 1 | BSWAP ESI
+0F CF | - | direct | - | 1 | BSWAP EDI
+0F A3 | 11-xxx-xxx | direct | - | 1 | BT mreg16/32, reg16/32
+0F A3 | mm-xxx-xxx | vector | - | 8 | BT mem16/32, reg16/32
+0F BA | 11-100-xxx | direct | - | 1 | BT mreg16/32, imm8
+0F BA | mm-100-xxx | direct | - | 4 | BT mem16/32, imm8
+0F BB | 11-xxx-xxx | vector | - | 2 | BTC mreg16/32, reg16/32
+0F BB | mm-xxx-xxx | vector | - | 9 | BTC mem16/32, reg16/32
+0F BA | 11-111-xxx | vector | - | 2 | BTC mreg16/32, imm8
+0F BA | mm-111-xxx | vector | - | 6 | BTC mem16/32, imm8
+0F B3 | 11-xxx-xxx | vector | - | 2 | BTR mreg16/32, reg16/32
+0F B3 | mm-xxx-xxx | vector | - | 9 | BTR mem16/32, reg16/32
+0F BA | 11-110-xxx | vector | - | 2 | BTR mreg16/32, imm8
+0F BA | mm-110-xxx | vector | - | 6 | BTR mem16/32, imm8
+0F AB | 11-xxx-xxx | vector | - | 2 | BTS mreg16/32, reg16/32
+0F AB | mm-xxx-xxx | vector | - | 9 | BTS mem16/32, reg16/32
+0F BA | 11-101-xxx | vector | - | 2 | BTS mreg16/32, imm8
+0F BA | mm-101-xxx | vector | - | 6 | BTS mem16/32, imm8
+9A | - | vector | - | 18 | CALL full pointer
+E8 | - | vector | - | 3 | CALL near imm16/32
+FF | 11-010-xxx | vector | - | 4 | CALL near mreg32 (indirect)
+FF | mm-010-xxx | vector | - | 4 | CALL near mem32 (indirect)
+FF | mm-011-xxx | vector | - | 19 | CALL mem16:16/32
+98 | - | direct | - | 1 | CBW/CWDE
+F8 | - | direct | - | 1 | CLC
+FC | - | vector | - | 1 | CLD
+FA | - | vector | - | 4 | CLI
+0F 06 | - | vector | - | 10 | CLTS
+F5 | - | direct | - | 1 | CMC
+0F 47 | 11-xxx-xxx | direct | - | 1 | CMOVA/CMOVNBE reg16/32, reg16/32
+0F 47 | mm-xxx-xxx | direct | - | 4 | CMOVA/CMOVNBE reg16/32, mem16/32
+0F 43 | 11-xxx-xxx | direct | - | 1 | CMOVAE/CMOVNB/CMOVNC reg16/32, mem16/32
+0F 43 | mm-xxx-xxx | direct | - | 4 | CMOVAE/CMOVNB/CMOVNC reg16/32, mem16/32
+0F 42 | 11-xxx-xxx | direct | - | 1 | CMOVB/CMOVC/CMOVNAE reg16/32, reg16/32
+0F 42 | mm-xxx-xxx | direct | - | 4 | CMOVB/CMOVC/CMOVNAE mem16/32, reg16/32
+0F 46 | 11-xxx-xxx | direct | - | 1 | CMOVBE/CMOVNA reg16/32, reg16/32
+0F 46 | mm-xxx-xxx | direct | - | 4 | CMOVBE/CMOVNA reg16/32, mem16/32
+0F 44 | 11-xxx-xxx | direct | - | 1 | CMOVE/CMOVZ reg16/32, reg16/32
+0F 44 | mm-xxx-xxx | direct | - | 4 | CMOVE/CMOVZ reg16/32, mem16/32
+0F 4F | 11-xxx-xxx | direct | - | 1 | CMOVG/CMOVNLE reg16/32, reg16/32
+0F 4F | mm-xxx-xxx | direct | - | 4 | CMOVG/CMOVNLE reg16/32, mem16/32
+0F 4D | 11-xxx-xxx | direct | - | 1 | CMOVGE/CMOVNL reg16/32, reg16/32
+0F 4D | mm-xxx-xxx | direct | - | 4 | CMOVGE/CMOVNL reg16/32, mem16/32
+0F 4C | 11-xxx-xxx | direct | - | 1 | CMOVL/CMOVNGE reg16/32, reg16/32
+0F 4C | mm-xxx-xxx | direct | - | 4 | CMOVL/CMOVNGE reg16/32, mem16/32
+0F 4E | 11-xxx-xxx | direct | - | 1 | CMOVLE/CMOVNG reg16/32, reg16/32
+0F 4E | mm-xxx-xxx | direct | - | 4 | CMOVLE/CMOVNG reg16/32, mem16/32
+0F 45 | 11-xxx-xxx | direct | - | 1 | CMOVNE/CMOVNZ reg16/32, reg16/32
+0F 45 | mm-xxx-xxx | direct | - | 4 | CMOVNE/CMOVNZ reg16/32, mem16/32
+0F 41 | 11-xxx-xxx | direct | - | 1 | CMOVNO reg16/32, reg16/32
+0F 41 | mm-xxx-xxx | direct | - | 4 | CMOVNO reg16/32, mem16/32
+0F 4B | 11-xxx-xxx | direct | - | 1 | CMOVNP/CMOVPO reg16/32, reg16/32
+0F 4B | mm-xxx-xxx | direct | - | 4 | CMOVNP/CMOVPO reg16/32, mem16/32
+0F 49 | 11-xxx-xxx | direct | - | 1 | CMOVNS reg16/32, reg16/32
+0F 49 | mm-xxx-xxx | direct | - | 4 | CMOVNS reg16/32, mem16/32
+0F 40 | 11-xxx-xxx | direct | - | 1 | CMOVO reg16/32, reg16/32
+0F 40 | mm-xxx-xxx | direct | - | 4 | CMOVO reg16/32, mem16/32
+0F 4A | 11-xxx-xxx | direct | - | 1 | CMOVP/CMOVPE reg16/32, reg16/32
+0F 4A | mm-xxx-xxx | direct | - | 4 | CMOVP/CMOVPE reg16/32, mem16/32
+0F 48 | 11-xxx-xxx | direct | - | 1 | CMOVS reg16/32, reg16/32
+0F 48 | mm-xxx-xxx | direct | - | 4 | CMOVS reg16/32, mem16/32
+38 | 11-xxx-xxx | direct | - | 1 | CMP mreg8, reg8
+38 | mm-xxx-xxx | direct | - | 4 | CMP mem8, reg8
+39 | 11-xxx-xxx | direct | - | 1 | CMP mreg16/32, reg16/32
+39 | mm-xxx-xxx | direct | - | 4 | CMP mem16/32, reg16/32
+3A | 11-xxx-xxx | direct | - | 1 | CMP reg8, mreg8
+3A | mm-xxx-xxx | direct | - | 4 | CMP reg8, mem8
+3B | 11-xxx-xxx | direct | - | 1 | CMP reg16/32, mreg16/32
+3B | mm-xxx-xxx | direct | - | 4 | CMP reg16/32, mem16/32
+3C | - | direct | - | 1 | CMP AL, imm8
+3D | - | direct | - | 1 | CMP EAX, imm16/32
+80 | 11-111-xxx | direct | - | 1 | CMP mreg8, imm8
+80 | mm-111-xxx | direct | - | 4 | CMP mem8, imm8
+81 | 11-111-xxx | direct | - | 1 | CMP mreg16/32, imm16/32
+81 | mm-111-xxx | direct | - | 4 | CMP mem16/32, imm16/32
+83 | 11-111-xxx | direct | - | 1 | CMP mreg16/32, imm8 (sign extended)
+83 | mm-111-xxx | direct | - | 4 | CMP mem16/32, imm8 (sign extended)
+A6 | - | vector | - | 6 | CMPSB mem8,mem8
+A7 | - | vector | - | 6 | CMPSW mem16, mem32
+A7 | - | vector | - | 6 | CMPSD mem32, mem32
+0F B0 | 11-xxx-xxx | vector | - | 3 | CMPXCHG mreg8, reg8
+0F B0 | mm-xxx-xxx | vector | - | 6 | CMPXCHG mem8, reg8
+0F B1 | 11-xxx-xxx | vector | - | 3 | CMPXCHG mreg16/32, reg16/32
+0F B1 | mm-xxx-xxx | vector | - | 6 | CMPXCHG mem16/32, reg16/32
+0F C7 | mm-xxx-xxx | vector | - | 39 | CMPXCHG8B mem64
+0F A2 | - | vector | - | 42 | CPUID
+99 | - | direct | - | 1 | CWD/CDQ
+27 | - | vector | - | 8 | DAA
+2F | - | vector | - | 8 | DAS
+48 | - | direct | - | 1 | DEC EAX
+49 | - | direct | - | 1 | DEC ECX
+4A | - | direct | - | 1 | DEC EDX
+4B | - | direct | - | 1 | DEC EBX
+4C | - | direct | - | 1 | DEC ESP
+4D | - | direct | - | 1 | DEC EBP
+4E | - | direct | - | 1 | DEC ESI
+4F | - | direct | - | 1 | DEC EDI
+FE | 11-001-xxx | direct | - | 1 | DEC mreg8
+FE | mm-001-xxx | direct | - | 4 | DEC mem8
+FF | 11-001-xxx | direct | - | 1 | DEC mreg16/32
+FF | mm-001-xxx | direct | - | 4 | DEC mem16/32
+F6 | 11-110-xxx | vector | - | 17 | DIV mreg8
+F6 | mm-110-xxx | vector | - | 17 | DIV AL, mem8
+F7 | 11-110-xxx | vector | - | 24/40 | DIV mreg16/32
+F7 | mm-110-xxx | vector | - | 24/40 | DIV EAX, mem16/32
+C8 | - | vector | - | 13/17/19/22 | ENTER
+F6 | 11-111-xxx | vector | - | 19 | IDIV mreg8
+F6 | mm-111-xxx | vector | - | 20 | IDIV mem8
+F7 | 11-111-xxx | vector | - | 26/42 | IDIV mreg16/32
+F7 | mm-111-xxx | vector | - | 27/43 | IDIV EAX, mem16/32
+69 | 11-xxx-xxx | vector | - | 4/5 | IMUL reg16/32, imm16/32
+69 | 11-xxx-xxx | vector | - | 4/5 | IMUL reg16/32, mreg16/32, imm16/32
+69 | mm-xxx-xxx | vector | - | 7/8 | IMUL reg16/32, mem16/32, imm16/32
+6B | 11-xxx-xxx | vector | - | 5 | IMUL reg16/32, imm8 (sign extended)
+6B | 11-xxx-xxx | vector | - | 4/5 | IMUL reg16/32, mreg16/32, imm8 (signed)
+6B | mm-xxx-xxx | vector | - | 18 | IMUL reg16/32, mem16/32, imm8 (signed)
+F6 | 11-101-xxx | vector | - | 5 | IMUL mreg8
+F6 | mm-101-xxx | vector | - | 8 | IMUL AX, AL, mem8
+F7 | 11-101-xxx | vector | - | 5/6 | IMUL mreg16/32
+F7 | mm-101-xxx | vector | - | 8/9 | IMUL EDX:EAX, EAX, mem16/32
+0F AF | 11-xxx-xxx | vector | - | 3/4 | IMUL reg16/32, mreg16/32
+0F AF | mm-xxx-xxx | vector | - | 6/7 | IMUL reg16/32, mem16/32
+E4 | - | vector | - | ~ | IN AL, imm8
+E5 | - | vector | - | ~ | IN AX, imm8
+E5 | - | vector | - | ~ | IN EAX, imm8
+EC | - | vector | - | ~ | IN AL, DX
+ED | - | vector | - | ~ | IN AX, DX
+ED | - | vector | - | ~ | IN EAX, DX
+40 | - | direct | - | 1 | INC EAX
+41 | - | direct | - | 1 | INC ECX
+42 | - | direct | - | 1 | INC EDX
+43 | - | direct | - | 1 | INC EBX
+44 | - | direct | - | 1 | INC ESP
+45 | - | direct | - | 1 | INC EBP
+46 | - | direct | - | 1 | INC ESI
+47 | - | direct | - | 1 | INC EDI
+FE | 11-000-xxx | direct | - | 1 | INC mreg8
+FE | mm-000-xxx | direct | - | 4 | INC mem8
+FF | 11-000-xxx | direct | - | 1 | INC mreg16/32
+FF | mm-000-xxx | direct | - | 4 | INC mem16/32
+0F 08 | - | vector | - | ~ | INVD
+0F 01 | mm-111-xxx | vector | - | 106 | INVLPG
+70 | - | direct | - | 1 | JO short disp8
+71 | - | direct | - | 1 | JNO short disp8
+72 | - | direct | - | 1 | JB/JNAE/JC short disp8
+73 | - | direct | - | 1 | JNB/JAE/JNC short disp8
+74 | - | direct | - | 1 | JZ/JE short disp8
+75 | - | direct | - | 1 | JNZ/JNE short disp8
+76 | - | direct | - | 1 | JBE/JNA short disp8
+77 | - | direct | - | 1 | JNBE/JA short disp8
+78 | - | direct | - | 1 | JS short disp8
+79 | - | direct | - | 1 | JNS short disp8
+7A | - | direct | - | 1 | JP/JPE short disp8
+7B | - | direct | - | 1 | JNP/JPO short disp8
+7C | - | direct | - | 1 | JL/JNGE short disp8
+7D | - | direct | - | 1 | JNL/JGE short disp8
+7E | - | direct | - | 1 | JLE/JNG short disp8
+7F | - | direct | - | 1 | JNLE/JG short disp8
+E3 | - | vector | - | 2 | JCXZ/JEC short disp8
+0F 80 | - | direct | - | 1 | JO near disp16/32
+0F 81 | - | direct | - | 1 | JNO near disp16/32
+0F 82 | - | direct | - | 1 | JB/JNAE near disp16/32
+0F 83 | - | direct | - | 1 | JNB/JAE near disp16/32
+0F 84 | - | direct | - | 1 | JZ/JE near disp16/32
+0F 85 | - | direct | - | 1 | JNZ/JNE near disp16/32
+0F 86 | - | direct | - | 1 | JBE/JNA near disp16/32
+0F 87 | - | direct | - | 1 | JNBE/JA near disp16/32
+0F 88 | - | direct | - | 1 | JS near disp16/32
+0F 89 | - | direct | - | 1 | JNS near disp16/32
+0F 8A | - | direct | - | 1 | JP/JPE near disp16/32
+0F 8B | - | direct | - | 1 | JNP/JPO near disp16/32
+0F 8C | - | direct | - | 1 | JL/JNGE near disp16/32
+0F 8D | - | direct | - | 1 | JNL/JGE near disp16/32
+0F 8E | - | direct | - | 1 | JLE/JNG near disp16/32
+0F 8F | - | direct | - | 1 | JNLE/JG near disp16/32
+E9 | - | direct | - | 1 | JMP near disp16/32 (direct)
+EA | - | vector | - | 16 | JMP far disp32/48 (direct)
+EB | - | direct | - | 1 | JMP disp8 (short)
+FF | mm-101-xxx | vector | - | 18 | JMP far mem32 (indirect)
+FF | 11-100-xxx | direct | - | 1 | JMP near mreg16/32 (indirect)
+FF | mm-100-xxx | direct | - | 4 | JMP near mem16/32 (indirect)
+9F | - | vector | - | 3 | LAHF
+0F 02 | 11-xxx-xxx | vector | - | 23 | LAR reg16/32, mreg16/32
+0F 02 | mm-xxx-xxx | vector | - | 25 | LAR reg16/32, mem16/32
+C5 | mm-xxx-xxx | vector | - | 14 | LDS reg16/32, mem32/48
+8D | mm-xxx-xxx | vector | - | 3 | LEA reg16, mem16/32
+8D | mm-xxx-xxx | direct | - | 2 | LEA reg32, mem16/32
+C9 | - | vector | - | 3 | LEAVE
+C4 | mm-xxx-xxx | vector | - | 14 | LES reg16/32, mem32/48
+0F B4 | - | vector | - | 14 | LFS reg16/32, mem32/48
+0F 01 | mm-010-xxx | vector | - | 35 | LGDT mem48
+0F B5 | - | vector | - | 14 | LGS reg16/32, mem32/48
+0F 01 | mm-011-xxx | vector | - | 35 | LIDT mem48
+0F 00 | 11-010-xxx | vector | - | 30 | LLDT mreg16
+0F 00 | mm-010-xxx | vector | - | 31 | LLDT mem16
+0F 01 | 11-110-xxx | vector | - | 11 | LMSW mreg16
+0F 01 | mm-110-xxx | vector | - | 12 | LMSW mem16
+AC | - | vector | - | 5 | LODSB AL, mem8
+AD | - | vector | - | 5 | LODSW AX, mem16
+AD | - | vector | - | 4 | LODSD EAX, mem32
+E2 | - | vector | - | 8 | LOOP disp8
+E1 | - | vector | - | 8 | LOOPE/LOOPZ disp8
+E0 | - | vector | - | 8 | LOOPNE/LOOPNZ disp8
+0F 03 | 11-xxx-xxx | vector | - | 22 | LSL reg16/32, mreg16/32
+0F 03 | mm-xxx-xxx | vector | - | 24 | LSL reg16/32, mem16/32
+0F B2 | mm-xxx-xxx | vector | - | 15 | LSS reg16/32, mem32/48
+0F 00 | 11-011-xxx | vector | - | 91 | LTR mreg16
+0F 00 | mm-011-xxx | vector | - | 94 | LTR mem16
+88 | 11-xxx-xxx | direct | - | 1 | MOV mreg8, reg8
+88 | mm-xxx-xxx | direct | - | 3 | MOV mem8, reg8
+89 | 11-xxx-xxx | direct | - | 1 | MOV mreg16/32, reg16/32
+89 | mm-xxx-xxx | direct | - | 3 | MOV mem16/32, reg16/32
+8A | 11-xxx-xxx | direct | - | 1 | MOV reg8, mreg8
+8A | mm-xxx-xxx | direct | - | 3 | MOV reg8, mem8
+8B | 11-xxx-xxx | direct | - | 1 | MOV reg16/32, mreg16/32
+8B | mm-xxx-xxx | direct | - | 3 | MOV reg16/32, mem16/32
+8C | 11-xxx-xxx | vector | - | 4 | MOV mreg16, segment reg
+8C | mm-xxx-xxx | vector | - | 4 | MOV mem16, segment reg
+8E | 11-xxx-xxx | vector | - | 10 | MOV segment reg, mreg16
+8E | mm-xxx-xxx | vector | - | 12 | MOV segment reg, mem16
+A0 | - | direct | - | 3 | MOV AL, mem8
+A1 | - | direct | - | 3 | MOV EAX, mem16/32
+A2 | - | direct | - | 3 | MOV mem8, AL
+A3 | - | direct | - | 3 | MOV mem16/32, EAX
+B0 | - | direct | - | 1 | MOV AL, imm8
+B1 | - | direct | - | 1 | MOV CL, imm8
+B2 | - | direct | - | 1 | MOV DL, imm8
+B3 | - | direct | - | 1 | MOV BL, imm8
+B4 | - | direct | - | 1 | MOV AH, imm8
+B5 | - | direct | - | 1 | MOV CH, imm8
+B6 | - | direct | - | 1 | MOV DH, imm8
+B7 | - | direct | - | 1 | MOV BH, imm8
+B8 | - | direct | - | 1 | MOV EAX, imm16/32
+B9 | - | direct | - | 1 | MOV ECX, imm16/32
+BA | - | direct | - | 1 | MOV EDX, imm16/32
+BB | - | direct | - | 1 | MOV EBX, imm16/32
+BC | - | direct | - | 1 | MOV ESP, imm16/32
+BD | - | direct | - | 1 | MOV EBP, imm16/32
+BE | - | direct | - | 1 | MOV ESI, imm16/32
+BF | - | direct | - | 1 | MOV EDI, imm16/32
+C6 | 11-000-xxx | direct | - | 1 | MOV mreg8, imm8
+C6 | mm-000-xxx | direct | - | 3 | MOV mem8, imm8
+C7 | 11-000-xxx | direct | - | 1 | MOV mreg16/32, imm16/32
+C7 | mm-000-xxx | direct | - | 3 | MOV mem16/32, imm16/32
+A4 | - | vector | - | 5 | MOVSB mem8,mem8
+A5 | - | vector | - | 5 | MOVSD mem16, mem16
+A5 | - | vector | - | 5 | MOVSW mem32, mem32
+0F BE | 11-xxx-xxx | direct | - | 1 | MOVSX reg16/32, mreg8
+0F BE | mm-xxx-xxx | direct | - | 4 | MOVSX reg16/32, mem8
+0F BF | 11-xxx-xxx | direct | - | 1 | MOVSX reg32, mreg16
+0F BF | mm-xxx-xxx | direct | - | 4 | MOVSX reg32, mem16
+0F B6 | 11-xxx-xxx | direct | - | 1 | MOVZX reg16/32, mreg8
+0F B6 | mm-xxx-xxx | direct | - | 4 | MOVZX reg16/32, mem8
+0F B7 | 11-xxx-xxx | direct | - | 1 | MOVZX reg32, mreg16
+0F B7 | mm-xxx-xxx | direct | - | 4 | MOVZX reg32, mem16
+F6 | 11-100-xxx | vector | - | 5 | MUL mreg8
+F6 | mm-100-xxx | vector | - | 8 | MUL AL, mem8
+F7 | 11-100-xxx | vector | - | 5 | MUL mreg16
+F7 | mm-100-xxx | vector | - | 8 | MUL AX, mem16
+F7 | 11-100-xxx | vector | - | 6 | MUL mreg32
+F7 | mm-100-xxx | vector | - | 9 | MUL EAX, mem32
+F6 | 11-011-xxx | direct | - | 1 | NEG mreg8
+F6 | mm-011-xxx | direct | - | 4 | NEG mem8
+F7 | 11-011-xxx | direct | - | 1 | NEG mreg16/32
+F7 | mm-011-xxx | direct | - | 4 | NEG mem16/32
+90 | - | direct | - | 0 | NOP (XCHG EAX, EAX)
+F6 | 11-010-xxx | direct | - | 1 | NOT mreg8
+F6 | mm-010-xxx | direct | - | 4 | NOT mem8
+F7 | 11-010-xxx | direct | - | 1 | NOT mreg16/32
+F7 | mm-010-xxx | direct | - | 4 | NOT mem16/32
+08 | 11-xxx-xxx | direct | - | 1 | OR mreg8, reg8
+08 | mm-xxx-xxx | direct | - | 4 | OR mem8, reg8
+09 | 11-xxx-xxx | direct | - | 1 | OR mreg16/32, reg16/32
+09 | mm-xxx-xxx | direct | - | 4 | OR mem16/32, reg16/32
+0A | 11-xxx-xxx | direct | - | 1 | OR reg8, mreg8
+0A | mm-xxx-xxx | direct | - | 4 | OR reg8, mem8
+0B | 11-xxx-xxx | direct | - | 1 | OR reg16/32, mreg16/32
+0B | mm-xxx-xxx | direct | - | 4 | OR reg16/32, mem16/32
+0C | - | direct | - | 1 | OR AL, imm8
+0D | - | direct | - | 1 | OR EAX, imm16/32
+80 | 11-001-xxx | direct | - | 1 | OR mreg8, imm8
+80 | mm-001-xxx | direct | - | 4 | OR mem8, imm8
+81 | 11-001-xxx | direct | - | 1 | OR mreg16/32, imm16/32
+81 | mm-001-xxx | direct | - | 4 | OR mem16/32, imm16/32
+83 | 11-001-xxx | direct | - | 1 | OR mreg16/32, imm8 (sign extended)
+83 | mm-001-xxx | direct | - | 4 | OR mem16/32, imm8 (sign extended)
+E6 | - | vector | - | ~ | OUT imm8, AL
+E7 | - | vector | - | ~ | OUT imm8, AX
+E7 | - | vector | - | ~ | OUT imm8, EAX
+EE | - | vector | - | ~ | OUT DX, AL
+EF | - | vector | - | ~ | OUT DX, AX
+EF | - | vector | - | ~ | OUT DX, EAX
+07 | - | vector | - | 11 | POP ES
+17 | - | vector | - | 11 | POP SS
+1F | - | vector | - | 11 | POP DS
+0F A1 | - | vector | - | 11 | POP FS
+0F A9 | - | vector | - | 11 | POP GS
+58 | - | vector | - | 4 | POP EAX
+59 | - | vector | - | 4 | POP ECX
+5A | - | vector | - | 4 | POP EDX
+5B | - | vector | - | 4 | POP EBX
+5C | - | vector | - | 4 | POP ESP
+5D | - | vector | - | 4 | POP EBP
+5E | - | vector | - | 4 | POP ESI
+5F | - | vector | - | 4 | POP EDI
+8F | 11-000-xxx | vector | - | 4 | POP mreg 16/32
+8F | mm-000-xxx | vector | - | 3 | POP mem 16/32
+61 | - | vector | - | 7/6 | POPA/POPAD
+9D | - | vector | - | 15 | POPF/POPFD
+06 | - | vector | - | 3 | PUSH ES
+0E | - | vector | - | 3 | PUSH CS
+0F A0 | - | vector | - | 3 | PUSH FS
+0F A8 | - | vector | - | 3 | PUSH GS
+16 | - | vector | - | 3 | PUSH SS
+1E | - | vector | - | 3 | PUSH DS
+50 | - | direct | - | 3 | PUSH EAX
+51 | - | direct | - | 3 | PUSH ECX
+52 | - | direct | - | 3 | PUSH EDX
+53 | - | direct | - | 3 | PUSH EBX
+54 | - | direct | - | 3 | PUSH ESP
+55 | - | direct | - | 3 | PUSH EBP
+56 | - | direct | - | 3 | PUSH ESI
+57 | - | direct | - | 3 | PUSH EDI
+6A | - | direct | - | 3 | PUSH imm8
+68 | - | direct | - | 3 | PUSH imm16/32
+FF | 11-110-xxx | vector | - | 3 | PUSH mreg16/32
+FF | mm-110-xxx | vector | - | 3 | PUSH mem16/32
+60 | - | vector | - | 6 | PUSHA/PUSHAD
+9C | - | vector | - | 4 | PUSHF/PUSHFD
+C0 | 11-010-xxx | direct | - | 5 | RCL mreg8, imm8
+C0 | mm-010-xxx | vector | - | 6 | RCL mem8, imm8
+C1 | 11-010-xxx | direct | - | 5 | RCL mreg16/32, imm8
+C1 | mm-010-xxx | vector | - | 6 | RCL mem16/32, imm8
+D0 | 11-010-xxx | direct | - | 1 | RCL mreg8, 1
+D0 | mm-010-xxx | direct | - | 4 | RCL mem8, 1
+D1 | 11-010-xxx | direct | - | 1 | RCL mreg16/32, 1
+D1 | mm-010-xxx | direct | - | 4 | RCL mem16/32, 1
+D2 | 11-010-xxx | direct | - | 5 | RCL mreg8, CL
+D2 | mm-010-xxx | vector | - | 6 | RCL mem8, CL
+D3 | 11-010-xxx | direct | - | 5 | RCL mreg16/32, CL
+D3 | mm-010-xxx | vector | - | 6 | RCL mem16/32, CL
+C0 | 11-011-xxx | direct | - | 5 | RCR mreg8, imm8
+C0 | mm-011-xxx | vector | - | 6 | RCR mem8, imm8
+C1 | 11-011-xxx | direct | - | 5 | RCR mreg16/32, imm8
+C1 | mm-011-xxx | vector | - | 6 | RCR mem16/32, imm8
+D0 | 11-011-xxx | direct | - | 1 | RCR mreg8, 1
+D0 | mm-011-xxx | direct | - | 4 | RCR mem8, 1
+D1 | 11-011-xxx | direct | - | 1 | RCR mreg16/32, 1
+D1 | mm-011-xxx | direct | - | 4 | RCR mem16/32, 1
+D2 | 11-011-xxx | direct | - | 5 | RCR mreg8, CL
+D2 | mm-011-xxx | vector | - | 6 | RCR mem8, CL
+D3 | 11-011-xxx | direct | - | 5 | RCR mreg16/32, CL
+D3 | mm-011-xxx | vector | - | 6 | RCR mem16/32, CL
+0F 32 | - | vector | - | ~ | RDMSR
+0F 33 | - | vector | - | ~ | RDPMC
+0F 31 | - | vector | - | 11 | RDTSC
+C2 | - | vector | - | 5 | RET near imm16
+C3 | - | vector | - | 5 | RET near
+CA | - | vector | - | 16 | RET far imm16
+CB | - | vector | - | 16 | RET far
+C0 | 11-000-xxx | direct | - | 1 | ROL mreg8, imm8
+C0 | mm-000-xxx | direct | - | 4 | ROL mem8, imm8
+C1 | 11-000-xxx | direct | - | 1 | ROL mreg16/32, imm8
+C1 | mm-000-xxx | direct | - | 4 | ROL mem16/32, imm8
+D0 | 11-000-xxx | direct | - | 1 | ROL mreg8, 1
+D0 | mm-000-xxx | direct | - | 4 | ROL mem8, 1
+D1 | 11-000-xxx | direct | - | 1 | ROL mreg16/32, 1
+D1 | mm-000-xxx | direct | - | 4 | ROL mem16/32, 1
+D2 | 11-000-xxx | direct | - | 1 | ROL mreg8, CL
+D2 | mm-000-xxx | direct | - | 4 | ROL mem8, CL
+D3 | 11-000-xxx | direct | - | 1 | ROL mreg16/32, CL
+D3 | mm-000-xxx | direct | - | 4 | ROL mem16/32, CL
+C0 | 11-001-xxx | direct | - | 1 | ROR mreg8, imm8
+C0 | mm-001-xxx | direct | - | 4 | ROR mem8, imm8
+C1 | 11-001-xxx | direct | - | 1 | ROR mreg16/32, imm8
+C1 | mm-001-xxx | direct | - | 4 | ROR mem16/32, imm8
+D0 | 11-001-xxx | direct | - | 1 | ROR mreg8, 1
+D0 | mm-001-xxx | direct | - | 4 | ROR mem8, 1
+D1 | 11-001-xxx | direct | - | 1 | ROR mreg16/32, 1
+D1 | mm-001-xxx | direct | - | 4 | ROR mem16/32, 1
+D2 | 11-001-xxx | direct | - | 1 | ROR mreg8, CL
+D2 | mm-001-xxx | direct | - | 4 | ROR mem8, CL
+D3 | 11-001-xxx | direct | - | 1 | ROR mreg16/32, CL
+D3 | mm-001-xxx | direct | - | 4 | ROR mem16/32, CL
+9E | - | vector | - | 2 | SAHF
+C0 | 11-111-xxx | direct | - | 1 | SAR mreg8, imm8
+C0 | mm-111-xxx | direct | - | 4 | SAR mem8, imm8
+C1 | 11-111-xxx | direct | - | 1 | SAR mreg16/32, imm8
+C1 | mm-111-xxx | direct | - | 4 | SAR mem16/32, imm8
+D0 | 11-111-xxx | direct | - | 1 | SAR mreg8, 1
+D0 | mm-111-xxx | direct | - | 4 | SAR mem8, 1
+D1 | 11-111-xxx | direct | - | 1 | SAR mreg16/32, 1
+D1 | mm-111-xxx | direct | - | 4 | SAR mem16/32, 1
+D2 | 11-111-xxx | direct | - | 1 | SAR mreg8, CL
+D2 | mm-111-xxx | direct | - | 4 | SAR mem8, CL
+D3 | 11-111-xxx | direct | - | 1 | SAR mreg16/32, CL
+D3 | mm-111-xxx | direct | - | 4 | SAR mem16/32, CL
+18 | 11-xxx-xxx | direct | - | 1 | SBB mreg8, reg8
+18 | mm-xxx-xxx | direct | - | 4 | SBB mem8, reg8
+19 | 11-xxx-xxx | direct | - | 1 | SBB mreg16/32, reg16/32
+19 | mm-xxx-xxx | direct | - | 4 | SBB mem16/32, reg16/32
+1A | 11-xxx-xxx | direct | - | 1 | SBB reg8, mreg8
+1A | mm-xxx-xxx | direct | - | 4 | SBB reg8, mem8
+1B | 11-xxx-xxx | direct | - | 1 | SBB reg16/32, mreg16/32
+1B | mm-xxx-xxx | direct | - | 4 | SBB reg16/32, mem16/32
+1C | - | direct | - | 1 | SBB AL, imm8
+1D | - | direct | - | 1 | SBB EAX, imm16/32
+80 | 11-011-xxx | direct | - | 1 | SBB mreg8, imm8
+80 | mm-011-xxx | direct | - | 4 | SBB mem8, imm8
+81 | 11-011-xxx | direct | - | 1 | SBB mreg16/32, imm16/32
+81 | mm-011-xxx | direct | - | 4 | SBB mem16/32, imm16/32
+83 | 11-011-xxx | direct | - | 1 | SBB mreg16/32, imm8 (sign extended)
+83 | mm-011-xxx | direct | - | 4 | SBB mem16/32, imm8 (sign extended)
+AE | - | vector | - | 4 | SCASB AL, mem8
+AF | - | vector | - | 4 | SCASW AX, mem16
+AF | - | vector | - | 4 | SCASD EAX, mem32
+0F 90 | 11-xxx-xxx | direct | - | 1 | SETO mreg8
+0F 90 | mm-xxx-xxx | direct | - | 3 | SETO mem8
+0F 91 | 11-xxx-xxx | direct | - | 1 | SETNO mreg8
+0F 91 | mm-xxx-xxx | direct | - | 3 | SETNO mem8
+0F 92 | 11-xxx-xxx | direct | - | 1 | SETB/SETC/SETNAE mreg8
+0F 92 | mm-xxx-xxx | direct | - | 3 | SETB/SETC/SETNAE mem8
+0F 93 | 11-xxx-xxx | direct | - | 1 | SETAE/SETNB/SETNC mreg8
+0F 93 | mm-xxx-xxx | direct | - | 3 | SETAE/SETNB/SETNC mem8
+0F 94 | 11-xxx-xxx | direct | - | 1 | SETE/SETZ mreg8
+0F 94 | mm-xxx-xxx | direct | - | 3 | SETE/SETZ mem8
+0F 95 | 11-xxx-xxx | direct | - | 1 | SETNE/SETNZ mreg8
+0F 95 | mm-xxx-xxx | direct | - | 3 | SETNE/SETNZ mem8
+0F 96 | 11-xxx-xxx | direct | - | 1 | SETBE/SETNA mreg8
+0F 96 | mm-xxx-xxx | direct | - | 3 | SETBE/SETNA mem8
+0F 97 | 11-xxx-xxx | direct | - | 1 | SETA/SETNBE mreg8
+0F 97 | mm-xxx-xxx | direct | - | 3 | SETA/SETNBE mem8
+0F 98 | 11-xxx-xxx | direct | - | 1 | SETS mreg8
+0F 98 | mm-xxx-xxx | direct | - | 3 | SETS mem8
+0F 99 | 11-xxx-xxx | direct | - | 1 | SETNS mreg8
+0F 99 | mm-xxx-xxx | direct | - | 3 | SETNS mem8
+0F 9A | 11-xxx-xxx | direct | - | 1 | SETP/SETPE mreg8
+0F 9A | mm-xxx-xxx | direct | - | 3 | SETP/SETPE mem8
+0F 9B | 11-xxx-xxx | direct | - | 1 | SETNP/SETPO mreg8
+0F 9B | mm-xxx-xxx | direct | - | 3 | SETNP/SETPO mem8
+0F 9C | 11-xxx-xxx | direct | - | 1 | SETL/SETNGE mreg8
+0F 9C | mm-xxx-xxx | direct | - | 3 | SETL/SETNGE mem8
+0F 9D | 11-xxx-xxx | direct | - | 1 | SETGE/SETNL mreg8
+0F 9D | mm-xxx-xxx | direct | - | 3 | SETGE/SETNL mem8
+0F 9E | 11-xxx-xxx | direct | - | 1 | SETLE/SETNG mreg8
+0F 9E | mm-xxx-xxx | direct | - | 3 | SETLE/SETNG mem8
+0F 9F | 11-xxx-xxx | direct | - | 1 | SETG/SETNLE mreg8
+0F 9F | mm-xxx-xxx | direct | - | 3 | SETG/SETNLE mem8
+0F 01 | mm-000-xxx | vector | - | 17 | SGDT mem48
+0F 01 | mm-001-xxx | vector | - | 17 | SIDT mem48
+C0 | 11-100-xxx | direct | - | 1 | SHL/SAL mreg8, imm8
+C0 | mm-100-xxx | direct | - | 4 | SHL/SAL mem8, imm8
+C1 | 11-100-xxx | direct | - | 1 | SHL/SAL mreg16/32, imm8
+C1 | mm-100-xxx | direct | - | 4 | SHL/SAL mem16/32, imm8
+D0 | 11-100-xxx | direct | - | 1 | SHL/SAL mreg8, 1
+D0 | mm-100-xxx | direct | - | 4 | SHL/SAL mem8, 1
+D1 | 11-100-xxx | direct | - | 1 | SHL/SAL mreg16/32, 1
+D1 | mm-100-xxx | direct | - | 4 | SHL/SAL mem16/32, 1
+D2 | 11-100-xxx | direct | - | 1 | SHL/SAL mreg8, CL
+D2 | mm-100-xxx | direct | - | 4 | SHL/SAL mem8, CL
+D3 | 11-100-xxx | direct | - | 1 | SHL/SAL mreg16/32, CL
+D3 | mm-100-xxx | direct | - | 4 | SHL/SAL mem16/32, CL
+C0 | 11-101-xxx | direct | - | 1 | SHR mreg8, imm8
+C0 | mm-101-xxx | direct | - | 4 | SHR mem8, imm8
+C1 | 11-101-xxx | direct | - | 1 | SHR mreg16/32, imm8
+C1 | mm-101-xxx | direct | - | 4 | SHR mem16/32, imm8
+D0 | 11-101-xxx | direct | - | 1 | SHR mreg8, 1
+D0 | mm-101-xxx | direct | - | 4 | SHR mem8, 1
+D1 | 11-101-xxx | direct | - | 1 | SHR mreg16/32, 1
+D1 | mm-101-xxx | direct | - | 4 | SHR mem16/32, 1
+D2 | 11-101-xxx | direct | - | 1 | SHR mreg8, CL
+D2 | mm-101-xxx | direct | - | 4 | SHR mem8, CL
+D3 | 11-101-xxx | direct | - | 1 | SHR mreg16/32, CL
+D3 | mm-101-xxx | direct | - | 4 | SHR mem16/32, CL
+0F A4 | 11-xxx-xxx | vector | - | 6 | SHLD mreg16/32, reg16/32, imm8
+0F A4 | mm-xxx-xxx | vector | - | 6 | SHLD mem16/32, reg16/32, imm8
+0F A5 | 11-xxx-xxx | vector | - | 6 | SHLD mreg16/32, reg16/32, CL
+0F A5 | mm-xxx-xxx | vector | - | 6 | SHLD mem16/32, reg16/32, CL
+0F AC | 11-xxx-xxx | vector | - | 6 | SHRD mreg16/32, reg16/32, imm8
+0F AC | mm-xxx-xxx | vector | - | 8 | SHRD mem16/32, reg16/32, imm8
+0F AD | 11-xxx-xxx | vector | - | 6 | SHRD mreg16/32, reg16/32, CL
+0F AD | mm-xxx-xxx | vector | - | 8 | SHRD mem16/32, reg16/32, CL
+0F 00 | 11-000-xxx | vector | - | 5 | SLDT mreg16
+0F 00 | mm-000-xxx | vector | - | 5 | SLDT mem16
+0F 01 | 11-100-xxx | vector | - | 4 | SMSW mreg16
+0F 01 | mm-100-xxx | vector | - | 3 | SMSW mem16
+F9 | - | direct | - | 1 | STC
+FD | - | vector | - | 2 | STD
+FB | - | vector | - | 4 | STI
+AA | - | vector | - | 4 | STOSB mem8, AL
+AB | - | vector | - | 4 | STOSW mem16, AX
+AB | - | vector | - | 4 | STOSD mem32, EAX
+0F 00 | 11-001-xxx | vector | - | 5 | STR mreg16
+0F 00 | mm-001-xxx | vector | - | 5 | STR mem16
+28 | 11-xxx-xxx | direct | - | 1 | SUB mreg8, reg8
+28 | mm-xxx-xxx | direct | - | 4 | SUB mem8, reg8
+29 | 11-xxx-xxx | direct | - | 1 | SUB mreg16/32, reg16/32
+29 | mm-xxx-xxx | direct | - | 4 | SUB mem16/32, reg16/32
+2A | 11-xxx-xxx | direct | - | 1 | SUB reg8, mreg8
+2A | mm-xxx-xxx | direct | - | 4 | SUB reg8, mem8
+2B | 11-xxx-xxx | direct | - | 1 | SUB reg16/32, mreg16/32
+2B | mm-xxx-xxx | direct | - | 4 | SUB reg16/32, mem16/32
+2C | - | direct | - | 1 | SUB AL, imm8
+2D | - | direct | - | 1 | SUB EAX, imm16/32
+80 | 11-101-xxx | direct | - | 1 | SUB mreg8, imm8
+80 | mm-101-xxx | direct | - | 4 | SUB mem8, imm8
+81 | 11-101-xxx | direct | - | 1 | SUB mreg16/32, imm16/32
+81 | mm-101-xxx | direct | - | 4 | SUB mem16/32, imm16/32
+83 | 11-101-xxx | direct | - | 1 | SUB mreg16/32, imm8 (sign extended)
+83 | mm-101-xxx | direct | - | 4 | SUB mem16/32, imm8 (sign extended)
+0F 05 | - | vector | - | ~ | SYSCALL
+0F 34 | - | vector | - | ~ | SYSENTER
+0F 35 | - | vector | - | ~ | SYSEXIT
+0F 07 | - | vector | - | ~ | SYSRET
+84 | 11-xxx-xxx | direct | - | 1 | TEST mreg8, reg8
+84 | mm-xxx-xxx | direct | - | 4 | TEST mem8, reg8
+85 | 11-xxx-xxx | direct | - | 1 | TEST mreg16/32, reg16/32
+85 | mm-xxx-xxx | direct | - | 4 | TEST mem16/32, reg16/32
+A8 | - | direct | - | 1 | TEST AL, imm8
+A9 | - | direct | - | 1 | TEST EAX, imm16/32
+F6 | 11-000-xxx | direct | - | 1 | TEST mreg8, imm8
+F6 | mm-000-xxx | direct | - | 4 | TEST mem8, imm8
+F7 | 11-000-xxx | direct | - | 1 | TEST mreg16/32, imm16/32
+F7 | mm-000-xxx | direct | - | 4 | TEST mem16/32, imm16/32
+0F 00 | 11-100-xxx | vector | - | 11 | VERR mreg16
+0F 00 | mm-100-xxx | vector | - | 12 | VERR mem16
+0F 00 | 11-101-xxx | vector | - | 11 | VERW mreg16
+0F 00 | mm-101-xxx | vector | - | 12 | VERW mem16
+9B | - | direct | - | 0 | WAIT
+0F 09 | - | vector | - | ~ | WBINVD
+0F 30 | - | vector | - | ~ | WRMSR
+0F C0 | 11-xxx-xxx | vector | - | 2 | XADD mreg8, reg8
+0F C0 | mm-xxx-xxx | vector | - | 5 | XADD mem8, reg8
+0F C1 | 11-xxx-xxx | vector | - | 2 | XADD mreg16/32, reg16/32
+0F C1 | mm-xxx-xxx | vector | - | 5 | XADD mem16/32, reg16/32
+86 | 11-xxx-xxx | vector | - | 2 | XCHG reg8, mreg8
+86 | mm-xxx-xxx | vector | - | 23 | XCHG reg8, mem8
+87 | 11-xxx-xxx | vector | - | 2 | XCHG reg16/32, mreg16/32
+87 | mm-xxx-xxx | vector | - | 23 | XCHG reg16/32, mem16/32
+90 | - | direct | - | 0 | XCHG EAX, EAX (NOP)
+91 | - | vector | - | 2 | XCHG EAX, ECX
+92 | - | vector | - | 2 | XCHG EAX, EDX
+93 | - | vector | - | 2 | XCHG EAX, EBX
+94 | - | vector | - | 2 | XCHG EAX, ESP
+95 | - | vector | - | 2 | XCHG EAX, EBP
+96 | - | vector | - | 2 | XCHG EAX, ESI
+97 | - | vector | - | 2 | XCHG EAX, EDI
+D7 | - | vector | - | 5 | XLAT
+30 | 11-xxx-xxx | direct | - | 1 | XOR mreg8, reg8
+30 | mm-xxx-xxx | direct | - | 4 | XOR mem8, reg8
+31 | 11-xxx-xxx | direct | - | 1 | XOR mreg16/32, reg16/32
+31 | mm-xxx-xxx | direct | - | 4 | XOR mem16/32, reg16/32
+32 | 11-xxx-xxx | direct | - | 1 | XOR reg8, mreg8
+32 | mm-xxx-xxx | direct | - | 4 | XOR reg8, mem8
+33 | 11-xxx-xxx | direct | - | 1 | XOR reg16/32, mreg16/32
+33 | mm-xxx-xxx | direct | - | 4 | XOR reg16/32, mem16/32
+34 | - | direct | - | 1 | XOR AL, imm8
+35 | - | direct | - | 1 | XOR EAX, imm16/32
+80 | 11-110-xxx | direct | - | 1 | XOR mreg8, imm8
+80 | mm-110-xxx | direct | - | 4 | XOR mem8, imm8
+81 | 11-110-xxx | direct | - | 1 | XOR mreg16/32, imm16/32
+81 | mm-110-xxx | direct | - | 4 | XOR mem16/32, imm16/32
+83 | 11-110-xxx | direct | - | 1 | XOR mreg16/32, imm8 (sign extended)
+83 | mm-110-xxx | direct | - | 4 | XOR mem16/32, imm8 (sign extended)
+0F 77 | - | direct | FADD/FMUL/FSTORE | 2 | EMMS
+0F 6E | 11-xxx-xxx | vector | - | 3 | MOVD mmreg, reg32
+0F 6E | mm-xxx-xxx | direct | FADD/FMUL/FSTORE | 2 | MOVD mmreg, mem32
+0F 7E | 11-xxx-xxx | vector | - | 5 | MOVD reg32, mmreg
+0F 7E | mm-xxx-xxx | direct | FSTORE | 2 | MOVD mem32, mmreg
+0F 6F | 11-xxx-xxx | direct | FADD/FMUL | 2 | MOVQ mmreg1, mmreg2
+0F 6F | mm-xxx-xxx | direct | FADD/FMUL/FSTORE | 2 | MOVQ mmreg, mem64
+0F 7F | 11-xxx-xxx | direct | FADD/FMUL | 2 | MOVQ mmreg2, mmreg1
+0F 7F | mm-xxx-xxx | direct | FSTORE | 2 | MOVQ mem64, mmreg
+0F 6B | 11-xxx-xxx | direct | FADD/FMUL | 2 | PACKSSDW mmreg1, mmreg2
+0F 6B | mm-xxx-xxx | direct | FADD/FMUL | 2 | PACKSSDW mmreg, mem64
+0F 63 | 11-xxx-xxx | direct | FADD/FMUL | 2 | PACKSSWB mmreg1, mmreg2
+0F 63 | mm-xxx-xxx | direct | FADD/FMUL | 2 | PACKSSWB mmreg, mem64
+0F 67 | 11-xxx-xxx | direct | FADD/FMUL | 2 | PACKUSWB mmreg1, mmreg2
+0F 67 | mm-xxx-xxx | direct | FADD/FMUL | 2 | PACKUSWB mmreg, mem64
+0F FC | 11-xxx-xxx | direct | FADD/FMUL | 2 | PADDB mmreg1, mmreg2
+0F FC | mm-xxx-xxx | direct | FADD/FMUL | 2 | PADDB mmreg, mem64
+0F FE | 11-xxx-xxx | direct | FADD/FMUL | 2 | PADDD mmreg1, mmreg2
+0F FE | mm-xxx-xxx | direct | FADD/FMUL | 2 | PADDD mmreg, mem64
+0F EC | 11-xxx-xxx | direct | FADD/FMUL | 2 | PADDSB mmreg1, mmreg2
+0F EC | mm-xxx-xxx | direct | FADD/FMUL | 2 | PADDSB mmreg, mem64
+0F ED | 11-xxx-xxx | direct | FADD/FMUL | 2 | PADDSW mmreg1, mmreg2
+0F ED | mm-xxx-xxx | direct | FADD/FMUL | 2 | PADDSW mmreg, mem64
+0F DC | 11-xxx-xxx | direct | FADD/FMUL | 2 | PADDUSB mmreg1, mmreg2
+0F DC | mm-xxx-xxx | direct | FADD/FMUL | 2 | PADDUSB mmreg, mem64
+0F DD | 11-xxx-xxx | direct | FADD/FMUL | 2 | PADDUSW mmreg1, mmreg2
+0F DD | mm-xxx-xxx | direct | FADD/FMUL | 2 | PADDUSW mmreg, mem64
+0F FD | 11-xxx-xxx | direct | FADD/FMUL | 2 | PADDW mmreg1, mmreg2
+0F FD | mm-xxx-xxx | direct | FADD/FMUL | 2 | PADDW mmreg, mem64
+0F DB | 11-xxx-xxx | direct | FADD/FMUL | 2 | PAND mmreg1, mmreg2
+0F DB | mm-xxx-xxx | direct | FADD/FMUL | 2 | PAND mmreg, mem64
+0F DF | 11-xxx-xxx | direct | FADD/FMUL | 2 | PANDN mmreg1, mmreg2
+0F DF | mm-xxx-xxx | direct | FADD/FMUL | 2 | PANDN mmreg, mem64
+0F 74 | 11-xxx-xxx | direct | FADD/FMUL | 2 | PCMPEQB mmreg1, mmreg2
+0F 74 | mm-xxx-xxx | direct | FADD/FMUL | 2 | PCMPEQB mmreg, mem64
+0F 76 | 11-xxx-xxx | direct | FADD/FMUL | 2 | PCMPEQD mmreg1, mmreg2
+0F 76 | mm-xxx-xxx | direct | FADD/FMUL | 2 | PCMPEQD mmreg, mem64
+0F 75 | 11-xxx-xxx | direct | FADD/FMUL | 2 | PCMPEQW mmreg1, mmreg2
+0F 75 | mm-xxx-xxx | direct | FADD/FMUL | 2 | PCMPEQW mmreg, mem64
+0F 64 | 11-xxx-xxx | direct | FADD/FMUL | 2 | PCMPGTB mmreg1, mmreg2
+0F 64 | mm-xxx-xxx | direct | FADD/FMUL | 2 | PCMPGTB mmreg, mem64
+0F 66 | 11-xxx-xxx | direct | FADD/FMUL | 2 | PCMPGTD mmreg1, mmreg2
+0F 66 | mm-xxx-xxx | direct | FADD/FMUL | 2 | PCMPGTD mmreg, mem64
+0F 65 | 11-xxx-xxx | direct | FADD/FMUL | 2 | PCMPGTW mmreg1, mmreg2
+0F 65 | mm-xxx-xxx | direct | FADD/FMUL | 2 | PCMPGTW mmreg, mem64
+0F F5 | 11-xxx-xxx | direct | FMUL | 3 | PMADDWD mmreg1, mmreg2
+0F F5 | mm-xxx-xxx | direct | FMUL | 3 | PMADDWD mmreg, mem64
+0F E5 | 11-xxx-xxx | direct | FMUL | 3 | PMULHW mmreg1, mmreg2
+0F E5 | mm-xxx-xxx | direct | FMUL | 3 | PMULHW mmreg, mem64
+0F D5 | 11-xxx-xxx | direct | FMUL | 3 | PMULLW mmreg1, mmreg2
+0F D5 | mm-xxx-xxx | direct | FMUL | 3 | PMULLW mmreg, mem64
+0F EB | 11-xxx-xxx | direct | FADD/FMUL | 2 | POR mmreg1, mmreg2
+0F EB | mm-xxx-xxx | direct | FADD/FMUL | 2 | POR mmreg, mem64
+0F F2 | 11-xxx-xxx | direct | FADD/FMUL | 2 | PSLLD mmreg1, mmreg2
+0F F2 | mm-xxx-xxx | direct | FADD/FMUL | 2 | PSLLD mmreg, mem64
+0F 72 | 11-110-xxx | direct | FADD/FMUL | 2 | PSLLD mmreg, imm8
+0F F3 | 11-xxx-xxx | direct | FADD/FMUL | 2 | PSLLQ mmreg1, mmreg2
+0F F3 | mm-xxx-xxx | direct | FADD/FMUL | 2 | PSLLQ mmreg, mem64
+0F 73 | 11-110-xxx | direct | FADD/FMUL | 2 | PSLLQ mmreg, imm8
+0F F1 | 11-xxx-xxx | direct | FADD/FMUL | 2 | PSLLW mmreg1, mmreg2
+0F F1 | mm-xxx-xxx | direct | FADD/FMUL | 2 | PSLLW mmreg, mem64
+0F 71 | 11-110-xxx | direct | FADD/FMUL | 2 | PSLLW mmreg, imm8
+0F E1 | 11-xxx-xxx | direct | FADD/FMUL | 2 | PSRAW mmreg1, mmreg2
+0F E1 | mm-xxx-xxx | direct | FADD/FMUL | 2 | PSRAW mmreg, mem64
+0F 71 | 11-100-xxx | direct | FADD/FMUL | 2 | PSRAW mmreg, imm8
+0F E2 | 11-xxx-xxx | direct | FADD/FMUL | 2 | PSRAD mmreg1, mmreg2
+0F E2 | mm-xxx-xxx | direct | FADD/FMUL | 2 | PSRAD mmreg, mem64
+0F 72 | 11-100-xxx | direct | FADD/FMUL | 2 | PSRAD mmreg, imm8
+0F D2 | 11-xxx-xxx | direct | FADD/FMUL | 2 | PSRLD mmreg1, mmreg2
+0F D2 | mm-xxx-xxx | direct | FADD/FMUL | 2 | PSRLD mmreg, mem64
+0F 72 | 11-010-xxx | direct | FADD/FMUL | 2 | PSRLD mmreg, imm8
+0F D3 | 11-xxx-xxx | direct | FADD/FMUL | 2 | PSRLQ mmreg1, mmreg2
+0F D3 | mm-xxx-xxx | direct | FADD/FMUL | 2 | PSRLQ mmreg, mem64
+0F 73 | 11-010-xxx | direct | FADD/FMUL | 2 | PSRLQ mmreg, imm8
+0F D1 | 11-xxx-xxx | direct | FADD/FMUL | 2 | PSRLW mmreg1, mmreg2
+0F D1 | mm-xxx-xxx | direct | FADD/FMUL | 2 | PSRLW mmreg, mem64
+0F 71 | 11-010-xxx | direct | FADD/FMUL | 2 | PSRLW mmreg, imm8
+0F F8 | 11-xxx-xxx | direct | FADD/FMUL | 2 | PSUBB mmreg1, mmreg2
+0F F8 | mm-xxx-xxx | direct | FADD/FMUL | 2 | PSUBB mmreg, mem64
+0F FA | 11-xxx-xxx | direct | FADD/FMUL | 2 | PSUBD mmreg1, mmreg2
+0F FA | mm-xxx-xxx | direct | FADD/FMUL | 2 | PSUBD mmreg, mem64
+0F E8 | 11-xxx-xxx | direct | FADD/FMUL | 2 | PSUBSB mmreg1, mmreg2
+0F E8 | mm-xxx-xxx | direct | FADD/FMUL | 2 | PSUBSB mmreg, mem64
+0F E9 | 11-xxx-xxx | direct | FADD/FMUL | 2 | PSUBSW mmreg1, mmreg2
+0F E9 | mm-xxx-xxx | direct | FADD/FMUL | 2 | PSUBSW mmreg, mem64
+0F D8 | 11-xxx-xxx | direct | FADD/FMUL | 2 | PSUBUSB mmreg1, mmreg2
+0F D8 | mm-xxx-xxx | direct | FADD/FMUL | 2 | PSUBUSB mmreg, mem64
+0F D9 | 11-xxx-xxx | direct | FADD/FMUL | 2 | PSUBUSW mmreg1, mmreg2
+0F D9 | mm-xxx-xxx | direct | FADD/FMUL | 2 | PSUBUSW mmreg, mem64
+0F F9 | 11-xxx-xxx | direct | FADD/FMUL | 2 | PSUBW mmreg1, mmreg2
+0F F9 | mm-xxx-xxx | direct | FADD/FMUL | 2 | PSUBW mmreg, mem64
+0F 68 | 11-xxx-xxx | direct | FADD/FMUL | 2 | PUNPCKHBW mmreg1, mmreg2
+0F 68 | mm-xxx-xxx | direct | FADD/FMUL | 2 | PUNPCKHBW mmreg, mem64
+0F 6A | 11-xxx-xxx | direct | FADD/FMUL | 2 | PUNPCKHDQ mmreg1, mmreg2
+0F 6A | mm-xxx-xxx | direct | FADD/FMUL | 2 | PUNPCKHDQ mmreg, mem64
+0F 69 | 11-xxx-xxx | direct | FADD/FMUL | 2 | PUNPCKHWD mmreg1, mmreg2
+0F 69 | mm-xxx-xxx | direct | FADD/FMUL | 2 | PUNPCKHWD mmreg, mem64
+0F 60 | 11-xxx-xxx | direct | FADD/FMUL | 2 | PUNPCKLBW mmreg1, mmreg2
+0F 60 | mm-xxx-xxx | direct | FADD/FMUL | 2 | PUNPCKLBW mmreg, mem32
+0F 62 | 11-xxx-xxx | direct | FADD/FMUL | 2 | PUNPCKLDQ mmreg1, mmreg2
+0F 62 | mm-xxx-xxx | direct | FADD/FMUL | 2 | PUNPCKLDQ mmreg, mem32
+0F 61 | 11-xxx-xxx | direct | FADD/FMUL | 2 | PUNPCKLWD mmreg1, mmreg2
+0F 61 | mm-xxx-xxx | direct | FADD/FMUL | 2 | PUNPCKLWD mmreg, mem32
+0F EF | 11-xxx-xxx | direct | FADD/FMUL | 2 | PXOR mmreg1, mmreg2
+0F EF | mm-xxx-xxx | direct | FADD/FMUL | 2 | PXOR mmreg, mem64
+0F F7 | - | vector | FADD/FMUL/FSTORE | 24 | MASKMOVQ mmreg1, mmreg2
+0F E7 | - | direct | FSTORE | 3 | MOVNTQ mem64, mmreg
+0F E0 | 11-xxx-xxx | direct | FADD/FMUL | 2 | PAVGB mmreg1, mmreg2
+0F E0 | mm-xxx-xxx | direct | FADD/FMUL | 2 | PAVGB mmreg, mem64
+0F E3 | 11-xxx-xxx | direct | FADD/FMUL | 2 | PAVGW mmreg1, mmreg2
+0F E3 | mm-xxx-xxx | direct | FADD/FMUL | 2 | PAVGW mmreg, mem64
+0F C5 | - | vector | - | 7 | PEXTRW reg32, mmreg, imm8
+0F C4 | - | vector | - | 5 | PINSRW mmreg, reg32, imm8
+0F C4 | - | vector | - | 5 | PINSRW mmreg, mem16, imm8
+0F EE | 11-xxx-xxx | direct | FADD/FMUL | 2 | PMAXSW mmreg1, mmreg2
+0F EE | mm-xxx-xxx | direct | FADD/FMUL | 2 | PMAXSW mmreg, mem64
+0F DE | 11-xxx-xxx | direct | FADD/FMUL | 2 | PMAXUB mmreg1, mmreg2
+0F DE | mm-xxx-xxx | direct | FADD/FMUL | 2 | PMAXUB mmreg, mem64
+0F EA | 11-xxx-xxx | direct | FADD/FMUL | 2 | PMINSW mmreg1, mmreg2
+0F EA | mm-xxx-xxx | direct | FADD/FMUL | 2 | PMINSW mmreg, mem64
+0F DA | 11-xxx-xxx | direct | FADD/FMUL | 2 | PMINUB mmreg1, mmreg2
+0F DA | mm-xxx-xxx | direct | FADD/FMUL | 2 | PMINUB mmreg, mem64
+0F D7 | - | vector | - | 6 | PMOVMSKB reg32, mmreg
+0F E4 | 11-xxx-xxx | direct | FMUL | 3 | PMULHUW mmreg1, mmreg2
+0F E4 | mm-xxx-xxx | direct | FMUL | 3 | PMULHUW mmreg, mem64
+0F F6 | 11-xxx-xxx | direct | FADD | 3 | PSADBW mmreg1, mmreg2
+0F F6 | mm-xxx-xxx | direct | FADD | 3 | PSADBW mmreg, mem64
+0F 70 | - | direct | FADD/FMUL | 2 | PSHUFW mmreg1, mmreg2, imm8
+0F 70 | - | direct | FADD/FMUL | 2 | PSHUFW mmreg, mem64, imm8
+0F 18 | mm-000-xxx | direct | - | ~ | PREFETCHNTA mem8
+0F 18 | mm-001-xxx | direct | - | ~ | PREFETCHT0 mem8
+0F 18 | mm-010-xxx | direct | - | ~ | PREFETCHT1 mem8
+0F 18 | mm-011-xxx | direct | - | ~ | PREFETCHT2 mem8
+0F AE | - | vector | - | 2/8 | SFENCE
+D9 | 11-110-000 | vector | - | 64 | F2XM1
+D9 | 11-100-001 | direct | FMUL | 2 | FABS
+D8 | 11-000-xxx | direct | FADD | 4 | FADD ST, ST(i)
+D8 | mm-000-xxx | direct | FADD | 4 | FADD [mem32real]
+DC | 11-000-xxx | direct | FADD | 4 | FADD ST(i), ST
+DC | mm-000-xxx | direct | FADD | 4 | FADD [mem64real]
+DE | 11-000-xxx | direct | FADD | 4 | FADDP ST(i), ST
+DF | mm-100-xxx | vector | - | 91 | FBLD [mem80]
+DF | mm-110-xxx | vector | - | 198 | FBSTP [mem80]
+D9 | 11-100-000 | direct | FMUL | 2 | FCHS
+DB | 11-100-010 | vector | - | 23 | FCLEX
+DA | 11-000-xxx | vector | - | 7 | FCMOVB ST(0), ST(i)
+DA | 11-001-xxx | vector | - | 7 | FCMOVE ST(0), ST(i)
+DA | 11-010-xxx | vector | - | 7 | FCMOVBE ST(0), ST(i)
+DA | 11-011-xxx | vector | - | 7 | FCMOVU ST(0), ST(i)
+DB | 11-000-xxx | vector | - | 7 | FCMOVNB ST(0), ST(i)
+DB | 11-001-xxx | vector | - | 7 | FCMOVNE ST(0), ST(i)
+DB | 11-010-xxx | vector | - | 7 | FCMOVNBE ST(0), ST(i)
+DB | 11-011-xxx | vector | - | 7 | FCMOVNU ST(0), ST(i)
+D8 | 11-010-xxx | direct | FADD | 2 | FCOM ST(i)
+D8 | 11-011-xxx | direct | FADD | 2 | FCOMP ST(i)
+D8 | mm-010-xxx | direct | FADD | 2 | FCOM [mem32real]
+DC | mm-010-xxx | direct | FADD | 2 | FCOM [mem64real]
+DB | 11-110-xxx | vector | FADD | 3 | FCOMI ST, ST(i)
+DF | 11-110-xxx | vector | FADD | 3 | FCOMIP ST, ST(i)
+D8 | mm-011-xxx | direct | FADD | 2 | FCOMP [mem32real]
+DC | mm-011-xxx | direct | FADD | 2 | FCOMP [mem64real]
+DE | 11-011-001 | direct | FADD | 2 | FCOMPP
+D9 | 11-111-111 | vector | - | 97-196 | FCOS
+D9 | 11-110-110 | direct | FADD/FMUL/FSTORE | 2 | FDECSTP
+D8 | 11-110-xxx | direct | FMUL | 16/20/24 | FDIV ST, ST(i)
+DC | 11-111-xxx | direct | FMUL | 16/20/24 | FDIV ST(i), ST
+D8 | mm-110-xxx | direct | FMUL | 16/20/24 | FDIV [mem32real]
+DC | mm-110-xxx | direct | FMUL | 16/20/24 | FDIV [mem64real]
+DE | 11-111-xxx | direct | FMUL | 16/20/24 | FDIVP ST(i), ST
+D8 | 11-111-xxx | direct | FMUL | 16/20/24 | FDIVR ST, ST(i)
+DC | 11-110-xxx | direct | FMUL | 16/20/24 | FDIVR ST(i), ST
+D8 | mm-111-xxx | direct | FMUL | 16/20/24 | FDIVR [mem32real]
+DC | mm-111-xxx | direct | FMUL | 16/20/24 | FDIVR [mem64real]
+DE | 11-110-xxx | direct | FMUL | 16/20/24 | FDIVRP ST(i), ST
+DD | 11-000-xxx | direct | FADD/FMUL/FSTORE | 2 | FFREE ST(i)
+DF | 11-000-xxx | direct | FADD/FMUL/FSTORE | 2 | FFREEP ST(i)
+DA | mm-000-xxx | vector | - | 9 | FIADD [mem32int]
+DE | mm-000-xxx | vector | - | 9 | FIADD [mem16int]
+DA | mm-010-xxx | vector | - | 9 | FICOM [mem32int]
+DE | mm-010-xxx | vector | - | 9 | FICOM [mem16int]
+DA | mm-011-xxx | vector | - | 9 | FICOMP [mem32int]
+DE | mm-011-xxx | vector | - | 9 | FICOMP [mem16int]
+DA | mm-110-xxx | vector | - | 21/25/29 | FIDIV [mem32int]
+DE | mm-110-xxx | vector | - | 21/25/29 | FIDIV [mem16int]
+DA | mm-111-xxx | vector | - | 21/25/29 | FIDIVR [mem32int]
+DE | mm-111-xxx | vector | - | 21/25/29 | FIDIVR [mem16int]
+DF | mm-000-xxx | direct | FSTORE | 4 | FILD [mem16int]
+DB | mm-000-xxx | direct | FSTORE | 4 | FILD [mem32int]
+DF | mm-101-xxx | direct | FSTORE | 4 | FILD [mem64int]
+DA | mm-001-xxx | vector | - | 9 | FIMUL [mem32int]
+DE | mm-001-xxx | vector | - | 9 | FIMUL [mem16int]
+D9 | 11-110-111 | direct | FADD/FMUL/FSTORE | 2 | FINCSTP
+DB | 11-100-011 | vector | - | 91 | FINIT
+DF | mm-010-xxx | direct | FSTORE | 4 | FIST [mem16int]
+DB | mm-010-xxx | direct | FSTORE | 4 | FIST [mem32int]
+DF | mm-011-xxx | direct | FSTORE | 4 | FISTP [mem16int]
+DB | mm-011-xxx | direct | FSTORE | 4 | FISTP [mem32int]
+DF | mm-111-xxx | direct | FSTORE | 4 | FISTP [mem64int]
+DA | mm-100-xxx | vector | - | 9 | FISUB [mem32int]
+DE | mm-100-xxx | vector | - | 9 | FISUB [mem16int]
+DA | mm-101-xxx | vector | - | 9 | FISUBR [mem32int]
+DE | mm-101-xxx | vector | - | 9 | FISUBR [mem16int]
+D9 | 11-000-xxx | direct | FADD/FMUL | 2 | FLD ST(i)
+D9 | mm-000-xxx | direct | FADD/FMUL/FSTORE | 2 | FLD [mem32real]
+DD | mm-000-xxx | direct | FADD/FMUL/FSTORE | 2 | FLD [mem64real]
+DB | mm-101-xxx | vector | - | 10 | FLD [mem80real]
+D9 | 11-101-000 | direct | FSTORE | 4 | FLD1
+D9 | mm-101-xxx | vector | - | 11 | FLDCW [mem16]
+D9 | mm-100-xxx | vector | - | 129 | FLDENV [mem14byte]
+D9 | mm-100-xxx | vector | - | 129 | FLDENV [mem28byte]
+D9 | 11-101-010 | direct | FSTORE | 4 | FLDL2E
+D9 | 11-101-001 | direct | FSTORE | 4 | FLDL2T
+D9 | 11-101-100 | direct | FSTORE | 4 | FLDLG2
+D9 | 11-101-101 | direct | FSTORE | 4 | FLDLN2
+D9 | 11-101-011 | direct | FSTORE | 4 | FLDPI
+D9 | 11-101-110 | direct | FSTORE | 4 | FLDZ
+D8 | 11-001-xxx | direct | FMUL | 4 | FMUL ST, ST(i)
+DC | 11-001-xxx | direct | FMUL | 4 | FMUL ST(i), ST
+D8 | mm-001-xxx | direct | FMUL | 4 | FMUL [mem32real]
+DC | mm-001-xxx | direct | FMUL | 4 | FMUL [mem64real]
+DE | 11-001-xxx | direct | FMUL | 4 | FMULP ST(i), ST
+D9 | 11-010-000 | direct | FADD/FMUL/FSTORE | 2 | FNOP
+D9 | 11-110-010 | vector | - | 107-216 | FPTAN
+D9 | 11-110-011 | vector | - | 158-175 | FPATAN
+D9 | 11-111-000 | direct | FMUL | 9+e+n | FPREM
+D9 | 11-110-101 | direct | FMUL | 9+e+n | FPREM1
+D9 | 11-111-100 | vector | - | 10 | FRNDINT
+DD | mm-100-xxx | vector | - | 138 | FRSTOR [mem94byte]
+DD | mm-100-xxx | vector | - | 138 | FRSTOR [mem108byte]
+DD | mm-110-xxx | vector | - | 159 | FSAVE [mem94byte]
+DD | mm-110-xxx | vector | - | 159 | FSAVE [mem108byte]
+D9 | 11-111-101 | vector | - | 8 | FSCALE
+D9 | 11-111-110 | vector | - | 96-192 | FSIN
+D9 | 11-111-011 | vector | - | 107-211 | FSINCOS
+D9 | 11-111-010 | direct | FMUL | 19/27/35 | FSQRT
+D9 | mm-010-xxx | direct | FSTORE | 2 | FST [mem32real]
+DD | mm-010-xxx | direct | FSTORE | 2 | FST [mem64real]
+DD | 11-010-xxx | direct | FADD/FMUL | 2 | FST ST(i)
+D9 | mm-111-xxx | vector | - | 4 | FSTCW [mem16]
+D9 | mm-110-xxx | vector | - | 89 | FSTENV [mem14byte]
+D9 | mm-110-xxx | vector | - | 89 | FSTENV [mem28byte]
+D9 | mm-011-xxx | direct | FSTORE | 4 | FSTP [mem32real]
+DD | mm-011-xxx | direct | FSTORE | 4 | FSTP [mem64real]
+DB | mm-111-xxx | vector | - | 8 | FSTP [mem80real]
+DD | 11-011-xxx | direct | FADD/FMUL | 2 | FSTP ST(i)
+DF | 11-100-000 | vector | - | 12 | FSTSW AX
+DD | mm-111-xxx | vector | FSTORE | 8 | FSTSW [mem16]
+D8 | mm-100-xxx | direct | FADD | 4 | FSUB [mem32real]
+DC | mm-100-xxx | direct | FADD | 4 | FSUB [mem64real]
+D8 | 11-100-xxx | direct | FADD | 4 | FSUB ST, ST(i)
+DC | 11-101-xxx | direct | FADD | 4 | FSUB ST(i), ST
+DE | 11-101-xxx | direct | FADD | 4 | FSUBP ST(i), ST
+D8 | mm-101-xxx | direct | FADD | 4 | FSUBR [mem32real]
+DC | mm-101-xxx | direct | FADD | 4 | FSUBR [mem64real]
+D8 | 11-101-xxx | direct | FADD | 4 | FSUBR ST, ST(i)
+DC | 11-100-xxx | direct | FADD | 4 | FSUBR ST(i), ST
+DE | 11-100-xxx | direct | FADD | 4 | FSUBRP ST(i), ST
+D9 | 11-100-100 | direct | FADD | 2 | FTST
+DD | 11-100-xxx | direct | FADD | 2 | FUCOM
+DB | 11-101-xxx | vector | FADD | 3 | FUCOMI ST, ST(i)
+DF | 11-101-xxx | vector | FADD | 3 | FUCOMIP ST, ST(i)
+DD | 11-101-xxx | direct | FADD | 2 | FUCOMP
+DA | 11-101-001 | direct | FADD | 2 | FUCOMPP
+9B | - | direct | - | 0 | FWAIT
+D9 | 11-100-101 | vector | - | 3 | FXAM
+D9 | 11-001-xxx | direct | FADD/FMUL/FSTORE | 2 | FXCH
+0F AE | mm-001-xxx | vector | - | 68/108 | FXRSTOR [mem512byte]
+0F AE | mm-000-xxx | vector | - | 31/79 | FXSAVE [mem512byte]
+D9 | 11-110-100 | vector | - | 7 | FXTRACT
+D9 | 11-110-001 | vector | - | 116-126 | FYL2X
+D9 | 11-111-001 | vector | - | 126 | FYL2XP1
+0F 0E | - | direct | FADD/FMUL/FSTORE | 2 | FEMMS
+0F 0F BF | 11-xxx-xxx | direct | FADD/FMUL | 2 | PAVGUSB mmreg1, mmreg2
+0F 0F BF | mm-xxx-xxx | direct | FADD/FMUL | 2 | PAVGUSB mmreg, mem64
+0F 0F 1D | 11-xxx-xxx | direct | FADD | 4 | PF2ID mmreg1, mmreg2
+0F 0F 1D | mm-xxx-xxx | direct | FADD | 4 | PF2ID mmreg, mem64
+0F 0F AE | 11-xxx-xxx | direct | FADD | 4 | PFACC mmreg1, mmreg2
+0F 0F AE | mm-xxx-xxx | direct | FADD | 4 | PFACC mmreg, mem64
+0F 0F 9E | 11-xxx-xxx | direct | FADD | 4 | PFADD mmreg1, mmreg2
+0F 0F 9E | mm-xxx-xxx | direct | FADD | 4 | PFADD mmreg, mem64
+0F 0F B0 | 11-xxx-xxx | direct | FADD | 4 | PFCMPEQ mmreg1, mmreg2
+0F 0F B0 | mm-xxx-xxx | direct | FADD | 4 | PFCMPEQ mmreg, mem64
+0F 0F 90 | 11-xxx-xxx | direct | FADD | 4 | PFCMPGE mmreg1, mmreg2
+0F 0F 90 | mm-xxx-xxx | direct | FADD | 4 | PFCMPGE mmreg, mem64
+0F 0F A0 | 11-xxx-xxx | direct | FADD | 4 | PFCMPGT mmreg1, mmreg2
+0F 0F A0 | mm-xxx-xxx | direct | FADD | 4 | PFCMPGT mmreg, mem64
+0F 0F A4 | 11-xxx-xxx | direct | FADD | 4 | PFMAX mmreg1, mmreg2
+0F 0F A4 | mm-xxx-xxx | direct | FADD | 4 | PFMAX mmreg, mem64
+0F 0F 94 | 11-xxx-xxx | direct | FADD | 4 | PFMIN mmreg1, mmreg2
+0F 0F 94 | mm-xxx-xxx | direct | FADD | 4 | PFMIN mmreg, mem64
+0F 0F B4 | 11-xxx-xxx | direct | FMUL | 4 | PFMUL mmreg1, mmreg2
+0F 0F B4 | mm-xxx-xxx | direct | FMUL | 4 | PFMUL mmreg, mem64
+0F 0F 96 | 11-xxx-xxx | direct | FMUL | 3 | PFRCP mmreg1, mmreg2
+0F 0F 96 | mm-xxx-xxx | direct | FMUL | 3 | PFRCP mmreg, mem64
+0F 0F A6 | 11-xxx-xxx | direct | FMUL | 4 | PFRCPIT1 mmreg1, mmreg2
+0F 0F A6 | mm-xxx-xxx | direct | FMUL | 4 | PFRCPIT1 mmreg, mem64
+0F 0F B6 | 11-xxx-xxx | direct | FMUL | 4 | PFRCPIT2 mmreg1, mmreg2
+0F 0F B6 | mm-xxx-xxx | direct | FMUL | 4 | PFRCPIT2 mmreg, mem64
+0F 0F A7 | 11-xxx-xxx | direct | FMUL | 4 | PFRSQIT1 mmreg1, mmreg2
+0F 0F A7 | mm-xxx-xxx | direct | FMUL | 4 | PFRSQIT1 mmreg, mem64
+0F 0F 97 | 11-xxx-xxx | direct | FMUL | 3 | PFRSQRT mmreg1, mmreg2
+0F 0F 97 | mm-xxx-xxx | direct | FMUL | 3 | PFRSQRT mmreg, mem64
+0F 0F 9A | 11-xxx-xxx | direct | FADD | 4 | PFSUB mmreg1, mmreg2
+0F 0F 9A | mm-xxx-xxx | direct | FADD | 4 | PFSUB mmreg, mem64
+0F 0F AA | 11-xxx-xxx | direct | FADD | 4 | PFSUBR mmreg1, mmreg2
+0F 0F AA | mm-xxx-xxx | direct | FADD | 4 | PFSUBR mmreg, mem64
+0F 0F 0D | 11-xxx-xxx | direct | FADD | 4 | PI2FD mmreg1, mmreg2
+0F 0F 0D | mm-xxx-xxx | direct | FADD | 4 | PI2FD mmreg, mem64
+0F 0F B7 | 11-xxx-xxx | direct | FMUL | 3 | PMULHRW mmreg1, mmreg2
+0F 0F B7 | mm-xxx-xxx | direct | FMUL | 3 | PMULHRW mmreg1, mem64
+0F 0D | mm-000-xxx | direct | - | ~ | PREFETCH mem8
+0F 0D | mm-001-xxx | direct | - | ~ | PREFETCHW mem8
+0F 0F 1C | 11-xxx-xxx | direct | FADD | 4 | PF2IW mmreg1, mmreg2
+0F 0F 1C | mm-xxx-xxx | direct | FADD | 4 | PF2IW mmreg, mem64
+0F 0F 8A | 11-xxx-xxx | direct | FADD | 4 | PFNACC mmreg1, mmreg2
+0F 0F 8A | mm-xxx-xxx | direct | FADD | 4 | PFNACC mmreg, mem64
+0F 0F 8E | 11-xxx-xxx | direct | FADD | 4 | PFPNACC mmreg1, mmreg2
+0F 0F 8E | mm-xxx-xxx | direct | FADD | 4 | PFPNACC mmreg, mem64
+0F 0F 0C | 11-xxx-xxx | direct | FADD | 4 | PI2FW mmreg1, mmreg2
+0F 0F 0C | mm-xxx-xxx | direct | FADD | 4 | PI2FW mmreg, mem64
+0F 0F BB | 11-xxx-xxx | direct | FADD/FMUL | 2 | PSWAPD mmreg1, mmreg2
+0F 0F BB | mm-xxx-xxx | direct | FADD/FMUL | 2 | PSWAPD mmreg, mem64

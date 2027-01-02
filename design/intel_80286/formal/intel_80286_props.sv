@@ -40,6 +40,20 @@
         opcode==8'hea ? immediate[15:0] : memory_result[15:0];
     // Ghost: set once a LOADALL commits, cleared by reset.
     logic f_loadall_caches = 0;
+    // States inside a table lock, and states that a locked access returns to and
+    // that end the lock.
+    function automatic logic f_table_step(input logic [6:0] value);
+        f_table_step=value==SYSTEM_DESC_MORE || value==SYSTEM_DESC_VALIDATE ||
+            value==SYSTEM_QUERY_VALIDATE || value==CALL_DESC_TAIL || value==CALL_DESC_FINAL ||
+            value==CALL_DESC_CHECK || value==EVENT_GATE_TAIL || value==EVENT_GATE_VALIDATE ||
+            value==TASK_GATE_TSS_TAIL || value==TASK_GATE_TSS_CHECK || value==TASK_RETURN_TSS_TAIL ||
+            value==TASK_SWITCH_DIRECT_CURRENT_START || value==TASK_CLEAR_BUSY_WRITE;
+    endfunction
+    function automatic logic f_table_end(input logic [6:0] value);
+        f_table_end=value==SYSTEM_DESC_COMMIT || value==EVENT_GATE_CHECK ||
+            value==TASK_SWITCH_BACKLINK || value==TASK_SWITCH_DIRECT_CURRENT_CHECK ||
+            value==TASK_SWITCH_LOAD || value==TASK_RETURN_TSS_CHECK || value==TASK_LDT_VALIDATE;
+    endfunction
     always_ff @(posedge clk)
         if (!rst_n) f_loadall_caches<=0;
         else if (state==LOADALL_COMMIT) f_loadall_caches<=1;
@@ -602,10 +616,37 @@
                             memory_return==TASK_ENTRY_COMMIT))))
                 assert(task_switch_active);
             // Clearing the outgoing busy bit serves an NT IRET or a task JMP.
-            if (rst_n && (state==TASK_RETURN_CLEAR_BUSY ||
-                          ((state==BUS || state==MEMORY_CHECK) && memory_return==TASK_RETURN_CLEAR_BUSY)))
+            if (rst_n && (state==TASK_RETURN_CLEAR_BUSY || state==TASK_CLEAR_BUSY_WRITE ||
+                          ((state==BUS || state==MEMORY_CHECK) &&
+                           (memory_return==TASK_RETURN_CLEAR_BUSY || memory_return==TASK_CLEAR_BUSY_WRITE))))
                 assert(task_switch_active && !event_delivery_active &&
                        (task_return_active ? opcode==8'hcf : task_switch_jump));
+            // Each descriptor update is locked (210498-005 8.4 and 11.1): the accessed
+            // bit, both writes that set Busy, and the write that clears it.
+            if (rst_n && ((code_load_busy && code_load_write) || (segment_load_busy && segment_load_write) ||
+                          state==TASK_CLEAR_BUSY_WRITE || state==TASK_SWITCH_DIRECT_CURRENT_START ||
+                          (state==BUS && memory_write &&
+                           (memory_return==SYSTEM_DESC_COMMIT || memory_return==TASK_SWITCH_BACKLINK ||
+                            memory_return==TASK_SWITCH_DIRECT_CURRENT_CHECK)) ||
+                          (state==BUS && memory_return==TASK_CLEAR_BUSY_WRITE)))
+                assert(bus_lock_o);
+            // The table lock covers these reads and writes from start to end, and
+            // nothing else.
+            if (rst_n && (f_table_step(state) ||
+                          ((state==BUS || state==MEMORY_CHECK) &&
+                           (f_table_step(memory_return) || f_table_end(memory_return)))))
+                assert(table_lock);
+            if (rst_n && table_lock)
+                assert(f_table_step(state) || f_table_end(state) || state==BOUNDARY ||
+                       state==EVENT_START || state==SHUTDOWN || state==STOPPED ||
+                       ((state==BUS || state==MEMORY_CHECK) &&
+                        (f_table_step(memory_return) || f_table_end(memory_return))));
+            // No opcode is fetched under a table or extension lock.
+            if (rst_n && bus_req_o && bus_fetch_o) assert(!table_lock && !pedc_lock);
+            // Once an extension transfer has started, HOLD waits for its second half.
+            if (rst_n && (state==PEDC_MEM_DONE || state==PEDC_IO_DONE ||
+                          (state==BUS && memory_return==PEDC_DONE)))
+                assert(bus_lock_o && !bus_lock_yield_o);
             // A task-gate event switch is always nested, never a JMP or CALL.
             if (rst_n && task_switch_from_event && state!=STOPPED && state!=EVENT_START &&
                 !(shutdown_pending && !shutdown_recovery_active))
@@ -641,11 +682,9 @@
             // The current-TSS checks of a direct CALL/JMP task switch run only            // The current-TSS checks of a direct CALL/JMP task switch run only
             // inside that switch.
             if (rst_n && (state==TASK_SWITCH_DIRECT_CURRENT_START ||
-                          state==TASK_SWITCH_DIRECT_CURRENT_ACCESS ||
                           state==TASK_SWITCH_DIRECT_CURRENT_CHECK ||
                           ((state==BUS || state==MEMORY_CHECK) &&
-                           (memory_return==TASK_SWITCH_DIRECT_CURRENT_CHECK ||
-                            memory_return==TASK_SWITCH_DIRECT_CURRENT_ACCESS))))
+                           memory_return==TASK_SWITCH_DIRECT_CURRENT_CHECK)))
                 assert(task_switch_active && task_switch_instruction && !event_delivery_active);
             // The TSS stack-pair read is launched only after a privilege
             // change has marked this delivery as using the new stack.
@@ -992,7 +1031,7 @@
                    memory_return == TASK_RETURN_CURRENT_ACCESS ||
                    memory_return == TASK_SWITCH_BACKLINK ||
                    memory_return == TASK_SWITCH_DIRECT_CURRENT_CHECK ||
-                   memory_return == TASK_SWITCH_DIRECT_CURRENT_ACCESS ||
+                   memory_return == TASK_CLEAR_BUSY_WRITE ||
                    memory_return == TASK_SWITCH_SAVE || memory_return == TASK_SWITCH_SAVE_NEXT ||
                    memory_return == TASK_SWITCH_LOAD || memory_return == TASK_SWITCH_LOAD_NEXT);
             // Only a protected inter-level CALL gate reads a TSS stack pair.

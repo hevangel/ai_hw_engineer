@@ -3920,7 +3920,12 @@ static void protected_lock_iopl() {
         } else {
             for (unsigned n=0;n<60000 && !b.d.event_o && !b.d.fault_o;++n) {
                 b.tick(wait);
-                check(!b.d.bus_lock_o,"a privilege-denied LOCK prefix asserted LOCK");
+                // Only the exception's own gate and descriptor reads are locked.
+                const uint32_t where=b.d.bus_addr_o;
+                check(!(b.d.bus_lock_o && b.d.bus_req_o) ||
+                      (where>=kIdtBase && where<kIdtBase+0x800) ||
+                      (where>=kGdtBase && where<kGdtBase+0x800),
+                      "a privilege-denied LOCK prefix asserted LOCK");
             }
             check(b.d.event_o && !b.d.fault_o && b.d.event_vector_o==13 &&
                   b.d.event_packet_error_code_o==0 &&

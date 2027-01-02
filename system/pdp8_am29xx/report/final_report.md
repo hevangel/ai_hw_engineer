@@ -116,9 +116,9 @@ These are recorded rather than hidden:
    is the loader's behaviour, and the test reads the tape from its leader,
    as an operator would load it. Blanks inside the listing's quoted strings are estimated
    (A15).
-2. **MAINDEC-8E D0AB/D0BB/D0DB/D0EB/D0GC pass** (D0CC runs for hours even in SIMH, so the regression checks its first 60,000 instructions in lockstep; a one-off full run of 1,132,843,121 instructions halted at 04561 with AC, link and all 4K words of memory equal to SIMH; halt at the expected
-   address and match SIMH instruction by instruction; D0FC, which needs the
-   interactive console, is not run). Agreement with SIMH is not the
+2. **MAINDEC-8E D0AB/D0BB/D0DB/D0EB/D0FC/D0GC pass** (D0CC runs for hours even in SIMH, so the regression checks its first 60,000 instructions in lockstep; a one-off full run of 1,132,843,121 instructions halted at 04561 with AC, link and all 4K words of memory equal to SIMH; halt at the expected
+   address and match SIMH instruction by instruction. D0FC, the last one added, found the teleprinter flag set at
+   power-on; failure note 2026-12-24). Agreement with SIMH is not the
    same as agreement with the hardware. The assumption ledger in the
    specification lists every behaviour where only one external source pins the
    answer.

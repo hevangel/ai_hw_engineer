@@ -53,7 +53,7 @@ TC08 timing uses SIMH's time base, one tick per instruction; a due tape event ho
 processor at its instruction-boundary test while the data-break cycles (7754/7755) run.
 Simplifications: RK8E ignores memory-extension fields, RX8E has no
 RX02 or timing, TM8E compare mode only reads and units 1-7 are absent. MAINDEC-8E D0AB, D0BB,
-D0DB, D0EB and D0GC pass in full lockstep with SIMH; D0CC is checked in lockstep for its first 60,000 instructions and was also run to completion once (1.13 billion instructions, about 3.9 hours) with the halt address, AC, link and all 4K of memory equal to SIMH's.
+D0DB, D0EB, D0FC and D0GC pass in full lockstep with SIMH; D0CC is checked in lockstep for its first 60,000 instructions and was also run to completion once (1.13 billion instructions, about 3.9 hours) with the halt address, AC, link and all 4K of memory equal to SIMH's.
 
 ## Web interface and waveform
 
@@ -115,7 +115,7 @@ the report).
 
 Known boundaries, recorded in full in the [report](report/final_report.md):
 
-- **DEC MAINDEC-8E diagnostics D0AB, D0BB, D0DB, D0EB and D0GC run to
+- **DEC MAINDEC-8E diagnostics D0AB, D0BB, D0DB, D0EB, D0FC and D0GC run to
   their expected halts in lockstep with SIMH** (D0CC, which runs for hours even in SIMH, is checked in lockstep for its first 60,000 instructions; a one-off full run reached the same halt, AC, link and memory as SIMH; `scripts/run_maindec.py`,
   needs a SIMH build).
 - **FOCAL, 1969 and the Lunar Module game** (`scripts/run_focal.py`, about 25

@@ -13,7 +13,11 @@ module tb_uvm;
         .eop_out_n(bus.eop_out_n), .dma_addr(bus.dma_addr), .addr_oe(bus.addr_oe),
         .adstb(bus.adstb), .aen(bus.aen), .memr_n(bus.memr_n), .memw_n(bus.memw_n),
         .dma_ior_n(bus.dma_ior_n), .dma_iow_n(bus.dma_iow_n),
-        .transfer_valid(bus.transfer_valid), .transfer_channel(bus.transfer_channel)
+        .transfer_valid(bus.transfer_valid), .transfer_channel(bus.transfer_channel),
+        .by_bytes(bus.by_bytes), .single_byte(bus.single_byte),
+        .preempt(bus.preempt), .cascade_access(bus.cascade_access),
+        .req_hide(bus.req_hide), .req_active(bus.req_active),
+        .req_pending(bus.req_pending)
     );
     // Stateless external memory/peripheral model; no access to DUT internals.
     always_comb begin

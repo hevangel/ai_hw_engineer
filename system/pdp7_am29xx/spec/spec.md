@@ -8,7 +8,28 @@
 * Behavioural reference: SIMH 4 `PDP18B` built with `-DPDP7` (the
   `pdp18b_cpu.c` instruction loop, `pdp18b_stddev.c` devices). Where SIMH and
   DEC documentation could differ, SIMH is the contract because it is the
-  oracle the tests run against.
+  oracle the tests run against. The exceptions are in the assumption ledger.
+
+### Primary references
+
+DEC's manuals, scanned at bitsavers (<https://bitsavers.org/pdf/dec/pdp7/>):
+
+| Manual | Covers |
+| --- | --- |
+| F-75, *PDP-7 Users Handbook* (June 1965), [`F-75_PDP-7userHbk_Jun65.pdf`](https://bitsavers.org/pdf/dec/pdp7/F-75_PDP-7userHbk_Jun65.pdf) | section 3 instructions; 4 auto-indexing and program interrupt; 5 Type 177 EAE; 6 Type 148 memory extension; 7 Type 649 teletype, Type 444B reader, Type 75D punch; 8 Type 647 printer; 9 Type 550 DECtape and Type 24 drum; 10 Type 340 display; 14 operator console and RIM loader; Figure 16, the IORS status word (A7) |
+| F-77A, *PDP-7 Maintenance Manual* (1966), [`F-77A_pdp7maint_1966.pdf`](https://bitsavers.org/pdf/dec/pdp7/F-77A_pdp7maint_1966.pdf) | the original machine's logic and console; background, since this machine does not copy its circuits |
+| F-78A, *PDP-7 Interface and Installation Manual* (March 1966), [`PDP-7_InterfMan.pdf`](https://bitsavers.org/pdf/dec/pdp7/PDP-7_InterfMan.pdf) | the I/O bus: device select, IOT pulses, skip and status lines |
+| DIGITAL-7-13-I, *Read-In-Mode Loader* (July 1965), [`DIGITAL-7-13-I_RIM_Loader_Jul65.pdf`](https://bitsavers.org/pdf/dec/pdp7/DIGITAL-7-13-I_RIM_Loader_Jul65.pdf) | the loader in `tests/rim_loader.img` and the RIM tape format |
+| DIGITAL-7-54-M, *MAINDEC 701 Instruction Test* (March 1966), and DIGITAL-4-15A-M, *CONTEST II* | the diagnostics of `scripts/run_maindec.sh` |
+
+Handbook features that are not built:
+
+* I/O trap mode (F-75 section 4, `ITON` 700062). SIMH has it; here 700062
+  does not turn on the trap.
+* The READ-IN key (F-75 section 14), which loads a tape without a loader. The
+  RIM loader is toggled in instead, the handbook's other method.
+* The DEPOSIT NEXT and EXAMINE NEXT keys; the panel's DEPOSIT and EXAMINE step
+  the address switches instead.
 
 ## 2. Architecture
 

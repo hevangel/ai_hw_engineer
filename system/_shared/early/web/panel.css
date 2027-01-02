@@ -1,0 +1,513 @@
+* {
+  box-sizing: border-box;
+}
+:root {
+  --ink: #203630;
+  --paper: #f6f2e7;
+  --line: #c9c8b8;
+  --red: #a63f23;
+}
+body {
+  background: var(--paper);
+  color: var(--ink);
+  margin: auto;
+  width: min(1120px, 92%);
+  font: 16px/1.45 system-ui;
+}
+header,
+.brand,
+nav,
+.plate,
+#controls,
+footer,
+.meters,
+form {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+header {
+  border-bottom: 2px solid;
+  padding: 17px 0;
+}
+.brand,
+.label,
+.plate,
+footer,
+.meters,
+label {
+  font: 600 12px/1.4 monospace;
+  letter-spacing: 1.3px;
+  text-transform: uppercase;
+}
+.brand i {
+  background: repeating-linear-gradient(
+    90deg,
+    var(--red) 0 4px,
+    transparent 4px 7px
+  );
+  width: 33px;
+  height: 20px;
+  margin-right: 12px;
+}
+button,
+input {
+  font: inherit;
+  color: inherit;
+  min-height: 39px;
+  border: 1px solid var(--line);
+  padding: 7px 14px;
+  border-radius: 4px;
+  background: transparent;
+}
+button {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+}
+button:hover {
+  filter: brightness(0.92);
+  text-decoration: underline;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+nav button {
+  border: 0;
+}
+nav [aria-pressed="true"],
+form button {
+  background: var(--ink);
+  color: white;
+}
+h1,
+h2 {
+  font:
+    normal clamp(32px, 4.3vw, 57px)/1.08 Georgia,
+    serif;
+  letter-spacing: -0.04em;
+  margin: 26px 0 6px;
+}
+h2 {
+  font-size: 32px;
+  letter-spacing: -0.025em;
+  margin: 8px 0 12px;
+}
+#summary {
+  font-size: 17px;
+  color: #52645f;
+  margin: 0 0 24px;
+}
+#error,
+.label {
+  color: var(--red);
+}
+.columns {
+  display: grid;
+  grid-template-columns: 1.65fr 1fr;
+  gap: 36px;
+  align-items: center;
+}
+.chassis {
+  background: linear-gradient(125deg, #465651, #2b3b37 80%);
+  color: #fff5d8;
+  padding: 16px 22px 20px;
+  border-radius: 12px;
+  box-shadow:
+    0 5px 0 #172824,
+    0 10px 14px #22362f25,
+    inset 0 1px 4px #ffffff60;
+  border: 1px solid #23342e;
+}
+#status {
+  color: #ffcb72;
+}
+#status:before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 8px;
+}
+canvas {
+  display: block;
+  width: 100%;
+}
+#face {
+  margin: 13px 0 18px;
+  background: #17201e;
+  border-radius: 6px;
+  box-shadow:
+    0 1px 1px #ffffff55,
+    0 -2px 3px #111;
+}
+#controls {
+  gap: 14px;
+}
+#controls button {
+  flex: 1;
+  background: linear-gradient(#fff8df, #d9cfae);
+  color: #242d28;
+  border: none;
+  box-shadow:
+    0 3px #968e72,
+    0 5px 6px #0007;
+}
+#controls #run {
+  background: linear-gradient(#ce613b, #ab4325);
+  color: white;
+  box-shadow:
+    0 3px #702b19,
+    0 5px 6px #0007;
+}
+#lesson {
+  margin: 0 0 22px;
+}
+.meters {
+  border-block: 1px solid var(--line);
+  padding: 15px 0;
+  letter-spacing: 0.7px;
+}
+output {
+  display: block;
+  font: normal 26px/1.4 monospace;
+  letter-spacing: 0;
+}
+#answer {
+  color: var(--red);
+}
+form {
+  margin-top: 20px;
+  align-items: end;
+  gap: 10px;
+}
+label {
+  flex: 1;
+  letter-spacing: 0.5px;
+}
+label:first-child {
+  max-width: 26%;
+}
+input {
+  width: 100%;
+  display: block;
+  font: 15px monospace;
+  margin-top: 6px;
+  background: #fffcf5;
+  padding: 6px;
+}
+.trace {
+  margin: 30px 0 18px;
+}
+.trace .plate {
+  margin-bottom: 8px;
+}
+#wave {
+  background: #203630;
+  border-radius: 5px;
+}
+details,
+footer {
+  border-top: 1px solid var(--line);
+  padding: 16px 0;
+}
+summary {
+  cursor: pointer;
+}
+#memory {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 5px;
+  margin-top: 14px;
+}
+#memory button {
+  font: 14px monospace;
+  overflow-wrap: anywhere;
+  padding: 6px;
+}
+article {
+  max-width: 720px;
+  font:
+    18px/1.6 Georgia,
+    serif;
+  margin: 40px auto;
+}
+article h2 {
+  margin-top: 25px;
+}
+li {
+  margin-bottom: 12px;
+}
+a {
+  color: var(--red);
+}
+footer {
+  font-size: 10px;
+  color: #647068;
+}
+@media (max-width: 800px) {
+  .columns {
+    grid-template-columns: 1fr;
+    gap: 32px;
+  }
+  .brand {
+    font-size: 10px;
+    letter-spacing: 0.4px;
+  }
+  .brand i {
+    display: none;
+  }
+  nav button {
+    padding: 6px 8px;
+  }
+  .chassis {
+    padding: 14px;
+  }
+  .plate {
+    letter-spacing: 0.5px;
+    font-size: 11px;
+  }
+  footer {
+    gap: 20px;
+  }
+  #wave {
+    height: 95px;
+  }
+  .meters {
+    justify-content: space-around;
+  }
+  h1 {
+    font-size: 36px;
+  }
+}
+#tape {
+  margin-top: 28px;
+}
+#frames {
+  font: 14px monospace;
+  color: var(--red);
+}
+#source,
+#roll {
+  width: 100%;
+  font: 16px/1.6 monospace;
+  padding: 12px;
+  border: 1px solid var(--line);
+  background: #fffaf0;
+  color: var(--ink);
+}
+#roll {
+  max-height: 300px;
+  overflow: auto;
+}
+
+#punch {
+  margin-top: 24px;
+}
+#deck {
+  margin-bottom: 12px;
+}
+#stack {
+  max-height: 270px;
+  overflow: auto;
+  font-size: 16px;
+}
+
+#pairs {
+  margin-top: 28px;
+}
+#pairForm {
+  display: grid;
+  grid-template-columns: 1fr 2fr 1fr 2fr 1fr auto;
+}
+#pairForm label {
+  max-width: 100%;
+  min-width: 0;
+}
+#pairForm select {
+  display: block;
+  width: 100%;
+  min-height: 39px;
+  padding: 5px;
+  background: #fffcf5;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  margin-top: 6px;
+}
+@media (max-width: 800px) {
+  #pairForm {
+    grid-template-columns: 2fr 1fr;
+  }
+  #pairForm label:first-child,
+  #pairForm button {
+    grid-column: 1/-1;
+  }
+}
+
+#hopper {
+  margin-top: 25px;
+}
+#records {
+  display: block;
+  width: 100%;
+  font: 16px/1.5 monospace;
+  background: #fffaf0;
+  padding: 10px;
+  margin: 10px 0;
+}
+#cardCode {
+  overflow-wrap: anywhere;
+}
+
+#z3 form label {
+  max-width: none;
+  min-width: 0;
+}
+#z3 form[hidden] {
+  display: none;
+}
+#enKeys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  margin: 16px 0;
+}
+#enKeys select {
+  padding: 7px;
+  background: var(--paper);
+  color: var(--ink);
+}
+#wireForm {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+}
+#wireForm label {
+  max-width: none;
+  min-width: 0;
+}
+#eniacHopper,
+#wireForm textarea {
+  width: 100%;
+  display: block;
+  font: 15px monospace;
+}
+
+#multiplierForm {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  margin: 0 0 16px;
+  gap: 16px;
+}
+#multiplierForm label {
+  min-width: 128px;
+  max-width: 150px;
+}
+#productPanel {
+  font: 13px monospace;
+}
+#product {
+  font-size: 20px;
+  color: var(--red);
+}
+
+#divideForm,
+#scanForm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+#divideForm label,
+#scanForm label {
+  min-width: 120px;
+  max-width: 180px;
+}
+#divideForm select,
+#scanForm select {
+  display: block;
+  padding: 8px;
+  width: 100%;
+  margin-top: 6px;
+}
+#tableDeck {
+  max-height: 10rem;
+  padding: 12px;
+  overflow: auto;
+  color: #27382c;
+  background: #eee1be;
+}
+
+#divResult {
+  margin-top: 12px;
+  font-size: 18px;
+}
+#fullDeck {
+  margin-bottom: 14px;
+}
+#productTray {
+  background: #e9dfc9;
+  padding: 14px;
+  border-left: 4px solid var(--red);
+  margin-bottom: 16px;
+}
+#productList {
+  overflow-anchor: none;
+  max-height: 9em;
+  overflow: auto;
+  font: clamp(12px, 3vw, 16px)/1.5 monospace;
+  margin: 8px 0 0;
+  background: repeating-linear-gradient(#fff9e8 0 1.5em, #ede9d7 1.5em 3em);
+  background-attachment: local;
+}
+#productList:empty {
+  display: none;
+}
+#printerSwitches {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 4px;
+  margin: 16px 0;
+}
+#printerSwitches div {
+  background: #39443e;
+  color: #f4e5c5;
+  padding: 10px 6px;
+  font: 13px monospace;
+  text-align: center;
+}
+#printerSwitches label {
+  display: flex;
+  align-items: center;
+  font-size: 11px;
+  color: #eee3ca;
+  cursor: pointer;
+  margin: 6px 0;
+}
+#printerSwitches input {
+  width: 16px;
+  height: 16px;
+  accent-color: #ecb54b;
+  margin: 0 5px 0 0;
+}
+#cardRows {
+  background: #eee1c4;
+  padding: 12px;
+  max-height: 10em;
+  overflow: auto;
+  font: 14px/1.6 monospace;
+}
+@media (max-width: 850px) {
+  #printerSwitches {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (max-width: 460px) {
+  #printerSwitches {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

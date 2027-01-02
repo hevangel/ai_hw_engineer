@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IBM PC XT 5160 · Tutorial</title>
+<style>
+body {margin:0 auto; padding:5vh 6vw; max-width:42rem; background:#faf8f1; color:#172c34; font:1.12rem/1.6 system-ui}
+h1 {font: bold clamp(2rem,5vw,3rem)/1.12 Georgia}
+header,h2 {font:bold 1rem monospace; color:#00685e; letter-spacing:.05em; text-transform:uppercase}
+h2 {margin-top:2rem}
+section {margin:2rem 0; padding:1.4rem; border-left:4px solid #007568; background:#e2efe9}
+section h2 {margin:0}
+summary {cursor:pointer; font-weight:bold; color:#005951}
+</style>
+<header>Computer architecture · IBM PC XT 5160</header>
+<main>
+<h1>How did a hard disk become a boot device?</h1>
+<h2>What changed</h2>
+<p>The XT made fixed storage a standard PC configuration. An expansion card could supply both hardware and its own firmware.</p>
+<h2>How it works</h2>
+<p>POST scans for option ROM signatures and checksums. A disk ROM can install a handler for BIOS interrupt 13h. Software asks for sectors through that interface while the controller handles drive commands.</p>
+<section>
+<h2>Try it on paper or at the panel</h2>
+<p>Compare a floppy boot with a fixed disk boot. BIOS drive numbers start at 00h for floppy and 80h for fixed disks. Why can a loader use the same read function?</p>
+<details><summary>Check your reasoning</summary>
+<p>The interrupt vector selects code that dispatches on the drive number. The caller passes a buffer and sector request without programming each controller directly.</p></details>
+</section>
+</main>
+<a href="./" onclick="if (history.length === 1) window.close()">Return to the front panel</a>
+</html>

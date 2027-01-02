@@ -446,7 +446,7 @@ module ibm_pc_at_5170 #(
     // command register's bit 7; the BIOS leaves it 0 (active low).
     assign dma1_hlda = !dma2_dack[0];
     intel_8237 dma1 (
-        .clk(clk_i), .rst_n(!reset_i), .cs_n(!dma1_acc),
+        .by_bytes(4'h0), /* verilator lint_off PINCONNECTEMPTY */ .single_byte(), /* verilator lint_on PINCONNECTEMPTY */ .preempt(1'b0), .cascade_access(1'b0), .req_hide(4'h0), /* verilator lint_off PINCONNECTEMPTY */ .req_active(), .req_pending(), /* verilator lint_on PINCONNECTEMPTY */ .clk(clk_i), .rst_n(!reset_i), .cs_n(!dma1_acc),
         .ior_n(!(dma1_acc && !io_write)), .iow_n(!(dma1_acc && io_write)),
         .reg_addr(io_addr[3:0]), .data_i(io_wdata),
         .data_o(dma1_rdata), .data_oe(dma1_oe), .dreq(dma_drq_i),
@@ -457,7 +457,7 @@ module ibm_pc_at_5170 #(
         .transfer_valid(dma1_valid), .transfer_channel(dma1_channel)
     );
     intel_8237 dma2 (
-        .clk(clk_i), .rst_n(!reset_i), .cs_n(!dma2_acc),
+        .by_bytes(4'h0), /* verilator lint_off PINCONNECTEMPTY */ .single_byte(), /* verilator lint_on PINCONNECTEMPTY */ .preempt(1'b0), .cascade_access(1'b0), .req_hide(4'h0), /* verilator lint_off PINCONNECTEMPTY */ .req_active(), .req_pending(), /* verilator lint_on PINCONNECTEMPTY */ .clk(clk_i), .rst_n(!reset_i), .cs_n(!dma2_acc),
         .ior_n(!(dma2_acc && !io_write)), .iow_n(!(dma2_acc && io_write)),
         .reg_addr(io_addr[4:1]), .data_i(io_wdata),
         .data_o(dma2_rdata), .data_oe(dma2_oe), .dreq({3'b000, dma1_hrq}),

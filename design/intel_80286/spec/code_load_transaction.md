@@ -26,7 +26,8 @@ write at descriptor+5. Faults and deferred system descriptors issue no write.
 Successful ordinary candidates always write original access OR 01, then publish
 the result after the accepted write. A11's byte order and modulo-24 addressing
 also apply. This contract does not establish native CS accessed-update timing,
-fault-side-effect ordering, width/LOCK or aliasing. The external emulator's
+fault-side-effect ordering, width or aliasing. `lock_o` is high from the first descriptor
+read to the accessed-byte write (210498-005 sections 11.1 and 11.5). The external emulator's
 load-CS helper is not a cycle trace, and its A-write placement must not be used
 to infer those native facts. Historical protected transfers and native fault
 traces remain required before sign-off.

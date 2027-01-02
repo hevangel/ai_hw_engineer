@@ -30,7 +30,7 @@ module i486_boot_bus (
         .clk, .rst_n, .flush_l1(1'b0), .snoop_valid(1'b0), .snoop_addr('0),
         .mem_valid(physical_valid), .mem_addr(physical_addr), .mem_be(physical_be),
         .mem_write(physical_write), .mem_wdata(physical_wdata), .mem_ready(physical_valid),
-        .mem_rdata, .mem_cacheable(1'b0), .mem_fill_first(), .mem_fill_follow(), .mem_fill_last(),
+        .mem_rdata, .mem_cacheable(1'b0), .mem_lock(), .mem_fill_first(), .mem_fill_follow(), .mem_fill_last(),
         .io_valid, .io_port, .io_size, .io_write, .io_wdata, .io_ready, .io_rdata,
         .intr, .irq_request, .irq_ready(mem_inta), .irq_vector(mem_rdata[7:0]), .ferr_n(), .ignne_n(1'b1),
         .retire, .retire_ip(), .halted, .unsupported, .agi_stall(),

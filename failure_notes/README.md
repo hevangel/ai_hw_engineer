@@ -29,6 +29,20 @@ author is the same agent in every session — the useful question is never
 - [2026-12-31 - Pentium Pro cache and TLB descriptors](2026-12-31-pentium-pro-cache-descriptors.md)
   The test repeated the RTL constant. Intel's CPUID example exposed a missing TLB descriptor and the wrong L2 size.
 
+- [2026-12-28 - AMD K6: FSETPM raised exception 6, so Doom looped for ever](2026-12-28-amd-k6-fsetpm.md)
+  Doom's start-up code runs FSETPM. A rule asked for exception 6 because the data sheet does not list it.
+- [2026-12-27 - saturn_486 firmware flushed an uninitialised L2 in write-back mode](2026-12-27-saturn486-l2-flush-writeback.md)
+  Random lines reached DRAM. Every check wrote its own data afterwards, so only a BIOS shadowed before the flush showed it.
+- [2026-12-27 - x86: locks, snoops and HOLD with a second bus master](2026-12-27-x86-second-bus-master.md)
+  Stale 486 cache lines, a Pentium lock that opened, and A, D and B updates that undid another processor's change. The benches moved the arbitration pins but no second master changed memory.
+- [2026-12-26 - 82378IB: no MEMCS# for its own DMA cycles](2026-12-26-intel82378ib-memcs-own-cycles.md)
+  MEMCS# came from the chip's PCI target state, which ignores its own cycles, so ISA DMA could not have reached memory. Found when the 82424TX's PCI target was written.
+- [2026-12-24 - PDP-1 `dzm` stored an unwritten slice register; three undefined shifts ran](2026-12-24-pdp1-instruction-proof-findings.md)
+  Simulation starts the Am2901 RAM at zero, which hid a constant that reset never wrote. The first whole-instruction proof found both.
+- [2026-12-24 - PDP-8 printer flag set at power-on; SIMH display logger did not compile](2026-12-24-pdp8-printer-flag-and-display-oracle.md)
+  D0FC had been skipped for a wrong reason. The display oracle's source was edited but not rebuilt.
+- [2026-12-25 - 82378IB: DMA mask registers read zero](2026-12-25-intel82378ib-dma-mask-readback.md)
+  The reused 8237A has no mask read-back and the chip set does. No test read ports 0Fh or DEh; comparing with 86Box found it.
 - [2026-12-24 - PDP-1 `law i` loaded +N instead of -N](2026-12-24-pdp1-law-indirect-complement.md)
   The LAW handler tested the memory-reference indirect flag, which is forced to 0 for LAW. The tests never used `law i`; comparing Spacewar! with SIMH as it ran found it.
 - [2026-12-24 - PDP-1 unused opcodes ran a DECtape step instead of halting](2026-12-24-pdp1-illegal-opcodes-ran-dectape-step.md)

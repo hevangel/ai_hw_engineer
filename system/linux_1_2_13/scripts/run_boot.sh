@@ -31,6 +31,7 @@ read -r -a profiles <<< "${LINUX12_CPUS:-386 486}"
 for profile in "${profiles[@]}"; do
     variant=()
     media=$build
+    extra=()
     case "$profile" in
         386|486) cpu=$profile ;;
         cx486dlc|cx486slc)
@@ -41,6 +42,14 @@ for profile in "${profiles[@]}"; do
             cp "$build"/{params.bin,kernel.bin,root.img} "$media"
             cp "$build/reset_cyrix.bin" "$media/reset.bin" ;;
         cx486dx) cpu=4863 ;;
+        cx5x86|cx5x86wt)
+            cpu=5861
+            [[ $profile == cx5x86wt ]] && variant=("-GWRITE_BACK=1'b0")
+            pipeline=design/intel_80486dx/src
+            member=design/cyrix_cx5x86/cyrix_cx5x86
+            extra=("$pipeline"/intel_80486dx{_prefetch,_write_buffer,_irq_gate,_task_switch,,_page_walk}.sv
+                   "$member"/src/cyrix_cx5x86{_config,_bpu,_prefetch,_l1,}.sv
+                   "$member/tb/cyrix_cx5x86_boot_bus.sv") ;;
         486a) cpu=486; variant=("-GA_STEP=1'b1") ;;
         486sx) cpu=486; variant=("-GRESET_ID=8'h20" "-GHAS_FPU=1'b0" "-GFIXED_ET=1'b1") ;;
         am486dx) cpu=486; variant=("-GRESET_ID=8'h11" "-GFIXED_ET=1'b1") ;;
@@ -49,7 +58,7 @@ for profile in "${profiles[@]}"; do
         *) printf 'Unknown Linux CPU profile %s\n' "$profile" >&2; exit 1 ;;
     esac
     printf 'Testing Linux 1.2.13 on %s\n' "$profile"
-    verilator --binary --timing --assert -Wall -j 2 --top-module tb_linux -GCPU="$cpu" \
+    verilator --binary --timing --assert -Wall -j 2 --top-module tb_linux -GCPU="$cpu" ${VFLAGS:-} \
         "${variant[@]}" -I"$shared" -I"$x87" --Mdir "$build/obj$profile" \
         "$shared"/intel_80386_{pkg,decode,divider,core,pfq}.sv "$shared"/intel_80386dx{,_bus}.sv \
         "$x87"/intel_8087{,_alu,_trans}.sv "$cpi/intel_80387_cpi.sv" \
@@ -59,7 +68,7 @@ for profile in "${profiles[@]}"; do
         "$cyrix/cyrix_cx486dlc/src/cyrix_cx486dlc.sv" \
         "$cyrix/cyrix_cx486slc/src/cyrix_cx486slc.sv" \
         "$cyrix/cyrix_cx486dx/src/cyrix_cx486dx.sv" \
-        "$shared/intel_80386sx_bus.sv" \
+        "$shared/intel_80386sx_bus.sv" "${extra[@]}" \
         design/i486_reference/tb/post_ata.sv "$testbench/tb_linux.sv"
     "$build/obj$profile/Vtb_linux" "+media=$media" "$@"
 done

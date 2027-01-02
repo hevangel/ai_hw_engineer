@@ -58,6 +58,10 @@ python3 design/ibm_vga/scripts/get_rom.py         # downloads into ignored work/
 sh design/ibm_vga/scripts/run_all.sh               # installs unicorn and capstone into work/pydeps
 ```
 
+## `ATI_VGA_EXT` build option
+
+The [ATI VGA Wonder](../ati/vga_wonder/README.md) builds this core with `ATI_VGA_EXT`, which adds ports for 512 KB banking, interlace, extra write protects, an external dot clock and an external scan unit. Without the define the core is the IBM adapter described here. After changing the core, run `design/ati/vga_wonder/scripts/check_core_compat.sh`.
+
 ## Documents
 
 - [Specification and assumption ledger](spec/spec.md)

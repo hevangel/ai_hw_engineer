@@ -1,0 +1,32 @@
+{
+  "id": "ibm_704",
+  "title": "IBM 704",
+  "year": "1954",
+  "issue": 514,
+  "source": "https://sky-visions.com/ibm/ibm704_soft.shtml",
+  "summary": "36-bit binary mainframe introducing hardware floating point and index registers",
+  "why": "Scientists wanted to work across many scales and traverse arrays. The 704 added floating point and three index registers to a 36-bit machine.",
+  "instrument": "Operator console",
+  "lesson": "The index register starts at zero. A load index order picks up 2. Tagged address 12 then selects 10 by subtraction. Add 15 and check that location 13 receives 42.",
+  "limits": "Positive integer CLA, ADD, STO, LXA and HTR subset. Index tags combine by OR. No floating point, channels or traps yet.",
+  "link": "https://github.com/hevangel/ai_engineer/issues/514",
+  "width": 36,
+  "depth": 32768,
+  "image": {
+    "0": "15c008009",
+    "1": "14000800c",
+    "2": "10000000b",
+    "3": "18100000d",
+    "4": "0",
+    "9": "2",
+    "10": "1b",
+    "11": "f"
+  },
+  "watch": 13,
+  "expected": "2a",
+  "end": 4,
+  "fmt": "indexed",
+  "start": 0,
+  "task": "Select an array entry",
+  "experiment": "Put 1 at location 9 to select location 11 twice. The new total is 30."
+}

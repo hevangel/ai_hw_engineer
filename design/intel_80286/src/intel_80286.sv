@@ -28,6 +28,9 @@ module intel_80286 #(
     output logic [2:0] bus_size_o,
     output logic [15:0] bus_wdata_o,
     output logic [1:0] bus_beat_bytes_o,
+    output logic bus_mid_word_o,
+    // The next cycle starts a processor-extension transfer: HOLD still goes first.
+    output logic bus_lock_yield_o,
     output logic halted_o, shutdown_o, fault_o,
     output logic [1:0] fault_code_o,
     output logic retire_o,
@@ -103,7 +106,7 @@ module intel_80286 #(
                      TASK_RETURN_CLEAR_BUSY=103,
                      TASK_LDT_VALIDATE=104, SHUTDOWN=105, WAIT_BUSY=106,
                      TASK_SWITCH_DIRECT_CURRENT_START=107,
-                     TASK_SWITCH_DIRECT_CURRENT_ACCESS=108,
+                     TASK_CLEAR_BUSY_WRITE=108,
                      TASK_SWITCH_DIRECT_CURRENT_CHECK=109,
                      CALL_DESC_FINAL=110, ESC_REG_IP=111,
                      ESC_REG_CS=112, ESC_REG_DONE=113,
@@ -174,7 +177,7 @@ module intel_80286 #(
     logic [7:0] event_task_access;
     logic task_switch_active, task_switch_from_event, task_return_active;
     logic task_switch_instruction, task_switch_jump, task_switch_nested;
-    logic [7:0] task_current_access;
+    logic [5:0] task_current_access; // P, then S and type
     logic [3:0] task_save_index, task_load_index;
     logic [1:0] task_segment_index;
     logic [15:0] task_state_image [0:14];
@@ -205,6 +208,10 @@ module intel_80286 #(
     logic jump_taken;
     logic prefix_active, lock_prefix_active, lock_window, override_valid, fetch_allowed;
     logic explicit_lock_memory, explicit_lock_string;
+    // Automatic lock for table reads outside the two load units: a gate, TSS or
+    // LDT descriptor is read as a unit, and a TSS stays locked until its Busy bit
+    // is written (Intel 210498-005 8.4, 11.5 and App. B SWITCH_TASKS).
+    logic table_lock, code_load_lock, segment_load_lock, pedc_lock;
     logic [1:0] override_segment;
     logic [3:0] instruction_bytes;
     logic [15:0] displacement, ea_offset, rm_offset, rm_value;
@@ -757,7 +764,16 @@ module intel_80286 #(
     assign core_bus_fetch = state != BUS;
     assign core_bus_write = state == BUS && memory_write;
     assign core_bus_io = state == BUS && memory_io;
-    assign bus_lock_o = lock_window;
+    // A processor-extension word is one locked transfer (210760-002, tables 3-3 and 3-5).
+    assign pedc_lock = state==PEDC_MEM_DONE || state==PEDC_IO_DONE ||
+        ((state==BUS || state==MEMORY_CHECK) &&
+         (memory_return==PEDC_MEM_DONE || memory_return==PEDC_IO_DONE || memory_return==PEDC_DONE));
+    assign bus_lock_yield_o = state==BUS && memory_index==0 && !lock_window &&
+        (memory_return==PEDC_MEM_DONE || memory_return==PEDC_IO_DONE);
+    // A special descriptor from the code loader can be a TSS, so its lock runs on
+    // into CALL_DESC_CHECK.
+    assign bus_lock_o = lock_window || table_lock || code_load_lock || segment_load_lock ||
+        (code_load_done && code_load_special) || pedc_lock;
     // Define all selector encodings, including unreachable indices 6/7, so
     // formal AIG export does not introduce an out-of-range part-select X.
     always_comb begin
@@ -918,7 +934,7 @@ module intel_80286 #(
                                     !protected_call_direct_jump) ||
                                    state==EVENT_CODE_START),
         .ldt_valid_i(task_switch_active ? task_ldtr_valid : ldtr_valid),
-        .busy_o(code_load_busy),.done_o(code_load_done),
+        .busy_o(code_load_busy),.done_o(code_load_done),.lock_o(code_load_lock),
         .bus_req_o(code_load_req),.bus_write_o(code_load_write),
         .bus_addr_o(code_load_bus_addr),.bus_wdata_o(code_load_bus_wdata),
         .bus_ready_i(owner_descriptor_ready),.bus_rdata_i(owner_bus_rdata),
@@ -958,7 +974,7 @@ module intel_80286 #(
                  (state==EXECUTE && opcode==8'h8e && modrm[4:3]==2) ||
                  (state==POP_DONE && opcode==8'h17)),
         .ldt_valid_i(task_switch_active ? task_ldtr_valid : ldtr_valid),
-        .busy_o(segment_load_busy),.done_o(segment_load_done),
+        .busy_o(segment_load_busy),.done_o(segment_load_done),.lock_o(segment_load_lock),
         .bus_req_o(segment_load_req),.bus_write_o(segment_load_write),
         .bus_addr_o(segment_load_bus_addr),.bus_wdata_o(segment_load_bus_wdata),
         .bus_ready_i(owner_descriptor_ready),.bus_rdata_i(owner_bus_rdata),
@@ -1012,6 +1028,7 @@ module intel_80286 #(
     assign bus_beat_bytes_o=(NATIVE_BEATS && !owner_bus_context[0] &&
                              !owner_bus_addr[0] && owner_bus_context[9:7]>=2) ? 2'd2 : 2'd1;
     assign bus_offset_o=owner_bus_context[25:10];
+    assign bus_mid_word_o=state==BUS && memory_index[0];
     intel_80286_ea effective_address(.address_mode_i({modrm[7:6],modrm[2:0]}),.bx_i(gpr[3]),.bp_i(gpr[5]),
         .si_i(gpr[6]),.di_i(gpr[7]),.displacement_i(displacement),.offset_o(ea_offset),
         .stack_o(ea_stack),.displacement_bytes_o(displacement_bytes));
@@ -1385,7 +1402,7 @@ module intel_80286 #(
             immediate <= 0; immediate_count <= 0; immediate_index <= 0;
             retire_o <= 0; retire_pc_o <= 0; retire_opcode_o <= 0; fault_code_o <= 0;
             shift_value <= 0; shift_flags <= 0; shift_remaining <= 0; shift_single <= 0;
-            prefix_active <= 0; lock_prefix_active <= 0; lock_window <= 0;
+            prefix_active <= 0; lock_prefix_active <= 0; lock_window <= 0; table_lock <= 0;
             override_valid <= 0; override_segment <= 0; instruction_bytes <= 0;
             displacement <= 0; displacement_remaining <= 0; displacement_high <= 0;
             rm_offset <= 0; rm_role <= 0; cs_trusted<=1;
@@ -1472,7 +1489,7 @@ module intel_80286 #(
                 retire_o<=1'b0;
             end else if (shutdown_pending && !shutdown_recovery_active) begin
                 lock_prefix_active<=0;
-                lock_window<=0;
+                lock_window<=0; table_lock<=0;
                 state<=SHUTDOWN;
                 halt_latch<=1'b1;
                 retire_o<=1'b0;
@@ -1486,7 +1503,7 @@ module intel_80286 #(
                          (state==STOPPED ||
                           (state==EVENT_START && event_packet.vector!=8'd2))) begin
                 lock_prefix_active<=0;
-                lock_window<=0;
+                lock_window<=0; table_lock<=0;
                 shutdown_recovery_active<=1'b0;
                 shutdown_nmi_failed<=1'b1;
                 state<=SHUTDOWN;
@@ -1517,12 +1534,13 @@ module intel_80286 #(
             end else case (state)
                 BOUNDARY: begin
                     lock_prefix_active<=0;
-                    lock_window<=0;
+                    lock_window<=0; table_lock<=0;
                     state<=EVENT_POLL;
                 end
                 STRING_BOUNDARY: state<=STRING_POLL;
                 EVENT_POLL,STRING_POLL: begin
-                    if (pedc_service && !inta_req_o) begin
+                    // A locked string finishes first (210760-002, page 6-6).
+                    if (pedc_service && !lock_window && !inta_req_o) begin
                         pedc_resume<=state; state<=PEDC_START;
                     end else if (async_valid) begin
                         enter_event(async_vector,state==STRING_POLL ? instruction_ip : ip,
@@ -1713,7 +1731,7 @@ module intel_80286 #(
                         end
                     end
                     else begin
-                        lock_window<=0;
+                        lock_window<=0; table_lock<=0;
                         ins_precheck_active<=0;
                         memory_precheck_only<=0;
                         if (protected_iret_active && msw[0] && data_reference_fault) begin
@@ -1898,6 +1916,7 @@ module intel_80286 #(
                                         memory_start(1'b0,2'd0,16'd0,
                                             gdt_base+{8'd0,rm_value[15:3],3'b000},
                                             1'b0,1'b0,3'd6,32'd0,SYSTEM_DESC_MORE);
+                                        table_lock<=1;
                                     end
                                 end
                                 4,5: begin
@@ -1913,6 +1932,7 @@ module intel_80286 #(
                                         memory_start(1'b0,2'd0,16'd0,
                                             system_selector_query_address,
                                             1'b0,1'b0,3'd6,32'd0,SYSTEM_DESC_MORE);
+                                        table_lock<=1;
                                     end
                                 end
                                 default: begin end
@@ -1930,6 +1950,7 @@ module intel_80286 #(
                                     memory_start(1'b0,2'd0,16'd0,
                                         system_selector_query_address,
                                         1'b0,1'b0,3'd6,32'd0,SYSTEM_DESC_MORE);
+                                    table_lock<=1;
                                 end
                             end
                         else if (system_opcode==8'h05) begin
@@ -1996,6 +2017,7 @@ module intel_80286 #(
                                 protected_call_table_base+
                                 {8'h0,protected_call_operand_selector[15:3],3'b000},
                                 1'b0,1'b0,3'd6,32'd0,CALL_DESC_TAIL);
+                            table_lock<=1;
                         end
                     end else if (code_load_start) begin
                         code_load_target<=0; state<=CODE_LOAD_WAIT; retire_o<=0;
@@ -2240,7 +2262,7 @@ module intel_80286 #(
                         protected_call_descriptor_target<=code_load_special_descriptor[31:0];
                         protected_call_parameter_count<=code_load_special_descriptor[36:32];
                         protected_call_descriptor_tail<=code_load_special_tail;
-                        protected_call_direct_jump<=1;
+                        protected_call_direct_jump<=1; table_lock<=1;
                         state<=CALL_DESC_CHECK; retire_o<=0;
                     end else if (task_switch_active && code_load_target==5 &&
                         (code_load_fault || code_load_special ||
@@ -3051,6 +3073,10 @@ module intel_80286 #(
                     state<=CALL_DESC_CHECK; retire_o<=0;
                 end
                 CALL_DESC_CHECK: begin
+                    // Only a task switch still has to write this table.
+                    table_lock<=!protected_call_descriptor_header[7] &&
+                        (protected_call_descriptor_header[6:3]==4'h1 ||
+                         protected_call_descriptor_header[6:3]==4'h5);
                     if (protected_call_descriptor_header[7]) begin
                         // A code/data descriptor goes to the code loader,
                         // which applies App. B's order: type and privilege
@@ -3120,6 +3146,7 @@ module intel_80286 #(
                             memory_start(1'b0,2'd0,16'd0,
                                 gdt_base+{8'd0,protected_call_descriptor_target[31:19],3'b000},
                                 1'b0,1'b0,3'd6,32'd0,TASK_GATE_TSS_TAIL);
+                            table_lock<=1;
                             retire_o<=0;
                         end
                     end else if (protected_call_descriptor_header[6:3]!=4'h4) begin
@@ -3220,7 +3247,7 @@ module intel_80286 #(
                 end
                 EVENT_START: begin
                     lock_prefix_active<=0;
-                    lock_window<=0;
+                    lock_window<=0; table_lock<=0;
                     // A new event ends any CALL/JMP task switch; a task-gate
                     // delivery sets its own switch kind at TASK_GATE_TSS_CHECK.
                     task_switch_instruction<=0; task_switch_jump<=0;
@@ -3232,6 +3259,7 @@ module intel_80286 #(
                             event_delivery_active<=1; event_stack_active<=0; event_gate<=0;
                             memory_start(1'b0,2'd0,16'd0,
                                 idt_base+{13'h0,event_vector_o,3'b000},1'b0,1'b0,3'd6,0,EVENT_GATE_TAIL);
+                            table_lock<=1;
                         end
                     end else if (({7'h0,event_vector_o,2'b00}+17'd3)>{1'b0,idt_limit}) begin
                         // Intel 5.2.3: real-mode vector-limit exception, not PM #DF.
@@ -3272,6 +3300,7 @@ module intel_80286 #(
                     state<=EVENT_GATE_CHECK;
                 end
                 EVENT_GATE_CHECK: begin
+                    table_lock<=0;           // set again below for a task gate
                     // App. B pages B-49/B-50 check order: gate type, INT
                     // gate DPL, gate presence, then the gate's target.
                     // The gate's unused byte 4 and reserved last word are
@@ -3307,6 +3336,7 @@ module intel_80286 #(
                             memory_start(1'b0,2'd0,16'd0,
                                 gdt_base+{8'd0,event_gate[31:19],3'b000},
                                 1'b0,1'b0,3'd6,0,TASK_GATE_TSS_TAIL);
+                            table_lock<=1;
                             retire_o<=0;
                         end
                     end else begin
@@ -3395,6 +3425,7 @@ module intel_80286 #(
                         memory_start(1'b0,2'd0,16'd0,
                             gdt_base+{8'd0,memory_result[15:3],3'b000},
                             1'b0,1'b0,3'd6,0,TASK_RETURN_TSS_TAIL);
+                        table_lock<=1;
                         retire_o<=0;
                     end
                 end
@@ -3407,6 +3438,7 @@ module intel_80286 #(
                         1'b0,1'b0,3'd2,0,TASK_RETURN_TSS_CHECK);
                 end
                 TASK_RETURN_TSS_CHECK: begin
+                    table_lock<=0;
                     if (event_task_access[4:0]!=5'b00011) begin
                         // App. B RETURN FROM NESTED TASK: new TSS must be busy
                         // (#TS) before presence (#NP) or limit (#TS).
@@ -3441,34 +3473,25 @@ module intel_80286 #(
                     retire_o<=0;
                 end
                 TASK_SWITCH_DIRECT_CURRENT_CHECK: begin
+                    table_lock<=0;           // the new TSS is marked busy
                     if (!tr_valid || tr_limit<16'h0029) begin
                         enter_event(10,instruction_ip,1'b0,1'b1,1'b1,
                                     event_task_selector&16'hfffc);
                         task_switch_active<=0; task_switch_instruction<=0;
                         task_switch_jump<=0; task_switch_nested<=0;
                         state<=EVENT_START; retire_o<=0;
-                    end else if (task_switch_jump) begin
-                        memory_start(1'b0,2'd0,16'd0,
-                            gdt_base+{8'd0,tr_selector[15:3],3'b000}+24'd5,
-                            1'b0,1'b0,3'd1,0,TASK_SWITCH_DIRECT_CURRENT_ACCESS);
-                        retire_o<=0;
                     end else begin
                         task_save_index<=0;
                         state<=task_switch_nested ? TASK_SWITCH_BACKLINK : TASK_SWITCH_SAVE;
                         retire_o<=0;
                     end
                 end
-                TASK_SWITCH_DIRECT_CURRENT_ACCESS: begin
-                    task_current_access<=memory_result[7:0];
-                    task_save_index<=0;
-                    state<=TASK_SWITCH_SAVE; retire_o<=0;
-                end
                 TASK_RETURN_CURRENT_ACCESS: begin
-                    task_current_access<=memory_result[7:0];
+                    task_current_access<={memory_result[7],memory_result[4:0]};
                     state<=TASK_RETURN_CURRENT_CHECK; retire_o<=0;
                 end
                 TASK_RETURN_CURRENT_CHECK: begin
-                    if (task_current_access[4:0]!=5'b00011 || !task_current_access[7]) begin
+                    if (task_current_access!=6'b100011) begin
                         // The current TSS descriptor is no longer a present
                         // busy TSS: #TS(new TSS), as for an invalid current
                         // TSS cache (App. B SWITCH_TASKS).
@@ -3480,14 +3503,27 @@ module intel_80286 #(
                         task_save_index<=0; state<=TASK_SWITCH_SAVE; retire_o<=0;
                     end
                 end
-                TASK_RETURN_CLEAR_BUSY:
+                // The save took 14 writes since IRET checked this descriptor, so
+                // its access byte is read again and only Busy changes, under one lock.
+                TASK_RETURN_CLEAR_BUSY: begin
                     memory_start(1'b0,2'd0,16'd0,
                         gdt_base+{8'd0,tr_selector[15:3],3'b000}+24'd5,
-                        1'b1,1'b0,3'd1,{24'd0,(task_current_access&8'hfd)},
+                        1'b0,1'b0,3'd1,0,TASK_CLEAR_BUSY_WRITE);
+                    table_lock<=1;
+                end
+                // ASSUMPTION A49: the type is not checked a second time. A byte that
+                // is no longer a system descriptor is written back unchanged.
+                TASK_CLEAR_BUSY_WRITE:
+                    memory_start(1'b0,2'd0,16'd0,
+                        gdt_base+{8'd0,tr_selector[15:3],3'b000}+24'd5,
+                        1'b1,1'b0,3'd1,
+                        {24'd0,memory_result[4] ? memory_result[7:0] : (memory_result[7:0]&8'hfd)},
                         TASK_SWITCH_LOAD);
-                TASK_SWITCH_BACKLINK:
+                TASK_SWITCH_BACKLINK: begin
                     memory_start(1'b0,2'd0,16'd0,event_task_base,
                         1'b1,1'b0,3'd2,{16'h0,tr_selector},TASK_SWITCH_SAVE);
+                    table_lock<=0;           // the new TSS is marked busy
+                end
                 TASK_SWITCH_SAVE:
                     memory_start(1'b0,2'd0,16'd0,
                         tr_base+24'd14+{19'd0,task_save_index,1'b0},
@@ -3505,6 +3541,7 @@ module intel_80286 #(
                     retire_o<=0;
                 end
                 TASK_SWITCH_LOAD: begin
+                    table_lock<=0;
                     if (task_load_index==0) begin
                         task_ldtr_base<=0; task_ldtr_limit<=0; task_ldtr_valid<=0;
                         for (integer c=0;c<4;c=c+1) begin
@@ -3544,10 +3581,12 @@ module intel_80286 #(
                         memory_start(1'b0,2'd0,16'd0,
                             gdt_base+{8'd0,task_state_image[14][15:3],3'b000},
                             1'b0,1'b0,3'd6,0,TASK_LDT_VALIDATE);
+                        table_lock<=1;
                     end
                     retire_o<=0;
                 end
                 TASK_LDT_VALIDATE: begin
+                    table_lock<=0;
                     if (memory_result[44] || memory_result[43:40]!=4'd2 ||
                         !memory_result[47]) begin
                         // Task-gate delivery avoids the invalid incoming stack.
@@ -3937,11 +3976,11 @@ module intel_80286 #(
                 HALTED: state<=BOUNDARY;
                 SHUTDOWN: begin
                     lock_prefix_active<=0;
-                    lock_window<=0;
+                    lock_window<=0; table_lock<=0;
                 end
                 STOPPED: begin
                     lock_prefix_active<=0;
-                    lock_window<=0;
+                    lock_window<=0; table_lock<=0;
                 end
                 default: begin state <= STOPPED; fault_code_o <= 1; end
             endcase

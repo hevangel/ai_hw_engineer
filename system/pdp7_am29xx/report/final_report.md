@@ -30,6 +30,7 @@ rather than from the RTL author's reading of the handbook.
 | Keyboard and clock | `python3 scripts/test_io.py` | PASS (functional: SIMH paces both from wall time) |
 | Synthesis | `sh scripts/run_synth.sh` | 94,220 cells (75,381 in the eight-drive DECtape control, mostly its per-drive position and block arithmetic, 24,046 of them in the two position-distance units; 1,275 in the drum, 764 in the printer control and 7,692 in the Type 340 display control), 360 latch bits (the five slices' A/B latches), `check -assert` clean, Yosys 0.33 |
 | Front panel | `sh scripts/run_panel.sh`, LOAD DEMO, START, type `hi` | banner, squares table and echo `HI` on the teletype; screenshot in `assets/` |
+| Panel tape loading | `python3 scripts/test_panel.py` | a RIM tape uploaded to the server, loaded by the RIM loader: 64 of 64 words correct; the MAINDEC 701 tape loads from the page and halts with PC 17670 |
 | Waveform | `Vpdp7_am29xx --fst work/waveform.fst --fst-cycles 4000` | FST written (28 KB for 4,000 microcycles of the demo) |
 
 | Directed test | Covers | Instructions compared |
