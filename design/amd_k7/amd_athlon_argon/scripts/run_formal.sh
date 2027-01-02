@@ -39,7 +39,11 @@ I="-verify -tempinduct -prove-asserts -seq 1 -maxsteps 1"
     echo "biu-cover|k7_biu -D F_PART=0|src/k7_biu.sv|cover|-seq 9 -prove cov 0 -falsify"
     for i in {0..7}; do echo "wcb-$i|k7_wcb -D F_PART=$i|src/k7_wcb.sv|prove|$I"; done
     echo "wcb-cover|k7_wcb|src/k7_wcb.sv|cover|-seq 9 -prove cov 0 -falsify"
-    for m in fstat fsched; do echo "$m|k7_$m -D F_SMALL|src/k7_$m.sv|prove|$I"; done
+    echo "fsched|k7_fsched -D F_SMALL|src/k7_fsched.sv|prove|$I"
+    echo "fsched-bus|k7_fsched -D F_SMALL -D F_BUS|src/k7_fsched.sv|step|-verify -prove-asserts"
+    echo "fstat-reset|k7_fstat -D F_SMALL|src/k7_fstat.sv|prove|-seq 2 -verify -prove-asserts"
+    for i in 0 1 2; do echo "fstat-$i|k7_fstat -D F_SMALL -D F_PART=$i|src/k7_fstat.sv|step|-verify -prove-asserts"; done
+    echo "fstat-step-cover|k7_fstat -D F_SMALL -D F_PART=0|src/k7_fstat.sv|step-cover|-prove cov 0 -falsify"
     for m in fstat:3 fsched:12; do echo "${m%:*}-cover|k7_${m%:*} -D F_SMALL|src/k7_${m%:*}.sv|cover|-seq ${m#*:} -prove cov 0 -falsify"; done
     for m in debug event msr miss; do echo "$m|k7_$m|src/k7_$m.sv|prove|$I"; done
     for m in debug:4 event:14 msr:12 miss:5; do echo "${m%:*}-cover|k7_${m%:*}|src/k7_${m%:*}.sv|cover|-seq ${m#*:} -prove cov 0 -falsify"; done

@@ -1,7 +1,7 @@
 # AMD Athlon Model 1: test plan
 
 **State:** decode path, pipe, lengths, MacroOps, integer latencies and timing, forwarding, caches, TLBs, paging, code that changes
-itself, disputes for lines, memory types, write buffers, L2, bus, random integer programs, all integer instructions in real mode with their faults, and protected mode with levels, gates, tasks, V86 mode and fast system calls, interrupts, debugging, SMM, CPUID, MSRs, counters, machine check and LOCK are tested
+itself, disputes for lines, memory types, write buffers, L2, bus, random integer programs, all integer instructions in real mode with their faults, and protected mode with levels, gates, tasks, V86 mode and fast system calls, interrupts, debugging, SMM, CPUID, MSRs, counters, machine check and LOCK are tested, and the floating-point unit alone
 (`scripts/run_sim.sh`, [report](../report/final_report.md)). All else here has not run yet.
 
 ## References, all independent of the RTL
@@ -11,7 +11,8 @@ itself, disputes for lines, memory types, write buffers, L2, bus, random integer
 | Decode path, pipe, latency | OPT app. F, read by a script from the PDF text into a table |
 | Integer timing | OPT tables 7 and 8 |
 | Integer instructions, paging, faults | Unicorn; QEMU for system instructions |
-| x87, MMX, MMX extensions | The host processor through a tracer |
+| x87 | The host processor executes each instruction from the state after the one before (`tb/x87_host.h`, `tb/x87.cpp`) |
+| MMX, MMX extensions | The host processor |
 | 3DNow! | The K6-2's exact-arithmetic model, extended from EXT for the five new instructions |
 | Division tables | Bound of DIV lemma 4.2, for all 32,768 indices |
 | Write combining, memory types | OPT tables 9, 10, 15, 16, typed in from the page (`tb/memtypes.py`) |
@@ -45,6 +46,8 @@ difference is always traced to its cause.
 - Microcode whose loads need three lines of one set of the L2: it has to end.
 - Each pin that interrupts, at every clock of a short program, in front of and behind MOV SS, STI, HLT and RSM; two at once; each inside the handler of another.
 - Wrong bits in the L2 and on the bus, in data, code and page tables, with the exception on and off.
+- x87: both ends of the range with each rounding and precision, masked and not; quotients and roots next to a number or next to the middle of two (OBE 5.1); every kind of operand on a full, an empty and a half-filled stack; loads that come late or
+  twice, and wrong branches, while the scheduler is full.
 - Each planted fault must be found by the bench of its module.
 
 From step 7 on, real software is part of the regression, as AGENTS.md demands of processors.

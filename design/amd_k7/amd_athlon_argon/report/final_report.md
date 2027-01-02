@@ -598,3 +598,62 @@ Lint gives no warnings. It asks the front end of the synthesis, too, which refus
 - Memory of SMM is not hidden from other programs: the MSRs for that are in a document that is not available (A108).
 - FERR# and IGNNE# come with the x87 unit, step 8.
 - LOCK with memory that is not write-back is not atomic for other processors (A116).
+
+# Step 8a: the floating-point unit alone
+
+Stack map, renaming, scheduler, the 88 registers, the three pipes and the retired state (specification section 13). The unit is not in the core yet. Its bench has the real decoders of step 2 and the real reorder buffer around it; loads, stores and branches are played by the bench.
+
+## Simulation of step 8a
+
+`scripts/run_sim.sh` with `PART="fpu-latency fpu-random-0 fpu-random-1 fpu-random-2 fpu-random-3"`, `tb/test_fpu.py`.
+
+| Test | Reference | Result |
+| --- | --- | --- |
+| `fpu-latency`: 28 cases, latency and how often an operation can start | OPT table 22 for the direct-path instructions, OBE table 1 for division and root | 0 wrong |
+| `fpu-random`: random x87 instructions of 298 forms, with their registers, tags, control and status words and stored data after each one | The x87 of the computer that runs the test executes the same instruction from the same state | RESULT_RANDOM |
+
+The bits are equal without exception; nothing is left out of the comparison. The programs contain what random numbers do not reach: results at both ends of the range, quotients and roots next to a number or next to the middle of two, full and empty stacks, loads that come late or
+twice, late stores, and wrong branches. Each counts how often this happened; a run that misses a form fails.
+
+Not in this bench, because they need the core: FCOMI, FCMOV, FXTRACT, the transcendental functions, BCD, environment, pointers, and FERR# with IGNNE#. Instructions of several MacroOps that are in it (80-bit memory operands, integer operands, FRNDINT, FSCALE, FXAM, the control word) run as raw MacroOps,
+without the microcode they will have.
+
+**The rest of the processor.** The reorder buffer and the decoder of FST changed. RESULT_REGRESSION
+
+## Proofs of step 8a
+
+| Module | Shown | Assumed |
+| --- | --- | --- |
+| `k7_fstat` | Each of the registers has one owner, whatever retires: none is lost and none is named twice | 25 registers instead of 88 |
+| `k7_fsched` | An operation is picked only when its registers exist, only once unless its pick is called back, and never after its removal; two results never meet on one bus; no MacroOp is in two places | The contract of reorder buffer and renaming: a new MacroOp has a tag that no other one has, and its register is not waited for or read by an older one. Three lines instead of twelve |
+| `k7_icu` | As in step 3, with results that stop a MacroOp after it was counted as finished | |
+
+RESULT_PROOFS
+
+Both new proofs were worth nothing at first: the register they are about was never set, and everything followed from that. The reachability check that runs next to each proof showed it, in both cases.
+
+`scripts/gen_recip.py` shows with integer arithmetic, for each interval of the tables, that the first estimates of reciprocal and reciprocal root are as good as OBE needs, and `run_lint.sh` checks that the source has these tables. The multiplier is too wide for the proof tools.
+
+## Planted faults of step 8a
+
+RESULT_PLANTED
+
+## Lint and synthesis of step 8a
+
+No warnings. RESULT_SYNTH No timing was looked at.
+
+## Defects found on the way in step 8a
+
+| Found by | Defect |
+| --- | --- |
+| Hard cases | The sign of the remainder in the last step of division was read the wrong way round |
+| Random | FRNDINT of a number below 1 kept the exponent of the operand |
+| Random | The indefinite value replaced a NaN that should have gone through the multiplier |
+| Random | The repair step after a small result was missing from the list of operations with four clocks |
+| Random | FST and FIST from an empty register that holds zero or infinity stored that, and FRNDINT raised the denormal exception together with a stack fault |
+| Seeds 2 to 5, 2 million instructions | One wrong result, in the bench: it compared data of a store that was undone later |
+
+## Limits of step 8a
+
+- Nothing of this runs in the processor before step 8b.
+- FILD, the constants and loads from memory have no case of their own in the latency test.

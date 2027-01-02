@@ -204,6 +204,27 @@ static void hard(const Env &s, std::deque<Ins> &plan) {
     plan.push_back(make(0xdd, 0xd8));
 }
 
+// A product exactly in the middle of two numbers
+static void middle(const Env &s, std::deque<Ins> &plan) {
+    static const int bits[] = {24, 24, 53, 64};
+    int p = bits[s.cw >> 8 & 3], n = 2 + rnd(p - 2);
+    for (;;) {
+        uint64_t a = (rng() | 1ull << 63) >> (64 - n) | 1, b = (rng() | 1ull << 63) >> (63 - (p - n) - rnd(2)) | 1;
+        unsigned __int128 v = (unsigned __int128)a * b;
+        if (v >> (p + 1) || !(v >> p)) continue;            // one bit more than fits, and that bit is set
+        for (uint64_t m : {a, b}) {
+            uint8_t x[16] = {};
+            uint16_t e = 0x3fff | rnd(2) << 15;
+            m <<= __builtin_clzll(m);
+            memcpy(x, &m, 8); memcpy(x + 8, &e, 2);
+            plan.push_back(make(0xdb, 0x2f, x));
+        }
+        break;
+    }
+    plan.push_back(make(0xde, 0xc9));
+    plan.push_back(make(0xdd, 0xd8));
+}
+
 // Results at both ends of the range, with every rounding and precision
 static void edge(std::deque<Ins> &plan) {
     static const uint8_t pc[] = {0, 2, 3, 3};
@@ -363,7 +384,7 @@ struct Bench {
             }
             if (plan.empty()) {
                 if (simple) break;
-                if (rnd(25) == 0) { hard(state, plan); hard_n++; }
+                if (rnd(25) == 0) { if (rnd(3)) hard(state, plan); else middle(state, plan); hard_n++; }
                 else if (rnd(25) == 0) edge(plan);
                 else plan.push_back(random_ins(state, state.sw & 0x80));
             }

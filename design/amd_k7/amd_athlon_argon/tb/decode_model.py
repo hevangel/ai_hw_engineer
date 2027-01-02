@@ -236,7 +236,7 @@ def run_x87(m, st, load, store):
         r = [1.0, math.log2(10), math.log2(math.e), math.pi, math.log10(2), math.log(2), 0.0][m.imm]
     else:
         r = {"F_ADD": lambda: a + b, "F_SUB": lambda: a - b, "F_MUL": lambda: a * b, "F_DIV": lambda: a / b,
-             "F_ABS": lambda: abs(b), "F_CHS": lambda: -b, "F_LD": lambda: b, "F_ILD": lambda: b, "F_MOV": lambda: b,
+             "F_ABS": lambda: abs(b), "F_CHS": lambda: -b, "F_LD": lambda: b, "F_ILD": lambda: b, "F_MOV": lambda: b, "F_ST": lambda: b,
              "F_IST": lambda: float(round(b)), "F_SQRT": lambda: math.sqrt(b), "F_PREM": lambda: math.fmod(a, b),
              "F_PREM1": lambda: math.remainder(a, b)}[name]()
     if m.st:

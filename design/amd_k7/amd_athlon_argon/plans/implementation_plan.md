@@ -4,7 +4,7 @@ New RTL with the prefix `k7_`. No core file of the K6 or K5 is used (spec sectio
 reference models, none of which came from RTL: Unicorn and QEMU, the host's x87 and MMX, the K6-2's 3DNow! model, the
 PC board.
 
-**State:** steps 1 to 7 done ([report](../report/final_report.md)). Step 8 is next.
+**State:** steps 1 to 7 and 8a done ([report](../report/final_report.md)). Step 8b is next.
 
 | Step | Content | Done when |
 | --- | --- | --- |
@@ -17,7 +17,8 @@ PC board.
 | 7a | Vector path: sequencer, ROM, assembler; all integer instructions, real mode | Random programs match Unicorn; each fault leaves no trace |
 | 7b | Protected mode, privilege, tasks, V86, SYSCALL, SYSENTER | K6's rules for these parts, on new microcode; random programs match QEMU |
 | 7c | SMM, debugging, interrupts, INIT, CPUID, MSRs, MCA, counters, LOCK | ID table 19; events of OPT table 11 |
-| 8 | FPU: stack map, rename, scheduler, register file, FADD, FMUL with division and square root, FSTORE; x87 | Random programs match the host, bit by bit except A11; latencies of OPT table 22 |
+| 8a | FPU alone, with the real ICU: stack map, rename, scheduler, register file, FADD, FMUL with division and square root, FSTORE | Random x87 instructions match the host bit by bit; latencies of OPT table 22 |
+| 8b | FPU in the core: x87 microcode with transcendental functions, BCD and environment, exceptions, FERR# and IGNNE# | Random programs match the host, bit by bit except A11; both BIOSes |
 | 9 | MMX, 3DNow! and all 24 new instructions | Host for MMX extensions, model for 3DNow! |
 | 10 | Branch prediction | Wrong predictions change timing only |
 | 11 | Local APIC without pins, clock control, top `k7_argon.sv` | DS figures 4 and 5 on the pins |

@@ -11,7 +11,8 @@ The rest has not run yet.
 | ICU | Lines retire in order; nothing younger than a fault, a wrong branch or a store that changes code in flight changes architectural state | Induction, three lines |
 | Future file | After recovery it equals the architectural file; each reader gets the youngest older value | Induction, three lines and registers |
 | Integer scheduler | An operation issues once, with all operands; an oldest ready operation is not starved | Induction |
-| FP rename | No physical register has two owners; none is lost over recovery | Induction, reduced number of registers |
+| FP rename (`k7_fstat`) | No physical register has two owners and none is lost, whatever retires | Induction, 25 registers, any one of them |
+| FP scheduler (`k7_fsched`) | No operation is picked before its registers exist, twice, or after its removal; no two results meet on a bus; no MacroOp is in two places | Induction, three lines |
 | LS2 | A load gets the bytes of the youngest older stores, or waits | One step from any state, one arbitrary byte: stronger than the bounded proof planned first |
 | D-cache | At most one way hits; no write to a line in state S, O or I; changed data leave only towards memory | Induction, 16 sets |
 | TLBs | At most one hit; a flush removes everything it should | Induction, 4 entries and 2 sets; LRU alone |
@@ -29,5 +30,5 @@ The rest has not run yet.
 | Connection | Only the transitions of DS-G figure 7 | Induction |
 
 Sequencer and microcode have no proof of their own. That a line of microcode retires as a whole or not at all is part of the proof of the ICU; what the words do
-is compared with Unicorn. Multiplier and divider are too wide for these tools. They are covered by simulation against exact arithmetic; DIV holds
-AMD's own proof of the algorithm.
+is compared with Unicorn. Multipliers and dividers are too wide for these tools. They are covered by simulation against exact arithmetic and the host; DIV holds
+AMD's own proof of the algorithm. `scripts/gen_recip.py` proves with integers that the first estimates are as good as that proof needs, for every interval.

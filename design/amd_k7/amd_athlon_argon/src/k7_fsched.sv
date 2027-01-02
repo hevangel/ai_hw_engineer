@@ -170,6 +170,7 @@ module k7_fsched
     end
     always_comb begin
         if (past) assume (f_r < 7'(FREGS));
+        if (take && take_end) assume (!killed(take_tag, kill));
         if (in_v) assume (count - 4'(gap) < 4'(N));         // `room` and `busy`
         for (int k = 0; k < 3; k++) if (in_v) begin
             assume (in[k].tag.place == 2'(k) && in[k].tag.line == in[0].tag.line && in[k].d < 7'(FREGS));
@@ -182,6 +183,10 @@ module k7_fsched
             if (in[k].v && in[k].dv && in[k].d == f_r) for (int j = 0; j <= k; j++) assume (!(in[j].av && in[j].a.p == f_r) && !(in[j].bv && in[j].b.p == f_r));
         end
     end
+`ifdef F_BUS
+    // In one clock from any state: what was removed keeps no result bus. That it is not picked is shown below
+    always_comb for (int p = 0; p < 3; p++) for (int j = 0; j < 4; j++) if (w_n[p][j].v && !w_n[p][j].own && !pick[p].v) assert (!killed(w_n[p][j].tag, kill));
+`else
     always_comb if (past) begin
         assert (count <= 4'(N));
         assert (!ready[f_r] || f_done);
@@ -207,6 +212,7 @@ module k7_fsched
         for (int p = 0; p < 3; p++) for (int l = 2; l <= 4; l += 2)
             if (pick[p].v && !pick[p].own && fclocks(pick[p].o.fop, pick[p].o.pop) == 3'(l)) assert (!w[p][l].v && !(p == 1 && take));
     end
+`endif
     (* keep *) logic cov;                       // three at once, from three lines, one called back before
     logic f_back;
     always_ff @(posedge clk) f_back <= rst_n && (f_back || (back[1] && w[1][1].new_));

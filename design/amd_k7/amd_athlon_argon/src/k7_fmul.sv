@@ -159,7 +159,7 @@ module k7_fmul
     ctl_t        c1, q1, q2, q3;
     val_t        fa, fb;
     logic [77:0] three;
-    logic [25:0][3:0] dig;                      // minus, magnitude 0 to 4
+    logic [25:0][3:0] dig;                      // minus, magnitude 0 to 4; minus 0 is 0, too
     always_comb begin
         val_t x0, va, vb, one;
         one = '{e: 3'sd0, m: {1'b1, 75'd0}};
@@ -203,7 +203,7 @@ module k7_fmul
             w = {3'd0, fb.m, 1'b0};
             g = w[3 * i +: 4];
             dig[i] = {g[3], 3'(g[2:1]) + 3'(g[0])};
-            if (g[3]) dig[i] = {g != 4'hf, 3'd4 - 3'(g[2:1]) - 3'(g[0])};
+            if (g[3]) dig[i] = {1'b1, 3'd4 - 3'(g[2:1]) - 3'(g[0])};
         end
     end
     man_t             m1, a1;
