@@ -302,7 +302,9 @@ module k7_icu
             if (g_v[n]) `F_INV (inside_(f_t[n].line))
             if (inside_(f_t[n].line)) `F_INV (rob[f_t[n].line][f_t[n].place].v == g_v[n])
             if (g_v[n]) begin
-                `F_CONT(3, rob[f_t[n].line][f_t[n].place].wx == g_x[n] && rob[f_t[n].line][f_t[n].place].wm == g_m[n] && rob[f_t[n].line][f_t[n].place].wf == g_f[n])
+                `F_CONT(3, rob[f_t[n].line][f_t[n].place].wx == g_x[n])
+                `F_CONT(7, rob[f_t[n].line][f_t[n].place].wm == g_m[n])
+                `F_CONT(8, rob[f_t[n].line][f_t[n].place].wf == g_f[n])
                 `F_CONT(4, (rob[f_t[n].line][f_t[n].place].exc != X_NONE) == g_e[n])
                 `F_CONT(5, rob[f_t[n].line][f_t[n].place].sync == g_s[n])
                 `F_CONT(6, way[f_t[n].line].eip[f_t[n].place] == g_eip[n])

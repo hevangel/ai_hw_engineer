@@ -204,10 +204,25 @@ static void hard(const Env &s, std::deque<Ins> &plan) {
     plan.push_back(make(0xdd, 0xd8));
 }
 
-// A product exactly in the middle of two numbers
+// A product exactly in the middle of two numbers, or a quotient of FPREM1 in the middle of two integers
 static void middle(const Env &s, std::deque<Ins> &plan) {
     static const int bits[] = {24, 24, 53, 64};
     int p = bits[s.cw >> 8 & 3], n = 2 + rnd(p - 2);
+    if (rnd(3) == 0) {
+        uint64_t b = (rng() | 1ull << 63) >> (32 + rnd(31)), a = b * ((rng() | 1ull << 63) >> (33 + rnd(30)) | 1);
+        for (int k = 0; k < 2; k++) {                       // b and a / 2
+            uint64_t m = k ? a : b;
+            int z = __builtin_clzll(m);
+            uint8_t x[16] = {};
+            uint16_t e = (0x3fff + 63 - z - k) | rnd(2) << 15;
+            m <<= z;
+            memcpy(x, &m, 8); memcpy(x + 8, &e, 2);
+            plan.push_back(make(0xdb, 0x2f, x));
+        }
+        plan.push_back(make(0xd9, 0xf5));
+        plan.push_back(make(0xde, 0xd9));
+        return;
+    }
     for (;;) {
         uint64_t a = (rng() | 1ull << 63) >> (64 - n) | 1, b = (rng() | 1ull << 63) >> (63 - (p - n) - rnd(2)) | 1;
         unsigned __int128 v = (unsigned __int128)a * b;
