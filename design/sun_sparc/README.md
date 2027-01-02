@@ -6,6 +6,8 @@ Canonical issue: [#642](https://github.com/hevangel/ai_hw_engineer/issues/642). 
 | --- | --- | --- | --- |
 | Fujitsu MB86900 (Sun-4) | SPARC V7 | [#646](https://github.com/hevangel/ai_hw_engineer/issues/646) | [mb86900](mb86900/README.md) |
 | microSPARC (TI TMS390S10) | SPARC V8 | [#651](https://github.com/hevangel/ai_hw_engineer/issues/651) | [tms390s10](tms390s10/README.md) |
+| SuperSPARC (TI TMS390Z50) | SPARC V8 | [#654](https://github.com/hevangel/ai_hw_engineer/issues/654) | Planned |
+| Ross hyperSPARC (RT620/RT625) | SPARC V8 | [#657](https://github.com/hevangel/ai_hw_engineer/issues/657) | [rt620_rt625](rt620_rt625/README.md) |
 | SuperSPARC (TI TMS390Z50) | SPARC V8 | [#654](https://github.com/hevangel/ai_hw_engineer/issues/654) | [tms390z50](tms390z50/README.md) |
 | Ross hyperSPARC (RT620/RT625) | SPARC V8 | [#657](https://github.com/hevangel/ai_hw_engineer/issues/657) | Planned |
 | microSPARC-II (Fujitsu MB86904 / STP1012) | SPARC V8 | [#715](https://github.com/hevangel/ai_hw_engineer/issues/715) | Planned |
@@ -18,6 +20,10 @@ Canonical issue: [#642](https://github.com/hevangel/ai_hw_engineer/issues/642). 
 - M. Namjoo, A. Agrawal, D. Clark Jackson, L. Quach, "CMOS Gate Array Implementation of the SPARC Architecture," *COMPCON Spring '88*, IEEE (1988).
 - L. Quach, R. Chueh, "CMOS Gate Array Implementation of SPARC," *COMPCON Spring '88*, IEEE (1988).
 - M. Namjoo, "SPARC implementations: ASIC vs. custom design," *Proc. 22nd Annual Hawaii International Conference on System Sciences* (1989).
+- Ross Technology, *hyperSPARC: The Next-Generation SPARC* (`hyper.pdf`, [Bitsavers](http://ftpmirror.your.org/pub/misc/bitsavers/components/rossTechnology/Ross_SPARC/hyper.pdf)) and *hyperSPARC Modules* (Hot Chips IV, 1992).
+- Linux kernel, `arch/sparc/include/asm/tsunami.h` (Tsunami/microSPARC-I SRMMU MCR bit layout and cache flash-clear ASIs `0x36`/`0x37`), `arch/sparc/include/asm/ross.h` (hyperSPARC `MCR` bits incl. `BM`/`MID` and `%iccr`/`%asr31` `FTD`/`ICE`), and `arch/sparc/kernel/cpu.c` (`PSR.impl = 1/4`, `PSR.ver = 0xE/0xF/1`).
+- NetBSD kernel, `sys/arch/sparc/sparc/cpu.c` (`module_ms1`, `module_hypersparc`, `RT620/625` `mmu_impl=1, mmu_ver=7`) and `sys/arch/sparc/include/ctlreg.h` (`ASI_HICACHECLR = 0x31`, `SRMMU_AFSR`/`AFAR` at `0x500`/`0x600`, `HYPERSPARC_ASRNUM_ICCR = 31`).
+- QEMU, `target/sparc/cpu.c` (`TI-MicroSparc-I`: `iu_version = 0x41000000`, `fpu_version = 4 << 17`, `mmu_version = 0x41000000`, `mmu_ctpr_mask = 0x007ffff0`, `mmu_cxr_mask = 0x0000003f`, `mmu_sfsr_mask = 0x00016fff`, `mmu_trcr_mask = 0x0000003f`, `nwindows = 7`), `target/sparc/mmu_helper.c`, `target/sparc/helper.c`.
 - G. Blanck, S. Krueger, "The SuperSPARC Microprocessor," *Digest of Papers COMPCON Spring '92*, pp. 136–141, IEEE (Feb. 1992).
 - F. Abu-Nofal et al., "A Three-Million-Transistor Microprocessor," *1992 IEEE International Solid-State Circuits Conference (ISSCC)* (Feb. 1992).
 - Linux kernel, `arch/sparc/include/asm/tsunami.h` (Tsunami/microSPARC-I SRMMU MCR bit layout and cache flash-clear ASIs `0x36`/`0x37`), `arch/sparc/include/asm/viking.h` (Viking/SuperSPARC SRMMU `MCR` bits incl. `BM`/`MBM`, `VIKING_ACTION_MIX`), `arch/sparc/include/uapi/asm/asi.h`, and `arch/sparc/kernel/cpu.c` (`PSR.impl = 4`, `PSR.ver = 0/1`, `FSR.ver = 0/4`, `STP1010TAB-50`).
